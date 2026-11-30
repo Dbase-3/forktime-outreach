@@ -13,6 +13,7 @@ const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
 const { waitForPickup } = require("./phone");
+const { classifyLine } = require("./line-check");
 
 const { VOICE, TIMING, VOICE_IDS, LANGUAGE_CODES, env, ttsOptions } = require("./config");
 const { wrapUp } = require("./wrapup");
@@ -25,6 +26,7 @@ class PlatformAgent extends voice.Agent {
     this.call = call;
   }
   async onUserTurnCompleted(_chatCtx, newMessage) {
+    if (!(await this.call.screenFirstTurn(newMessage))) throw new voice.StopResponse();
     if (!this.call.acceptCallerTurn(newMessage)) throw new voice.StopResponse();
   }
   /** Keeps what the model says in each reply, so `note` knows whether the next line was already said in it. */
@@ -96,6 +98,46 @@ class PlatformCall {
     this.phoneFragments = [];
     this.ahead = null;
     this.replyText = "";
+    this.lineChecked = false;
+    this.doNotCall = false;
+    /** Who answered (a phone call we placed): replaced in tests. */
+    this.classify = (text) => classifyLine({ llmModel: this.llm, firstHeard: text, ChatContext: llm.ChatContext, log: this.log });
+  }
+
+  /**
+   * A phone call we placed: before replying to the first thing heard, check it's a person.
+   * A voicemail greeting or phone menu ends the call (leaving the campaign's message when it
+   * says to). False = the turn isn't answered by the model.
+   */
+  async screenFirstTurn(message) {
+    if (!this.cfg.voicemail || this.lineChecked || this.ended) return true;
+    this.lineChecked = true;
+    const text = (message && message.textContent ? message.textContent : "").trim();
+    const kind = await this.classify(text);
+    if (kind === "person") return true;
+    this.log.log(`[Call] a ${kind} answered`);
+    // The turn is dropped from the conversation, so it goes on the transcript here.
+    this.onItem({ role: "user", textContent: text });
+    void this.atRecording(kind);
+    return false;
+  }
+
+  /** A recording answered: hang up, or leave the message after the greeting (and its beep). */
+  async atRecording(kind) {
+    if (this.session && typeof this.session.interrupt === "function") this.session.interrupt();
+    const leave = kind === "voicemail" && this.cfg.voicemail.action === "leave_message" && this.cfg.voicemail.text;
+    if (leave) {
+      for (let waited = 0; this.userState === "speaking" && waited < 30_000; waited += 200) await sleep(200);
+      await sleep(TIMING.beepWaitMs);
+      if (this.ended) return;
+      const handle = this.session.say(this.cfg.voicemail.text, { allowInterruptions: false, addToChatCtx: true });
+      await handle.waitForPlayout().catch(() => undefined);
+    }
+    this.filed = {
+      outcome: "voicemail",
+      summary: kind === "menu" ? "A phone menu answered; there was nobody to talk to." : leave ? "A voicemail answered. The message was left." : "A voicemail answered. Hung up without leaving a message.",
+    };
+    return this.finalize("voicemail");
   }
 
   after(ms, fn) {
@@ -249,14 +291,17 @@ class PlatformCall {
       end_call: llm.tool({
         description:
           "End the call when it can't go on: they want to stop, have no time, ask not to be called again, it's a wrong number, or it's voicemail. " +
+          "If they asked not to be called again (in any words: stop calling, take me off your list, don't ring this number), set do_not_call: they will never be called again. A plain 'not interested' or 'not now' is not that. " +
           "Not for the workflow's own ending, which the system runs. Your goodbye is spoken for you from `goodbye`: the reply that calls end_call has no words of its own, or the goodbye is said twice.",
         parameters: z.object({
           goodbye: z.string().describe("Your last words: one short, warm sentence."),
           outcome: z.enum(cfg.outcomes).describe("How the call ended."),
           summary: z.string().describe("Two short factual sentences: who you spoke to and what happened."),
+          do_not_call: z.boolean().optional().describe("True only when they asked not to be called again."),
         }),
-        execute: async ({ goodbye, outcome, summary }) => {
+        execute: async ({ goodbye, outcome, summary, do_not_call }) => {
           this.filed = { outcome, summary };
+          if (do_not_call) this.doNotCall = true;
           this.pending = { type: "end", goodbye };
           return undefined;
         },
@@ -539,7 +584,7 @@ class PlatformCall {
       }
     }
     filed = filed || { outcome: lines.some((l) => l.who === "caller") ? "other" : "no_answer", summary: "" };
-    await this.api.report({ type: "ended", outcome: filed.outcome, summary: filed.summary || "", endReason, durationSec: this.secondsIn() });
+    await this.api.report({ type: "ended", outcome: filed.outcome, summary: filed.summary || "", endReason, durationSec: this.secondsIn(), ...(this.doNotCall ? { doNotCall: true } : {}) });
     await this.api.flush();
     if (this.session) await this.session.close().catch(() => undefined);
     if (typeof this.ctx.shutdown === "function") this.ctx.shutdown("call ended");

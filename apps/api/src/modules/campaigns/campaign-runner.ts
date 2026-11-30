@@ -13,7 +13,8 @@
 // When a call ends (the agent's report, a failed dial, or a call that never reported)
 // the person moves on: another try later (not reached, tries left) or done; answers
 // are written back to the contact, follow-up calls are queued, the call is logged to
-// the CRMs the campaign names.
+// the CRMs the campaign names, and every finished call goes to the campaign's
+// webhook (signed, retried by the jobs queue).
 //
 // Never twice: a person is enrolled once per round (unique index), a try is claimed
 // atomically (waiting → dialling), and a try has one call (unique {enrollmentId,
@@ -21,6 +22,7 @@
 // a call follows that call; a call that never reports its end is closed as failed
 // after 25 minutes. Nothing is re-dialled for the same try.
 
+import { createHmac, randomBytes } from "node:crypto";
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { dataSchema } from "@outreach/core/agent-data";
@@ -30,6 +32,7 @@ import { afterAttempt, localTime, nextCallTime, reachOf, reached, scheduleRound,
 import { countryOfZone, dncSet } from "@outreach/core/phone";
 import type { FieldDef, Flow, WorkspaceSettings } from "@outreach/core/types";
 import { Types, type FilterQuery } from "mongoose";
+import { safeJsonRequest } from "../../common/safe-fetch";
 import { campaignOut } from "../../common/serialize";
 import { WorkspaceData } from "../../common/workspace-data";
 import { ENV, type Env } from "../../config/env";
@@ -39,6 +42,14 @@ import { storeValue } from "../contacts/typed-fields";
 import { JobsService } from "../jobs/jobs.service";
 import { SharedLine } from "../numbers/shared-line.service";
 import { VoiceService } from "../voice/voice.service";
+
+/** Sends one webhook request (the SSRF-guarded HTTPS client in real life; tests swap in a fake). */
+export type WebhookPost = (url: string, o: { body: string; headers: Record<string, string> }) => Promise<{ status: number }>;
+
+/** `X-Lisna-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>" with the workspace's secret>` (Stripe-style). */
+export function webhookSignature(secret: string, body: string, t: number): string {
+  return `t=${t},v1=${createHmac("sha256", secret).update(`${t}.${body}`).digest("hex")}`;
+}
 
 /** Places a campaign call's phone call. LiveKit in real life; tests swap in a fake. */
 export interface Dialer {
@@ -64,6 +75,8 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
   dialer: Dialer = { place: (o) => this.voice.ring(o) };
   /** The clock (the load test runs days in seconds). */
   now: () => Date = () => new Date();
+  /** Swapped by the tests (the real one refuses private addresses, as it should). */
+  webhookPost: WebhookPost = (url, o) => safeJsonRequest(url, { method: "POST", headers: o.headers, body: o.body, timeoutMs: 10_000 });
 
   constructor(
     @InjectModel("Campaign") private readonly campaigns: M<"Campaign">,
@@ -72,6 +85,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     @InjectModel("Contact") private readonly contacts: M<"Contact">,
     @InjectModel("Agent") private readonly agents: M<"Agent">,
     @InjectModel("PhoneNumber") private readonly numbers: M<"PhoneNumber">,
+    @InjectModel("Workspace") private readonly workspaces: M<"Workspace">,
     private readonly people: ContactsService,
     private readonly data: WorkspaceData,
     private readonly voice: VoiceService,
@@ -82,6 +96,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit() {
     this.voice.onEnded((callId) => this.callEnded(callId));
+    this.jobs.register("send-webhook", (d) => this.sendWebhook(new Types.ObjectId(d.callId)));
     await this.pauseOldRunning().catch((err) => this.log.warn(`pausing old campaigns: ${err instanceof Error ? err.message : err}`));
     // The jobs worker starts in its own onModuleInit; look once everything is up.
     setImmediate(() => {
@@ -339,6 +354,8 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     );
     await this.campaigns.updateOne({ _id: c._id }, { $inc: { called: 1, answered: answered ? 1 : 0 } });
     if (call.contactId) await this.contacts.updateOne({ _id: call.contactId }, { $set: { lastCallAt: call.startedAt, lastOutcome: answered ? call.outcome || "done" : call.endReason } });
+    // Every finished call goes to the campaign's webhook, answered or not (retried by the jobs queue).
+    if (cfg.webhook.trim()) void this.jobs.enqueue("send-webhook", { callId: String(call._id) }, `webhook-${String(call._id)}`).catch((err) => this.log.warn(`webhook for call ${String(call._id)}: ${err instanceof Error ? err.message : err}`));
     if (!answered || !call.contactId) return;
 
     // Answers saved to the contact's fields (typed, like any edit).
@@ -368,6 +385,37 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     // "Log each call in …": the connected CRMs the campaign names (in the background).
     const crms = cfg.logTo.filter((id) => (CRMS as readonly string[]).includes(id));
     if (crms.length) void this.logToCrms(call, crms);
+  }
+
+  /** The workspace's webhook signing secret, made the first time it's needed. */
+  async secretOf(ws: Types.ObjectId): Promise<string> {
+    const w = await this.workspaces.findById(ws, { webhookSecret: 1 }).select("+webhookSecret").lean();
+    if (w?.webhookSecret) return w.webhookSecret;
+    const secret = `whsec_${randomBytes(24).toString("base64url")}`;
+    // Two at once: the first one written wins and both read it back.
+    await this.workspaces.updateOne({ _id: ws, webhookSecret: { $exists: false } }, { $set: { webhookSecret: secret } });
+    return (await this.workspaces.findById(ws, { webhookSecret: 1 }).select("+webhookSecret").lean())?.webhookSecret ?? secret;
+  }
+
+  /** POST the call's record to the campaign's webhook, signed. Throws on a refusal so the queue tries again (3 tries, backing off). */
+  private async sendWebhook(callId: Types.ObjectId) {
+    const call = await this.calls.findById(callId).lean();
+    if (!call?.campaignId) return;
+    const c = await this.campaigns.findById(call.campaignId).lean();
+    const url = c ? campaignOut(c).webhook.trim() : "";
+    if (!c || !url) return;
+    const contact = call.contactId ? await this.contacts.findById(call.contactId).lean() : null;
+    const person = contact ? contactOut(contact) : null;
+    const body = JSON.stringify({
+      event: "call.ended",
+      campaign: { id: String(c._id), name: campaignOut(c).name },
+      call: { id: String(call._id), startedAt: call.startedAt.toISOString(), durationSec: call.durationSec ?? 0, attempt: call.attempt ?? 1, answered: reached(call.endReason), endReason: call.endReason ?? null, outcome: call.outcome ?? "", summary: call.summary ?? "", answers: call.saved ?? {}, to: call.toNumber ?? null, from: call.fromNumber ?? null },
+      contact: person ? { id: person.id, name: person.name, phone: person.phone, email: person.email ?? null, fields: person.fields } : null,
+    });
+    const signature = webhookSignature(await this.secretOf(c.workspaceId), body, Math.floor(Date.now() / 1000));
+    const res = await this.webhookPost(url, { body, headers: { "content-type": "application/json", "user-agent": "Lisna-Webhooks/1.0", "x-lisna-event": "call.ended", "x-lisna-signature": signature } });
+    if (res.status < 200 || res.status >= 300) throw new Error(`the webhook answered ${res.status}`);
+    await this.calls.updateOne({ _id: call._id }, { $push: { transcript: { who: "action", text: `Campaign: sent to your webhook (${res.status})` } } });
   }
 
   private async logToCrms(call: Row<"Call">, providers: string[]) {

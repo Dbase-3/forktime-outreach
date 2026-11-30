@@ -44,7 +44,26 @@ const SettingsShape = {
   doNotCall: { type: [String], default: [] },
 };
 
-export const WorkspaceSchema = new Schema({ name: { type: String, required: true }, settings: SettingsShape, version: { type: Number, default: 1 }, createdBy: ObjectId }, opts);
+export const WorkspaceSchema = new Schema(
+  {
+    name: { type: String, required: true },
+    settings: SettingsShape,
+    version: { type: Number, default: 1 },
+    createdBy: ObjectId,
+    webhookSecret: { type: String, select: false }, // signs campaign webhooks (made on first use); shown to admins only
+  },
+  opts,
+);
+
+/**
+ * Who asked not to be called again, when, and on which call (roadmap §2.2: "an opt-out audit
+ * trail"). The number also goes on the workspace's do-not-call list, which is what the dialler reads.
+ */
+export const OptOutSchema = new Schema(
+  { workspaceId: { type: ObjectId, required: true }, e164: { type: String, required: true }, callId: ObjectId, source: { type: String, enum: ["call", "settings"], default: "call" } },
+  opts,
+);
+OptOutSchema.index({ workspaceId: 1, e164: 1, createdAt: -1 });
 
 export const MembershipSchema = new Schema({ workspaceId: { type: ObjectId, required: true }, userId: { type: ObjectId, required: true, index: true }, role: { type: String, enum: ROLES, required: true } }, opts);
 MembershipSchema.index({ workspaceId: 1, userId: 1 }, { unique: true });
@@ -362,6 +381,7 @@ export const MODELS = {
   KnowledgeChunk: KnowledgeChunkSchema,
   Campaign: CampaignSchema,
   Enrollment: EnrollmentSchema,
+  OptOut: OptOutSchema,
   Call: CallSchema,
   Integration: IntegrationSchema,
 } as const;

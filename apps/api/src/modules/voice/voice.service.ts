@@ -41,6 +41,11 @@ export interface RuntimeConfig extends CallSetup {
   /** Connected CRMs a workflow step can save the caller to (GoHighLevel, Twenty). */
   crms: string[];
   maxCallMinutes: number;
+  /**
+   * A phone call we placed: what to do when a recording answers. A campaign leaves its message on
+   * the last try only (earlier tries hang up and are tried again); a test call hangs up. Null: not a phone call.
+   */
+  voicemail: { action: "hang_up" | "leave_message"; text: string } | null;
 }
 
 const Line = z.object({ who: z.enum(["agent", "caller", "action"]), text: z.string().min(1).max(4000), at: z.number().min(0).max(36000).optional() });
@@ -56,6 +61,8 @@ const Event = z.discriminatedUnion("type", [
     summary: z.string().max(2000).default(""),
     endReason: z.enum(["caller_hung_up", "agent_ended", "transferred", "no_answer", "voicemail", "busy", "failed"]),
     durationSec: z.number().min(0).max(36000),
+    /** They asked not to be called again: their number goes on the do-not-call list. */
+    doNotCall: z.boolean().optional(),
   }),
 ]);
 export const EventsBody = z.object({ events: z.array(Event).min(1).max(200) });
@@ -80,6 +87,10 @@ export class VoiceService {
     @InjectModel("Contact") private readonly contacts: M<"Contact">,
     @InjectModel("PhoneNumber") private readonly numbers: M<"PhoneNumber">,
     @InjectModel("Knowledge") private readonly knowledge: M<"Knowledge">,
+    @InjectModel("Campaign") private readonly campaigns: M<"Campaign">,
+    @InjectModel("Enrollment") private readonly enrollments: M<"Enrollment">,
+    @InjectModel("Workspace") private readonly workspaces: M<"Workspace">,
+    @InjectModel("OptOut") private readonly optOuts: M<"OptOut">,
     private readonly data: WorkspaceData,
     private readonly index: KnowledgeIndex,
     private readonly livekit: LiveKitService,
@@ -251,13 +262,40 @@ export class VoiceService {
       calendar: provider && cal ? { provider, name: integrationName(provider), eventType: cal.eventType.name } : null,
       crms: CRMS.filter((c) => connected.includes(c)),
       maxCallMinutes: call.test ? 10 : 15,
+      voicemail: call.direction === "outbound" && call.toNumber ? await this.voicemailFor(call, values) : null,
     };
+  }
+
+  /** What a phone call we placed does at a recording: the campaign's message on its last try, else hang up. */
+  private async voicemailFor(call: { campaignId?: Types.ObjectId | null; attempt?: number | null }, values: Record<string, string>): Promise<{ action: "hang_up" | "leave_message"; text: string }> {
+    if (!call.campaignId) return { action: "hang_up", text: "" };
+    const c = await this.campaigns.findById(call.campaignId, { config: 1 }).lean();
+    const cfg = c?.config as { voicemail?: string; voicemailText?: string; attempts?: number } | undefined;
+    const text = fill(cfg?.voicemailText ?? "", values).trim();
+    const last = (call.attempt ?? 1) >= (cfg?.attempts ?? 1);
+    return cfg?.voicemail === "leave_message" && text && last ? { action: "leave_message", text } : { action: "hang_up", text: "" };
+  }
+
+  /**
+   * They asked not to be called again (said on a call): their number goes on the workspace's
+   * do-not-call list, the opt-out is recorded, and every campaign still waiting to call them drops them.
+   */
+  private async optOut(call: { _id: Types.ObjectId; workspaceId: Types.ObjectId; direction?: string | null; fromNumber?: string | null; toNumber?: string | null; contactId?: Types.ObjectId | null }): Promise<string | null> {
+    const e164 = theirNumber(call);
+    if (!e164) return null;
+    await this.workspaces.updateOne({ _id: call.workspaceId }, { $addToSet: { "settings.doNotCall": e164 } });
+    await this.optOuts.create({ workspaceId: call.workspaceId, e164, callId: call._id, source: "call" });
+    const people = await this.contacts.find({ workspaceId: call.workspaceId, phoneE164: e164 }, { _id: 1 }).lean();
+    const ids = [...new Set([...people.map((p) => String(p._id)), ...(call.contactId ? [String(call.contactId)] : [])])].map((x) => new Types.ObjectId(x));
+    if (ids.length) await this.enrollments.updateMany({ workspaceId: call.workspaceId, contactId: { $in: ids }, state: "waiting" }, { $set: { state: "skipped", result: "do_not_call" } });
+    this.log.log(`call ${String(call._id)}: ${e164.slice(0, -4)}•••• asked not to be called again`);
+    return e164;
   }
 
   /** The agent's reports, in order. Unknown or finished calls refuse them. */
   async applyEvents(callId: Types.ObjectId, body: unknown) {
     const { events } = parse(EventsBody, body);
-    const call = await this.calls.findById(callId, { live: 1, workspaceId: 1, config: 1, agentVersionId: 1, toNumber: 1 }).lean();
+    const call = await this.calls.findById(callId, { live: 1, workspaceId: 1, config: 1, agentVersionId: 1, toNumber: 1, fromNumber: 1, direction: 1, contactId: 1 }).lean();
     if (!call) throw notFound("That call");
     if (!call.live) throw conflict("That call has ended.");
     for (const e of events) {
@@ -272,6 +310,7 @@ export class VoiceService {
         if (!draft && call.agentVersionId) draft = (await this.versions.findById(call.agentVersionId).lean())?.config as AgentDraft | undefined;
         const missing = draft ? structuredResult(dataSchema(draft), (done?.saved ?? {}) as Record<string, string>).missingRequired : [];
         const after = draft ? await this.afterCall(call.workspaceId, draft) : { lines: [], crm: [] };
+        if (e.doNotCall && (await this.optOut(call))) after.lines.unshift({ who: "action", text: "Added to the do-not-call list: they asked not to be called again" });
         await this.calls.updateOne({ _id: callId }, { $set: { live: false, outcome: e.outcome, summary: e.summary, endReason: e.endReason, durationSec: Math.round(e.durationSec), missing }, ...(after.lines.length ? { $push: { transcript: { $each: after.lines } } } : {}) });
         this.log.log(`call ${String(callId)} ended: ${e.outcome} (${e.endReason}, ${Math.round(e.durationSec)} s)`);
         // A phone call: make sure the line is hung up (the agent does it first; this is the backstop).

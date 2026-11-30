@@ -9,7 +9,7 @@ import { outcomesOf } from "@outreach/core/flow-tree";
 import { localTime } from "@outreach/core/dialing";
 import type { Flow } from "@outreach/core/types";
 import { Types, type Model } from "mongoose";
-import { CampaignRunner } from "../src/modules/campaigns/campaign-runner";
+import { CampaignRunner, webhookSignature } from "../src/modules/campaigns/campaign-runner";
 import { VoiceService } from "../src/modules/voice/voice.service";
 import { startApp, withWorkspace } from "./helpers";
 
@@ -258,5 +258,85 @@ describe("the runner's rules", () => {
     now = new Date(now.getTime() + 2 * 60_000);
     await runner.tick(now);
     expect(rang).toHaveLength(2);
+  });
+});
+
+describe("after the call: opt-outs, webhooks, voicemail", () => {
+  it("someone who asks not to be called again goes on the do-not-call list, on record, and out of every campaign", async () => {
+    const { w, campaign, start, people } = await setup("optout@example.com");
+    const [p] = await people("O", ["+12125550401"]);
+    const base = { audience: { list: "O", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [] };
+    const first = await campaign(base);
+    const second = await campaign({ ...base, startHour: 15 });
+    await start(first);
+    await start(second);
+    const now = new Date("2026-12-08T15:00:00Z");
+    runner.now = () => now;
+    runner.dialer = { place: async () => undefined };
+    await runner.tick(now);
+    const call = await calls.findOne({ contactId: p._id }).lean();
+    await voice.applyEvents(call!._id as Types.ObjectId, { events: [{ type: "ended", outcome: "other", summary: "Asked us to stop calling.", endReason: "caller_hung_up", durationSec: 20, doNotCall: true }] });
+
+    expect((await workspaces.findById(w.id).lean())!.settings).toMatchObject({ doNotCall: expect.arrayContaining(["+12125550401"]) });
+    expect(await app.get(getModelToken("OptOut")).findOne({ e164: "+12125550401" }).lean()).toMatchObject({ source: "call", callId: call!._id });
+    expect(await enrollments.findOne({ campaignId: new Types.ObjectId(second.id), contactId: p._id }).lean()).toMatchObject({ state: "skipped", result: "do_not_call" });
+    expect(((await calls.findById(call!._id).lean())!.transcript as { text: string }[]).some((l) => /do-not-call list/.test(l.text))).toBe(true);
+  });
+
+  it("every finished call goes to the campaign's webhook, signed with the workspace's secret; a refusal is logged, not thrown", async () => {
+    const { w, campaign, start, people } = await setup("webhook@example.com");
+    const [p] = await people("H", ["+12125550501"]);
+    const c = await campaign({ audience: { list: "H", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [], webhook: "https://hooks.example.com/lisna" });
+    await start(c);
+    const sent: { url: string; body: string; headers: Record<string, string> }[] = [];
+    let status = 200;
+    runner.webhookPost = async (url, o) => (sent.push({ url, ...o }), { status });
+    const now = new Date("2026-12-08T15:00:00Z");
+    runner.now = () => now;
+    runner.dialer = { place: async () => undefined };
+    await runner.tick(now);
+    const call = await calls.findOne({ contactId: p._id }).lean();
+    await ended(call!._id, "no_answer");
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(sent).toHaveLength(1);
+    const body = JSON.parse(sent[0].body);
+    expect(body).toMatchObject({ event: "call.ended", campaign: { id: c.id }, call: { id: String(call!._id), answered: false, endReason: "no_answer", attempt: 1, to: "+12125550501" }, contact: { name: "H 0" } });
+    const { secret } = (await w.agent.get(`${w.ws}/campaigns/webhook-secret`).expect(200)).body;
+    expect(secret).toMatch(/^whsec_/);
+    const t = Number(/t=(\d+)/.exec(sent[0].headers["x-lisna-signature"])![1]);
+    expect(sent[0].headers["x-lisna-signature"]).toBe(webhookSignature(secret, sent[0].body, t));
+    expect(((await calls.findById(call!._id).lean())!.transcript as { text: string }[]).some((l) => /sent to your webhook \(200\)/.test(l.text))).toBe(true);
+
+    // The receiver refuses the second try's call: nothing breaks (the queue retries in production).
+    status = 500;
+    const later = new Date(now.getTime() + 5 * 3_600_000);
+    runner.now = () => later;
+    await runner.tick(later);
+    const retry = await calls.findOne({ contactId: p._id, attempt: 2 }).lean();
+    await ended(retry!._id, "caller_hung_up", "done");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent).toHaveLength(2);
+    expect(await enrollments.findOne({ contactId: p._id }).lean()).toMatchObject({ state: "done" });
+  });
+
+  it("a recording: hang up on early tries, the campaign's message (filled in) on the last; test calls hang up", async () => {
+    const { campaign, start, people } = await setup("voicemail@example.com");
+    const [p] = await people("V", ["+12125550601"]);
+    const c = await campaign({ audience: { list: "V", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [], attempts: 2, retryHours: 4, voicemail: "leave_message", voicemailText: "Hi {first_name}, it's {agent}. We'll try you again soon." });
+    await start(c);
+    let now = new Date("2026-12-08T15:00:00Z");
+    runner.now = () => now;
+    runner.dialer = { place: async () => undefined };
+    await runner.tick(now);
+    const first = await calls.findOne({ contactId: p._id, attempt: 1 }).lean();
+    expect((await voice.runtimeConfig(first!._id as Types.ObjectId)).voicemail).toEqual({ action: "hang_up", text: "" });
+    await ended(first!._id, "voicemail", "voicemail");
+    now = new Date(now.getTime() + 4 * 3_600_000);
+    await runner.tick(now);
+    const second = await calls.findOne({ contactId: p._id, attempt: 2 }).lean();
+    expect((await voice.runtimeConfig(second!._id as Types.ObjectId)).voicemail).toEqual({ action: "leave_message", text: expect.stringMatching(/^Hi V, it's .+\. We'll try you again soon\.$/) });
+    await ended(second!._id, "voicemail", "voicemail");
+    expect(await enrollments.findOne({ contactId: p._id }).lean()).toMatchObject({ state: "done", result: "voicemail" });
   });
 });

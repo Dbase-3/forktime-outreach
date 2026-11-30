@@ -15,7 +15,7 @@ import { Confirm } from "../confirm";
 import { dataSchema } from "@outreach/core/agent-data";
 import { daysLabel } from "@outreach/core/automation";
 import { campaignSummary, daysWords } from "@outreach/core/campaign";
-import { ApiError } from "@/lib/api";
+import { ApiError, ws } from "@/lib/api";
 import { addField, deleteCampaign, pauseCampaign, startCampaign } from "@/lib/actions";
 import { useCampaignCheck } from "./use-check";
 import { CampaignProgress, useCampaignProgress } from "./campaign-progress";
@@ -294,8 +294,8 @@ function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit 
           {c.attempts > 1 && <select className="field h-9 w-auto" value={c.retryHours} onChange={(e) => edit((x) => ({ ...x, retryHours: Number(e.target.value) }))} aria-label="Gap">{[1, 2, 4, 24].map((h) => <option key={h} value={h}>{h === 24 ? "next day" : `${h} h later`}</option>)}</select>}
         </Row>
         <Row label="Voicemail">
-          <Segmented<Campaign["voicemail"]> value={c.voicemail} onChange={(voicemail) => edit((x) => ({ ...x, voicemail }))} options={[{ value: "hang_up", label: "Hang up" }, { value: "leave_message", label: "Leave a message" }]} />
-          <p className="w-full text-xs text-fg-3">Answering machines aren&apos;t recognised yet: the agent talks as if someone picked up. Leaving a message comes later.</p>
+          <Segmented<Campaign["voicemail"]> value={c.voicemail} onChange={(voicemail) => edit((x) => ({ ...x, voicemail }))} options={[{ value: "hang_up", label: "Hang up" }, { value: "leave_message", label: "Leave a message on the last try" }]} />
+          <p className="w-full text-xs text-fg-3">The agent recognises an answering machine and hangs up; the person is tried again like a missed call.</p>
           {c.voicemail === "leave_message" && <textarea className="field mt-1 min-h-16 w-full" value={c.voicemailText} onChange={(e) => edit((x) => ({ ...x, voicemailText: e.target.value }))} placeholder="Hi {first_name}, it's {agent} from {business}, the AI assistant. Sorry we missed you…" />}
         </Row>
         <Row label="Pace and limits">
@@ -419,10 +419,39 @@ function AfterCallSection({ c, app, edit }: { c: Campaign; app: AppState; edit: 
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm text-fg-2">Webhook</span>
           <input className="field h-9 min-w-0 flex-1 font-mono text-sm" value={c.webhook} onChange={(e) => edit((x) => ({ ...x, webhook: e.target.value }))} placeholder="https://… gets the call's record as JSON" aria-label="Webhook" />
-          <span className="w-full text-xs text-fg-3">Not sent yet: webhooks come soon. Saving answers and logging to a connected CRM work now.</span>
+          {c.webhook.trim() && <WebhookSecret />}
         </div>
       </div>
     </Section>
+  );
+}
+
+/** How the receiver checks a webhook came from us: the workspace's signing secret, shown on request. */
+function WebhookSecret() {
+  const [secret, setSecret] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const show = async () => {
+    try {
+      setSecret((await ws<{ secret: string }>("/campaigns/webhook-secret")).secret);
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : "Couldn't load it.");
+    }
+  };
+  return (
+    <div className="w-full space-y-1.5 text-xs text-fg-3">
+      <p>
+        Each finished call is sent as JSON (<span className="font-mono">call.ended</span>), signed in the <span className="font-mono">X-Lisna-Signature</span> header: <span className="font-mono">t=…,v1=…</span>, where v1 is the HMAC-SHA256 of <span className="font-mono">t.body</span> with your signing secret. A send that fails is tried again.
+      </p>
+      {secret ? (
+        <div className="flex items-center gap-2">
+          <code className="min-w-0 flex-1 truncate rounded-md bg-subtle px-2 py-1 font-mono text-fg-2">{secret}</code>
+          <button type="button" className="btn-ghost h-7 px-2 text-xs" onClick={() => void navigator.clipboard?.writeText(secret)}>Copy</button>
+        </div>
+      ) : (
+        <button type="button" className="btn-ghost h-7 px-2 text-xs" onClick={() => void show()}>Show signing secret</button>
+      )}
+      {problem && <p className="text-rose-700 dark:text-rose-400">{problem}</p>}
+    </div>
   );
 }
 

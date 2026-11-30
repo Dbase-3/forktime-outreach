@@ -5,6 +5,7 @@
 // locked: pause first (roadmap §2.2).
 
 import { Body, Controller, Delete, Get, Param, Patch, Post } from "@nestjs/common";
+import { CampaignRunner } from "./campaign-runner";
 import { InjectModel } from "@nestjs/mongoose";
 import { campaignIssues, defaultCampaign, dueDate } from "@outreach/core/campaign";
 import { countryOfZone, dncSet } from "@outreach/core/phone";
@@ -12,7 +13,7 @@ import { CAMPAIGN_LOCKED_WHILE_RUNNING, CampaignInputSchema } from "@outreach/co
 import type { Campaign } from "@outreach/core/types";
 import type { FilterQuery, Types } from "mongoose";
 import { z } from "zod";
-import { Ctx } from "../../common/decorators";
+import { Ctx, Roles } from "../../common/decorators";
 import { conflict, notFound, unprocessable } from "../../common/errors";
 import { oid } from "../../common/ids";
 import type { RequestContext } from "../../common/request";
@@ -35,7 +36,15 @@ export class CampaignsController {
     @InjectModel("PhoneNumber") private readonly numbers: M<"PhoneNumber">,
     private readonly people: ContactsService,
     private readonly data: WorkspaceData,
+    private readonly runner: CampaignRunner,
   ) {}
+
+  /** The secret that signs campaign webhooks (X-Lisna-Signature), for the receiver to check them. Made on first use. */
+  @Get("webhook-secret")
+  @Roles("owner", "admin")
+  async webhookSecret(@Ctx() ctx: RequestContext) {
+    return { secret: await this.runner.secretOf(ctx.workspaceId!) };
+  }
 
   /** Who the campaign would call right now, and who it skips and why. */
   private async audience(ws: Types.ObjectId, c: Pick<Campaign, "audience">) {

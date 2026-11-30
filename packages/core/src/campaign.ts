@@ -106,7 +106,7 @@ export function campaignSummary(c: Campaign, flows: Pick<Flow, "id" | "name">[],
   const lines = [
     `${agent} calls ${who}${rules.length ? ` where ${rules.join(c.audience.filter.match === "all" ? " and " : " or ")}` : ""} (${audienceCount} ${audienceCount === 1 ? "person" : "people"} now).`,
     c.mode === "always" ? `${describeTrigger(c.trigger, defs)}.` : c.startAt ? `Starting ${new Date(c.startAt).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}.` : "Starting as soon as you start it.",
-    `${daysWords(c.days)}, ${hourLabel(c.startHour)} to ${hourLabel(c.endHour)}${c.contactTimezone ? " in each person's time zone" : ""}. No answer: ${c.attempts > 1 ? `${c.attempts - 1} more ${c.attempts === 2 ? "try" : "tries"}, ${c.retryHours} h apart` : "no retry"}.`,
+    `${daysWords(c.days)}, ${hourLabel(c.startHour)} to ${hourLabel(c.endHour)}${c.contactTimezone ? " in each person's time zone" : ""}. No answer or voicemail: ${c.attempts > 1 ? `${c.attempts - 1} more ${c.attempts === 2 ? "try" : "tries"}, ${c.retryHours} h apart` : "no retry"}${c.voicemail === "leave_message" ? ", with a message left on the last" : ""}.`,
   ];
   for (const f of c.followUps) {
     const what = f.action === "call" ? `call again${f.agentId && f.agentId !== c.agentId ? ` with ${flows.find((x) => x.id === f.agentId)?.name ?? "another agent"}` : ""}` : "send a text";
@@ -190,8 +190,7 @@ export function campaignIssues(c: Campaign, ctx: CampaignContext): string[] {
   if (c.mode === "always" && c.trigger.kind === "date_field" && !c.trigger.field) issues.push("Pick the date field that starts the calls.");
   if (c.mode === "always" && c.trigger.kind === "field_change" && !c.trigger.field) issues.push("Pick the field to watch.");
   if (c.mode === "always" && c.trigger.kind === "field_change" && c.trigger.field && !c.trigger.becomes.trim()) issues.push("Say what value the field changes to.");
-  // Not built yet (Phase 4 first slice): say so rather than silently not doing it.
-  if (c.voicemail === "leave_message") issues.push("Leaving a voicemail message isn't available yet. Pick Hang up.");
+  if (c.voicemail === "leave_message" && !c.voicemailText.trim()) issues.push("Write the voicemail message.");
 
   // Follow-ups and write-backs must still fit the agent (bug B22).
   const outcomes = agent ? outcomesOf(agent) : [];

@@ -201,3 +201,75 @@ describe("phone calls", () => {
     await expect(waitForPickup(r, "phone", 20)).resolves.toBe("not_answered");
   });
 });
+
+describe("who answers a phone call we placed", () => {
+  const { parseLineKind, worthChecking } = require("../src/line-check");
+  const phoneCall = (voicemail) => {
+    const { call, reports } = makeCall();
+    call.cfg.voicemail = voicemail;
+    call.log = { log() {}, warn() {} };
+    call.session = { interrupt() {}, said: [], say(text) { this.said.push(text); return { waitForPlayout: async () => undefined }; } };
+    call.finalize = (endReason) => { call.endedWith = endReason; return Promise.resolve(); };
+    return { call, reports };
+  };
+  const turn = (text) => ({ textContent: text });
+
+  it("reads the one-word judgement; anything unclear is a person; short replies aren't checked", () => {
+    expect(parseLineKind("Voicemail")).toBe("voicemail");
+    expect(parseLineKind("menu.")).toBe("menu");
+    expect(parseLineKind("voicemail or person")).toBe("person");
+    expect(parseLineKind("")).toBe("person");
+    expect(worthChecking("Hello? Who's this?")).toBe(false);
+    expect(worthChecking("Hi, you've reached Sam, leave a message after the tone")).toBe(true);
+  });
+
+  it("a person: the turn goes to the model as usual, and only the first turn is checked", async () => {
+    const { call } = phoneCall({ action: "hang_up", text: "" });
+    let asked = 0;
+    call.classify = async () => (asked++, "person");
+    expect(await call.screenFirstTurn(turn("Hi, this is Sam speaking, how can I help"))).toBe(true);
+    expect(await call.screenFirstTurn(turn("Hi, you've reached Sam, leave a message"))).toBe(true);
+    expect(asked).toBe(1);
+  });
+
+  it("a voicemail: hangs up as voicemail (tried again later), the greeting kept on the transcript", async () => {
+    const { call, reports } = phoneCall({ action: "hang_up", text: "" });
+    call.classify = async () => "voicemail";
+    expect(await call.screenFirstTurn(turn("Hi, you've reached Sam, leave a message after the tone"))).toBe(false);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(call.endedWith).toBe("voicemail");
+    expect(call.filed).toEqual({ outcome: "voicemail", summary: "A voicemail answered. Hung up without leaving a message." });
+    expect(call.session.said).toEqual([]);
+    expect(reports.find((e) => e.type === "line").line).toMatchObject({ who: "caller", text: "Hi, you've reached Sam, leave a message after the tone" });
+  });
+
+  it("on the campaign's last try: leaves its message after the greeting, then hangs up", async () => {
+    const { call } = phoneCall({ action: "leave_message", text: "Hi Sam, it's Mia from Northside. Call us back any time." });
+    call.classify = async () => "voicemail";
+    const { TIMING } = require("../src/config");
+    TIMING.beepWaitMs = 0;
+    await call.screenFirstTurn(turn("Hi, you've reached Sam, leave a message after the tone"));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(call.session.said).toEqual(["Hi Sam, it's Mia from Northside. Call us back any time."]);
+    expect(call.endedWith).toBe("voicemail");
+    expect(call.filed.summary).toMatch(/message was left/);
+  });
+
+  it("browser calls and inbound calls are never checked", async () => {
+    const { call } = phoneCall(null);
+    call.classify = async () => { throw new Error("should not be asked"); };
+    expect(await call.screenFirstTurn(turn("Hi, you've reached Sam, leave a message after the tone"))).toBe(true);
+  });
+});
+
+describe("they ask not to be called again", () => {
+  it("end_call with do_not_call reports it with the end", async () => {
+    const { call, reports } = makeCall();
+    call.isPhone = false;
+    call.ctx.shutdown = () => {};
+    call.api.flush = async () => {};
+    await call.tools().end_call.execute({ goodbye: "Sorry to bother you.", outcome: "other", summary: "They asked us to stop calling.", do_not_call: true });
+    await call.closeCall("agent_ended");
+    expect(reports.find((e) => e.type === "ended")).toMatchObject({ doNotCall: true, outcome: "other" });
+  });
+});

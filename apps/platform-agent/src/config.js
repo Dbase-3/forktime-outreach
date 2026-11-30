@@ -53,6 +53,8 @@ const TIMING = {
   ringMs: 45000,
   /** After the last words, how long before the line is closed, so they aren't cut off. */
   hangupDelayMs: 1200,
+  /** A voicemail greeting has stopped: wait out its beep before leaving the message. */
+  beepWaitMs: 1200,
   /** After being told to wrap up at the time limit, how long before the line is cut. */
   timeLimitGraceMs: 20000,
 };

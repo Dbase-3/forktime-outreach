@@ -20,6 +20,8 @@ import { z } from "zod";
 import { ApiError, notFound, tooMany, unprocessable } from "../../common/errors";
 import { USABLE, WorkspaceData } from "../../common/workspace-data";
 import { ENV, type Env } from "../../config/env";
+import { textsLanguage } from "@outreach/core/languages";
+import { Translator } from "./translator";
 import type { M } from "../../db/models";
 
 const PER_HOUR = 60; // changes per workspace per hour
@@ -54,7 +56,16 @@ export class BuilderService {
     @InjectModel("Integration") private readonly integrations: M<"Integration">,
     @InjectModel("Knowledge") private readonly knowledge: M<"Knowledge">,
     private readonly data: WorkspaceData,
+    private readonly translator: Translator,
   ) {}
+
+  /** Put the agent's saved lines into `language` (the editor's "Translate"). Returns the new draft, not saved. */
+  async translate(ws: Types.ObjectId, agentId: Types.ObjectId, language: string) {
+    this.limit(String(ws));
+    const row = await this.agents.findOne({ _id: agentId, workspaceId: ws, deletedAt: null }).lean();
+    if (!row) throw notFound("That agent");
+    return { draft: await this.translator.translate(row.draft as AgentDraft, language) };
+  }
 
   /** Seam for tests: the model client. */
   client(): Anthropic {
@@ -212,7 +223,19 @@ export class BuilderService {
       this.log.warn(`builder left an invalid draft: ${parsed.error.issues.map((i) => i.path.join(".") + " " + i.message).join("; ")}`);
       throw unprocessable("That change didn't fit the agent. Try saying it another way.");
     }
-    return { draft: parsed.data, changes, reply: reply || (changes.length ? "Done." : "Nothing changed."), needs: missingIntegrations(parsed.data, workspace.connected) };
+    // The language changed: its spoken lines follow it, so the agent can go live (fixed-language agents).
+    let result = parsed.data;
+    const language = result.agent.language;
+    if (language !== draft.agent.language && textsLanguage(result) !== language) {
+      try {
+        result = await this.translator.translate(result, language);
+        changes.push(`translated what it says into ${language}`);
+      } catch (err) {
+        this.log.warn(`couldn't translate after a language change: ${err instanceof Error ? err.message : err}`);
+        changes.push(`couldn't translate what it says into ${language} yet: use Translate in Config`);
+      }
+    }
+    return { draft: result, changes, reply: reply || (changes.length ? "Done." : "Nothing changed."), needs: missingIntegrations(result, workspace.connected) };
   }
 
   private async workspace(ws: Types.ObjectId): Promise<BuilderWorkspace> {

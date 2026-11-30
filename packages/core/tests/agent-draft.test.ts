@@ -26,6 +26,7 @@ const draft = (over: Partial<AgentDraftT> = {}): AgentDraftT => ({
   agentName: "",
   business: "",
   afterCall: [],
+  language: "English",
   ...over,
 });
 

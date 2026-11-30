@@ -119,7 +119,8 @@ export function describePosition(position: Position): string {
   return parts.join(" Then ") || "Nothing to say right now.";
 }
 
-const wordsOf = (text: string) => (text.toLowerCase().match(/[a-zÀ-ɏ']{4,}/g) ?? []).map((w) => w.replace(/'/g, ""));
+// Any script (Hindi, Urdu, Arabic…: letters and their combining marks), not only Latin.
+const wordsOf = (text: string) => (text.toLowerCase().match(/[\p{L}\p{M}']{4,}/gu) ?? []).map((w) => w.replace(/'/g, ""));
 
 /**
  * Whether a spoken reply asked the given question, in the model's own words:
@@ -128,7 +129,7 @@ const wordsOf = (text: string) => (text.toLowerCase().match(/[a-zÀ-ɏ']{4,}/g) 
  * slower path).
  */
 export function askedInReply(reply: string, question: string): boolean {
-  if (!reply.includes("?")) return false;
+  if (!/[?？؟]/.test(reply)) return false; // Latin, full-width (Chinese) and Arabic-script question marks
   const want = [...new Set(wordsOf(question))];
   if (want.length < 2) return true;
   const have = new Set(wordsOf(reply));

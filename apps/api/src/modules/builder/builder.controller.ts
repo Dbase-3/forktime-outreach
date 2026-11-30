@@ -7,6 +7,8 @@ import { Ctx } from "../../common/decorators";
 import { oid } from "../../common/ids";
 import type { RequestContext } from "../../common/request";
 import { parse } from "../../common/zod";
+import { z } from "zod";
+import { LANGUAGES } from "@outreach/core/languages";
 import { BuilderBody, BuilderService } from "./builder.service";
 
 @Controller("w/:ws/agents/:id/builder")
@@ -17,5 +19,18 @@ export class BuilderController {
   @HttpCode(200)
   change(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
     return this.builder.change(ctx.workspaceId!, oid(id, "That agent"), parse(BuilderBody, body));
+  }
+}
+
+/** POST /w/:ws/agents/:id/translate {language}: the agent's spoken lines in that language (fixed-language agents). Not saved. */
+@Controller("w/:ws/agents/:id/translate")
+export class TranslateController {
+  constructor(private readonly builder: BuilderService) {}
+
+  @Post()
+  @HttpCode(200)
+  translate(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
+    const { language } = parse(z.object({ language: z.enum(LANGUAGES as [string, ...string[]]) }), body);
+    return this.builder.translate(ctx.workspaceId!, oid(id, "That agent"), language);
   }
 }

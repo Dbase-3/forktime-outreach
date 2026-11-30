@@ -2,6 +2,8 @@
 // holds two more lists (yes / no). Every operation returns a new tree.
 
 import { greetingIsHonest } from "./disclosure";
+import { textsLanguage } from "./languages";
+import { speaks, voiceById } from "./voices";
 import { OPS_FOR } from "./conditions";
 import { missingIntegrations } from "./connections";
 import type { ActionKind, AnswerType, FieldType, Flow, Step, StepKind } from "./types";
@@ -132,8 +134,16 @@ const ANSWER_FIELD: Record<AnswerType, FieldType> = { text: "text", yesno: "yesn
  * and steps nothing can reach are all caught (bug B6). The welcome message
  * must disclose the AI and the recording (B8).
  */
-export function flowIssues(flow: Pick<Flow, "steps" | "greeting"> & Partial<Pick<Flow, "tools" | "afterCall">>, knownFields: KnownField[] = [], connected?: string[]): FlowIssue[] {
+export function flowIssues(flow: Pick<Flow, "steps" | "greeting"> & Partial<Pick<Flow, "tools" | "afterCall" | "agent" | "textsIn">>, knownFields: KnownField[] = [], connected?: string[]): FlowIssue[] {
   const issues: FlowIssue[] = [];
+  // A fixed-language agent (owner 2026-12-01): its lines are spoken word for word, so they must be in its language, by a voice that speaks it.
+  if (flow.agent) {
+    const language = flow.agent.language || "English";
+    const written = textsLanguage(flow);
+    if (written !== language) issues.push({ stepId: null, message: `What the agent says is written in ${written}, but it speaks ${language}. Translate it: Config → Language.` });
+    const voice = voiceById(flow.agent.voiceId);
+    if (!speaks(voice, language)) issues.push({ stepId: null, message: `${voice.name} doesn't speak ${language}. Pick a voice that does: Config → Voice.` });
+  }
   // Something uses an integration that isn't connected: it can't go live like that (owner, 2026-11-27).
   if (connected) for (const m of missingIntegrations(flow, connected)) issues.push({ stepId: m.stepId, message: `Connect ${m.name}: ${m.where} uses it.` });
   if (!flow.greeting.trim()) issues.push({ stepId: null, message: "Add what the agent says first." });

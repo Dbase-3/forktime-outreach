@@ -16,7 +16,8 @@ const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar")
 const { waitForPickup } = require("./phone");
 const { classifyLine } = require("./line-check");
 
-const { VOICE, TIMING, LANGUAGE_CODES, env, voiceSetup } = require("./config");
+const { VOICE, TIMING, env, voiceSetup } = require("./config");
+const { listenFor } = require("@outreach/core/languages");
 const { wrapUp } = require("./wrapup");
 const { asksForPhoneNumber, isIncompletePhoneReply } = require("./phone-input");
 
@@ -179,7 +180,8 @@ class PlatformCall {
 
   async startSession(participant) {
     const { cfg } = this;
-    const language = LANGUAGE_CODES[cfg.voice.language] || "en";
+    // The agent's language, plus English for any other (numbers, emails and names come in English).
+    const hints = listenFor(cfg.voice.language);
     this.llm = new anthropic.LLM({ ...VOICE.llm, apiKey: env.anthropicKey() });
     // Turn detection as on the outreach agent: LiveKit's audio model, with its smaller one as the fallback.
     const detector = env.turnDetector();
@@ -198,7 +200,7 @@ class PlatformCall {
       vad: this.vad,
       stt: new soniox.STT({
         ...VOICE.stt,
-        languageHints: [language],
+        languageHints: hints,
         apiKey: process.env.SONIOX_API_KEY,
         context: { general: [{ key: "domain", value: `A phone call with ${cfg.business}` }], terms: [cfg.business, cfg.voice.name, "AI assistant"].filter(Boolean) },
       }),

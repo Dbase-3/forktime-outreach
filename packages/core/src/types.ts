@@ -92,6 +92,8 @@ export interface Flow {
   direction: Direction;
   status: "draft" | "live";
   agent: AgentVoice;
+  /** The language the welcome and the workflow's lines are written in (unset: English). Must match agent.language to go live. */
+  textsIn?: string;
   greeting: string;
   /** The company the agent says it's from, when it isn't the workspace's own (an agency building for a client). Blank = the workspace's business name. Fills {business}. */
   business?: string;

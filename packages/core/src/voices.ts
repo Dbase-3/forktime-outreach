@@ -124,12 +124,22 @@ export const VOICES: Voice[] = [
 /** The voices people can pick now (old ones stay usable by agents that have them). */
 export const PICKABLE_VOICES = VOICES.filter((v) => !v.legacy);
 
-/** The languages an agent can speak (codes for speech recognition are in the agent). */
-export const LANGUAGES = ["English", "Spanish", "French", "German", "Italian", "Portuguese", "Hindi", "Urdu", "Arabic", "Mandarin", "Danish", "Persian"];
+/** The languages an agent can speak (codes and scripts: ./languages). */
+export { LANGUAGES } from "./languages";
 
 /** Does this voice speak this language: natively, or well through a multilingual model? */
 export function speaks(voice: Voice, language: string): boolean {
   return voice.languages.includes(language) || voice.multilingual;
+}
+
+/**
+ * A voice for an agent moving to `language`: a native speaker first (same gender if there is one),
+ * else a multilingual one of that gender. The current voice stays if it already speaks it.
+ */
+export function voiceFor(language: string, current: Voice): Voice {
+  if (speaks(current, language)) return current;
+  const native = PICKABLE_VOICES.filter((v) => v.languages[0] === language);
+  return native.find((v) => v.gender === current.gender) ?? native[0] ?? PICKABLE_VOICES.find((v) => v.multilingual && v.gender === current.gender) ?? PICKABLE_VOICES[0];
 }
 
 /** "Fish Audio · British · English" style label, everything a person needs to pick. */

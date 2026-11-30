@@ -10,6 +10,9 @@ const AI = [
   /\bKI\b/, // German
   /inteligencia artificial|intelligence artificielle|künstliche intelligenz|intelligenza artificiale|inteligência artificial/i,
   /एआई|कृत्रिम बुद्धि/, // Hindi
+  /اے آئی|مصنوعی ذہانت/, // Urdu
+  /هوش مصنوعی|دستیار هوشمند/, // Persian
+  /kunstig intelligens/i, // Danish (and "AI" above)
   /الذكاء الاصطناعي/, // Arabic
   /人工智能|智能助手/, // Mandarin
 ];
@@ -22,6 +25,9 @@ const RECORDED = [
   /registrat|registrazione/i, // Italian
   /gravad|gravação|gravando/i, // Portuguese
   /रिकॉर्ड/, // Hindi
+  /ریکارڈ/, // Urdu
+  /ضبط/, // Persian
+  /optage[st]?|optagelse/i, // Danish
   /تسجيل|مسجل/, // Arabic
   /录音|录制/, // Mandarin
 ];

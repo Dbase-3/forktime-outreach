@@ -14,6 +14,7 @@ import type { VarGroup } from "@outreach/core/variables";
 import { numberOwner } from "@outreach/core/numbers";
 import { useApp } from "@/lib/store";
 import { VoicePanel } from "../flow/voice-panel";
+import { LanguageNotice } from "./language-notice";
 import { NumberPicker } from "../numbers/number-picker";
 import { setAgentNumber } from "@/lib/actions";
 import { VarText } from "../var-text";
@@ -55,6 +56,7 @@ export function ConfigTab({
       {/* Who's talking and what they say first, before the rules (owner 2026-11-27). */}
       <div>
         <h3 className="eyebrow mb-3">Voice</h3>
+        <LanguageNotice flow={flow} onEdit={onEdit} />
         <VoicePanel agent={flow.agent} onChange={(patch) => onEdit((f) => ({ ...f, agent: { ...f.agent, ...patch } }))} />
       </div>
 

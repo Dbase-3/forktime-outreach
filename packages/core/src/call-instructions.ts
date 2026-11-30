@@ -3,6 +3,8 @@
 // call, the workflow protocol and where the call is now, and the knowledge it
 // answers from. Pure, so the API, the agent and tests build the same text.
 
+import { voiceById } from "./voices";
+import { LANGUAGE_INFO } from "./languages";
 import { addDays, dateIn, isLiveBooking } from "./calendar";
 import { readAnswer } from "./spoken";
 import { fill } from "./variables";
@@ -65,6 +67,18 @@ export function historySection(h: CallHistory | null | undefined): string {
 }
 
 const humanizeOutcome = (o: string) => (o ? o.replace(/_/g, " ") : "no outcome");
+
+/**
+ * The language rule (fixed-language agents, owner 2026-12-01): everything said in the agent's
+ * language and its script (the voice reads exactly what it's given), even when the caller mixes in
+ * English. Saved answers keep their formats (dates YYYY-MM-DD, numbers as digits).
+ */
+export function speakLine(language: string | undefined, gender?: "female" | "male"): string {
+  const lang = language || "English";
+  if (lang === "English") return "Speak English.";
+  const script = LANGUAGE_INFO[lang]?.script;
+  return `Speak only ${lang}${script ? `, written in ${script}` : ""}, in every reply, even if they mix in English words or answer in English: what you write is read aloud by a ${lang} voice. Say numbers, times and dates the way ${lang} speakers say them. Saved answers keep their usual formats (dates as YYYY-MM-DD, numbers as digits, names and emails as spelled).${gender ? ` Your voice is ${gender}: where ${lang} marks the speaker's gender, use the ${gender} forms.` : ""}`;
+}
 
 /** What the model is told when the workflow is at a Book step on the connected calendar. */
 export const BOOK_NOW =
@@ -151,7 +165,7 @@ export function callInstructions(setup: CallSetup, position: Position, ahead?: A
   return [
     persona,
     `# On the phone
-You are speaking on a live phone call as ${values.agent}, the AI assistant for ${setup.business}. Be ${PERSONALITY[flow.agent.personality]}. Speak ${flow.agent.language}.
+You are speaking on a live phone call as ${values.agent}, the AI assistant for ${setup.business}. Be ${PERSONALITY[flow.agent.personality]}. ${speakLine(flow.agent.language, voiceById(flow.agent.voiceId).gender)}
 - Keep each reply to one or two short sentences, then let them talk. One question at a time.
 - Plain spoken words only: no lists, no symbols, no markdown. Say times and prices the way people say them.
 - If they ask, you are an AI assistant, and the call is recorded. Never claim to be a person.

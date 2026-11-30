@@ -7,6 +7,7 @@
 // sits "Change with AI": a blank agent is written whole from a description,
 // then every change can be asked for in plain words.
 
+import { voiceById, voiceFor } from "@outreach/core/voices";
 import clsx from "clsx";
 import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, CheckCircle2, Loader2, MessageSquareText, Trash2, X } from "lucide-react";
 import Link from "next/link";
@@ -152,12 +153,17 @@ export function AgentEditor({ id }: { id: string }) {
 
   /** A blank agent, written whole from what the owner described. Returns a problem to show, or null. */
   const writeAgent = async (brief: string): Promise<string | null> => {
-    const draft = await writer.writeAgent({ brief, business: app.settings.businessName, fields: draftFields(app), connected: app.integrations.filter((i) => i.connected).map((i) => i.id) });
+    const draft = await writer.writeAgent({ brief, business: app.settings.businessName, fields: draftFields(app), connected: app.integrations.filter((i) => i.connected).map((i) => i.id), language: flow.agent.language });
     if (!draft) return writer.lastError() ?? "Couldn't write the agent. Try describing it differently.";
     setSelectedId(null);
     setDrawn((n) => n + 1);
-    const { agentName, ...parts } = draft;
-    edit((f) => ({ ...f, ...parts, agent: agentName ? { ...f.agent, name: agentName } : f.agent, brief: brief.slice(0, BRIEF_MAX), name: /^(untitled|new) agent$/i.test(f.name.trim()) || !f.name.trim() ? draft.name : f.name, askRequired: {} }));
+    const { agentName, language, ...parts } = draft;
+    // Its lines come back in its language (the one asked for, or the agent's): with a voice that speaks it.
+    edit((f) => {
+      const lang = language || f.agent.language;
+      const agent = { ...f.agent, ...(agentName ? { name: agentName } : {}), language: lang, voiceId: voiceFor(lang, voiceById(f.agent.voiceId)).id };
+      return { ...f, ...parts, agent, textsIn: lang, brief: brief.slice(0, BRIEF_MAX), name: /^(untitled|new) agent$/i.test(f.name.trim()) || !f.name.trim() ? draft.name : f.name, askRequired: {} };
+    });
     showMain("workflow");
     return null;
   };
@@ -174,6 +180,7 @@ export function AgentEditor({ id }: { id: string }) {
       fields: draftFields(app),
       connected: app.integrations.filter((i) => i.connected).map((i) => i.id),
       agent: { name: flow.agent.name, prompt: flow.prompt, greeting: flow.greeting, direction: flow.direction },
+      language: flow.agent.language,
     });
     if (!newSteps) return;
     const now = app.flows.find((f) => f.id === id) ?? flow;

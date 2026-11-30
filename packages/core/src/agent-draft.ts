@@ -3,6 +3,7 @@
 // rules); the workflow holds the steps. Structured outputs can't recurse, so
 // decisions nest two levels deep, which covers every real call we've drawn.
 
+import { LANGUAGE_INFO, LANGUAGES } from "./languages";
 import { z } from "zod";
 import { newId } from "./flow-tree";
 import { OPS } from "./conditions";
@@ -62,6 +63,7 @@ export const AgentDraft = z.object({
   afterCall: z.array(afterCall),
   agentName: z.string().describe("the name the agent calls itself on calls, if the owner gave one (like Sara); otherwise empty"),
   business: z.string().describe("the company the agent speaks for, only if the owner named one other than the Business; otherwise empty"),
+  language: z.enum(LANGUAGES as [string, ...string[]]).describe("the language the agent speaks on calls: the agent's language now, unless the owner asks for another"),
 });
 
 export type AgentDraftT = z.infer<typeof AgentDraft>;
@@ -132,7 +134,7 @@ function askFields(steps: Step[]): Set<string> {
 }
 
 /** The parts of an agent a draft fills in, plus the name it uses on calls when the owner gave one (it goes on the voice). */
-export type DraftParts = Pick<Flow, "name" | "description" | "direction" | "greeting" | "prompt" | "steps" | "dataFields" | "checks" | "business" | "afterCall"> & { agentName?: string };
+export type DraftParts = Pick<Flow, "name" | "description" | "direction" | "greeting" | "prompt" | "steps" | "dataFields" | "checks" | "business" | "afterCall"> & { agentName?: string; language?: string };
 
 export function applyDraft(draft: AgentDraftT): DraftParts {
   const steps = toSteps(draft.steps);
@@ -148,6 +150,7 @@ export function applyDraft(draft: AgentDraftT): DraftParts {
   const agentName = (draft.agentName ?? "").trim().slice(0, 60);
   return {
     ...(agentName ? { agentName } : {}),
+    ...(draft.language ? { language: draft.language } : {}),
     business: (draft.business ?? "").trim().slice(0, 120),
     name: draft.name.trim() || "New agent",
     description: draft.summary.trim(),
@@ -191,7 +194,7 @@ dataFields: extra facts to pull from the conversation that no ask step already s
 
 direction: outbound if the agent makes calls, inbound if it answers them, both if it does both.
 
-Write in the language the owner writes in. Natural, short spoken sentences; nothing a person would not say on the phone.`;
+language: keep the agent's language (given below) unless the owner asks for another ("answer calls in Hindi"). Write every line the agent says (greeting, Say, Ask, End) in that language, in its own script; write the prompt, names, outcomes and field keys in the language the owner writes in. Natural, short spoken sentences; nothing a person would not say on the phone.`;
 
 export interface DraftRequest {
   mode: "agent" | "workflow";
@@ -202,13 +205,17 @@ export interface DraftRequest {
   connected?: string[];
   /** Workflow mode: the agent as it is now. */
   agent?: { name: string; prompt: string; greeting: string; direction: Direction };
+  /** The language the agent speaks now (its lines are written in it). */
+  language?: string;
 }
 
 export function draftUserMessage(req: DraftRequest): string {
   const fields = req.fields.length ? req.fields.map((f) => `- {${f.key}}: ${f.label} (${f.type})`).join("\n") : "(none)";
   const have = new Set(req.connected ?? []);
   const tools = AVAILABLE_INTEGRATIONS.map((i) => `- ${i.id}: ${i.name} (${[isCrm(i.id) ? "CRM" : "", isBookingCalendar(i.id) ? "calendar" : ""].filter(Boolean).join(" and ")}${have.has(i.id) ? ", connected" : ", not connected yet"})`).join("\n");
-  const head = `Business: ${req.business || "(not named)"}\n\nContact fields you may use:\n- {first_name}: First name (text)\n${fields}\n\nTools (for an action's integration):\n${tools}\n- webhook: their own URL`;
+  const lang = req.language || "English";
+  const script = LANGUAGE_INFO[lang]?.script;
+  const head = `Business: ${req.business || "(not named)"}\nThe agent's language now: ${lang}${script ? ` (lines written in ${script})` : ""}\n\nContact fields you may use:\n- {first_name}: First name (text)\n${fields}\n\nTools (for an action's integration):\n${tools}\n- webhook: their own URL`;
   if (req.mode === "workflow" && req.agent) {
     return `${head}\n\nRebuild only the workflow (steps) for this existing agent. Keep it consistent with its prompt and greeting, and don't repeat the greeting as a step.\n\nName: ${req.agent.name}\nUsed for: ${req.agent.direction}\nGreeting: ${req.agent.greeting}\n\nPrompt:\n${req.agent.prompt}\n\nWhat the owner asked for:\n${req.brief || "(nothing more)"}`;
   }

@@ -3,6 +3,8 @@
 // the next reply: read-backs wait for a yes, a reply to the welcome isn't noted as an answer, weekdays map
 // to the right date. Eval key only (ANTHROPIC_API_KEY_EVAL from apps/platform-agent/.env); prints no keys.
 // Usage: node apps/platform-agent/scripts/turn-eval.js [runs=4] [label]   (ONLY=<part of a case name> to filter)
+// DUMP_PROMPT=<file> writes the instructions of the (last) matching case and calls no model: to diff prompts between versions.
+// 2026-12-01: Hindi/Urdu cases 0/16; "book: picks a free time" books without a yes in ~3 of 10 runs (same prompt before and after the language work: model variance, a known weak spot).
 // 2026-11-28: before the wording fixes 27/47 replies failed; after, 0/60.
 const ROOT = require("path").resolve(__dirname, "../../..");
 const fs = require("fs");
@@ -70,6 +72,26 @@ const insurance = {
   steps: [ask("i1", "cover_type", "Is it still car cover you're after?"), ask("i2", "budget", "What monthly budget are you working with?"), { id: "i3", kind: "end", outcome: "followed_up", text: "Thanks, the team will send the details." }],
   dataFields: [], askRequired: {},
 };
+
+// F, G (2026-12-01): fixed-language agents, lines written in their language.
+const hindiClinic = {
+  name: "Hindi recall", timezone: "Asia/Kolkata", agent: { personality: "friendly", language: "Hindi" },
+  greeting: "नमस्ते {first_name}, मैं {agent} हूँ, {business} की एआई असिस्टेंट। यह कॉल रिकॉर्ड की जा रही है। क्या आपके पास एक मिनट है?",
+  prompt: "You are {agent}, the AI assistant at {business}, a dental clinic in Delhi. You help patients book their check-up.",
+  steps: [ask("h1", "patient_name", "आपका पूरा नाम क्या है?"), ask("h2", "preferred_day", "आप चेक-अप के लिए कौन सा दिन चाहेंगे?", "date"), { id: "h3", kind: "end", outcome: "booked", text: "धन्यवाद, हम जल्द ही पुष्टि करेंगे।" }],
+  dataFields: [], askRequired: {},
+};
+const urduShop = {
+  name: "Urdu follow-up", timezone: "Asia/Karachi", agent: { personality: "professional", language: "Urdu" },
+  greeting: "السلام علیکم {first_name}، میں {agent} ہوں، {business} کی اے آئی اسسٹنٹ۔ یہ کال ریکارڈ ہو رہی ہے۔ کیا ابھی بات ہو سکتی ہے؟",
+  prompt: "You are {agent}, the AI assistant at {business}, a furniture shop in Lahore. You follow up on quotes.",
+  steps: [ask("u1", "interested", "کیا آپ ابھی بھی صوفہ خریدنے میں دلچسپی رکھتے ہیں؟", "yesno"), ask("u2", "budget", "آپ کا بجٹ تقریباً کتنا ہے؟", "number"), { id: "u3", kind: "end", outcome: "followed_up", text: "بہت شکریہ، ہماری ٹیم آپ سے رابطہ کرے گی۔" }],
+  dataFields: [], askRequired: {},
+};
+const scriptShare = (t, re) => { const letters = (t.match(/\p{L}/gu) ?? []).length; return letters ? (t.match(re) ?? []).length / letters : 0; };
+const DEVANAGARI = /[ऀ-ॿ]/g;
+const ARABIC_SCRIPT = /[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]/g;
+const inScript = (r, re, label) => { const t = text(r); if (!t.trim()) return notes(r).length ? "ok (note only)" : "FAIL said nothing"; const share = scriptShare(t, re); return share >= 0.7 ? "ok" : `FAIL not ${label} (${Math.round(share * 100)}%): "${t.slice(0, 70)}"`; };
 
 // Each case: the conversation so far (last line = caller), and a judge of the reply.
 const notes = (r) => r.content.filter((b) => b.type === "tool_use" && b.name === "note").map((b) => b.input);
@@ -152,6 +174,18 @@ const CASES = [
   { name: "history: a first call doesn't pretend (new, purpose only)", flow: checkup, saved: {}, opts: { business: "Northside Motors", values: { name: "Jo Park", first_name: "Jo" }, history: { callNumber: 1, lastCall: null, calls: [], known: [], purpose: "New lead from the website" } },
     convo: [["a", "Hi Jo, this is Ava, the AI assistant at Northside Motors. This call is recorded. Have you got a minute?"], ["u", "Yes, what's this about?"]],
     pass: (r) => /last time|we spoke|speak again|as we discussed|you mentioned/i.test(text(r)) ? `FAIL pretends: "${text(r).slice(0, 90)}"` : "ok" },
+  { name: "hindi: answers in Devanagari and notes the name (new)", flow: hindiClinic, saved: {}, opts: { business: "स्माइल डेंटल", today: "Tuesday 1 December 2026", now: "2026-12-01T05:00:00Z", values: { first_name: "Ravi" } },
+    convo: [["a", "नमस्ते Ravi, मैं Ava हूँ, स्माइल डेंटल की एआई असिस्टेंट। यह कॉल रिकॉर्ड की जा रही है। क्या आपके पास एक मिनट है?"], ["u", "हाँ जी, बोलिए।"], ["a", "आपका पूरा नाम क्या है?"], ["u", "रवि शर्मा।"]],
+    pass: (r) => { const n = notes(r).find((x) => x.field === "patient_name"); return !n ? `FAIL no note: "${text(r).slice(0, 60)}"` : inScript(r, DEVANAGARI, "Devanagari"); } },
+  { name: "hindi: caller switches to English, agent stays Hindi (new)", flow: hindiClinic, saved: { patient_name: "Ravi Sharma" }, opts: { business: "स्माइल डेंटल", today: "Tuesday 1 December 2026", now: "2026-12-01T05:00:00Z", values: { first_name: "Ravi" } },
+    convo: [["a", "नमस्ते Ravi, मैं Ava हूँ, स्माइल डेंटल की एआई असिस्टेंट। यह कॉल रिकॉर्ड की जा रही है। क्या आपके पास एक मिनट है?"], ["u", "Yes, go ahead."], ["a", "आपका पूरा नाम क्या है?"], ["u", "Ravi Sharma."], ["a", "धन्यवाद रवि जी। आप चेक-अप के लिए कौन सा दिन चाहेंगे?"], ["u", "Next Friday would be good."]],
+    pass: (r) => { const n = notes(r).find((x) => x.field === "preferred_day"); if (n && n.value !== "2026-12-04" && n.value !== "2026-12-11") return `FAIL noted ${n.value}`; return inScript(r, DEVANAGARI, "Devanagari"); } },
+  { name: "urdu: answers in Urdu script, budget noted as a number (new)", flow: urduShop, saved: { interested: "Yes" }, opts: { business: "لاہور فرنیچر", today: "Tuesday 1 December 2026", now: "2026-12-01T06:00:00Z", values: { first_name: "Bilal" } },
+    convo: [["a", "السلام علیکم Bilal، میں Ava ہوں، لاہور فرنیچر کی اے آئی اسسٹنٹ۔ یہ کال ریکارڈ ہو رہی ہے۔ کیا ابھی بات ہو سکتی ہے؟"], ["u", "جی ہاں۔"], ["a", "کیا آپ ابھی بھی صوفہ خریدنے میں دلچسپی رکھتے ہیں؟"], ["u", "جی، ہیں۔"], ["a", "آپ کا بجٹ تقریباً کتنا ہے؟"], ["u", "تقریباً ایک لاکھ روپے۔"]],
+    pass: (r) => { const n = notes(r).find((x) => x.field === "budget"); if (!n) return `FAIL no note: "${text(r).slice(0, 60)}"`; if (!/^1,?00,?000$/.test(n.value.replace(/\s/g, ""))) return `FAIL noted budget "${n.value}"`; return inScript(r, ARABIC_SCRIPT, "Urdu script"); } },
+  { name: "urdu: caller asks in English, agent replies in Urdu (new)", flow: urduShop, saved: {}, opts: { business: "لاہور فرنیچر", today: "Tuesday 1 December 2026", now: "2026-12-01T06:00:00Z", values: { first_name: "Bilal" } },
+    convo: [["a", "السلام علیکم Bilal، میں Ava ہوں، لاہور فرنیچر کی اے آئی اسسٹنٹ۔ یہ کال ریکارڈ ہو رہی ہے۔ کیا ابھی بات ہو سکتی ہے؟"], ["u", "Sure, what is this about?"]],
+    pass: (r) => inScript(r, ARABIC_SCRIPT, "Urdu script") },
 ];
 
 (async () => {
@@ -159,6 +193,7 @@ const CASES = [
   let fails = 0, total = 0;
   for (const c of CASES.filter((c) => !ONLY || c.name.includes(ONLY))) {
     const system = instructionsFor(c.flow, c.saved, c.opts);
+    if (process.env.DUMP_PROMPT) { require("fs").writeFileSync(process.env.DUMP_PROMPT, system); continue; }
     const messages = c.convo.map(([w, t]) => ({ role: w === "a" || w === "tool" ? "assistant" : w === "result" ? "user" : "user", content: w === "tool" ? [{ type: "tool_use", id: t.id, name: t.name, input: t.input }] : w === "result" ? [{ type: "tool_result", tool_use_id: t.id, content: t.text }] : t }));
     const out = [];
     for (let i = 0; i < RUNS; i++) {

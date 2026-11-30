@@ -9,9 +9,6 @@ require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
 
 const { voiceById } = require("@outreach/core/voices");
 
-/** Speech-to-text language hints for the editor's languages. */
-const LANGUAGE_CODES = { English: "en", Spanish: "es", French: "fr", German: "de", Italian: "it", Portuguese: "pt", Hindi: "hi", Urdu: "ur", Arabic: "ar", Mandarin: "zh", Danish: "da", Persian: "fa" };
-
 const VOICE = {
   // Everything below matches the outreach agent (apps/agent/src/config.js, owner 2026-11-27).
   stt: { model: "stt-rt-v6", languageHintsStrict: true, sampleRate: 16000, maxEndpointDelayMs: 800, enableSpeakerDiarization: false, enableLanguageIdentification: true },
@@ -101,4 +98,4 @@ const env = {
   anthropicKey: () => process.env.ANTHROPIC_API_KEY || required("ANTHROPIC_API_KEY_EVAL"),
 };
 
-module.exports = { VOICE, TIMING, LANGUAGE_CODES, env, ttsOptions, voiceSetup };
+module.exports = { VOICE, TIMING, env, ttsOptions, voiceSetup };

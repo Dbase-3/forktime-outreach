@@ -32,6 +32,8 @@ import { afterAttempt, localTime, nextCallTime, reachOf, reached, scheduleRound,
 import { countryOfZone, dncSet } from "@outreach/core/phone";
 import type { FieldDef, Flow, WorkspaceSettings } from "@outreach/core/types";
 import { Types, type FilterQuery } from "mongoose";
+import { ContactChanges, sameValue } from "../../common/contact-changes";
+import { LiveEvents } from "../../common/live-events";
 import { safeJsonRequest } from "../../common/safe-fetch";
 import { campaignOut } from "../../common/serialize";
 import { WorkspaceData } from "../../common/workspace-data";
@@ -91,6 +93,9 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     private readonly voice: VoiceService,
     private readonly line: SharedLine,
     private readonly jobs: JobsService,
+    private readonly changes: ContactChanges,
+    private readonly live: LiveEvents,
+    @InjectModel("ContactChange") private readonly changeLog: M<"ContactChange">,
     @Inject(ENV) private readonly env: Env,
   ) {}
 
@@ -171,6 +176,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
 
   private async pause(c: CampaignRow, reason: string) {
     await this.campaigns.updateOne({ _id: c._id, status: "running" }, { $set: { status: "paused", pausedReason: reason }, $inc: { version: 1 } });
+    this.live.emit(c.workspaceId, { type: "campaign", id: String(c._id) });
     this.log.log(`campaign ${String(c._id)} paused: ${reason}`);
   }
 
@@ -186,6 +192,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
 
     if (cfg.mode === "once" && c.enrolledAt && !(await this.enrollments.exists({ campaignId: c._id, state: { $in: ["waiting", "dialling", "calling"] } }))) {
       await this.campaigns.updateOne({ _id: c._id, status: "running" }, { $set: { status: "done" }, $inc: { version: 1 } });
+      this.live.emit(c.workspaceId, { type: "campaign", id: String(c._id) });
       this.log.log(`campaign ${String(c._id)} is done: everyone has been called`);
       return;
     }
@@ -248,6 +255,8 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
       return false;
     }
     await this.enrollments.updateOne({ _id: claimed._id, state: "dialling" }, { $set: { state: "calling", lastCallId: callId } });
+    this.live.emit(ctx.ws, { type: "campaign", id: String(c._id) });
+    this.live.emit(ctx.ws, { type: "call", id: String(callId) });
     try {
       await this.dialer.place({ callId: String(callId), to, from: this.line.number!, name: (agentDoc.draft as { name?: string })?.name ?? "Lisna" });
       this.log.log(`campaign ${String(c._id)}: ringing ${to.slice(0, -4)}•••• (try ${claimed.attempt})`);
@@ -298,6 +307,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
       const n = await this.addAll(c, await this.audienceFilter(cfg, ctx), "", at);
       await this.campaigns.updateOne({ _id: c._id }, { $set: { enrolledAt: now } });
       this.log.log(`campaign ${String(c._id)}: ${n} people to call`);
+      this.live.emit(c.workspaceId, { type: "campaign", id: String(c._id) });
       return;
     }
     if (c.scannedAt && now.getTime() - c.scannedAt.getTime() < SCAN_MS) return;
@@ -310,8 +320,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     if (t.kind === "added") {
       added = await this.addAll(c, await this.audienceFilter(cfg, ctx, changed), "", now);
     } else if (t.kind === "field_change") {
-      const match = await this.people.filterFor(ctx.ws, { search: "", list: null, filter: { match: "all", rules: [{ field: t.field, op: "is", value: t.becomes }] } });
-      added = await this.addAll(c, await this.audienceFilter(cfg, ctx, [match, ...changed]), "", now);
+      added = await this.enrolChanges(c, cfg, ctx, t.field, t.becomes, set);
     } else if (t.kind === "date_field") {
       // Due today or yesterday (a day's grace for a window that was shut), in the workspace's calendar.
       const today = localTime(now, tz).date;
@@ -333,7 +342,28 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
       }
     }
     await this.campaigns.updateOne({ _id: c._id }, { $set: set });
-    if (added) this.log.log(`campaign ${String(c._id)}: ${added} new people to call`);
+    if (added) {
+      this.log.log(`campaign ${String(c._id)}: ${added} new people to call`);
+      this.live.emit(c.workspaceId, { type: "campaign", id: String(c._id) });
+    }
+  }
+
+  /**
+   * "When a field changes to X": people whose field CHANGED to X after the campaign started (the
+   * change log, common/contact-changes.ts), still in its audience. Each such change is a new round,
+   * so someone who goes Sold → Lost → Sold is called again (the weekly cap still applies).
+   */
+  private async enrolChanges(c: CampaignRow, cfg: ReturnType<typeof campaignOut>, ctx: Ctx, field: string, becomes: string, set: Record<string, unknown>): Promise<number> {
+    const since = c.changeCursor ?? Types.ObjectId.createFromTime(Math.floor((c.startedAt ?? c.createdAt).getTime() / 1000));
+    const rows = await this.changeLog.find({ workspaceId: ctx.ws, field, _id: { $gt: since } }).sort({ _id: 1 }).limit(2000).lean();
+    if (!rows.length) return 0;
+    set.changeCursor = rows[rows.length - 1]._id;
+    const hits = rows.filter((r) => sameValue(r.to ?? "", becomes) && !sameValue(r.from ?? "", becomes));
+    if (!hits.length) return 0;
+    const inAudience = new Set((await this.contacts.find(await this.audienceFilter(cfg, ctx, [{ _id: { $in: hits.map((h) => h.contactId) } }]), { _id: 1 }).lean()).map((p) => String(p._id)));
+    let added = 0;
+    for (const h of hits) if (inAudience.has(String(h.contactId))) added += await this.add(c, [h.contactId], `change:${String(h._id)}`, this.now());
+    return added;
   }
 
   // ---- after a call ----
@@ -353,6 +383,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
       next.state === "waiting" ? { $set: { state: "waiting", nextAttemptAt: next.nextAttemptAt, lastCallId: call._id, lockedUntil: null } } : { $set: { state: "done", result: next.result, lastCallId: call._id, lockedUntil: null } },
     );
     await this.campaigns.updateOne({ _id: c._id }, { $inc: { called: 1, answered: answered ? 1 : 0 } });
+    this.live.emit(c.workspaceId, { type: "campaign", id: String(c._id) });
     if (call.contactId) await this.contacts.updateOne({ _id: call.contactId }, { $set: { lastCallAt: call.startedAt, lastOutcome: answered ? call.outcome || "done" : call.endReason } });
     // Every finished call goes to the campaign's webhook, answered or not (retried by the jobs queue).
     if (cfg.webhook.trim()) void this.jobs.enqueue("send-webhook", { callId: String(call._id) }, `webhook-${String(call._id)}`).catch((err) => this.log.warn(`webhook for call ${String(call._id)}: ${err instanceof Error ? err.message : err}`));
@@ -369,7 +400,12 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
         const value = storeValue(raw, defs.find((d) => d.key === w.to)?.type ?? "text");
         if (value !== undefined) $set[`fields.${w.to}`] = value;
       }
-      if (Object.keys($set).length) await this.contacts.updateOne({ _id: call.contactId, workspaceId: c.workspaceId }, { $set, $inc: { version: 1 } });
+      if (Object.keys($set).length) {
+        const before = await this.contacts.findById(call.contactId, { fields: 1 }).lean();
+        await this.contacts.updateOne({ _id: call.contactId, workspaceId: c.workspaceId }, { $set, $inc: { version: 1 } });
+        const after = { ...((before?.fields ?? {}) as Record<string, unknown>), ...Object.fromEntries(Object.entries($set).map(([k, v]) => [k.slice("fields.".length), v])) };
+        await this.changes.record(c.workspaceId, [{ contactId: call.contactId, before: (before?.fields ?? {}) as Record<string, unknown>, after }], "call");
+      }
     }
 
     // Follow-up calls for this outcome (texts can't be sent yet; a campaign with one can't start).

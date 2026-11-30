@@ -10,6 +10,7 @@ import { InjectModel } from "@nestjs/mongoose";
 import { CRMS } from "@outreach/core/calendar";
 import { countryOfZone, toE164 } from "@outreach/core/phone";
 import type { Types } from "mongoose";
+import { LiveEvents } from "../../common/live-events";
 import { WorkspaceData } from "../../common/workspace-data";
 import type { M } from "../../db/models";
 import { ConnectionsService } from "../integrations/connections.service";
@@ -33,6 +34,7 @@ export class ContactSyncService implements OnModuleInit, OnModuleDestroy {
     private readonly jobs: JobsService,
     private readonly connections: ConnectionsService,
     private readonly data: WorkspaceData,
+    private readonly live: LiveEvents,
   ) {}
 
   onModuleInit() {
@@ -115,6 +117,7 @@ export class ContactSyncService implements OnModuleInit, OnModuleDestroy {
         }
       } while (after && seen < MAX_PER_RUN);
       await this.sources.updateOne({ _id: src._id }, { $set: { rows: kept, status: "synced", lastSyncAt: new Date(), skipped } });
+      this.live.emit(src.workspaceId, { type: "contacts" });
       this.log.log(`source ${id}: ${kept} contacts synced, ${skipped} without a dialable number`);
     } catch (err) {
       const why = err instanceof ProviderError ? err.message : "The sync didn't finish.";

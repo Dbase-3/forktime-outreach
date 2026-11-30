@@ -15,6 +15,7 @@ import { fill } from "@outreach/core/variables";
 import { Types } from "mongoose";
 import { z } from "zod";
 import { KnowledgeIndex } from "../../common/knowledge-index";
+import { LiveEvents } from "../../common/live-events";
 import { ApiError, conflict, notFound, unprocessable } from "../../common/errors";
 import { countryOfZone, dncSet, toE164 } from "@outreach/core/phone";
 import { ENV, type Env } from "../../config/env";
@@ -96,6 +97,7 @@ export class VoiceService {
     private readonly livekit: LiveKitService,
     private readonly connections: ConnectionsService,
     private readonly line: SharedLine,
+    private readonly live: LiveEvents,
     @Inject(ENV) private readonly env: Env,
   ) {}
 
@@ -295,7 +297,7 @@ export class VoiceService {
   /** The agent's reports, in order. Unknown or finished calls refuse them. */
   async applyEvents(callId: Types.ObjectId, body: unknown) {
     const { events } = parse(EventsBody, body);
-    const call = await this.calls.findById(callId, { live: 1, workspaceId: 1, config: 1, agentVersionId: 1, toNumber: 1, fromNumber: 1, direction: 1, contactId: 1 }).lean();
+    const call = await this.calls.findById(callId, { live: 1, workspaceId: 1, config: 1, agentVersionId: 1, toNumber: 1, fromNumber: 1, direction: 1, contactId: 1, campaignId: 1 }).lean();
     if (!call) throw notFound("That call");
     if (!call.live) throw conflict("That call has ended.");
     for (const e of events) {
@@ -320,6 +322,9 @@ export class VoiceService {
         await this.notifyEnded(callId);
       }
     }
+    // Open screens refetch: the call (its lines, its end), and its campaign.
+    this.live.emit(call.workspaceId, { type: "call", id: String(callId) });
+    if (call.campaignId) this.live.emit(call.workspaceId, { type: "campaign", id: String(call.campaignId) });
     return { ok: true };
   }
 

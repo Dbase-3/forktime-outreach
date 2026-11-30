@@ -19,6 +19,7 @@ import type { AppState } from "@outreach/core/types";
 import { CommandPalette, useCommandPalette } from "./command-palette";
 import { SkeletonFor } from "./skeleton";
 import { Sheet } from "./ui";
+import { livePoll, useLiveConnected, useLiveUpdates } from "@/lib/live";
 
 interface NavItem {
   href: string;
@@ -88,6 +89,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <Sidebar onSearch={() => setSearchOpen(true)} />
       <MobileTopBar onSearch={() => setSearchOpen(true)} />
       {ready && <Breadcrumbs />}
+      {ready && <LiveUpdates />}
       <SaveProblem />
       <main className={fullBleed ? "w-full" : "mx-auto w-full max-w-[1180px] px-4 pb-28 pt-5 sm:px-6 lg:px-10 lg:pb-14 lg:pt-8"}>
         {ready ? children : status.phase === "error" ? <LoadProblem message={status.message} /> : <SkeletonFor pathname={pathname} />}
@@ -273,12 +275,19 @@ export function crumbsFor(pathname: string, app: Pick<AppState, "flows" | "campa
   return [...crumbs, { label: name ?? "Not found" }];
 }
 
+/** The open workspace's live stream (lib/live.ts): screens refetch what changed. */
+function LiveUpdates() {
+  useLiveUpdates(useApp().workspace.id);
+  return null;
+}
+
 function Breadcrumbs() {
   const app = useApp();
+  const live = useLiveConnected();
   const pathname = usePathname();
   const crumbs = crumbsFor(pathname, app);
-  const liveQuery = useQuery({ queryKey: ["live-calls", app.workspace.id], queryFn: () => ws<{ live: number }>("/calls/live"), enabled: Boolean(app.workspace.id), refetchInterval: 15000 });
-  const live = liveQuery.data?.live ?? 0;
+  const liveQuery = useQuery({ queryKey: ["live-calls", app.workspace.id], queryFn: () => ws<{ live: number }>("/calls/live"), enabled: Boolean(app.workspace.id), refetchInterval: livePoll(15000, live) });
+  const liveNow = liveQuery.data?.live ?? 0;
   return (
     <div className="sticky top-0 z-20 hidden h-12 items-center justify-between border-b border-line bg-background/80 px-10 backdrop-blur-md lg:flex">
       <nav className="flex min-w-0 items-center gap-1.5 text-sm">
@@ -297,7 +306,7 @@ function Breadcrumbs() {
         <span className="metric-label">Current status</span>
         <span className="flex items-center gap-1.5 font-mono text-2xs font-medium uppercase tracking-[0.08em] text-emerald-700 dark:text-emerald-400">
           <span className="h-1.5 w-1.5 rounded-[1px] bg-emerald-500" />
-          {live > 0 ? `${live} on a call` : "Ready"}
+          {liveNow > 0 ? `${liveNow} on a call` : "Ready"}
         </span>
       </div>
     </div>

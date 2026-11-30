@@ -259,6 +259,7 @@ export const CampaignSchema = new Schema(
     scannedAt: { type: Date, default: null }, // "keep calling": the audience was last checked for new people
     fullScanAt: { type: Date, default: null }, // …and last checked in full (hourly), not only for recent changes
     round: { type: String, default: "" }, // "on a schedule": the last round enrolled
+    changeCursor: { type: ObjectId, default: null }, // "when a field changes": the last change-log row read
     pausedReason: { type: String, default: null }, // why it paused itself, shown on its page
     version: { type: Number, default: 1 },
     deletedAt: { type: Date, default: null },
@@ -267,6 +268,21 @@ export const CampaignSchema = new Schema(
 );
 CampaignSchema.index({ workspaceId: 1, deletedAt: 1, status: 1 });
 CampaignSchema.index({ status: 1, deletedAt: 1 });
+
+/** A watched contact field changed (common/contact-changes.ts). Kept 90 days. */
+export const ContactChangeSchema = new Schema(
+  {
+    workspaceId: { type: ObjectId, required: true },
+    contactId: { type: ObjectId, required: true },
+    field: { type: String, required: true },
+    from: { type: String, default: "" },
+    to: { type: String, default: "" },
+    source: { type: String, enum: ["edit", "import", "call", "sync"], required: true },
+  },
+  opts,
+);
+ContactChangeSchema.index({ workspaceId: 1, field: 1, _id: 1 });
+ContactChangeSchema.index({ createdAt: 1 }, { expireAfterSeconds: 90 * 86_400 });
 
 /**
  * One person in one campaign (roadmap §2.2): where they are in it. `round` tells
@@ -382,6 +398,7 @@ export const MODELS = {
   Campaign: CampaignSchema,
   Enrollment: EnrollmentSchema,
   OptOut: OptOutSchema,
+  ContactChange: ContactChangeSchema,
   Call: CallSchema,
   Integration: IntegrationSchema,
 } as const;

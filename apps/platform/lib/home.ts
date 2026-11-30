@@ -8,6 +8,7 @@ import type { AgentStats } from "@outreach/core/stats";
 import type { Call } from "@outreach/core/types";
 import { ws } from "./api";
 import { useApp } from "./store";
+import { livePoll, useLiveConnected } from "./live";
 
 export type HomeWindow = { perDay: { day: string; calls: number; wins: number }[]; calls: number; wins: number; answered: number; talkSec: number; outcomes: { outcome: string; count: number }[] };
 export type HomeData = {
@@ -21,10 +22,11 @@ export type HomeData = {
 
 export function useHome() {
   const { workspace } = useApp();
+  const live = useLiveConnected();
   return useQuery({
     queryKey: ["home", workspace.id],
     queryFn: () => ws<HomeData>("/home"),
     enabled: Boolean(workspace.id),
-    refetchInterval: (q) => (q.state.data?.liveNow ? 5000 : 60000),
+    refetchInterval: (q) => livePoll(q.state.data?.liveNow ? 5000 : 60000, live),
   });
 }

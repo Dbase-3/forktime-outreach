@@ -35,7 +35,7 @@ describe("triggers and timing", () => {
     expect(describeTrigger(dateTrigger, defs)).toBe("1 month after their purchase date");
     expect(describeTrigger({ ...dateTrigger, when: "before", offsetDays: 3 }, defs)).toBe("3 days before their purchase date");
     expect(describeTrigger({ kind: "added" }, defs)).toBe("Everyone in the audience when it starts, then each person as they join");
-    expect(describeTrigger({ kind: "field_change", field: "tier", becomes: "Gold" }, defs)).toBe('Each person whose tier is "Gold", now or later, once');
+    expect(describeTrigger({ kind: "field_change", field: "tier", becomes: "Gold" }, defs)).toBe('When tier changes to "Gold"');
   });
 
   it("works out due dates and lists who's next, soonest first, only for always-on campaigns", () => {

@@ -7,6 +7,7 @@ import { CALL_ACTIONS } from "@outreach/core/call-review";
 import { duration, humanize, relativeTime } from "@outreach/core/format";
 import { ws } from "@/lib/api";
 import { useApp } from "@/lib/store";
+import { livePoll, useLiveConnected } from "@/lib/live";
 import type { Call, Flow } from "@outreach/core/types";
 import { CallSheet, outcomeTone } from "@/components/call-sheet";
 import { Avatar, Badge, EmptyState, PageHeader, Segmented } from "@/components/ui";
@@ -15,6 +16,7 @@ type Direction = "all" | "inbound" | "outbound";
 
 export default function CallsPage() {
   const app = useApp();
+  const live = useLiveConnected();
   const [direction, setDirection] = useState<Direction>("all");
   const [query, setQuery] = useState("");
   const [flowId, setFlowId] = useState("");
@@ -41,7 +43,7 @@ export default function CallsPage() {
     queryKey: ["calls", app.workspace.id, body],
     queryFn: () => ws<{ rows: Call[]; contacts: Record<string, Person>; total: number; pages: number }>("/calls/query", { body }),
     placeholderData: keepPreviousData,
-    refetchInterval: (q) => (q.state.data?.rows.some((c) => c.live) ? 5000 : false),
+    refetchInterval: (q) => livePoll(q.state.data?.rows.some((c) => c.live) ? 5000 : false, live),
   });
   const outcomesQuery = useQuery({ queryKey: ["call-outcomes", app.workspace.id], queryFn: () => ws<string[]>("/calls/outcomes") });
   const outcomes = outcomesQuery.data ?? [];

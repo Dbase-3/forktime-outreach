@@ -260,6 +260,7 @@ function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit 
                 </select>
                 <span className="text-fg-3">becomes</span>
                 <input className="field h-9 w-40" value={t.becomes} onChange={(e) => edit((x) => ({ ...x, trigger: { ...t, becomes: e.target.value } }))} placeholder="e.g. Sold" aria-label="Becomes" />
+                <p className="w-full text-fg-3">Calls people whose field changes to this after you start it: by hand, an import or a call. People who already have it aren&apos;t called.</p>
               </div>
             )}
             {t.kind === "schedule" && (

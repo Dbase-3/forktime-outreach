@@ -9,6 +9,7 @@ import { countryOfZone, toE164 } from "@outreach/core/phone";
 import type { ContactQuery } from "@outreach/core/schemas";
 import type { Contact, FieldDef, FieldType } from "@outreach/core/types";
 import { Types, type FilterQuery } from "mongoose";
+import { ContactChanges } from "../../common/contact-changes";
 import { conflict, notFound } from "../../common/errors";
 import { saveVersioned } from "../../common/versioned";
 import { WorkspaceData } from "../../common/workspace-data";
@@ -39,7 +40,11 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 @Injectable()
 export class ContactsService {
-  constructor(@InjectModel("Contact") private readonly contacts: M<"Contact">, private readonly data: WorkspaceData) {}
+  constructor(
+    @InjectModel("Contact") private readonly contacts: M<"Contact">,
+    private readonly data: WorkspaceData,
+    private readonly changes: ContactChanges,
+  ) {}
 
   /** The MongoDB filter for a table query (search, list, rules), for this workspace's live contacts. */
   async filterFor(ws: Types.ObjectId, q: Pick<ContactQuery, "search" | "list" | "filter">, defs?: FieldDef[]): Promise<FilterQuery<Row<"Contact">>> {
@@ -104,6 +109,7 @@ export class ContactsService {
       if (existing) throw conflict(`${existing.name || "A contact"} already has that number.`, { contactId: String(existing._id) });
     }
     const doc = await this.contacts.create({ workspaceId: ws, name: input.name, phone: input.phone, phoneE164, email: input.email || undefined, groups: input.groups, fields: storeFields(input.fields, defs) });
+    await this.changes.record(ws, [{ contactId: doc._id, before: null, after: (doc.fields ?? {}) as Record<string, unknown> }], "edit");
     return contactOut(doc.toObject());
   }
 
@@ -119,7 +125,10 @@ export class ContactsService {
       set.phoneE164 = toE164(patch.phone, countryOfZone(settings.timezone));
     }
     try {
-      return contactOut(await saveVersioned(this.contacts, { _id: id, workspaceId: ws }, version, { $set: set }, contactOut, "That contact"));
+      const before = set.fields ? ((await this.contacts.findOne({ _id: id, workspaceId: ws }, { fields: 1 }).lean())?.fields as Record<string, unknown> | undefined) : undefined;
+      const saved = await saveVersioned(this.contacts, { _id: id, workspaceId: ws }, version, { $set: set }, contactOut, "That contact");
+      if (set.fields) await this.changes.record(ws, [{ contactId: id, before: before ?? {}, after: set.fields as Record<string, unknown> }], "edit");
+      return contactOut(saved);
     } catch (err) {
       if ((err as { code?: number }).code === 11000) throw conflict("Another contact already has that number.");
       throw err;

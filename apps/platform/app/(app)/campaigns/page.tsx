@@ -8,6 +8,7 @@ import { describeTrigger } from "@outreach/core/campaign";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, ws } from "@/lib/api";
 import { createCampaign, pauseCampaign, syncCampaign } from "@/lib/actions";
+import { livePoll, useLiveConnected } from "@/lib/live";
 import { useApp } from "@/lib/store";
 import type { Campaign } from "@outreach/core/types";
 import { STATUS } from "@/components/campaign/campaign-editor";
@@ -15,12 +16,13 @@ import { Badge, EmptyState, PageHeader } from "@/components/ui";
 
 export default function CampaignsPage() {
   const app = useApp();
+  const live = useLiveConnected();
   // Audience sizes and the first thing stopping each campaign, worked out on the server.
   // Refreshed while any is calling: the engine updates counts, and pauses or finishes campaigns by itself.
   const list = useQuery({
     queryKey: ["campaign-list", app.workspace.id, app.campaigns.map((c) => `${c.id}:${(c as { version?: number }).version}:${c.status}`).join()],
     queryFn: () => ws<(Campaign & { version: number; audienceCount: number; firstIssue: string | null })[]>("/campaigns"),
-    refetchInterval: app.campaigns.some((c) => c.status === "running") ? 10_000 : false,
+    refetchInterval: livePoll(app.campaigns.some((c) => c.status === "running") ? 10_000 : false, live),
   });
   const facts = new Map((list.data ?? []).map((c) => [c.id, c]));
   useEffect(() => {

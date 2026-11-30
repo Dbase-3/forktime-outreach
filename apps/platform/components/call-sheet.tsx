@@ -17,6 +17,7 @@ import { CallFeedbackBar } from "./calls/call-feedback";
 import { CallOverview } from "./calls/call-overview";
 import { CallTranscript } from "./calls/call-transcript";
 import { Badge, Sheet, useLastPresent } from "./ui";
+import { livePoll, useLiveConnected } from "@/lib/live";
 
 export { outcomeTone } from "./calls/call-overview";
 
@@ -29,11 +30,12 @@ export const callKey = (workspaceId: string, id: string | null) => ["call", work
 export function CallSheet({ callId, onClose }: { callId: string | null; onClose: () => void }) {
   const app = useApp();
   const openId = useLastPresent(callId);
+  const live = useLiveConnected();
   const detail = useQuery({
     queryKey: callKey(app.workspace.id, openId),
     queryFn: () => ws<CallDetail>(`/calls/${openId}`),
     enabled: Boolean(openId),
-    refetchInterval: (q) => (q.state.data?.call?.live ? 3000 : false),
+    refetchInterval: (q) => livePoll(q.state.data?.call?.live ? 3000 : false, live),
   });
   const call = detail.data?.call?.id === openId ? detail.data.call : null;
   const contact = call ? detail.data?.contact ?? undefined : undefined;

@@ -12,6 +12,7 @@ import { humanize } from "@outreach/core/format";
 import type { Campaign } from "@outreach/core/types";
 import { ws } from "@/lib/api";
 import { syncCampaign } from "@/lib/actions";
+import { livePoll, useLiveConnected } from "@/lib/live";
 
 export interface Progress {
   status: Campaign["status"];
@@ -46,11 +47,12 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday:
 
 export function useCampaignProgress(c: Campaign & { version?: number }, workspaceId: string) {
   const started = c.status !== "draft" || Boolean(c.startedAt);
+  const live = useLiveConnected();
   const q = useQuery({
     queryKey: ["campaign-progress", workspaceId, c.id],
     queryFn: () => ws<Progress>(`/campaigns/${c.id}/progress`),
     enabled: started,
-    refetchInterval: c.status === "running" ? 4000 : false,
+    refetchInterval: livePoll(c.status === "running" ? 4000 : false, live),
   });
   // The engine paused or finished it: take the server's copy so the page (and the next edit) agree.
   const status = q.data?.status;

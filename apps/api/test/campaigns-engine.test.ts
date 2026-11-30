@@ -11,7 +11,11 @@ import type { Flow } from "@outreach/core/types";
 import { Types, type Model } from "mongoose";
 import { CampaignRunner, webhookSignature } from "../src/modules/campaigns/campaign-runner";
 import { VoiceService } from "../src/modules/voice/voice.service";
-import { startApp, withWorkspace } from "./helpers";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import request from "supertest";
+import { LiveEvents, type LiveEvent } from "../src/common/live-events";
+import { DEV_CODE, startApp, withWorkspace } from "./helpers";
 
 const LINE = "+14375633151";
 let app: INestApplication;
@@ -338,5 +342,100 @@ describe("after the call: opt-outs, webhooks, voicemail", () => {
     expect((await voice.runtimeConfig(second!._id as Types.ObjectId)).voicemail).toEqual({ action: "leave_message", text: expect.stringMatching(/^Hi V, it's .+\. We'll try you again soon\.$/) });
     await ended(second!._id, "voicemail", "voicemail");
     expect(await enrollments.findOne({ contactId: p._id }).lean()).toMatchObject({ state: "done", result: "voicemail" });
+  });
+});
+
+describe("when a field changes", () => {
+  it("calls people whose field CHANGES to the value after the start, not those who already had it", async () => {
+    const { w, campaign, start } = await setup("change@example.com");
+    const make = async (name: string, phone: string, tier: string) => (await w.agent.post(`${w.ws}/contacts`).send({ name, phone, groups: ["C"], fields: { tier } }).expect(201)).body as { id: string; version: number };
+    await make("Already Gold", "+12125550701", "Gold");
+    const silver = await make("Silver Sam", "+12125550702", "Silver");
+    const c = await campaign({ mode: "always", trigger: { kind: "field_change", field: "tier", becomes: "gold" }, audience: { list: "C", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [] });
+    await start(c);
+    const rang: string[] = [];
+    runner.dialer = { place: async (o) => void rang.push(o.to) };
+    let now = new Date("2026-12-08T15:00:00Z");
+    runner.now = () => now;
+    await runner.tick(now);
+    expect(rang).toEqual([]); // already Gold before the start: not a change
+
+    // Sam goes Silver → Gold (by hand); someone new is added as Gold; an unrelated edit changes nothing.
+    await w.agent.patch(`${w.ws}/contacts/${silver.id}`).send({ version: silver.version, fields: { tier: "Gold" } }).expect(200);
+    await make("New Gold", "+12125550703", "Gold");
+    const other = await make("Still Silver", "+12125550704", "Silver");
+    await w.agent.patch(`${w.ws}/contacts/${other.id}`).send({ version: other.version, name: "Still Silver Renamed" }).expect(200);
+    now = new Date(now.getTime() + 2 * 60_000);
+    await runner.tick(now);
+    expect(rang.sort()).toEqual(["+12125550702", "+12125550703"]);
+
+    // Nothing new: nobody else.
+    now = new Date(now.getTime() + 2 * 60_000);
+    await runner.tick(now);
+    expect(rang).toHaveLength(2);
+    const log = await app.get(getModelToken("ContactChange")).find({ workspaceId: new Types.ObjectId(w.id) }).lean();
+    expect(log.every((r: { field: string }) => r.field === "tier")).toBe(true);
+  });
+
+  it("logs nothing when no started campaign watches a field", async () => {
+    const { w } = await setup("nolog@example.com");
+    await w.agent.post(`${w.ws}/contacts`).send({ name: "A", phone: "+12125550801", groups: [], fields: { tier: "Gold" } }).expect(201);
+    expect(await app.get(getModelToken("ContactChange")).countDocuments({ workspaceId: new Types.ObjectId(w.id) })).toBe(0);
+  });
+});
+
+describe("live updates", () => {
+  it("tells the workspace's open screens when a campaign call moves, and nobody else's", async () => {
+    const { w, campaign, start, people } = await setup("live@example.com");
+    const other = await withWorkspace(app, "live-other@example.com");
+    const seen: LiveEvent[] = [];
+    const elsewhere: LiveEvent[] = [];
+    const live = app.get(LiveEvents);
+    const subs = [live.stream(w.id).subscribe((e) => seen.push(e)), live.stream(other.id).subscribe((e) => elsewhere.push(e))];
+    const [p] = await people("L", ["+12125550901"]);
+    const c = await campaign({ audience: { list: "L", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [] });
+    await start(c);
+    const now = new Date("2026-12-08T15:00:00Z");
+    runner.now = () => now;
+    runner.dialer = { place: async () => undefined };
+    await runner.tick(now);
+    const call = await calls.findOne({ contactId: p._id }).lean();
+    await ended(call!._id, "caller_hung_up", "done");
+    subs.forEach((x) => x.unsubscribe());
+    expect(seen).toEqual(expect.arrayContaining([{ type: "campaign", id: c.id }, { type: "call", id: String(call!._id) }]));
+    expect(elsewhere).toEqual([]);
+  });
+
+  it("streams them over Server-Sent Events to a signed-in member only", async () => {
+    const { id } = await withWorkspace(app, "sse@example.com");
+    const login = await request(app.getHttpServer()).post("/auth/verify").send({ email: "sse@example.com", code: DEV_CODE }).expect(200);
+    const cookie = (login.headers["set-cookie"] as unknown as string[]).map((c) => c.split(";")[0]).join("; ");
+    const server = http.createServer(app.getHttpAdapter().getInstance());
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const anonymous = await new Promise<number>((resolve) => http.get({ port, path: `/w/${id}/events` }, (res) => (resolve(res.statusCode ?? 0), res.destroy())));
+      expect(anonymous).toBe(401);
+      const text = await new Promise<string>((resolve, reject) => {
+        const req = http.get({ port, path: `/w/${id}/events`, headers: { cookie } }, (res) => {
+          expect(res.headers["content-type"]).toMatch(/text\/event-stream/);
+          let got = "";
+          res.on("data", (chunk) => {
+            got += String(chunk);
+            if (got.includes("campaign")) {
+              req.destroy();
+              resolve(got);
+            }
+          });
+          setTimeout(() => app.get(LiveEvents).emit(id, { type: "campaign", id: "abc" }), 50);
+        });
+        req.on("error", (err) => (String(err).includes("socket hang up") ? undefined : reject(err)));
+      });
+      expect(text).toContain("event: change");
+      expect(text).toContain('data: {"type":"campaign","id":"abc"}');
+    } finally {
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+    }
   });
 });

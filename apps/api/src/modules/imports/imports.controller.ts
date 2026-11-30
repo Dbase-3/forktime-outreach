@@ -9,6 +9,7 @@ import { InjectModel } from "@nestjs/mongoose";
 import { parseCsv } from "@outreach/core/csv";
 import { IMPORT_PROBLEM_TEXT, planImport, type ImportColumn } from "@outreach/core/contacts-table";
 import { countryOfZone, toE164 } from "@outreach/core/phone";
+import type { Types } from "mongoose";
 import { z } from "zod";
 import { Ctx } from "../../common/decorators";
 import { notFound } from "../../common/errors";
@@ -17,6 +18,8 @@ import type { RequestContext } from "../../common/request";
 import { WorkspaceData } from "../../common/workspace-data";
 import { parse } from "../../common/zod";
 import type { M, Row } from "../../db/models";
+import { ContactChanges } from "../../common/contact-changes";
+import { LiveEvents } from "../../common/live-events";
 import { storeFields } from "../contacts/typed-fields";
 import { JobsService } from "../jobs/jobs.service";
 
@@ -36,6 +39,8 @@ export class ImportsController implements OnModuleInit {
     @InjectModel("Source") private readonly sources: M<"Source">,
     private readonly jobs: JobsService,
     private readonly data: WorkspaceData,
+    private readonly changes: ContactChanges,
+    private readonly live: LiveEvents,
   ) {}
 
   onModuleInit() {
@@ -113,19 +118,23 @@ export class ImportsController implements OnModuleInit {
           if (add.length) await this.imports.updateOne({ _id: job._id }, { $push: { problems: { $each: add } } });
         }
         const docs = plan.contacts.map((c) => ({ workspaceId: ws, name: c.name, phone: c.phone, phoneE164: toE164(c.phone, country), email: c.email, groups: c.groups, fields: storeFields(c.fields, known), sourceId: String(source._id) }));
+        let added: { _id: unknown; fields?: unknown }[] = [];
         try {
-          const res = await this.contacts.insertMany(docs, { ordered: false, lean: true });
-          created += res.length;
+          added = (await this.contacts.insertMany(docs, { ordered: false, lean: true })) as typeof added;
+          created += added.length;
         } catch (err) {
           // Someone else added a number meanwhile: count those as duplicates, keep the rest.
-          const inserted = (err as { insertedDocs?: unknown[] }).insertedDocs?.length ?? 0;
-          created += inserted;
-          duplicates += docs.length - inserted;
+          added = ((err as { insertedDocs?: typeof added }).insertedDocs ?? []) as typeof added;
+          created += added.length;
+          duplicates += docs.length - added.length;
         }
+        // New people count as a change into their values (a "when a field changes" campaign hears of them).
+        await this.changes.record(ws, added.map((d) => ({ contactId: d._id as Types.ObjectId, before: null, after: (d.fields ?? {}) as Record<string, unknown> })), "import");
         await this.imports.updateOne({ _id: job._id }, { $set: { done: Math.min(rows.length, at + batch.length), created, duplicates, skipped, problemCount } });
       }
       await this.sources.updateOne({ _id: source._id }, { $set: { rows: created, status: "synced", lastSyncAt: new Date() } });
       await this.imports.updateOne({ _id: job._id }, { $set: { status: "done", csv: "" } });
+      this.live.emit(ws, { type: "contacts" });
     } catch (err) {
       await this.imports.updateOne({ _id: job._id }, { $set: { status: "failed", error: err instanceof Error ? err.message : "The import failed." } });
       throw err;

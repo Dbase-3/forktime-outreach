@@ -40,6 +40,7 @@ const RESULT: Record<string, string> = {
   removed: "Contact deleted",
   no_calling_time: "No calling time fits",
   agent_unavailable: "Follow-up agent can't call",
+  no_longer_matches: "No longer matches who to call",
 };
 const resultLabel = (r: string) => RESULT[r] ?? humanize(r);
 

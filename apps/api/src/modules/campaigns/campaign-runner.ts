@@ -66,7 +66,7 @@ const BATCH = 50; // due people looked at per campaign per tick
 const DAY = 86_400_000;
 
 type CampaignRow = Row<"Campaign">;
-type Ctx = { ws: Types.ObjectId; settings: WorkspaceSettings; flows: Flow[]; defs: FieldDef[]; numbers: { id: string; shared?: boolean }[]; dnc: Set<string> };
+type Ctx = { ws: Types.ObjectId; settings: WorkspaceSettings; flows: Flow[]; defs: FieldDef[]; numbers: { id: string; shared?: boolean }[]; dnc: Set<string>; audience?: FilterQuery<Row<"Contact">> };
 
 @Injectable()
 export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
@@ -203,6 +203,8 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     if (slots <= 0) return;
 
     const due = await this.enrollments.find({ campaignId: c._id, state: "waiting", nextAttemptAt: { $lte: now } }).sort({ nextAttemptAt: 1 }).limit(BATCH).lean();
+    // Who the campaign is for, as it is now: checked again before each dial (a list or field can change after someone was added).
+    if (due.length && cfg.trigger.kind !== "webhook") ctx.audience = await this.audienceFilter(cfg, ctx);
     for (const e of due) {
       if (slots <= 0) break;
       if (await this.tryOne(c, cfg, ctx, e, now)) slots--;
@@ -220,6 +222,8 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     if (!to) return skip("no_number");
     if (ctx.dnc.has(to)) return skip("do_not_call");
     if (to === this.line.number) return skip("no_number");
+    // Still in the list and still matching the conditions (not for people another app sent: the link chose them).
+    if (ctx.audience && e.source !== "link" && !(await this.contacts.exists({ $and: [ctx.audience, { _id: e.contactId }] }))) return skip("no_longer_matches");
 
     const reach = reachOf(to);
     const rules = { window: { days: cfg.days, startHour: cfg.startHour, endHour: cfg.endHour }, windowZones: cfg.contactTimezone ? reach.zones : [ctx.settings.timezone], reach, fallbackZone: ctx.settings.timezone };

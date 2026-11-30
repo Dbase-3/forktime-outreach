@@ -516,3 +516,24 @@ describe("from another app (a GHL workflow step calls the campaign's link)", () 
     expect(h2.known.map((k) => k.value).sort()).toEqual(["15000", "after payday"]);
   });
 });
+
+describe("who to call is checked again before each dial", () => {
+  it("someone who stops matching the conditions, or leaves the list, isn't called", async () => {
+    const { campaign, start, people } = await setup("recheck@example.com");
+    const [gold, leaver, stays] = await people("Q", ["+12125551201", "+12125551202", "+12125551203"]);
+    await contacts.updateMany({ _id: { $in: [gold._id, leaver._id, stays._id] } }, { $set: { "fields.tier": "Gold" } });
+    const c = await campaign({ audience: { list: "Q", filter: { match: "all", rules: [{ field: "tier", op: "is", value: "Gold" }] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [] });
+    await start(c);
+    const rang: string[] = [];
+    runner.dialer = { place: async (o) => void rang.push(o.to) };
+    await runner.tick(new Date("2026-12-08T05:00:00Z")); // midnight in New York: enrolled, nobody rung
+    await contacts.updateOne({ _id: gold._id }, { $set: { "fields.tier": "Silver" } });
+    await contacts.updateOne({ _id: leaver._id }, { $set: { groups: [] } });
+    const now = new Date("2026-12-08T15:00:00Z");
+    runner.now = () => now;
+    await runner.tick(now);
+    expect(rang).toEqual(["+12125551203"]);
+    expect(await enrollments.findOne({ contactId: gold._id }).lean()).toMatchObject({ state: "skipped", result: "no_longer_matches" });
+    expect(await enrollments.findOne({ contactId: leaver._id }).lean()).toMatchObject({ state: "skipped", result: "no_longer_matches" });
+  });
+});

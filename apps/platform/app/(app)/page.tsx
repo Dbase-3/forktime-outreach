@@ -11,7 +11,7 @@ import { dayLabel, duration, humanize, relativeTime } from "@outreach/core/forma
 import { isWin } from "@outreach/core/stats";
 import { useHome, type HomeData } from "@/lib/home";
 import { useApp, type Loaded } from "@/lib/store";
-import { voiceById } from "@outreach/core/voices";
+import { PROVIDER_LABEL, voiceById } from "@outreach/core/voices";
 import type { Flow } from "@outreach/core/types";
 import { AreaChart, Legend, Sparkline, type Series } from "@/components/charts";
 import { CallSheet, outcomeTone } from "@/components/call-sheet";
@@ -132,7 +132,7 @@ function AgentCard({ flow, app, info, now, onOpen }: { flow: Flow; app: Loaded; 
             <div className="truncate font-medium text-fg">{flow.name}</div>
             <div className="mt-0.5 flex items-center gap-1.5 text-xs text-fg-3">
               <Avatar name={flow.agent.name} className="h-4 w-4 border-0 text-[8px]" />
-              {flow.agent.name} · {voice.accent} · {flow.direction === "inbound" ? "Answers calls" : flow.direction === "outbound" ? "Makes calls" : "Both ways"}
+              {flow.agent.name} · {voice.accent} ({PROVIDER_LABEL[voice.provider]}) · {flow.direction === "inbound" ? "Answers calls" : flow.direction === "outbound" ? "Makes calls" : "Both ways"}
             </div>
             <div className="mt-1.5 flex items-center gap-1.5 text-xs">
               <Phone size={12} className="shrink-0 text-fg-4" />

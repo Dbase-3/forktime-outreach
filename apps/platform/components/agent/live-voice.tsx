@@ -10,7 +10,7 @@ import { Mic, MicOff, Phone, PhoneOff } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { humanize } from "@outreach/core/format";
-import { voiceById } from "@outreach/core/voices";
+import { PROVIDER_LABEL, voiceById } from "@outreach/core/voices";
 import type { Flow } from "@outreach/core/types";
 import { useApp } from "@/lib/store";
 import { useVoiceCall, type VoicePhase } from "@/lib/voice-call";
@@ -79,7 +79,7 @@ export function LiveVoice({ flow, contactId, onActiveStep, onSaved }: { flow: Fl
         </div>
         <div className="mt-6 text-base font-semibold">{flow.agent.name}</div>
         <div className="text-xs text-fg-3">
-          {voice.accent} · {voice.tone}
+          {PROVIDER_LABEL[voice.provider]} · {voice.accent} · {voice.tone}
         </div>
         <div className={clsx("mt-3 text-sm font-medium", v.phase === "listening" ? "text-accent" : "text-fg-2")} aria-live="polite">
           {v.phase === "ended" ? (filed ? <>Call ended · {humanize(call.outcome || "done")}</> : "Wrapping up…") : v.muted && inCall ? "You're muted" : LABEL[v.phase]}

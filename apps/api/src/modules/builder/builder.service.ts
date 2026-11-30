@@ -11,7 +11,10 @@ import { BUILDER_INTEGRATION_IDS, BUILDER_SYSTEM, builderContext, type BuilderWo
 import { EditError, addAfterCall, addStep, addTool, changeStep, deleteStep, missingIntegrations, removeAfterCall, removeData, setCheck, setData, type EditableAgent, type Edit, type StepInput, type Where } from "@outreach/core/agent-edits";
 import { AgentDraftSchema, BRIEF_MAX, OPS, type AgentDraft } from "@outreach/core/schemas";
 import { greetingIsHonest } from "@outreach/core/disclosure";
-import { VOICES } from "@outreach/core/voices";
+import { LANGUAGES, PICKABLE_VOICES, PROVIDER_LABEL } from "@outreach/core/voices";
+
+/** The voices Change with AI can pick from, one line each (so "a Hindi male voice" or "a Fish Audio voice" works). */
+const VOICE_LIST = PICKABLE_VOICES.map((v) => `${v.id}: ${v.name}, ${PROVIDER_LABEL[v.provider]}, ${v.gender}, ${v.accent}, speaks ${v.languages.join("/")}${v.multilingual ? " and many more" : ""}, ${v.tone.toLowerCase()}`).join("; ");
 import { Types } from "mongoose";
 import { z } from "zod";
 import { ApiError, notFound, tooMany, unprocessable } from "../../common/errors";
@@ -122,8 +125,8 @@ export class BuilderService {
       }),
       betaZodTool({
         name: "set_voice",
-        description: "Change the voice, the name it uses on calls, its personality, speed (0.9 to 1.2) or language.",
-        inputSchema: z.object({ voiceId: z.enum(VOICES.map((v) => v.id) as [string, ...string[]]).optional(), name: z.string().optional(), personality: z.enum(["friendly", "professional", "upbeat", "calm"]).optional(), speed: z.number().min(0.9).max(1.2).optional(), language: z.string().optional() }),
+        description: `Change the voice, the name it uses on calls, its personality, speed (0.9 to 1.2) or language. When the language changes, pick a voice that speaks it. Voices: ${VOICE_LIST}.`,
+        inputSchema: z.object({ voiceId: z.enum(PICKABLE_VOICES.map((v) => v.id) as [string, ...string[]]).optional(), name: z.string().optional(), personality: z.enum(["friendly", "professional", "upbeat", "calm"]).optional(), speed: z.number().min(0.9).max(1.2).optional(), language: z.enum(LANGUAGES as [string, ...string[]]).optional() }),
         run: async (patch) => apply((a) => ({ agent: { ...a, agent: { ...a.agent, ...Object.fromEntries(Object.entries(patch).filter(([, x]) => x !== undefined)) } }, said: `Voice: ${Object.entries(patch).filter(([, x]) => x !== undefined).map(([k, x]) => `${k} ${x}`).join(", ")}` })),
       }),
       betaZodTool({

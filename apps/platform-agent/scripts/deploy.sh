@@ -54,7 +54,7 @@ value_of() { grep -E "^$1=" "$PKG/.env" | head -1 | cut -d= -f2- | tr -d '"'; }
 # (so local runs keep spending on the eval key).
 PROD_KEY=$(grep -E "^ANTHROPIC_API_KEY_PROD=" "$ROOT/apps/api/.env" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d ' ')
 {
-  for k in LIVEKIT_URL LIVEKIT_API_KEY LIVEKIT_API_SECRET SONIOX_API_KEY ELEVENLABS_API_KEY; do echo "$k=$(value_of $k)"; done
+  for k in LIVEKIT_URL LIVEKIT_API_KEY LIVEKIT_API_SECRET SONIOX_API_KEY ELEVENLABS_API_KEY FISH_API_KEY; do echo "$k=$(value_of $k)"; done
   if [ -n "$PROD_KEY" ]; then echo "ANTHROPIC_API_KEY=$PROD_KEY"; else echo "ANTHROPIC_API_KEY_EVAL=$(value_of ANTHROPIC_API_KEY_EVAL)"; fi
   echo "PLATFORM_AGENT_NAME=platform-agent"
   echo "PLATFORM_API_URL=$API_URL"

@@ -273,3 +273,19 @@ describe("they ask not to be called again", () => {
     expect(reports.find((e) => e.type === "ended")).toMatchObject({ doNotCall: true, outcome: "other" });
   });
 });
+
+describe("the agent's voice", () => {
+  const { voiceSetup } = require("../src/config");
+  it("an ElevenLabs voice goes to ElevenLabs with its id; faster speech uses the paced model", () => {
+    expect(voiceSetup("el_danielle", 1)).toMatchObject({ provider: "elevenlabs", options: { voiceId: "TgnhEILA8UwUqIMi20rp", model: "eleven_v4_turbo" } });
+    expect(voiceSetup("el_danielle", 1.15).options).toMatchObject({ model: "eleven_flash_v2_5", voiceSettings: { speed: 1.15 } });
+  });
+  it("a Fish Audio voice goes to Fish with its id, the outreach agent's model and its speed", () => {
+    expect(voiceSetup("fish_hamza", 1.1)).toMatchObject({ provider: "fish", options: { voiceId: "7a3572d4ca954981a2d605d7b362dcfc", model: "s2.1-pro", speed: 1.1, sampleRate: 16000 } });
+    expect(voiceSetup("fish_hamza", 0.5).options.speed).toBe(0.9);
+  });
+  it("older voices keep their sound; an unknown id gets the first voice", () => {
+    expect(voiceSetup("v_ava", 1).options.voiceId).toBe("r1KmysJdVYZjJCm4mL3b");
+    expect(voiceSetup("nope", 1)).toMatchObject({ provider: "elevenlabs", options: { voiceId: "kdnRe2koJdOK4Ovxn2DI" } });
+  });
+});

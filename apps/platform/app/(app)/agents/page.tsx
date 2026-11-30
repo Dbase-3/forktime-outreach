@@ -9,7 +9,7 @@ import { relativeTime } from "@outreach/core/format";
 import { useHome } from "@/lib/home";
 import { useApp } from "@/lib/store";
 import { TEMPLATES, type FlowTemplate } from "@outreach/core/templates";
-import { voiceById } from "@outreach/core/voices";
+import { PROVIDER_LABEL, voiceById } from "@outreach/core/voices";
 import type { Direction } from "@outreach/core/types";
 import { Avatar, Badge, EmptyState, PageHeader, Sheet } from "@/components/ui";
 import { CreateAgentModal } from "@/components/agent/create-agent-modal";
@@ -117,7 +117,7 @@ export default function AgentsPage() {
                       <td className="hidden px-4 py-3 md:table-cell">
                         <span className="flex items-center gap-2">
                           <Avatar name={flow.agent.name} className="h-6 w-6 text-2xs" />
-                          <span className="truncate">{flow.agent.name} <span className="text-fg-3">· {voice.accent}</span></span>
+                          <span className="truncate">{flow.agent.name} <span className="text-fg-3">· {voice.accent} · {PROVIDER_LABEL[voice.provider]}</span></span>
                         </span>
                       </td>
                       <td className="hidden px-4 py-3 xl:table-cell">{number ? <span className="font-mono text-xs">{number.display}</span> : <span className="text-xs text-amber-700 dark:text-amber-400">No number yet</span>}</td>

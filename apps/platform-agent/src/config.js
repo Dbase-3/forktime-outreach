@@ -4,24 +4,13 @@ const path = require("path");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
 
 // The voice stack, the same as the outreach agent's (apps/agent/src/config.js):
-// Soniox listens, ElevenLabs speaks, Claude Haiku words the replies.
+// Soniox listens, ElevenLabs or Fish Audio speaks (the agent's voice, from
+// packages/core/src/voices.ts), Claude Haiku words the replies.
 
-/** The voices the editor offers (packages/core/src/voices.ts) and the ElevenLabs voice behind each. */
-const VOICE_IDS = {
-  v_ava: "r1KmysJdVYZjJCm4mL3b", // Jessica: American, warm, bright
-  v_noah: "UgBBYS2sOqTuMpoF3BR0", // Mark: American, natural conversation
-  v_mia: "nBoLwpO4PAjQaQwVKPI1", // Amelia: Australian, young
-  v_jack: "DYkrAHD8iwork3YSUBbs", // Tom: Australian, conversational
-  v_olivia: "Xb7hH8MSUJpSbSDYk0k2", // Alice: British, clear
-  v_george: "JBFqnCBsd6RMkjVDRZzb", // George: British, warm
-  v_chloe: "TgnhEILA8UwUqIMi20rp", // Jenna: Canadian, warm
-  v_liam: "eZm9vdjYgL9PZKtf7XMM", // Noah: Canadian, chill
-  v_priya: "2zRM7PkgwBPiau2jvVXc", // Monika: Indian, pleasant
-  v_arjun: "s3TPKV1kjDlVtZbl4Ksh", // no Indian male voice on the account yet: Adam, American, conversational
-};
+const { voiceById } = require("@outreach/core/voices");
 
 /** Speech-to-text language hints for the editor's languages. */
-const LANGUAGE_CODES = { English: "en", Spanish: "es", French: "fr", German: "de", Italian: "it", Portuguese: "pt", Hindi: "hi", Arabic: "ar", Mandarin: "zh" };
+const LANGUAGE_CODES = { English: "en", Spanish: "es", French: "fr", German: "de", Italian: "it", Portuguese: "pt", Hindi: "hi", Urdu: "ur", Arabic: "ar", Mandarin: "zh", Danish: "da", Persian: "fa" };
 
 const VOICE = {
   // Everything below matches the outreach agent (apps/agent/src/config.js, owner 2026-11-27).
@@ -32,6 +21,8 @@ const VOICE = {
     paced: { model: "eleven_flash_v2_5", voiceSettings: { stability: 0.6, similarity_boost: 0.75, style: 0.0, use_speaker_boost: false } },
     maxSpeed: 1.2,
   },
+  // Fish Audio's best-sounding model, with the outreach agent's settings (apps/agent/src/config.js).
+  fish: { model: "s2.1-pro", temperature: 0.6, topP: 0.7 },
   // Claude 5 models refuse a temperature; older ones get the outreach agent's 0.4.
   llm: (() => {
     // Haiku 4.5 (owner 2026-11-27): Haiku 5.5 is slower on calls unless its thinking is turned down,
@@ -66,6 +57,31 @@ function ttsOptions(voiceSpeed) {
   return { encoding: VOICE.tts.encoding, model: VOICE.tts.paced.model, voiceSettings: { ...VOICE.tts.paced.voiceSettings, speed } };
 }
 
+/**
+ * The text-to-speech for an agent's voice: which plugin, and its options. Fish Audio takes the
+ * speed natively; ElevenLabs goes through ttsOptions. An unknown voice id falls back to the
+ * catalogue's first voice. Pure: builds nothing.
+ */
+function voiceSetup(voiceId, voiceSpeed) {
+  const voice = voiceById(voiceId);
+  if (voice.provider === "fish") {
+    return {
+      provider: "fish",
+      options: {
+        apiKey: process.env.FISH_API_KEY,
+        voiceId: voice.providerVoiceId,
+        model: VOICE.fish.model,
+        sampleRate: 16000,
+        latencyMode: "low",
+        speed: Math.min(Math.max(Number(voiceSpeed) || 1, 0.9), VOICE.tts.maxSpeed),
+        temperature: VOICE.fish.temperature,
+        topP: VOICE.fish.topP,
+      },
+    };
+  }
+  return { provider: "elevenlabs", options: { ...ttsOptions(voiceSpeed), voiceId: voice.providerVoiceId, apiKey: process.env.ELEVENLABS_API_KEY } };
+}
+
 function required(name) {
   const value = process.env[name];
   if (!value) throw new Error(`${name} is not set (apps/platform-agent/.env)`);
@@ -85,4 +101,4 @@ const env = {
   anthropicKey: () => process.env.ANTHROPIC_API_KEY || required("ANTHROPIC_API_KEY_EVAL"),
 };
 
-module.exports = { VOICE, TIMING, VOICE_IDS, LANGUAGE_CODES, env, ttsOptions };
+module.exports = { VOICE, TIMING, LANGUAGE_CODES, env, ttsOptions, voiceSetup };

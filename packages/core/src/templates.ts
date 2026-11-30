@@ -195,7 +195,7 @@ Rules:
   },
 ];
 
-export const DEFAULT_AGENT: AgentVoice = { name: "Ava", voiceId: "v_ava", personality: "friendly", speed: 1, language: "English" };
+export const DEFAULT_AGENT: AgentVoice = { name: "Ava", voiceId: "el_eryn", personality: "friendly", speed: 1, language: "English" };
 
 export const BLANK_PROMPT = `You are {agent}, the AI assistant at {business}.
 

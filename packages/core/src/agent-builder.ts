@@ -2,6 +2,7 @@
 // the agent and the workspace. The edits themselves are agent-edits.ts; the
 // API runs the model with those as tools. Pure.
 
+import { voiceById, voiceLabel } from "./voices";
 import { ACTION_LABELS } from "./action-labels";
 import { AFTER_CALL_LABELS, integrationName } from "./connections";
 import { AVAILABLE_INTEGRATIONS } from "./integrations";
@@ -65,7 +66,7 @@ export function builderContext(agent: EditableAgent, ws: BuilderWorkspace): stri
     `Name: ${agent.name}`,
     `Description: ${agent.description || "(none)"}`,
     `Direction: ${agent.direction}`,
-    `Voice: ${v.name} (voice ${v.voiceId}), ${v.personality}, speed ${v.speed}, speaks ${v.language}`,
+    `Voice: ${v.name} (voice ${v.voiceId}: ${voiceLabel(voiceById(v.voiceId))}), ${v.personality}, speed ${v.speed}, speaks ${v.language}`,
     `Welcome message: "${agent.greeting}"`,
     `Speaks for ({business}): ${agent.business?.trim() || `${ws.business || "the workspace's business"} (the workspace's own)`}`,
     "Instructions:",

@@ -1,25 +1,24 @@
 "use client";
 
-// Who speaks: a name, a voice, a personality, speed and language. That's all
-// the tuning a customer gets; the models behind it are ours to choose.
-// Compact dropdowns (owner 2026-11-26: "voices need to be a dropdown").
+// Who speaks: a name, a voice, a personality, speed and language. Voices are
+// ElevenLabs and Fish Audio, labelled with who makes them (owner 2026-12-01);
+// picked in a sheet with samples (../agent/voice-picker.tsx).
 
-import { LANGUAGES, PERSONALITIES, VOICES } from "@outreach/core/voices";
+import { LANGUAGES, PERSONALITIES } from "@outreach/core/voices";
 import type { AgentVoice, Personality } from "@outreach/core/types";
+import { VoicePicker } from "../agent/voice-picker";
 import { Field } from "../ui";
 
 export function VoicePanel({ agent, onChange }: { agent: AgentVoice; onChange: (patch: Partial<AgentVoice>) => void }) {
   const personality = PERSONALITIES.find((p) => p.id === agent.personality);
   return (
     <div className="space-y-4">
+      {/* Not a <Field>: that's a <label>, and a click on a button inside a label fires twice (the sheet opened and shut). */}
+      <div>
+        <span className="label">Voice</span>
+        <VoicePicker voiceId={agent.voiceId} language={agent.language} onPick={(voiceId) => onChange({ voiceId })} />
+      </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Voice">
-          <select className="field" value={agent.voiceId} onChange={(e) => onChange({ voiceId: e.target.value })}>
-            {VOICES.map((voice) => (
-              <option key={voice.id} value={voice.id}>{voice.name} · {voice.accent}, {voice.tone.toLowerCase()}</option>
-            ))}
-          </select>
-        </Field>
         <Field label="Agent's name" hint="What it calls itself on the call.">
           <input className="field" value={agent.name} onChange={(e) => onChange({ name: e.target.value })} />
         </Field>

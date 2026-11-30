@@ -33,8 +33,8 @@ export function seedState(now = new Date()): AppState {
       { id: "chk_happy", label: "Customer is happy", description: "Passed when they say the car is running well" },
     ],
   };
-  const lead = { ...flowFromTemplate(template("lead_follow_up"), now, "Australia/Sydney"), id: "f_lead", numberId: "n_sales", status: "live" as const, agent: { name: "Noah", voiceId: "v_noah", personality: "professional" as const, speed: 1.05, language: "English" } };
-  const desk = { ...flowFromTemplate(template("front_desk"), now, "Australia/Sydney"), id: "f_desk", numberId: "n_main", status: "live" as const, knowledgeIds: ["k_service", "k_warranty"], agent: { name: "Mia", voiceId: "v_mia", personality: "friendly" as const, speed: 1, language: "English" } };
+  const lead = { ...flowFromTemplate(template("lead_follow_up"), now, "Australia/Sydney"), id: "f_lead", numberId: "n_sales", status: "live" as const, agent: { name: "Noah", voiceId: "el_mark", personality: "professional" as const, speed: 1.05, language: "English" } };
+  const desk = { ...flowFromTemplate(template("front_desk"), now, "Australia/Sydney"), id: "f_desk", numberId: "n_main", status: "live" as const, knowledgeIds: ["k_service", "k_warranty"], agent: { name: "Mia", voiceId: "el_hannah", personality: "friendly" as const, speed: 1, language: "English" } };
 
   const people: [string, string, string, number][] = [
     ["Sarah Chen", "+61412555019", "Corolla Hybrid", -27],

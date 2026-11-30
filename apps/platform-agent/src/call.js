@@ -5,6 +5,7 @@ const { ParticipantKind } = require("@livekit/rtc-node");
 const { BackgroundVoiceCancellation, TelephonyBackgroundVoiceCancellation } = require("@livekit/noise-cancellation-node");
 const anthropic = require("@livekit/agents-plugin-anthropic");
 const elevenlabs = require("@livekit/agents-plugin-elevenlabs");
+const fishaudio = require("@livekit/agents-plugin-fishaudio");
 const soniox = require("@livekit/agents-plugin-soniox");
 const { z } = require("zod");
 const { nextStep, answerFormat, lookahead, askedInReply } = require("@outreach/core/workflow-run");
@@ -15,7 +16,7 @@ const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar")
 const { waitForPickup } = require("./phone");
 const { classifyLine } = require("./line-check");
 
-const { VOICE, TIMING, VOICE_IDS, LANGUAGE_CODES, env, ttsOptions } = require("./config");
+const { VOICE, TIMING, LANGUAGE_CODES, env, voiceSetup } = require("./config");
 const { wrapUp } = require("./wrapup");
 const { asksForPhoneNumber, isIncompletePhoneReply } = require("./phone-input");
 
@@ -201,7 +202,10 @@ class PlatformCall {
         apiKey: process.env.SONIOX_API_KEY,
         context: { general: [{ key: "domain", value: `A phone call with ${cfg.business}` }], terms: [cfg.business, cfg.voice.name, "AI assistant"].filter(Boolean) },
       }),
-      tts: new elevenlabs.TTS({ ...ttsOptions(cfg.voice.speed), voiceId: VOICE_IDS[cfg.voice.voiceId] || VOICE_IDS.v_ava, apiKey: process.env.ELEVENLABS_API_KEY }),
+      tts: (() => {
+        const setup = voiceSetup(cfg.voice.voiceId, cfg.voice.speed);
+        return setup.provider === "fish" ? new fishaudio.TTS(setup.options) : new elevenlabs.TTS(setup.options);
+      })(),
       llm: this.llm,
       turnHandling: { turnDetection, endpointing: VOICE.endpointing, interruption: VOICE.interruption },
       maxToolSteps: VOICE.session.maxToolSteps,

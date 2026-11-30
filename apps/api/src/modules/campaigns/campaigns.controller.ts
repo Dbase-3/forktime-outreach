@@ -112,7 +112,12 @@ export class CampaignsController {
       if (locked.length) throw conflict("Pause the campaign to change who it calls, when, or with which agent.", { locked });
     }
     const config = parse(CampaignInputSchema, { ...(current.config as object), ...patch });
-    return campaignOut(await saveVersioned(this.campaigns, { _id: current._id, workspaceId: ctx.workspaceId! }, version, { $set: { config } }, campaignOut, "That campaign"));
+    const saved = campaignOut(await saveVersioned(this.campaigns, { _id: current._id, workspaceId: ctx.workspaceId! }, version, { $set: { config } }, campaignOut, "That campaign"));
+    // A looser limit or "Call any time" takes effect at once for people already waiting.
+    const before = current.config as { maxPerWeek?: number; anyTime?: boolean };
+    if (config.maxPerWeek !== before.maxPerWeek) await this.runner.recheckWeekly(current._id);
+    if (Boolean(config.anyTime) !== Boolean(before.anyTime)) await this.runner.recheckHours(current._id);
+    return saved;
   }
 
   @Post(":id/start")
@@ -148,6 +153,15 @@ export class CampaignsController {
     return { url: await this.triggers.linkOf(ctx.workspaceId!, oid(id, "That campaign"), true) };
   }
 
+  /** "Call now" for one person waiting in a running campaign (the Up next list). */
+  @Post(":id/people/:eid/call-now")
+  async callNow(@Ctx() ctx: RequestContext, @Param("id") id: string, @Param("eid") eid: string) {
+    const c = await this.load(ctx.workspaceId!, id);
+    if (c.status !== "running") throw conflict("Start or resume the campaign first.");
+    if (!(await this.runner.callNow(c._id, oid(eid, "That person")))) throw conflict("They aren't waiting any more: they may be on the phone already.");
+    return { ok: true };
+  }
+
   /** How far it's got: people by state, how the finished ones ended, who's next, the latest calls. */
   @Get(":id/progress")
   async progress(@Ctx() ctx: RequestContext, @Param("id") id: string) {
@@ -165,7 +179,7 @@ export class CampaignsController {
     const upNext = soon.map((e) => {
       const p = soonPeople.find((x) => String(x._id) === String(e.contactId));
       const reach = reachOf(p?.phoneE164);
-      return { name: p?.name ?? "", at: e.nextAttemptAt.toISOString(), zone: reach.zones[0] ?? settings.timezone, wholeCountry: !reach.exact && reach.zones.length > 1, reason: e.waitReason ?? "", country: reach.country ? (LEGAL_HOURS_COUNTRIES[reach.country] ?? null) : null };
+      return { id: String(e._id), name: p?.name ?? "", at: e.nextAttemptAt.toISOString(), zone: reach.zones[0] ?? settings.timezone, wholeCountry: !reach.exact && reach.zones.length > 1, reason: e.waitReason ?? "", country: reach.country ? (LEGAL_HOURS_COUNTRIES[reach.country] ?? null) : null };
     });
     const count = (k: string) => states.find((s) => s._id === k)?.n ?? 0;
     const people = await this.contacts.find({ _id: { $in: recent.flatMap((r) => (r.contactId ? [r.contactId] : [])) }, workspaceId: ctx.workspaceId }, { name: 1, phone: 1 }).lean();

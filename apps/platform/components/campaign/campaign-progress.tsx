@@ -4,10 +4,10 @@
 // they are, how the finished ones ended, when the next call is due, and the
 // latest calls. Read from the engine every few seconds while it runs.
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import Link from "next/link";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { humanize } from "@outreach/core/format";
 import type { Campaign } from "@outreach/core/types";
 import { ws } from "@/lib/api";
@@ -24,7 +24,7 @@ export interface Progress {
   skipped: number;
   results: { result: string; n: number }[];
   nextAt: string | null;
-  upNext?: { name: string; at: string; zone: string; wholeCountry: boolean; reason: string; country: string | null }[];
+  upNext?: { id: string; name: string; at: string; zone: string; wholeCountry: boolean; reason: string; country: string | null }[];
   called: number;
   answered: number;
   recent: { id: string; contact: string; startedAt: string; live: boolean; outcome: string; endReason: string | null; attempt: number; durationSec: number }[];
@@ -90,7 +90,23 @@ export function useCampaignProgress(c: Campaign & { version?: number }, workspac
   return q;
 }
 
-export function CampaignProgress({ p }: { p: Progress }) {
+export function CampaignProgress({ p, campaignId }: { p: Progress; campaignId: string }) {
+  const queries = useQueryClient();
+  const [calling, setCalling] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  /** "Call now": past the campaign's hours and the weekly limit, once (legal hours still apply). */
+  const callNow = async (id: string) => {
+    setCalling(id);
+    setProblem(null);
+    try {
+      await ws(`/campaigns/${campaignId}/people/${id}/call-now`, { method: "POST" });
+      void queries.invalidateQueries({ queryKey: ["campaign-progress"] });
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : "That didn't work.");
+    } finally {
+      setCalling(null);
+    }
+  };
   const finished = p.done + p.skipped;
   const pct = p.people ? Math.round((finished / p.people) * 100) : 0;
   return (
@@ -134,8 +150,15 @@ export function CampaignProgress({ p }: { p: Progress }) {
                 const due = new Date(u.at).getTime() <= Date.now();
                 const why = waitWords(u.reason, u.country);
                 return (
-                  <li key={i} className="flex flex-col">
-                    <span className="truncate">{u.name || "Unknown"}</span>
+                  <li key={u.id ?? i} className="flex flex-col">
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="truncate">{u.name || "Unknown"}</span>
+                      {!due && p.status === "running" && u.id && (
+                        <button type="button" className="btn-ghost h-7 shrink-0 px-2 text-xs" disabled={calling === u.id} onClick={() => void callNow(u.id)} title="Ring them at the next chance, past this campaign's hours and the weekly limit. Legal calling hours still apply in the US, Canada and Australia.">
+                          {calling === u.id ? "Calling…" : "Call now"}
+                        </button>
+                      )}
+                    </span>
                     <span className="text-xs text-fg-3">
                       {due ? (p.status === "running" ? "Due now" : "Due, but the campaign is paused") : `${theirTime(u.at, u.zone)}${why ? ` · ${why}` : ""}`}
                       {!due && u.wholeCountry ? " (hours that suit the whole country: their number doesn't say which time zone)" : ""}
@@ -146,6 +169,7 @@ export function CampaignProgress({ p }: { p: Progress }) {
             </ul>
           </div>
         )}
+        {problem && <p className="text-xs text-rose-700 dark:text-rose-400" role="alert">{problem}</p>}
         {p.results.length > 0 && (
           <div>
             <div className="mb-1.5 text-xs font-medium text-fg-2">How they ended</div>

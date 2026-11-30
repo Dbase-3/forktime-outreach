@@ -138,6 +138,20 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
       { $set: { nextAttemptAt: now } },
     );
     if (res.modifiedCount) this.log.log(`checking ${res.modifiedCount} waiting people again under the new hours rules`);
+    // People another app sent no longer wait for the weekly limit (2026-12-01).
+    const links = await this.enrollments.updateMany({ state: "waiting", source: "link", waitReason: "weekly_cap", nextAttemptAt: { $gt: now } }, { $set: { nextAttemptAt: now, waitReason: "" } });
+    if (links.modifiedCount) this.log.log(`${links.modifiedCount} people sent by a link no longer wait for the weekly limit`);
+  }
+
+  /** "Call now" for one waiting person: due at the next tick, past the campaign's hours and the weekly limit (not the law). */
+  async callNow(campaignId: Types.ObjectId, enrollmentId: Types.ObjectId, now = this.now()): Promise<boolean> {
+    const res = await this.enrollments.updateOne({ _id: enrollmentId, campaignId, state: "waiting" }, { $set: { callNow: true, nextAttemptAt: now, waitReason: "" } });
+    return res.modifiedCount > 0;
+  }
+
+  /** The weekly limit changed: people waiting for it are checked again at once. */
+  async recheckWeekly(campaignId: Types.ObjectId, now = this.now()) {
+    await this.enrollments.updateMany({ campaignId, state: "waiting", waitReason: "weekly_cap", nextAttemptAt: { $gt: now } }, { $set: { nextAttemptAt: now } });
   }
 
   /** Hours changed (a campaign resumed, maybe edited): people waiting only for their hours are checked again at once. */
@@ -247,13 +261,16 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
 
     const reach = reachOf(to);
     // "Call any time": no days or hours of its own; the law still applies where there is one.
-    const rules = { window: cfg.anyTime ? ANY_TIME : { days: cfg.days, startHour: cfg.startHour, endHour: cfg.endHour }, windowZones: cfg.contactTimezone ? reach.zones : [ctx.settings.timezone], reach, fallbackZone: ctx.settings.timezone };
+    // "Call now" skips the campaign's own hours too; the law never.
+    const rules = { window: cfg.anyTime || e.callNow ? ANY_TIME : { days: cfg.days, startHour: cfg.startHour, endHour: cfg.endHour }, windowZones: cfg.contactTimezone ? reach.zones : [ctx.settings.timezone], reach, fallbackZone: ctx.settings.timezone };
     const next = nextCallTime(now, rules);
     if (!next) return skip("no_calling_time");
     if (next.getTime() > now.getTime()) return later(next, whyNotNow(now, rules) ?? "campaign_hours");
 
     // The weekly cap: conversations (answered calls) with this person in the last 7 days, from any campaign.
-    const week = await this.calls.find({ workspaceId: ctx.ws, contactId: e.contactId, test: false, live: false, direction: "outbound", startedAt: { $gte: new Date(now.getTime() - 7 * DAY) }, endReason: { $nin: ["no_answer", "busy", "failed", "voicemail"] } }, { startedAt: 1 }).sort({ startedAt: 1 }).lean();
+    // The weekly limit, across campaigns: not for people another app sent (its workflow decides the timing, owner 2026-12-01) or "Call now".
+    const capped = e.source !== "link" && !e.callNow;
+    const week = !capped ? [] : await this.calls.find({ workspaceId: ctx.ws, contactId: e.contactId, test: false, live: false, direction: "outbound", startedAt: { $gte: new Date(now.getTime() - 7 * DAY) }, endReason: { $nin: ["no_answer", "busy", "failed", "voicemail"] } }, { startedAt: 1 }).sort({ startedAt: 1 }).lean();
     if (week.length >= cfg.maxPerWeek) return later(new Date(week[0].startedAt.getTime() + 7 * DAY), "weekly_cap");
     // Another campaign is on the phone with them right now.
     if (await this.calls.exists({ workspaceId: ctx.ws, contactId: e.contactId, live: true })) return later(new Date(now.getTime() + 15 * 60_000), "on_call");
@@ -279,7 +296,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
       await this.enrollments.updateOne({ _id: claimed._id, state: "dialling" }, { $set: { state: "calling", lastCallId: existing?._id ?? null } });
       return false;
     }
-    await this.enrollments.updateOne({ _id: claimed._id, state: "dialling" }, { $set: { state: "calling", lastCallId: callId, waitReason: "" } });
+    await this.enrollments.updateOne({ _id: claimed._id, state: "dialling" }, { $set: { state: "calling", lastCallId: callId, waitReason: "", callNow: false } });
     this.live.emit(ctx.ws, { type: "campaign", id: String(c._id) });
     this.live.emit(ctx.ws, { type: "call", id: String(callId) });
     try {

@@ -120,7 +120,7 @@ export function CampaignEditor({ id }: { id: string }) {
           />
         </div>
         <aside className="space-y-3 lg:sticky lg:top-20 lg:self-start">
-          {progress.data && <CampaignProgress p={progress.data} />}
+          {progress.data && <CampaignProgress p={progress.data} campaignId={c.id} />}
           <Summary c={c} app={app} count={count} issues={issues} upcoming={check.data?.upcoming.next ?? []} called={progress.data?.called ?? c.called} answered={progress.data?.answered ?? c.answered} />
         </aside>
       </div>

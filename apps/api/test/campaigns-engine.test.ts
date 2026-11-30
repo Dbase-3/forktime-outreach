@@ -593,3 +593,51 @@ describe("hours changed while paused", () => {
     expect(rang).toEqual(["+923001234569"]);
   });
 });
+
+describe("the weekly limit: across campaigns, but not for links; Call now; changing it", () => {
+  it("a person spoken to by another campaign this week waits in a list campaign, is called from a link, and Call now rings them", async () => {
+    const { w, campaign, start, people } = await setup("weekly@example.com");
+    const [p] = await people("W", ["+923001234570"]);
+    const now = new Date("2026-12-08T10:00:00Z");
+    runner.now = () => now;
+    // Answered yesterday by some other campaign.
+    await calls.create({ workspaceId: new Types.ObjectId(w.id), agentId: new Types.ObjectId(), contactId: p._id, direction: "outbound", startedAt: new Date(now.getTime() - 86_400_000), live: false, test: false, endReason: "caller_hung_up", outcome: "done", campaignId: new Types.ObjectId() });
+    const rang: string[] = [];
+    // Other tests' campaigns are still running in this database: count only this person's calls.
+    runner.dialer = { place: async (o) => void (o.to === "+923001234570" && rang.push(o.to)) };
+
+    const list = await campaign({ audience: { list: "W", filter: { match: "all", rules: [] } }, anyTime: true, maxPerWeek: 1, followUps: [], writeBacks: [] });
+    await start(list);
+    await runner.tick(now);
+    expect(rang).toEqual([]);
+    let progress = (await w.agent.get(`${w.ws}/campaigns/${list.id}/progress`)).body;
+    expect(progress.upNext[0]).toMatchObject({ reason: "weekly_cap" });
+
+    // Raising the limit takes effect at once.
+    const fresh = (await w.agent.get(`${w.ws}/campaigns/${list.id}`)).body;
+    await w.agent.patch(`${w.ws}/campaigns/${list.id}`).send({ version: fresh.version, maxPerWeek: 2 }).expect(200);
+    await runner.tick(now);
+    expect(rang).toEqual(["+923001234570"]);
+    await ended((await calls.findOne({ campaignId: new Types.ObjectId(list.id) }).lean())!._id, "caller_hung_up", "done");
+
+    // A link campaign: the sender decides the timing, so the limit doesn't hold them.
+    const link = await campaign({ mode: "always", trigger: { kind: "webhook" }, anyTime: true, maxPerWeek: 1, followUps: [], writeBacks: [] });
+    await start(link);
+    const url = (await w.agent.get(`${w.ws}/campaigns/${link.id}/link`)).body.url as string;
+    await request(app.getHttpServer()).post(new URL(url).pathname.replace(/^\/api\/v1/, "")).send({ phone: "+923001234570" }).expect(202);
+    await runner.tick(now);
+    expect(rang).toEqual(["+923001234570", "+923001234570"]);
+    await ended((await calls.findOne({ campaignId: new Types.ObjectId(link.id) }).lean())!._id, "caller_hung_up", "done");
+
+    // A third campaign with set hours that are shut now: Call now rings them anyway, once.
+    const shut = await campaign({ audience: { list: "W", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], startHour: 19, endHour: 20, maxPerWeek: 1, followUps: [], writeBacks: [] });
+    await start(shut);
+    await runner.tick(now);
+    progress = (await w.agent.get(`${w.ws}/campaigns/${shut.id}/progress`)).body;
+    expect(rang).toHaveLength(2);
+    await w.agent.post(`${w.ws}/campaigns/${shut.id}/people/${progress.upNext[0].id}/call-now`).expect(201);
+    await runner.tick(now);
+    expect(rang).toHaveLength(3);
+    expect(await enrollments.findOne({ campaignId: new Types.ObjectId(shut.id) }).lean()).toMatchObject({ state: "calling", callNow: false });
+  });
+});

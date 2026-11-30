@@ -331,8 +331,10 @@ describe("call screening and voicemail messages (owner 2026-12-01)", () => {
     const { call, reports } = phoneCall({ action: "leave_message", text: "" });
     call.classify = async () => "screening";
     call.filed = { outcome: "booked", summary: "Booked." };
+    call.whoNow = async () => "person";
     await call.screenFirstTurn({ textContent: apple });
-    call.onItem({ role: "user", textContent: "Hi, yes, this is Sam." });
+    expect(await call.whileScreening({ textContent: "Hi, yes, this is Sam." })).toBe(false); // the code answers: the welcome again
+    expect(await call.whileScreening({ textContent: "Sure, go on." })).toBe(true); // then ordinary turns
     await call.closeCall("caller_hung_up");
     expect(reports.find((e) => e.type === "ended")).toMatchObject({ endReason: "caller_hung_up", outcome: "booked" });
   });
@@ -350,5 +352,57 @@ describe("call screening and voicemail messages (owner 2026-12-01)", () => {
     expect(call.session.replies[0]).toMatchObject({ toolChoice: "none", allowInterruptions: false });
     expect(call.messageLeft).toBe(true);
     expect(ended).toBe("voicemail");
+  });
+});
+
+describe("after call screening: wait for the person, then the welcome again (Aadeel's call, 2026-12-01)", () => {
+  const { parseAfterScreening } = require("../src/line-check");
+  const { screeningIntro } = require("../src/call");
+  const phoneCall = () => {
+    const { call, reports } = makeCall();
+    call.cfg.voicemail = { action: "leave_message", text: "" };
+    call.cfg.greeting = "Hi Aadeel, this is Jasmine, an AI assistant. This call is recorded.";
+    call.log = { log() {}, warn() {} };
+    call.session = { interrupt() {}, said: [], replies: [], say(text) { this.said.push(text); return { waitForPlayout: async () => undefined }; }, generateReply(o) { this.replies.push(o); return { waitForPlayout: async () => undefined }; }, close: async () => undefined };
+    call.ctx.shutdown = () => {};
+    call.api.flush = async () => {};
+    call.classify = async () => "screening";
+    return { call, reports };
+  };
+  const apple = "Hi, if you record your name and reason for calling, I'll see if this person is available.";
+
+  it("reads the judgement; unclear is a person", () => {
+    expect(parseAfterScreening("assistant")).toBe("assistant");
+    expect(parseAfterScreening("Person.")).toBe("person");
+    expect(parseAfterScreening("")).toBe("person");
+  });
+
+  it("the introduction asks for no question or pitch, and carries why", () => {
+    expect(screeningIntro("Northside", "SEO for restaurants")).toMatch(/No question, no offer, no question mark/);
+    expect(screeningIntro("Northside", "SEO for restaurants")).toMatch(/\(SEO for restaurants\)/);
+  });
+
+  it("the assistant's 'please stay on the line' isn't answered; the person hears the welcome again", async () => {
+    const { call, reports } = phoneCall();
+    await call.screenFirstTurn({ textContent: apple });
+    call.whoNow = async () => "assistant";
+    expect(await call.whileScreening({ textContent: "Thanks. Please stay on the line." })).toBe(false);
+    expect(call.session.said).toEqual([]);
+    await call.onSilence(); // waiting quietly: no "are you still there?"
+    expect(call.session.replies.filter((r) => /still there/i.test(r.instructions || ""))).toEqual([]);
+    call.whoNow = async () => "person";
+    expect(await call.whileScreening({ textContent: "Hello." })).toBe(false);
+    expect(call.session.said).toEqual(["Hi Aadeel, this is Jasmine, an AI assistant. This call is recorded."]);
+    expect(reports.filter((e) => e.type === "line").map((e) => e.line.text)).toEqual([apple, "Thanks. Please stay on the line.", "Hello."]);
+  });
+
+  it("nobody comes on: three quiet spells end it as not reached", async () => {
+    const { call, reports } = phoneCall();
+    await call.screenFirstTurn({ textContent: apple });
+    await call.onSilence();
+    await call.onSilence();
+    await call.onSilence();
+    await call.finalizing;
+    expect(reports.find((e) => e.type === "ended")).toMatchObject({ endReason: "no_answer", outcome: "no_answer" });
   });
 });

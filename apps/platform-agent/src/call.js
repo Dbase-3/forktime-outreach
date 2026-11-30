@@ -14,7 +14,7 @@ const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
 const { waitForPickup } = require("./phone");
-const { classifyLine } = require("./line-check");
+const { classifyLine, whoAfterScreening } = require("./line-check");
 
 const { VOICE, TIMING, env, voiceSetup } = require("./config");
 const { listenFor } = require("@outreach/core/languages");
@@ -29,6 +29,7 @@ class PlatformAgent extends voice.Agent {
   }
   async onUserTurnCompleted(_chatCtx, newMessage) {
     if (!(await this.call.screenFirstTurn(newMessage))) throw new voice.StopResponse();
+    if (!(await this.call.whileScreening(newMessage))) throw new voice.StopResponse();
     if (!this.call.acceptCallerTurn(newMessage)) throw new voice.StopResponse();
   }
   /** Keeps what the model says in each reply, so `note` knows whether the next line was already said in it. */
@@ -74,6 +75,15 @@ function runAction(step, detail, test, connected = []) {
   return { line: `${what} (for the team to do)`, tag, tell: `Noted for the team: ${what}. Tell them the team will confirm it shortly.` };
 }
 
+/** What the agent says to a phone's call screening (owner 2026-12-01): an introduction only, never a question or a pitch. Pure. */
+function screeningIntro(business, why) {
+  return (
+    "Their phone's call-screening assistant answered: it shows the person what you say, so they can decide to pick up. " +
+    `Say only this, in one or two short sentences: your name, that you're an AI assistant from ${business}, and why you're calling${why ? ` (${why})` : ""}. ` +
+    "No question, no offer, no question mark, nothing else. Then stop and wait."
+  );
+}
+
 class PlatformCall {
   constructor({ ctx, api, cfg, vad, log = console }) {
     this.ctx = ctx;
@@ -104,6 +114,8 @@ class PlatformCall {
     this.doNotCall = false;
     /** Who answered (a phone call we placed): replaced in tests. */
     this.classify = (text) => classifyLine({ llmModel: this.llm, firstHeard: text, ChatContext: llm.ChatContext, log: this.log });
+    /** After call screening: still its assistant, or the person? Replaced in tests. */
+    this.whoNow = (screening, heard) => whoAfterScreening({ llmModel: this.llm, screening, heard, ChatContext: llm.ChatContext, log: this.log });
   }
 
   /**
@@ -120,23 +132,45 @@ class PlatformCall {
     if (kind === "person") return true;
     this.log.log(`[Call] a ${kind} answered`);
     // The turn is dropped from the conversation, so it goes on the transcript here.
-    if (kind === "screening") this.screening = { at: this.lines.length };
+    if (kind === "screening") this.screening = { at: this.lines.length, heard: text, waiting: true };
     this.onItem({ role: "user", textContent: text });
     void (kind === "screening" ? this.atScreening() : this.atRecording(kind));
     return false;
   }
 
-  /** The phone's call screening: say who's calling and why (in the agent's language), then keep listening for the person. */
+  /**
+   * The phone's call screening: one short introduction (who, AI assistant, business, why), in the
+   * agent's language, then silence until a person comes on (whileScreening). Asked for "no question"
+   * in looser words, the model pitched and asked one (Aadeel's call, 2026-12-01).
+   */
   async atScreening() {
     if (this.session && typeof this.session.interrupt === "function") this.session.interrupt();
     for (let waited = 0; this.userState === "speaking" && waited < 10_000; waited += 200) await sleep(200);
     if (this.ended) return;
-    this.session.generateReply({
-      instructions:
-        "Their phone's call-screening assistant answered: it shows the person what you say, and they may pick up. In one or two short sentences say your name, that you're an AI assistant from " +
-        `${this.cfg.business}, who you're calling for and why. Then stop: no question yet. If the person comes on the line, carry on the call as normal.`,
-      toolChoice: "none",
-    });
+    const why = (this.cfg.history && this.cfg.history.purpose) || this.cfg.flow.description || "";
+    this.session.generateReply({ instructions: screeningIntro(this.cfg.business, why), toolChoice: "none", allowInterruptions: false });
+  }
+
+  /**
+   * While call screening holds the line: each line is checked. The screening assistant again ("Please
+   * stay on the line") is not answered. The person picking up hears the welcome (AI assistant,
+   * recorded) from the start, since what was said so far went to the assistant. True = an ordinary turn.
+   */
+  async whileScreening(message) {
+    if (!this.screening || !this.screening.waiting || this.ended) return true;
+    const text = (message && message.textContent ? message.textContent : "").trim();
+    if (!text) return false;
+    const who = await this.whoNow(this.screening.heard, text);
+    this.onItem({ role: "user", textContent: text });
+    if (who !== "person") {
+      this.log.log("[Call] the screening assistant again: not answered");
+      return false;
+    }
+    this.screening.waiting = false;
+    this.silences = 0;
+    this.log.log("[Call] the person picked up after call screening");
+    this.session.say(this.cfg.greeting, { allowInterruptions: true, addToChatCtx: true });
+    return false;
   }
 
   /**
@@ -568,6 +602,11 @@ class PlatformCall {
   async onSilence() {
     if (this.ended || this.pending || this.userState === "speaking") return;
     this.silences += 1;
+    // Waiting for the person behind call screening: no "are you still there?" to the assistant.
+    if (this.screening && this.screening.waiting) {
+      if (this.silences >= 3) return this.finalize("agent_ended");
+      return;
+    }
     if (this.silences >= 2) return this.finalize("agent_ended");
     if (this.awaitingPhone) {
       this.phoneFragments = [];
@@ -616,7 +655,7 @@ class PlatformCall {
       }
     }
     // Call screening answered and the person never came on: not reached (the campaign tries again).
-    if (this.screening && !lines.slice(this.screening.at + 1).some((l) => l.who === "caller")) {
+    if (this.screening && this.screening.waiting) {
       endReason = "no_answer";
       filed = { outcome: "no_answer", summary: "Their phone's call screening answered; the agent said who was calling, but they didn't pick up." };
     }
@@ -628,4 +667,4 @@ class PlatformCall {
   }
 }
 
-module.exports = { PlatformCall, runAction };
+module.exports = { PlatformCall, runAction, screeningIntro };

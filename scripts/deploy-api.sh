@@ -32,6 +32,11 @@ else
   pm2 start dist/main.js --name lisna-api --cwd $DIR/apps/api --node-args="--enable-source-maps --max-old-space-size=512" --max-memory-restart 600M
 fi
 pm2 save >/dev/null
-sleep 4
-curl -fsS -m 5 http://127.0.0.1:4300/healthz && echo " <- healthy"
+# The 1 GB droplet takes 5 to 15 s to start Nest: wait up to 30 s for the health check.
+for i in \$(seq 1 15); do
+  curl -fsS -m 3 http://127.0.0.1:4300/healthz 2>/dev/null && { echo " <- healthy"; exit 0; }
+  sleep 2
+done
+echo "Not healthy after 30 s: check 'pm2 logs lisna-api'." >&2
+exit 1
 REMOTE

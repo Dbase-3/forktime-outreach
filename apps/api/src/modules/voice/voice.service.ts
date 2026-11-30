@@ -6,7 +6,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { businessOf } from "@outreach/core/variables";
 import { dataSchema, structuredResult } from "@outreach/core/agent-data";
-import { INLINE_KNOWLEDGE_CHARS, callOutcomes, type CallSetup } from "@outreach/core/call-instructions";
+import { INLINE_KNOWLEDGE_CHARS, callOutcomes, type CallHistory, type CallSetup } from "@outreach/core/call-instructions";
 import { AFTER_CALL_LABELS, integrationName, needsConnection } from "@outreach/core/connections";
 import { CRMS, addDays, bookingCalendarOf, dateIn, describeSlots, whenLabel } from "@outreach/core/calendar";
 import { callNote, personOf } from "@outreach/core/crm";
@@ -265,6 +265,33 @@ export class VoiceService {
       crms: CRMS.filter((c) => connected.includes(c)),
       maxCallMinutes: call.test ? 10 : 15,
       voicemail: call.direction === "outbound" && call.toNumber ? await this.voicemailFor(call, values) : null,
+      history: call.contactId ? await this.historyOf(call, draft, values, validZone(draft.timezone) || validZone(settings.timezone) || "UTC") : null,
+    };
+  }
+
+  /**
+   * What the agent knows from earlier calls with this person (owner 2026-11-26): which call this is,
+   * what happened on the answered ones (newest first), answers they gave that aren't already among
+   * the contact's fields, and why this call is being made (a campaign link's purpose). A real call
+   * leaves test calls out; a test call sees everything.
+   */
+  private async historyOf(call: { _id: Types.ObjectId; workspaceId: Types.ObjectId; contactId?: Types.ObjectId | null; startedAt: Date; test?: boolean | null; enrollmentId?: Types.ObjectId | null }, draft: AgentDraft, values: Record<string, string>, tz: string): Promise<CallHistory> {
+    const filter = { workspaceId: call.workspaceId, contactId: call.contactId, _id: { $ne: call._id }, live: false, startedAt: { $lt: call.startedAt }, endReason: { $nin: ["no_answer", "busy", "failed", "voicemail"] }, ...(call.test ? {} : { test: { $ne: true } }) };
+    const [earlier, answered, enrollment] = await Promise.all([
+      this.calls.find(filter, { startedAt: 1, outcome: 1, summary: 1, saved: 1 }).sort({ startedAt: -1 }).limit(20).lean(),
+      this.calls.countDocuments(filter),
+      call.enrollmentId ? this.enrollments.findById(call.enrollmentId, { purpose: 1 }).lean() : null,
+    ]);
+    const labels = new Map(dataSchema(draft).map((f) => [f.key, f.label || f.key.replace(/_/g, " ")]));
+    const known = new Map<string, string>();
+    for (const c of [...earlier].reverse()) for (const [k, v] of Object.entries((c.saved ?? {}) as Record<string, string>)) if (v && !values[k]) known.set(k, String(v).slice(0, 200));
+    const day = new Intl.DateTimeFormat("en-AU", { timeZone: tz, weekday: "short", day: "numeric", month: "short" });
+    return {
+      callNumber: answered + 1,
+      lastCall: earlier[0] ? agoWords(earlier[0].startedAt, call.startedAt) : null,
+      calls: earlier.slice(0, 5).map((c) => ({ when: day.format(c.startedAt).replace(",", ""), outcome: c.outcome ?? "", summary: (c.summary ?? "").slice(0, 400) })),
+      known: [...known].slice(0, 20).map(([k, v]) => ({ key: k, label: labels.get(k) ?? k.replace(/_/g, " "), value: v })),
+      purpose: enrollment?.purpose ?? "",
     };
   }
 
@@ -376,6 +403,8 @@ export class VoiceService {
       const tz = validZone(draft.timezone) || validZone(settings.timezone) || "UTC";
       const note = callNote({ agent: draft.agent.name, when: whenLabel((call.startedAt ?? new Date()).toISOString(), tz), outcome: o.outcome, summary: o.summary, saved: o.saved, schema: dataSchema(draft), keys: o.keys });
       await crm.addNote(id, note.title, note.body);
+      // Tags a GHL workflow can branch on ("lisna-booked": stop; "lisna-not-now": wait a month).
+      if (crm.addTags && o.outcome && o.outcome !== "in progress") await crm.addTags(id, ["lisna", `lisna-${o.outcome.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`]);
       return `saved ${person.name || person.phone || person.email} to ${name}, with a note of the call${call.test ? " (test call, really saved)" : ""}`;
     } catch (err) {
       const why = err instanceof ProviderError ? err.message : "it didn't answer";
@@ -503,6 +532,16 @@ export class VoiceService {
     const passages = await this.index.search(call.workspaceId, query, { agentId: String(call.agentId), limit: 3 });
     return { passages: passages.map((p) => ({ docName: p.docName, heading: p.heading, text: p.text })) };
   }
+}
+
+/** "today", "yesterday", "5 days ago", "3 weeks ago", "2 months ago". */
+function agoWords(then: Date, now: Date): string {
+  const days = Math.floor((now.getTime() - then.getTime()) / 86_400_000);
+  if (days < 1) return "earlier today";
+  if (days === 1) return "yesterday";
+  if (days < 14) return `${days} days ago`;
+  if (days < 60) return `${Math.round(days / 7)} weeks ago`;
+  return `${Math.round(days / 30)} months ago`;
 }
 
 /** "Sydney" for Australia/Sydney: how people name a time zone. */

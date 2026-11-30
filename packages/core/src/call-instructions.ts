@@ -28,7 +28,43 @@ export interface CallSetup {
   test: boolean;
   /** A connected calendar the agent books into during the call (check_times / book_time). */
   calendar?: { provider: string; name: string } | null;
+  /** Earlier calls with this person, and why this one is being made (campaign calls). */
+  history?: CallHistory | null;
 }
+
+/** What we know from earlier calls with this person (the API builds it; owner 2026-11-26: "does the agent know it's a second call?"). */
+export interface CallHistory {
+  /** This is call number N with them (counting calls they answered). */
+  callNumber: number;
+  /** When the last answered call was, in words ("3 days ago"), or null. */
+  lastCall: string | null;
+  /** Answered calls, newest first (at most 5). */
+  calls: { when: string; outcome: string; summary: string }[];
+  /** Answers they gave on earlier calls (`key` = the field, so the question that asks it can say so). */
+  known: { key?: string; label: string; value: string }[];
+  /** Why this call is being made, from whatever started it (a GHL step's "1-week check-in"), or "". */
+  purpose: string;
+}
+
+/** The "Earlier calls" part of the instructions, or "" when there's nothing to say. Pure. */
+export function historySection(h: CallHistory | null | undefined): string {
+  if (!h || (!h.calls.length && !h.purpose.trim())) return "";
+  const lines = ["# Earlier calls with them"];
+  if (h.calls.length) {
+    lines.push(`- This is call ${h.callNumber} with them${h.lastCall ? `; the last one was ${h.lastCall}` : ""}.`);
+    lines.push("- What happened, newest first:", ...h.calls.map((c) => `  - ${c.when}: ${humanizeOutcome(c.outcome)}.${c.summary ? ` ${c.summary}` : ""}`));
+    if (h.known.length) lines.push("- What they told you before:", ...h.known.map((k) => `  - ${k.label}: ${k.value}`));
+  } else lines.push("- You haven't spoken with them before.");
+  if (h.purpose.trim()) lines.push(`- The purpose of this call: ${h.purpose.trim()}`);
+  if (h.calls.length) {
+    lines.push(
+      "Speak as someone who has talked with them before, and bring up what was said only when it helps. When the workflow asks something listed under \"What they told you before\", don't ask it as if for the first time: check it briefly (\"Last time you mentioned …, is that still right?\") and note their answer.",
+    );
+  }
+  return lines.join("\n");
+}
+
+const humanizeOutcome = (o: string) => (o ? o.replace(/_/g, " ") : "no outcome");
 
 /** What the model is told when the workflow is at a Book step on the connected calendar. */
 export const BOOK_NOW =
@@ -64,6 +100,22 @@ function describeAhead(ahead: Ahead): string {
     return `${lead} say "${[...c.then.say, c.then.question].join(" ")}" (ending with the question), then call note.`;
   };
   return [`Once you've asked it and they answer it, reply in one turn (a reply to anything else, like the welcome, is not an answer: then just ask it, with no note): first say the words out loud (a word to acknowledge, then the line below in your own words, dropping any part they've already heard, like who you are), then call note with their answer to "${ahead.field}". Words first, then the note. But if your instructions say to read this answer back, this turn is only the read-back: no note, no next line until they confirm.`, ...ahead.cases.map(line)].join("\n");
+}
+
+/**
+ * The question being asked now, or next, was answered on an earlier call: said right where the
+ * line is, because the "Earlier calls" section alone didn't stop the model asking it cold
+ * (turn-eval 2026-12-01: 8 of 8 asked as new).
+ */
+function askedBefore(history: CallHistory | null | undefined, position: Position, ahead?: Ahead | null): string {
+  const known = new Map((history?.known ?? []).filter((k) => k.key).map((k) => [k.key as string, k.value]));
+  if (!known.size) return "";
+  const fields = new Set<string>();
+  if (position.next.kind === "ask" && position.next.step.field) fields.add(position.next.step.field);
+  for (const c of ahead?.cases ?? []) if (c.then.kind === "ask" && c.then.field) fields.add(c.then.field);
+  const hits = [...fields].filter((f) => known.has(f));
+  if (!hits.length) return "";
+  return `\n${hits.map((f) => `They answered "${f}" on an earlier call: "${known.get(f)}". When you get to that question, don't ask it as if it's new: check it in your own words, like "Last time you said ${known.get(f)}, is that still right?", then stop and wait for their reply. No note in that turn: once they reply, note the answer they give (the old one if they confirm it, or the new one).`).join("\n")}`;
 }
 
 /**
@@ -111,6 +163,7 @@ You are speaking on a live phone call as ${values.agent}, the AI assistant for $
 - ${comingDays(setup.flow.timezone || "UTC", now)}
   Work out any day they name ("next Monday", "this Friday") from this list, never in your head.
 ${facts}${setup.test ? "\n- This is a test call by the business owner. Act exactly as on a real call." : ""}`,
+    historySection(setup.history),
     `# The workflow
 The call follows a workflow that the system runs. You never pick the next step yourself.
 - When they answer the current question, save it with note. If "Right now" shows what comes after their answer, give it in that same reply: a few words to acknowledge, the next line, and the note. Otherwise call note first and wait: its result tells you what to say. If you're not sure what they meant, ask again rather than noting a guess.
@@ -128,7 +181,7 @@ The call follows a workflow that the system runs. You never pick the next step y
         : ""
     }
 
-Right now: ${rightNow(setup, position)}${ahead ? `\n${describeAhead(ahead)}` : ""}`,
+Right now: ${rightNow(setup, position)}${ahead ? `\n${describeAhead(ahead)}` : ""}${askedBefore(setup.history, position, ahead)}`,
     setup.calendar
       ? `# Booking
 You can book into ${setup.calendar.name}. check_times gives the free times; book_time books one.

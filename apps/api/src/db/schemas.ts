@@ -261,6 +261,7 @@ export const CampaignSchema = new Schema(
     round: { type: String, default: "" }, // "on a schedule": the last round enrolled
     changeCursor: { type: ObjectId, default: null }, // "when a field changes": the last change-log row read
     pausedReason: { type: String, default: null }, // why it paused itself, shown on its page
+    triggerToken: { type: String, select: false }, // "From another app": the secret in its link (/hooks/campaigns/<token>)
     version: { type: Number, default: 1 },
     deletedAt: { type: Date, default: null },
   },
@@ -268,6 +269,7 @@ export const CampaignSchema = new Schema(
 );
 CampaignSchema.index({ workspaceId: 1, deletedAt: 1, status: 1 });
 CampaignSchema.index({ status: 1, deletedAt: 1 });
+CampaignSchema.index({ triggerToken: 1 }, { unique: true, partialFilterExpression: { triggerToken: { $type: "string" } } });
 
 /** A watched contact field changed (common/contact-changes.ts). Kept 90 days. */
 export const ContactChangeSchema = new Schema(
@@ -277,7 +279,7 @@ export const ContactChangeSchema = new Schema(
     field: { type: String, required: true },
     from: { type: String, default: "" },
     to: { type: String, default: "" },
-    source: { type: String, enum: ["edit", "import", "call", "sync"], required: true },
+    source: { type: String, enum: ["edit", "import", "call", "sync", "link"], required: true },
   },
   opts,
 );
@@ -305,12 +307,16 @@ export const EnrollmentSchema = new Schema(
     lockedUntil: { type: Date, default: null }, // a claim that outlives this is a crashed one
     lastCallId: { type: ObjectId, default: null },
     result: { type: String, default: "" }, // done: the outcome, or no_answer / busy / failed; skipped: why
+    source: { type: String, default: "campaign" }, // campaign (its audience), follow_up, link (another app sent them)
+    purpose: { type: String, default: "" }, // why this call, as the sender said ("1-week check-in"): told to the agent
+    consent: { type: Mixed, default: null }, // what the sender said about consent: { given, source }
   },
   opts,
 );
 EnrollmentSchema.index({ campaignId: 1, contactId: 1, round: 1 }, { unique: true });
 EnrollmentSchema.index({ campaignId: 1, state: 1, nextAttemptAt: 1 });
 EnrollmentSchema.index({ state: 1, lockedUntil: 1 });
+EnrollmentSchema.index({ campaignId: 1, contactId: 1, createdAt: -1 });
 
 // ---- Calls ----
 

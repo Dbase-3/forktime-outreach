@@ -74,7 +74,7 @@ describe("lookahead: the next line for each answer, so the model can say it in t
     expect(at({ first_name: "Ann" })).toEqual({
       field: "keen",
       cases: [
-        { when: "Yes", then: { kind: "ask", say: ["Love it."], question: "Which size?" } },
+        { when: "Yes", then: { kind: "ask", say: ["Love it."], question: "Which size?", field: "size" } },
         { when: "No", then: { kind: "end" } },
       ],
     });
@@ -82,7 +82,7 @@ describe("lookahead: the next line for each answer, so the model can say it in t
 
   it("a choice that leads to an action waits for the result; the other goes straight on", () => {
     expect(at({ keen: "Yes", first_name: "Ann" }, new Set(["s1"]))?.cases).toEqual([
-      { when: "Small", then: { kind: "ask", say: [], question: "Your name, Ann?" } },
+      { when: "Small", then: { kind: "ask", say: [], question: "Your name, Ann?", field: "who" } },
       { when: "Large", then: { kind: "wait" } },
     ]);
   });

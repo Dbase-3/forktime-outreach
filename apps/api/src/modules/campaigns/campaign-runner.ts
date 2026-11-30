@@ -315,6 +315,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     // Between full passes, only people added or changed since the last look (2 minutes of overlap).
     const changed: FilterQuery<Row<"Contact">>[] = full || !c.scannedAt ? [] : [{ updatedAt: { $gte: new Date(c.scannedAt.getTime() - 2 * 60_000) } }];
     const t = cfg.trigger;
+    if (t.kind === "webhook") return; // people arrive through its link (campaign-triggers.ts), not from the audience
     let added = 0;
     const set: Record<string, unknown> = { scannedAt: now, ...(full ? { fullScanAt: now } : {}) };
     if (t.kind === "added") {
@@ -413,7 +414,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
       if (f.action !== "call" || f.outcome !== call.outcome) continue;
       await this.enrollments.updateOne(
         { campaignId: c._id, contactId: call.contactId, round: `after:${String(call._id)}:${f.id}` },
-        { $setOnInsert: { workspaceId: c.workspaceId, state: "waiting", attempt: 0, nextAttemptAt: new Date(now.getTime() + f.afterDays * DAY), agentId: f.agentId && f.agentId !== cfg.agentId && Types.ObjectId.isValid(f.agentId) ? new Types.ObjectId(f.agentId) : null } },
+        { $setOnInsert: { workspaceId: c.workspaceId, source: "follow_up", state: "waiting", attempt: 0, nextAttemptAt: new Date(now.getTime() + f.afterDays * DAY), agentId: f.agentId && f.agentId !== cfg.agentId && Types.ObjectId.isValid(f.agentId) ? new Types.ObjectId(f.agentId) : null } },
         { upsert: true },
       );
     }

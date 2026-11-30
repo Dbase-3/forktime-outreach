@@ -180,6 +180,19 @@ function AgentSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit
 function AudienceSection({ c, app, edit, count, skipped }: { c: Campaign; app: Loaded; edit: Edit; count: number; skipped: { doNotCall: number; badPhone: number } }) {
   const listsQuery = useQuery({ queryKey: ["contact-lists", app.workspace.id], queryFn: contactLists });
   const lists = [...new Set([...(listsQuery.data ?? []), ...(c.audience.list ? [c.audience.list] : [])])].sort();
+  if (c.mode === "always" && c.trigger.kind === "webhook") {
+    // People come from the link, not from a list: the list is only where they're filed.
+    const setList = (v: string) => edit((x) => ({ ...x, audience: { ...x.audience, list: v.trimStart() || null } }));
+    return (
+      <Section title="Who to call">
+        <p className="mb-2 text-sm text-fg-2">Whoever GHL (or another app) sends to this campaign&apos;s link. New people are added to your contacts by their number.</p>
+        <Row label="Add them to list">
+          <input className="field sm:w-72" list="campaign-lists" value={c.audience.list ?? ""} onChange={(e) => setList(e.target.value)} placeholder="e.g. From GHL" aria-label="List" />
+          <datalist id="campaign-lists">{lists.map((l) => <option key={l} value={l} />)}</datalist>
+        </Row>
+      </Section>
+    );
+  }
   const fields = allColumns(app.fieldDefs).filter((f) => !["lists", "last_call", "last_outcome", "created"].includes(f.key));
   return (
     <Section title="Who to call" aside={<span className="font-mono text-xs text-fg-3">{count} {count === 1 ? "person" : "people"}</span>}>
@@ -207,13 +220,14 @@ const TRIGGERS: { kind: Trigger["kind"]; label: string }[] = [
   { kind: "date_field", label: "Around a date" },
   { kind: "field_change", label: "When a field changes" },
   { kind: "schedule", label: "On a schedule" },
+  { kind: "webhook", label: "From GHL or another app" },
 ];
 
 function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit }) {
   const dateFields = app.fieldDefs.filter((d) => d.type === "date");
   const hours = Array.from({ length: 24 }, (_, h) => h);
   const setTrigger = (kind: Trigger["kind"]) => {
-    const t: Trigger = kind === "date_field" ? { kind, field: dateFields[0]?.key ?? "", offsetDays: 30, when: "after" } : kind === "field_change" ? { kind, field: app.fieldDefs[0]?.key ?? "", becomes: "" } : kind === "schedule" ? { kind, every: "week", time: "10:00" } : { kind: "added" };
+    const t: Trigger = kind === "date_field" ? { kind, field: dateFields[0]?.key ?? "", offsetDays: 30, when: "after" } : kind === "field_change" ? { kind, field: app.fieldDefs[0]?.key ?? "", becomes: "" } : kind === "schedule" ? { kind, every: "week", time: "10:00" } : kind === "webhook" ? { kind } : { kind: "added" };
     edit((x) => ({ ...x, trigger: t }));
   };
   const t = c.trigger;
@@ -263,6 +277,7 @@ function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit 
                 <p className="w-full text-fg-3">Calls people whose field changes to this after you start it: by hand, an import or a call. People who already have it aren&apos;t called.</p>
               </div>
             )}
+            {t.kind === "webhook" && <CampaignLink c={c} />}
             {t.kind === "schedule" && (
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="text-fg-3">Every</span>
@@ -424,6 +439,52 @@ function AfterCallSection({ c, app, edit }: { c: Campaign; app: AppState; edit: 
         </div>
       </div>
     </Section>
+  );
+}
+
+/** "From GHL or another app": the campaign's secret link, how to use it in a GHL workflow, and a way to replace it. */
+function CampaignLink({ c }: { c: Campaign }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const load = async (renew = false) => {
+    setProblem(null);
+    try {
+      setUrl((await ws<{ url: string }>(`/campaigns/${c.id}/link${renew ? "/new" : ""}`, renew ? { method: "POST" } : {})).url);
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : "Couldn't load the link.");
+    }
+  };
+  const copy = async () => {
+    if (!url) return;
+    await navigator.clipboard?.writeText(url);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+  return (
+    <div className="space-y-3 text-sm">
+      <p className="text-fg-3">Another app sends people to this campaign&apos;s link, and they&apos;re called. Your calling hours, retries, weekly limit and do-not-call list still apply, and someone already waiting isn&apos;t called twice.</p>
+      {url ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <code className="min-w-0 flex-1 truncate rounded-md bg-subtle px-2 py-1.5 font-mono text-xs text-fg-2">{url}</code>
+          <button type="button" className="btn-secondary h-8 px-3 text-sm" onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</button>
+          <Confirm title="Make a new link?" body="The old link stops working at once: update it in GHL too." action="Make a new link" onConfirm={() => void load(true)} trigger={<button type="button" className="btn-ghost h-8 px-2 text-sm">New link</button>} />
+        </div>
+      ) : (
+        <button type="button" className="btn-secondary h-8 px-3 text-sm" onClick={() => void load()}>Show the link</button>
+      )}
+      {problem && <p className="text-rose-700 dark:text-rose-400" role="alert">{problem}</p>}
+      {c.status === "draft" && <p className="text-fg-3">The link starts calling people once you start the campaign.</p>}
+      <div className="rounded-lg bg-subtle p-3 text-fg-2">
+        <div className="mb-1.5 font-medium text-fg">In your GHL workflow</div>
+        <ol className="list-decimal space-y-1 pl-5">
+          <li>Add a <span className="font-medium">Webhook</span> action, method POST, with this link as the URL. GHL sends the contact&apos;s phone, name and email by itself.</li>
+          <li>Under Custom Data you can add <span className="font-mono text-xs">delay</span> (like 5m, 2h, 3d), <span className="font-mono text-xs">purpose</span> (like &quot;1-week check-in&quot;, the agent hears it), <span className="font-mono text-xs">consent</span>, and any of your contact fields by name.</li>
+          <li>For follow-ups, add a Webhook action at each step that should call (after 1 week, 1 month…). Each call knows what was said on the earlier ones. To use another agent for a step, point it at that campaign&apos;s link.</li>
+        </ol>
+        <p className="mt-2 text-fg-3">After each call, GoHighLevel gets a note and the tags <span className="font-mono text-xs">lisna</span> and <span className="font-mono text-xs">lisna-&lt;outcome&gt;</span> when the agent saves to GoHighLevel, so your workflow can stop once someone has booked.</p>
+      </div>
+    </div>
   );
 }
 

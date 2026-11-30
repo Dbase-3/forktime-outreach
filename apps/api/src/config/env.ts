@@ -51,6 +51,8 @@ const EnvSchema = z.object({
    */
   CAMPAIGNS: z.enum(["auto", "on", "off"]).default("auto"),
   CAMPAIGN_TICK_MS: z.coerce.number().int().min(1000).max(600_000).default(5000),
+  /** Where other apps reach this API for campaign links. Unset: APP_URL + /api/v1 (through the web app's proxy). */
+  API_PUBLIC_URL: z.string().url().optional(),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

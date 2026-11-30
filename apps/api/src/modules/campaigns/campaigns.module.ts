@@ -3,7 +3,9 @@ import { ContactsModule } from "../contacts/contacts.module";
 import { NumbersModule } from "../numbers/numbers.module";
 import { VoiceModule } from "../voice/voice.module";
 import { CampaignRunner } from "./campaign-runner";
+import { CampaignTriggers } from "./campaign-triggers";
+import { HooksController } from "./hooks.controller";
 import { CampaignsController } from "./campaigns.controller";
 
-@Module({ imports: [ContactsModule, NumbersModule, VoiceModule], controllers: [CampaignsController], providers: [CampaignRunner], exports: [CampaignRunner] })
+@Module({ imports: [ContactsModule, NumbersModule, VoiceModule], controllers: [CampaignsController, HooksController], providers: [CampaignRunner, CampaignTriggers], exports: [CampaignRunner] })
 export class CampaignsModule {}

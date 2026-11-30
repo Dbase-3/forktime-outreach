@@ -73,6 +73,11 @@ export class Ghl implements CalendarClient, CrmClient {
     await this.request("POST", `/contacts/${encodeURIComponent(contactId)}/notes`, CONTACTS, { title: title.slice(0, 200), body: body.slice(0, 5000) });
   }
 
+  /** POST /contacts/{id}/tags {tags} (GHL's contacts OpenAPI, Version 2021-07-28). */
+  async addTags(contactId: string, tags: string[]): Promise<void> {
+    await this.request("POST", `/contacts/${encodeURIComponent(contactId)}/tags`, CONTACTS, { tags: tags.map((t) => t.slice(0, 100)) });
+  }
+
   async book(o: { calendarId: string | number; minutes: number; start: string; name: string; timeZone: string; email?: string; phone?: string }): Promise<{ id: string; start: string }> {
     const contactId = await this.upsertContact({ name: o.name, phone: o.phone, email: o.email });
     const end = new Date(Date.parse(o.start) + o.minutes * 60_000).toISOString();

@@ -9,7 +9,7 @@ import { startApp, withWorkspace } from "./helpers";
 
 // A stand-in for GoHighLevel's API v2 for one sub-account ("loc_1"): checks the
 // token and each area's Version header, and keeps what it was sent.
-const seen: { slots: URLSearchParams[]; upserts: Record<string, unknown>[]; notes: { contactId: string; body: Record<string, unknown> }[]; appointments: Record<string, unknown>[] } = { slots: [], upserts: [], notes: [], appointments: [] };
+const seen: { slots: URLSearchParams[]; upserts: Record<string, unknown>[]; notes: { contactId: string; body: Record<string, unknown> }[]; tags: { contactId: string; body: Record<string, unknown> }[]; appointments: Record<string, unknown>[] } = { slots: [], upserts: [], notes: [], tags: [], appointments: [] };
 
 function fakeGhl(): Server {
   return createServer(async (req: IncomingMessage, res) => {
@@ -34,6 +34,11 @@ function fakeGhl(): Server {
     if (url.pathname === "/contacts/upsert") {
       seen.upserts.push(body);
       return send(200, { new: true, contact: { id: "ct_9" }, traceId: "t2" });
+    }
+    const tagged = url.pathname.match(/^\/contacts\/([^/]+)\/tags$/);
+    if (tagged && req.method === "POST") {
+      seen.tags.push({ contactId: tagged[1], body });
+      return send(201, { tags: body.tags });
     }
     const note = url.pathname.match(/^\/contacts\/([^/]+)\/notes$/);
     if (note) {
@@ -165,13 +170,17 @@ describe("saving to GHL", () => {
     expect(note.contactId).toBe("ct_9");
     expect(note.body.title).toBe("Phone call with Maya: done");
     expect(note.body.body).toMatch(/Bo wants a consult\.\n\nAnswers:\n- .*: Bo Diaz/);
+    // Tags a GHL workflow can branch on.
+    expect(seen.tags.at(-1)).toEqual({ contactId: "ct_9", body: { tags: ["lisna", "lisna-done"] } });
   });
 
   it("a CRM step during the call saves with the answers so far", async () => {
     const w = await connected();
     const callId = await liveCall(w, []);
+    const tagsBefore = seen.tags.length;
     const res = await signedPost(`/runtime/calls/${callId}/crm`, { provider: "gohighlevel", saved: { contactName: "Cy Ng" } }).expect(200);
     expect(res.body.text).toBe("saved Cy Ng to GoHighLevel, with a note of the call (test call, really saved)");
+    expect(seen.tags.length).toBe(tagsBefore); // mid-call: no outcome yet, so no tags
   });
 
   it("the call's setup lists GHL as a CRM and as the calendar", async () => {

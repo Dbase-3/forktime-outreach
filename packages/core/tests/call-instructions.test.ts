@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callInstructions, callOutcomes, noteValue, type CallSetup } from "../src/call-instructions";
+import { callInstructions, callOutcomes, historySection, noteValue, type CallSetup } from "../src/call-instructions";
 import { dataSchema } from "../src/agent-data";
 import { nextStep } from "../src/workflow-run";
 import type { Flow, Step } from "../src/types";
@@ -79,5 +79,21 @@ describe("noteValue", () => {
     expect(noteValue({ type: "date", label: "Day" }, "next Friday")).toMatchObject({ ok: false });
     expect(noteValue({ type: "date", label: "Day" }, "2026-12-04")).toEqual({ ok: true, value: "2026-12-04" });
     expect(noteValue({ type: "text", label: "Note" }, "  ")).toMatchObject({ ok: false });
+  });
+});
+
+describe("earlier calls with them", () => {
+  it("says which call this is, what happened, what they said and why we're calling", () => {
+    const text = historySection({ callNumber: 2, lastCall: "7 days ago", calls: [{ when: "Tue 1 Dec", outcome: "not_now", summary: "Sam is looking at a Kluger, budget around 40k." }], known: [{ label: "Budget", value: "40000" }], purpose: "1-week check-in" });
+    expect(text).toContain("This is call 2 with them; the last one was 7 days ago.");
+    expect(text).toContain("Tue 1 Dec: not now. Sam is looking at a Kluger");
+    expect(text).toContain("  - Budget: 40000");
+    expect(text).toContain("The purpose of this call: 1-week check-in");
+    expect(text).toMatch(/don't ask it as if for the first time/);
+  });
+  it("a first call: only the purpose, if there is one; otherwise nothing", () => {
+    expect(historySection({ callNumber: 1, lastCall: null, calls: [], known: [], purpose: "New lead from the website" })).toBe("# Earlier calls with them\n- You haven't spoken with them before.\n- The purpose of this call: New lead from the website");
+    expect(historySection({ callNumber: 1, lastCall: null, calls: [], known: [], purpose: "" })).toBe("");
+    expect(historySection(null)).toBe("");
   });
 });

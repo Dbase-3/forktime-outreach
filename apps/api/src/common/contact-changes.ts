@@ -12,7 +12,7 @@ import { InjectModel } from "@nestjs/mongoose";
 import type { Types } from "mongoose";
 import type { M } from "../db/models";
 
-export type ChangeSource = "edit" | "import" | "call" | "sync";
+export type ChangeSource = "edit" | "import" | "call" | "sync" | "link";
 
 /** Values as people read them ("Yes", "25000", "2026-12-01"), so they compare with what a campaign waits for. */
 const plain = (v: unknown) => (v === null || v === undefined ? "" : typeof v === "boolean" ? (v ? "Yes" : "No") : String(v));

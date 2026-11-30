@@ -80,6 +80,7 @@ export function audienceOf(campaign: Pick<Campaign, "audience">, contacts: Conta
 
 export function describeTrigger(trigger: Trigger, defs: FieldDef[]): string {
   if (trigger.kind === "added") return "Everyone in the audience when it starts, then each person as they join";
+  if (trigger.kind === "webhook") return "Each person another app sends to its link (a GHL workflow step)";
   if (trigger.kind === "field_change") return `When ${fieldLabel(trigger.field, defs).toLowerCase()} changes to "${trigger.becomes || "…"}"`;
   if (trigger.kind === "schedule") return `Everyone in the audience every ${trigger.every}${trigger.every === "week" ? " (from Monday)" : trigger.every === "month" ? " (from the 1st)" : ""} at ${trigger.time}`;
   const field = fieldLabel(trigger.field, defs).toLowerCase() || "a date";

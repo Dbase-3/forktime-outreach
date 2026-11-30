@@ -439,3 +439,80 @@ describe("live updates", () => {
     }
   });
 });
+
+describe("from another app (a GHL workflow step calls the campaign's link)", () => {
+  async function linkCampaign(email: string) {
+    const ctx = await setup(email);
+    const c = await ctx.campaign({ mode: "always", trigger: { kind: "webhook" }, audience: { list: "From GHL", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [] });
+    const { url } = (await ctx.w.agent.get(`${ctx.w.ws}/campaigns/${c.id}/link`).expect(200)).body as { url: string };
+    const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
+    const hit = (body: unknown, query = "") => request(app.getHttpServer()).post(`${path}${query}`).send(body as object);
+    return { ...ctx, c, url, path, hit };
+  }
+  const ghlBody = (over: Record<string, unknown> = {}) => ({ contact_id: "ghl1", first_name: "Sam", last_name: "Lee", full_name: "Sam Lee", email: "sam@example.com", phone: "+12125551001", tags: "lead", workflow: { id: "wf", name: "New lead" }, customData: { purpose: "New lead from the website", delay: "5m", km: "12000" }, ...over });
+
+  it("queues the lead (contact made, fields filled, list joined), with the delay and purpose; repeats aren't queued twice", async () => {
+    const { w, c, url, hit, start } = await linkCampaign("link1@example.com");
+    expect(url).toMatch(/^http:\/\/localhost:3200\/api\/v1\/hooks\/campaigns\/[A-Za-z0-9_-]{32}$/);
+    expect((await hit(ghlBody()).expect(409)).body.error.message).toMatch(/hasn't been started/);
+    await start((await w.agent.get(`${w.ws}/campaigns/${c.id}`)).body);
+
+    const t0 = Date.now();
+    const res = (await hit(ghlBody()).expect(202)).body;
+    expect(res).toMatchObject({ status: "queued", paused: false });
+    expect(new Date(res.callAfter).getTime() - t0).toBeGreaterThanOrEqual(5 * 60_000 - 1000);
+    const person = await contacts.findById(res.contactId).lean();
+    expect(person).toMatchObject({ name: "Sam Lee", email: "sam@example.com", phoneE164: "+12125551001", groups: ["From GHL"], fields: { km: 12000 } });
+    expect(await enrollments.findById(res.enrollmentId).lean()).toMatchObject({ source: "link", purpose: "New lead from the website", state: "waiting" });
+
+    // The same lead again (GHL retried, or the workflow fired twice): no second call.
+    expect((await hit(ghlBody()).expect(202)).body).toMatchObject({ status: "already_queued", enrollmentId: res.enrollmentId });
+    expect(await enrollments.countDocuments({ campaignId: new Types.ObjectId(c.id) })).toBe(1);
+  });
+
+  it("says what's wrong with a bad request, skips the do-not-call list, refuses an unknown or renewed link", async () => {
+    const { w, c, hit, start, path } = await linkCampaign("link2@example.com");
+    await start((await w.agent.get(`${w.ws}/campaigns/${c.id}`)).body);
+    expect((await hit({ full_name: "No Number" }).expect(422)).body.error.message).toMatch(/phone number to call/);
+    expect((await hit({ phone: "12345" }).expect(422)).body.error.message).toMatch(/isn't a phone number that can be called/);
+    await workspaces.updateOne({ _id: new Types.ObjectId(w.id) }, { $set: { "settings.doNotCall": ["+12125551002"] } });
+    expect((await hit({ phone: "+12125551002" }).expect(202)).body).toMatchObject({ status: "skipped", reason: "do_not_call" });
+    // Query-string style works too (a GHL step can put values in the URL).
+    expect((await hit({ phone: "+12125551003" }, "?delay=2h&purpose=1-week%20check-in").expect(202)).body.status).toBe("queued");
+    expect(await enrollments.findOne({ purpose: "1-week check-in" }).lean()).toBeTruthy();
+
+    await request(app.getHttpServer()).post("/hooks/campaigns/not-a-real-token-at-all-xyz").send({ phone: "+12125551004" }).expect(404);
+    await w.agent.post(`${w.ws}/campaigns/${c.id}/link/new`).expect(201);
+    await request(app.getHttpServer()).post(path).send({ phone: "+12125551004" }).expect(404);
+  });
+
+  it("the call knows why it's made and what was said before", async () => {
+    const { w, c, hit, start } = await linkCampaign("link3@example.com");
+    await start((await w.agent.get(`${w.ws}/campaigns/${c.id}`)).body);
+    const first = (await hit(ghlBody({ phone: "+12125551010", customData: { purpose: "New lead from the website" } })).expect(202)).body;
+    let now = new Date("2026-12-08T15:00:00Z");
+    runner.now = () => now;
+    runner.dialer = { place: async () => undefined };
+    await enrollments.updateOne({ _id: new Types.ObjectId(first.enrollmentId) }, { $set: { nextAttemptAt: now } });
+    await runner.tick(now);
+    const call1 = await calls.findOne({ contactId: new Types.ObjectId(first.contactId) }).lean();
+    const h1 = (await voice.runtimeConfig(call1!._id as Types.ObjectId)).history;
+    expect(h1).toEqual({ callNumber: 1, lastCall: null, calls: [], known: [], purpose: "New lead from the website" });
+    await ended(call1!._id, "caller_hung_up", "not_now", { km_now: "15000", callback_time: "after payday" });
+    await calls.updateOne({ _id: call1!._id }, { $set: { summary: "Sam is happy with the car; call back after payday." } });
+
+    // A week later GHL's next step calls the link again.
+    await enrollments.collection.updateMany({ contactId: new Types.ObjectId(first.contactId) }, { $set: { createdAt: new Date(Date.now() - 3_600_000) } });
+    const second = (await hit(ghlBody({ phone: "+12125551010", customData: { purpose: "1-week check-in" } })).expect(202)).body;
+    expect(second.status).toBe("queued");
+    now = new Date(now.getTime() + 7 * 86_400_000 + 3_600_000); // a week and an hour: the weekly cap allows it
+    runner.now = () => now;
+    await enrollments.updateOne({ _id: new Types.ObjectId(second.enrollmentId) }, { $set: { nextAttemptAt: now } });
+    await runner.tick(now);
+    const call2 = await calls.findOne({ contactId: new Types.ObjectId(first.contactId), _id: { $ne: call1!._id } }).lean();
+    const h2 = (await voice.runtimeConfig(call2!._id as Types.ObjectId)).history!;
+    expect(h2).toMatchObject({ callNumber: 2, lastCall: "7 days ago", purpose: "1-week check-in" });
+    expect(h2.calls).toEqual([{ when: expect.any(String), outcome: "not_now", summary: "Sam is happy with the car; call back after payday." }]);
+    expect(h2.known.map((k) => k.value).sort()).toEqual(["15000", "after payday"]);
+  });
+});

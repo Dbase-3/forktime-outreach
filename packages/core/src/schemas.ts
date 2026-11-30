@@ -109,6 +109,7 @@ export const TriggerSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("date_field"), field: z.string().max(64), offsetDays: z.number().int().min(0).max(3650), when: z.enum(["after", "before", "on"]) }),
   z.object({ kind: z.literal("field_change"), field: z.string().max(64), becomes: short(200) }),
   z.object({ kind: z.literal("schedule"), every: z.enum(["day", "week", "month"]), time: z.string().regex(/^\d{2}:\d{2}$/) }),
+  z.object({ kind: z.literal("webhook") }),
 ]);
 
 export const CampaignInputSchema = z.object({

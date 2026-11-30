@@ -53,7 +53,7 @@ export function nextStep(steps: Step[], values: Record<string, string>, done: Re
 }
 
 /** What comes after an answer, as far as it can be known before the answer is noted. */
-export type Ahead = { field: string; cases: { when: string; then: { kind: "ask"; say: string[]; question: string } | { kind: "end" } | { kind: "wait" } }[] };
+export type Ahead = { field: string; cases: { when: string; then: { kind: "ask"; say: string[]; question: string; field?: string } | { kind: "end" } | { kind: "wait" } }[] };
 
 /** Two different stand-in answers per type: if both lead to the same next line, the answer doesn't change it. */
 const PROBES: Record<AskStep["answerType"], [string, string]> = {
@@ -79,7 +79,7 @@ export function lookahead(steps: Step[], values: Record<string, string>, done: R
   const doneAfter = new Set([...done, ...position.say.map((s) => s.id)]);
   const predict = (value: string): Ahead["cases"][number]["then"] => {
     const p = nextStep(steps, { ...values, [field]: value }, doneAfter, now);
-    if (p.next.kind === "ask") return { kind: "ask", say: p.say.map((s) => s.text), question: p.next.question };
+    if (p.next.kind === "ask") return { kind: "ask", say: p.say.map((s) => s.text), question: p.next.question, field: p.next.step.field };
     if (p.next.kind === "end") return { kind: "end" };
     return { kind: "wait" };
   };

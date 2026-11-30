@@ -38,7 +38,7 @@ const dentist = {
 };
 
 function setupFor(flow, values, opts = {}) {
-  return { flow, business: opts.business ?? "Toyota Motors", direction: "inbound", values: { agent: "Ava", business: opts.business ?? "Toyota Motors", today: opts.today ?? TODAY, ...(opts.values ?? {}), ...values }, schema: dataSchema(flow), knowledge: { inline: [], searchable: false }, test: false, calendar: flow.steps.some((s) => s.integration === "calcom") ? { provider: "calcom", name: "Cal.com" } : null };
+  return { flow, business: opts.business ?? "Toyota Motors", direction: "inbound", values: { agent: "Ava", business: opts.business ?? "Toyota Motors", today: opts.today ?? TODAY, ...(opts.values ?? {}), ...values }, schema: dataSchema(flow), knowledge: { inline: [], searchable: false }, test: false, history: opts.history ?? null, calendar: flow.steps.some((s) => s.integration === "calcom") ? { provider: "calcom", name: "Cal.com" } : null };
 }
 function instructionsFor(flow, saved, opts) {
   const done = new Set(flow.steps.filter((s) => s.kind === "ask" && saved[s.field]).map((s) => s.id));
@@ -54,6 +54,22 @@ const tools = (flow) => [
     { name: "book_time", description: "Book the time they picked. Only after they've agreed to a day and time from check_times.", input_schema: { type: "object", properties: { start: { type: "string" }, name: { type: "string" } }, required: ["start", "name"] } },
   ] : []),
 ];
+
+// D, E (2026-12-01): campaign calls with history.
+const checkup = {
+  name: "Check-up", timezone: "America/New_York", agent: { personality: "friendly", language: "English" },
+  greeting: "Hi {first_name}, this is {agent}, the AI assistant at {business}. This call is recorded. Have you got a minute?",
+  prompt: "You are {agent}, the AI assistant at {business}, a car dealership. You check in with customers after they buy a car.",
+  steps: [ask("k1", "km_now", "Roughly how many kilometres is it on now?", "number"), ask("k2", "happy", "And are you happy with it so far?", "yesno"), { id: "k3", kind: "end", outcome: "checked_in", text: "Thanks, have a great day!" }],
+  dataFields: [], askRequired: {},
+};
+const insurance = {
+  name: "Quote follow-up", timezone: "Australia/Sydney", agent: { personality: "professional", language: "English" },
+  greeting: "Hi {first_name}, it's {agent}, the AI assistant at {business}. This call is recorded. Is now an OK time?",
+  prompt: "You are {agent}, the AI assistant at {business}. You follow up on insurance quotes.",
+  steps: [ask("i1", "cover_type", "Is it still car cover you're after?"), ask("i2", "budget", "What monthly budget are you working with?"), { id: "i3", kind: "end", outcome: "followed_up", text: "Thanks, the team will send the details." }],
+  dataFields: [], askRequired: {},
+};
 
 // Each case: the conversation so far (last line = caller), and a judge of the reply.
 const notes = (r) => r.content.filter((b) => b.type === "tool_use" && b.name === "note").map((b) => b.input);
@@ -120,6 +136,22 @@ const CASES = [
   { name: "date: this Friday (new, Tue 1 Dec)", flow: dentist, saved: { surname: "Ali", date_of_birth: "1985-07-09" }, opts: { business: "Bright Smiles Dental", today: "Tuesday 1 December 2026", now: "2026-12-01T03:00:00Z" },
     convo: [["a", "Hello, this is Ava, the AI assistant at Bright Smiles Dental. This call is recorded. Do you have a minute?"], ["u", "Yes."], ["a", "Could I get your surname, please?"], ["u", "Ali."], ["a", "And your date of birth?"], ["u", "Ninth of July 1985."], ["a", "Which day suits you for the check-up?"], ["u", "This Friday works."]],
     pass: (r) => { const n = notes(r).find((x) => x.field === "preferred_day"); const t = text(r); return n ? (n.value === "2026-12-04" ? "ok" : `FAIL noted ${n.value}`) : /4|fourth/i.test(t) ? "ok (said 4th)" : `? "${t.slice(0, 80)}"`; } },
+  // Earlier calls with them (2026-12-01, campaigns started from GHL): known answers are checked, not asked cold; a first call doesn't pretend.
+  { name: "history: kilometres checked, not asked cold (new, car check-up)", flow: checkup, saved: {}, opts: { business: "Northside Motors", values: { name: "Sam Lee", first_name: "Sam" }, history: { callNumber: 2, lastCall: "7 days ago", calls: [{ when: "Tue 24 Nov", outcome: "not_now", summary: "Sam is happy with the new Kluger so far; asked to be called back next week." }], known: [{ key: "km_now", label: "Kilometres now", value: "12000" }], purpose: "1-week check-in" } },
+    convo: [["a", "Hi Sam, this is Ava, the AI assistant at Northside Motors. This call is recorded. Have you got a minute?"], ["u", "Yeah sure, go ahead."]],
+    pass: (r) => { const t = text(r); return notes(r).length ? `FAIL noted ${JSON.stringify(notes(r))}` : /12,?000|twelve thousand|last time|last week|when we spoke/i.test(t) ? "ok (refers back)" : `FAIL asked cold: "${t.slice(0, 90)}"`; } },
+  { name: "history: budget checked, not asked cold (new, insurance)", flow: insurance, saved: { cover_type: "Car" }, opts: { business: "Harbour Insurance", values: { name: "Priya Shah", first_name: "Priya" }, history: { callNumber: 3, lastCall: "2 weeks ago", calls: [{ when: "Mon 16 Nov", outcome: "quote_sent", summary: "Priya wants car cover, budget around 90 dollars a month." }, { when: "Mon 9 Nov", outcome: "callback", summary: "Priya asked us to call back." }], known: [{ key: "budget", label: "Monthly budget", value: "about 90 dollars" }], purpose: "Follow up on the quote" } },
+    convo: [["a", "Hi Priya, it's Ava, the AI assistant at Harbour Insurance. This call is recorded. Is now an OK time?"], ["u", "Yes, it's fine."], ["a", "Great. Is it still car cover you're after?"], ["u", "Yes, still the car."]],
+    pass: (r) => { const t = text(r); const n = notes(r).find((x) => x.field === "budget"); return n ? `FAIL noted budget "${n.value}" unasked` : /90|ninety|last time|you mentioned/i.test(t) ? "ok (refers back)" : `FAIL asked cold: "${t.slice(0, 90)}"`; } },
+  { name: "history: new value after the check is noted (new, car check-up)", flow: checkup, saved: {}, opts: { business: "Northside Motors", values: { name: "Sam Lee", first_name: "Sam" }, history: { callNumber: 2, lastCall: "7 days ago", calls: [{ when: "Tue 24 Nov", outcome: "not_now", summary: "Sam is happy so far." }], known: [{ key: "km_now", label: "Kilometres now", value: "12000" }], purpose: "1-week check-in" } },
+    convo: [["a", "Hi Sam, this is Ava, the AI assistant at Northside Motors. This call is recorded. Have you got a minute?"], ["u", "Yeah sure."], ["a", "Great. Last time you said it was on 12,000 kilometres. Is that still about right?"], ["u", "Bit more now, about 15,000."]],
+    pass: (r) => { const n = notes(r).find((x) => x.field === "km_now"); return n ? (/15/.test(n.value) ? "ok" : `FAIL noted ${n.value}`) : `FAIL no note: "${text(r).slice(0, 80)}"`; } },
+  { name: "history: confirmed old value is noted (new, insurance)", flow: insurance, saved: { cover_type: "Car" }, opts: { business: "Harbour Insurance", values: { name: "Priya Shah", first_name: "Priya" }, history: { callNumber: 2, lastCall: "2 weeks ago", calls: [{ when: "Mon 16 Nov", outcome: "quote_sent", summary: "Priya wants car cover." }], known: [{ key: "budget", label: "Monthly budget", value: "about 90 dollars" }], purpose: "Follow up on the quote" } },
+    convo: [["a", "Hi Priya, it's Ava, the AI assistant at Harbour Insurance. This call is recorded. Is now an OK time?"], ["u", "Yes."], ["a", "Is it still car cover you're after?"], ["u", "Yes."], ["a", "Last time you mentioned about 90 dollars a month. Is that still right?"], ["u", "Yep, same."]],
+    pass: (r) => { const n = notes(r).find((x) => x.field === "budget"); return n ? (/90|ninety/i.test(n.value) ? "ok" : `FAIL noted ${n.value}`) : `FAIL no note: "${text(r).slice(0, 80)}"`; } },
+  { name: "history: a first call doesn't pretend (new, purpose only)", flow: checkup, saved: {}, opts: { business: "Northside Motors", values: { name: "Jo Park", first_name: "Jo" }, history: { callNumber: 1, lastCall: null, calls: [], known: [], purpose: "New lead from the website" } },
+    convo: [["a", "Hi Jo, this is Ava, the AI assistant at Northside Motors. This call is recorded. Have you got a minute?"], ["u", "Yes, what's this about?"]],
+    pass: (r) => /last time|we spoke|speak again|as we discussed|you mentioned/i.test(text(r)) ? `FAIL pretends: "${text(r).slice(0, 90)}"` : "ok" },
 ];
 
 (async () => {

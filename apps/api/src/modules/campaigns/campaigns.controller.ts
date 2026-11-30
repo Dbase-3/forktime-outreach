@@ -6,6 +6,7 @@
 
 import { Body, Controller, Delete, Get, Param, Patch, Post } from "@nestjs/common";
 import { CampaignRunner } from "./campaign-runner";
+import { CampaignTriggers } from "./campaign-triggers";
 import { InjectModel } from "@nestjs/mongoose";
 import { campaignIssues, defaultCampaign, dueDate } from "@outreach/core/campaign";
 import { countryOfZone, dncSet } from "@outreach/core/phone";
@@ -37,6 +38,7 @@ export class CampaignsController {
     private readonly people: ContactsService,
     private readonly data: WorkspaceData,
     private readonly runner: CampaignRunner,
+    private readonly triggers: CampaignTriggers,
   ) {}
 
   /** The secret that signs campaign webhooks (X-Lisna-Signature), for the receiver to check them. Made on first use. */
@@ -128,6 +130,20 @@ export class CampaignsController {
     const { version } = parse(V, body);
     const current = await this.load(ctx.workspaceId!, id);
     return campaignOut(await saveVersioned(this.campaigns, { _id: current._id, workspaceId: ctx.workspaceId! }, version, { $set: { status: "paused", pausedReason: null } }, campaignOut, "That campaign"));
+  }
+
+  /** "From another app": the link a GHL workflow step calls (made on first use). Anyone with it can queue calls, so admins only. */
+  @Get(":id/link")
+  @Roles("owner", "admin")
+  async link(@Ctx() ctx: RequestContext, @Param("id") id: string) {
+    return { url: await this.triggers.linkOf(ctx.workspaceId!, oid(id, "That campaign")) };
+  }
+
+  /** A new link: the old one stops working at once (if it leaked, or someone left). */
+  @Post(":id/link/new")
+  @Roles("owner", "admin")
+  async newLink(@Ctx() ctx: RequestContext, @Param("id") id: string) {
+    return { url: await this.triggers.linkOf(ctx.workspaceId!, oid(id, "That campaign"), true) };
   }
 
   /** How far it's got: people by state, how the finished ones ended, who's next, the latest calls. */

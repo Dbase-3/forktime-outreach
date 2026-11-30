@@ -181,7 +181,8 @@ export type Trigger =
   | { kind: "added" } // a contact joins the audience (new CRM record, import, added by hand)
   | { kind: "date_field"; field: string; offsetDays: number; when: "after" | "before" | "on" }
   | { kind: "field_change"; field: string; becomes: string }
-  | { kind: "schedule"; every: "day" | "week" | "month"; time: string };
+  | { kind: "schedule"; every: "day" | "week" | "month"; time: string }
+  | { kind: "webhook" }; // another app (a GHL workflow step) sends people to the campaign's secret link
 
 export interface FollowUp {
   id: string;

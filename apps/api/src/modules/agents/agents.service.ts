@@ -4,7 +4,8 @@
 // is a database rule; a live agent can't drop its number; an agent a running
 // campaign uses can't be unpublished or deleted.
 
-import { Injectable } from "@nestjs/common";
+import { draftHash } from "../../common/draft-hash";
+import { Injectable, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { flowIssues } from "@outreach/core/flow-tree";
 import { AgentDraftSchema, type AgentDraft } from "@outreach/core/schemas";
@@ -18,7 +19,7 @@ import { parse } from "../../common/zod";
 import type { M, Row } from "../../db/models";
 
 @Injectable()
-export class AgentsService {
+export class AgentsService implements OnModuleInit {
   constructor(
     @InjectModel("Agent") private readonly agents: M<"Agent">,
     @InjectModel("AgentVersion") private readonly versions: M<"AgentVersion">,
@@ -27,6 +28,18 @@ export class AgentsService {
     @InjectModel("Knowledge") private readonly knowledge: M<"Knowledge">,
     private readonly data: WorkspaceData,
   ) {}
+
+  /** Agents published before fingerprints existed (2026-12-01): fingerprint their live version, so unpublished edits show. */
+  async onModuleInit() {
+    try {
+      for (const a of await this.agents.find({ status: "live", publishedVersionId: { $type: "objectId" }, publishedHash: null }, { publishedVersionId: 1 }).lean()) {
+        const v = await this.versions.findById(a.publishedVersionId, { config: 1 }).lean();
+        if (v) await this.agents.updateOne({ _id: a._id, publishedHash: null }, { $set: { publishedHash: draftHash(v.config) } });
+      }
+    } catch (err) {
+      console.warn(`agent fingerprints: ${err instanceof Error ? err.message : err}`);
+    }
+  }
 
   async list(ws: Types.ObjectId) {
     return (await this.agents.find({ workspaceId: ws, deletedAt: null }).sort({ updatedAt: -1 }).lean()).map(agentOut);
@@ -79,7 +92,7 @@ export class AgentsService {
     if (issues.length) throw unprocessable("Fix these before going live.", { issues });
     const last = await this.versions.findOne({ agentId: id }).sort({ n: -1 }).lean();
     const v = await this.versions.create({ workspaceId: ws, agentId: id, n: (last?.n ?? 0) + 1, config: current.draft, publishedBy: userId });
-    return agentOut(await saveVersioned(this.agents, { _id: id, workspaceId: ws }, version, { $set: { status: "live", publishedVersionId: v._id } }, agentOut, "That agent"));
+    return agentOut(await saveVersioned(this.agents, { _id: id, workspaceId: ws }, version, { $set: { status: "live", publishedVersionId: v._id, publishedHash: draftHash(current.draft) } }, agentOut, "That agent"));
   }
 
   async unpublish(ws: Types.ObjectId, id: Types.ObjectId, version: number) {

@@ -174,7 +174,7 @@ async function save(key: Key): Promise<void> {
       const f = state.flows.find((x) => x.id === id);
       if (!f) return;
       const out = await ws<Flow & { version: number }>(`/agents/${id}`, { method: "PATCH", body: { version: versionOf(f), draft: pick(f, DRAFT_KEYS) } });
-      patchState((s) => ({ ...s, flows: s.flows.map((x) => (x.id === id ? ({ ...x, version: out.version, updatedAt: out.updatedAt } as Flow) : x)) }));
+      patchState((s) => ({ ...s, flows: s.flows.map((x) => (x.id === id ? ({ ...x, version: out.version, updatedAt: out.updatedAt, unpublishedChanges: out.unpublishedChanges } as Flow) : x)) }));
     } else if (kind === "campaign") {
       const c = state.campaigns.find((x) => x.id === id);
       if (!c) return;

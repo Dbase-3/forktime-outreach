@@ -92,6 +92,8 @@ export interface Flow {
   direction: Direction;
   status: "draft" | "live";
   agent: AgentVoice;
+  /** Live, and edited since it was published: calls and campaigns still use the published version (from the API). */
+  unpublishedChanges?: boolean;
   /** The language the welcome and the workflow's lines are written in (unset: English). Must match agent.language to go live. */
   textsIn?: string;
   greeting: string;

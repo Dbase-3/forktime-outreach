@@ -148,6 +148,10 @@ Layout: **`packages/core/src` (`@outreach/core/*`) holds the pure, tested engine
 - **On calls:** `voiceSetup()` in `apps/platform-agent/src/config.js` picks the plugin: ElevenLabs as before; Fish through the official `@livekit/agents-plugin-fishaudio` 1.9.2 with the outreach agent's settings (`s2.1-pro`, 16 kHz, low latency, temperature 0.6, top-p 0.7, speed 0.9 to 1.2). `FISH_API_KEY` is in the agent's env (copied by name from `apps/agent/.env`) and sent as a secret by `deploy.sh`. Checked: Fish British and Urdu voices and an ElevenLabs voice each synthesise through their plugin.
 - **Change with AI** picks from `PICKABLE_VOICES` (its `set_voice` tool lists each voice's provider, gender, accent and languages) and only `LANGUAGES`; languages now include Urdu, Danish and Persian (speech recognition codes ur, da, fa).
 
+### Live agents and unpublished edits (owner 2026-12-01)
+
+- Calls from campaigns (and anything not a test) run the agent's **published** version; the editor edits the draft (owner changed the SEO Agent's voice to Fish Sarah and campaign calls still used Hope). Publishing stores a fingerprint of the draft (`Agent.publishedHash`, `common/draft-hash.ts`, key-order independent); `agentOut` reports `unpublishedChanges` when a live agent's draft no longer matches it (agents published earlier are fingerprinted from their live version at start-up). The editor shows **Publish changes** beside **Live**; autosave carries the flag back.
+
 ### Fixed-language agents (owner 2026-12-01)
 
 - **The rule:** an agent speaks one language (`agent.language`), and everything said word for word (the welcome and the workflow's Say / Ask / End lines) is written in it: `Flow.textsIn` records the language they're written in (unset = English). `flowIssues` blocks going live when `textsIn` ≠ the language, or when the voice doesn't speak it (`speaks()`: native, or ElevenLabs multilingual). The disclosure check knows Urdu, Persian and Danish too.

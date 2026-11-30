@@ -1,6 +1,7 @@
 // Stored documents → the shapes the front end already uses (packages/core
 // types), with string ids and a `version` for saving back.
 
+import { draftHash } from "./draft-hash";
 import { isAvailable } from "@outreach/core/integrations";
 import type { Campaign, Call, DataSource, FieldDef, Flow, Integration, KnowledgeDoc, PhoneNumber } from "@outreach/core/types";
 import type { Row } from "../db/models";
@@ -11,7 +12,9 @@ const iso = (d: unknown) => (d instanceof Date ? d.toISOString() : typeof d === 
 export type Versioned<T> = T & { version: number };
 
 export function agentOut(a: Row<"Agent">): Versioned<Flow> & { publishedVersionId?: string } {
-  return { ...(a.draft as Omit<Flow, "id" | "status" | "numberId" | "updatedAt">), id: String(a._id), status: a.status as Flow["status"], numberId: s(a.numberId), publishedVersionId: s(a.publishedVersionId), updatedAt: iso(a.updatedAt), version: a.version };
+  // Live, and edited since it was published: calls and campaigns still use the published version until it's published again.
+  const unpublishedChanges = a.status === "live" && Boolean(a.publishedHash) && a.publishedHash !== draftHash(a.draft);
+  return { ...(a.draft as Omit<Flow, "id" | "status" | "numberId" | "updatedAt">), id: String(a._id), status: a.status as Flow["status"], numberId: s(a.numberId), publishedVersionId: s(a.publishedVersionId), updatedAt: iso(a.updatedAt), version: a.version, unpublishedChanges };
 }
 
 export function campaignOut(c: Row<"Campaign">): Versioned<Campaign> {

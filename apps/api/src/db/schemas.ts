@@ -80,6 +80,7 @@ export const AgentSchema = new Schema(
     status: { type: String, enum: ["draft", "live"], default: "draft" },
     numberId: { type: ObjectId, default: null },
     publishedVersionId: { type: ObjectId, default: null },
+    publishedHash: { type: String, default: null }, // the draft's fingerprint when it was published (common/draft-hash.ts)
     version: { type: Number, default: 1 },
     deletedAt: { type: Date, default: null },
   },

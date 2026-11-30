@@ -242,7 +242,15 @@ export function AgentEditor({ id }: { id: string }) {
         )}
         <AgentMenu flow={flow} afterDelete={() => router.push("/agents")} />
         {flow.status === "live" ? (
-          <button type="button" className="btn-secondary h-8 border-emerald-500/40 text-emerald-700 dark:text-emerald-400" disabled={going} onClick={() => void go(() => unpublishAgent(flow.id))} title="Switch back to draft"><CheckCircle2 size={15} /> Live</button>
+          <>
+            {/* Calls and campaigns use the published version: edits since then reach them only once published (owner 2026-12-01: a new voice wasn't heard). */}
+            {flow.unpublishedChanges && (
+              <button type="button" className="btn-primary h-8" disabled={issues.length > 0 || going} onClick={() => void go(() => publishAgent(flow.id))} title={issues.length ? issues[0]?.message : "Calls and campaigns use the published version. Publish your edits so they use these."}>
+                {going ? "Publishing…" : "Publish changes"}
+              </button>
+            )}
+            <button type="button" className="btn-secondary h-8 border-emerald-500/40 text-emerald-700 dark:text-emerald-400" disabled={going} onClick={() => void go(() => unpublishAgent(flow.id))} title="Switch back to draft"><CheckCircle2 size={15} /> Live</button>
+          </>
         ) : (
           <button type="button" className="btn-primary h-8" disabled={issues.length > 0 || going} onClick={() => void go(() => publishAgent(flow.id))}>{going ? "Going live…" : "Go live"}</button>
         )}

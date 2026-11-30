@@ -641,3 +641,20 @@ describe("the weekly limit: across campaigns, but not for links; Call now; chang
     expect(await enrollments.findOne({ campaignId: new Types.ObjectId(shut.id) }).lean()).toMatchObject({ state: "calling", callNow: false });
   });
 });
+
+describe("edits to a live agent", () => {
+  it("are flagged until published; the new voice reaches campaign calls only once published", async () => {
+    const { w, flow } = await setup("publish-changes@example.com");
+    const get = async () => (await w.agent.get(`${w.ws}/agents`)).body.find((f: { id: string }) => f.id === flow.id);
+    let a = await get();
+    expect(a).toMatchObject({ status: "live", unpublishedChanges: false });
+    a = (await w.agent.patch(`${w.ws}/agents/${flow.id}`).send({ version: a.version, draft: { agent: { ...a.agent, voiceId: "fish_sarah" } } }).expect(200)).body;
+    expect(a.unpublishedChanges).toBe(true);
+    const versions: Model<{ config: { agent: { voiceId: string } } }> = app.get(getModelToken("AgentVersion"));
+    const live = async () => (await versions.findById((await agents.findById(flow.id).lean())!.publishedVersionId as Types.ObjectId).lean())!.config.agent.voiceId;
+    expect(await live()).not.toBe("fish_sarah");
+    a = (await w.agent.post(`${w.ws}/agents/${flow.id}/publish`).send({ version: a.version }).expect(201)).body;
+    expect(a.unpublishedChanges).toBe(false);
+    expect(await live()).toBe("fish_sarah");
+  });
+});

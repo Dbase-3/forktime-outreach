@@ -65,9 +65,13 @@ const roomOf = (callId: string) => `pf-${callId}`;
 /** The other side's number on a phone call: the number dialled when we call out, the caller's when they call in. */
 export const theirNumber = (call: { direction?: string | null; fromNumber?: string | null; toNumber?: string | null }) => (call.direction === "outbound" ? call.toNumber : call.fromNumber) ?? null;
 
+/** Told when a call has been filed as ended (the campaign runner moves the person on). */
+export type EndedListener = (callId: Types.ObjectId) => Promise<void>;
+
 @Injectable()
 export class VoiceService {
   private readonly log = new Logger("Voice");
+  private readonly ended: EndedListener[] = [];
 
   constructor(
     @InjectModel("Call") private readonly calls: M<"Call">,
@@ -102,7 +106,8 @@ export class VoiceService {
     if (to === from.e164) throw unprocessable("That's the Lisna line itself.");
     if (dncSet(settings.doNotCall ?? [], countryOfZone(settings.timezone)).has(to)) throw unprocessable("That number is on your do-not-call list.");
     const recent = { live: true, toNumber: { $exists: true }, startedAt: { $gte: new Date(Date.now() - 15 * 60_000) } };
-    if (await this.calls.exists({ ...recent, workspaceId: ws })) throw conflict("A phone call is going already. End it first.");
+    // One test phone call per workspace (a running campaign's calls don't block it); the line's limit counts every call.
+    if (await this.calls.exists({ ...recent, workspaceId: ws, test: true })) throw conflict("A phone call is going already. End it first.");
     if ((await this.calls.countDocuments(recent)) >= this.env.PHONE_CALLS_MAX) throw conflict("The Lisna line is busy. Try again in a minute.");
     // The contact picked in Preview, else whoever in Contacts has this number (their details fill the variables).
     const contact =
@@ -123,6 +128,34 @@ export class VoiceService {
       this.log.warn(`call ${callId}: couldn't place the phone call: ${err instanceof Error ? err.message : err}`);
       throw new ApiError(502, "phone_failed", "The phone call couldn't be placed. Try again in a minute.");
     }
+  }
+
+  /** Run `fn` after every call is filed as ended (awaited, so a test sees its effect at once; errors are logged, never thrown at the agent). */
+  onEnded(fn: EndedListener): void {
+    this.ended.push(fn);
+  }
+
+  /** Tell the listeners a call has ended (the agent's report, a failed dial, or a call that never reported). */
+  async notifyEnded(callId: Types.ObjectId): Promise<void> {
+    for (const fn of this.ended) await fn(callId).catch((err) => this.log.warn(`after call ${String(callId)}: ${err instanceof Error ? err.message : err}`));
+  }
+
+  /** Ring a campaign call's phone (its call record exists): the room with the agent, then the phone. Throws if it can't be placed. */
+  async ring(o: { callId: string; to: string; from: string; name: string }): Promise<void> {
+    this.livekit.ready();
+    if (!this.line.ready) throw new Error("the Lisna line isn't set up on this server");
+    await this.livekit.startRoom(roomOf(o.callId), o.callId, { phone: true });
+    try {
+      await this.livekit.dial(roomOf(o.callId), { to: o.to, from: o.from, trunk: this.env.LISNA_OUTBOUND_TRUNK!, name: o.name });
+    } catch (err) {
+      await this.livekit.closeRoom(roomOf(o.callId)).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  /** Hang a call's phone up (the room closes). */
+  async closeCallRoom(callId: string): Promise<void> {
+    await this.livekit.closeRoom(roomOf(callId)).catch(() => undefined);
   }
 
   /** The owner talks to the agent's current draft from the browser. */
@@ -245,6 +278,7 @@ export class VoiceService {
         if (call.toNumber) void this.livekit.closeRoom(roomOf(String(callId))).catch(() => undefined);
         // CRM saves run after the call is filed, so the agent isn't kept waiting; each adds its line.
         if (draft && after.crm.length) void this.runAfterCallCrm(callId, draft, after.crm, { outcome: e.outcome, summary: e.summary, saved: (done?.saved ?? {}) as Record<string, string> });
+        await this.notifyEnded(callId);
       }
     }
     return { ok: true };
@@ -270,6 +304,12 @@ export class VoiceService {
     return { lines, crm };
   }
 
+  /** The agent a call ran: a test call's snapshot, else its published version. */
+  async draftOf(call: { config?: unknown; agentVersionId?: Types.ObjectId | null }): Promise<AgentDraft | undefined> {
+    if (call.config) return call.config as AgentDraft;
+    return call.agentVersionId ? ((await this.versions.findById(call.agentVersionId).lean())?.config as AgentDraft | undefined) : undefined;
+  }
+
   private async runAfterCallCrm(callId: Types.ObjectId, draft: AgentDraft, saves: { provider: string; keys: string[] }[], o: { outcome: string; summary: string; saved: Record<string, string> }) {
     const call = await this.calls.findById(callId).lean();
     if (!call) return;
@@ -279,7 +319,7 @@ export class VoiceService {
   }
 
   /** Save the call's person and a note of the call to a connected CRM. Returns what happened, for the transcript. */
-  private async saveToCrm(call: { _id: Types.ObjectId; workspaceId: Types.ObjectId; contactId?: Types.ObjectId | null; direction?: string | null; fromNumber?: string | null; toNumber?: string | null; startedAt?: Date | null; test?: boolean | null }, draft: AgentDraft, provider: string, o: { outcome: string; summary: string; saved: Record<string, string>; keys?: string[] }): Promise<string> {
+  async saveToCrm(call: { _id: Types.ObjectId; workspaceId: Types.ObjectId; contactId?: Types.ObjectId | null; direction?: string | null; fromNumber?: string | null; toNumber?: string | null; startedAt?: Date | null; test?: boolean | null }, draft: AgentDraft, provider: string, o: { outcome: string; summary: string; saved: Record<string, string>; keys?: string[] }): Promise<string> {
     const name = integrationName(provider);
     try {
       const crm = await this.connections.crm(call.workspaceId, provider);

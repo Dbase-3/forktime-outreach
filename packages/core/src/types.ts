@@ -223,6 +223,10 @@ export interface Campaign {
   called: number;
   answered: number;
   createdAt: string;
+  /** When it was first started (its people are fixed then, for "call everyone once"). */
+  startedAt?: string | null;
+  /** Why the campaign paused itself (e.g. the agent lost its number), shown on its page. */
+  pausedReason?: string | null;
 }
 
 // ---- Calls ----
@@ -268,6 +272,8 @@ export interface Call {
   engagement?: "high" | "medium" | "low"; // asked questions / brief replies / passive
   transferTo?: "person" | "agent"; // a transfer went to a person, or was routed to another agent
   test?: boolean; // the owner trying the agent from the editor (left out of analytics)
+  campaignId?: string; // made by a campaign…
+  attempt?: number; // …on this try for the person
   path?: string[]; // the workflow steps a real call walked, in order
   missing?: string[]; // required answers the call didn't get (labels)
 }

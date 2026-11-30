@@ -1,0 +1,383 @@
+// The campaign engine (Phase 4). A tick every few seconds, in the process that
+// runs jobs, does for every running campaign:
+//
+//   1. check its agent can still call (live, the Lisna line, makes calls), else pause it with the reason;
+//   2. enrol its people: "call everyone once" fixes them at the first start; "keep calling"
+//      looks for new ones every minute (who joined, whose field now matches, whose date is due,
+//      or the schedule's next round);
+//   3. ring whoever is due, up to the campaign's calls-at-once and the line's limit, each only
+//      inside the campaign's days and hours AND the law's, in the person's own time zone
+//      (@outreach/core/dialing), never on the do-not-call list, never more than the weekly
+//      cap of answered calls across all campaigns.
+//
+// When a call ends (the agent's report, a failed dial, or a call that never reported)
+// the person moves on: another try later (not reached, tries left) or done; answers
+// are written back to the contact, follow-up calls are queued, the call is logged to
+// the CRMs the campaign names.
+//
+// Never twice: a person is enrolled once per round (unique index), a try is claimed
+// atomically (waiting → dialling), and a try has one call (unique {enrollmentId,
+// attempt}). After a crash: a claim with no call goes back to waiting; a claim with
+// a call follows that call; a call that never reports its end is closed as failed
+// after 25 minutes. Nothing is re-dialled for the same try.
+
+import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
+import { InjectModel } from "@nestjs/mongoose";
+import { dataSchema } from "@outreach/core/agent-data";
+import { agentProblem, dueDate } from "@outreach/core/campaign";
+import { CRMS } from "@outreach/core/calendar";
+import { afterAttempt, localTime, nextCallTime, reachOf, reached, scheduleRound, startInstant, zonedInstant } from "@outreach/core/dialing";
+import { countryOfZone, dncSet } from "@outreach/core/phone";
+import type { FieldDef, Flow, WorkspaceSettings } from "@outreach/core/types";
+import { Types, type FilterQuery } from "mongoose";
+import { campaignOut } from "../../common/serialize";
+import { WorkspaceData } from "../../common/workspace-data";
+import { ENV, type Env } from "../../config/env";
+import type { M, Row } from "../../db/models";
+import { ContactsService, contactOut } from "../contacts/contacts.service";
+import { storeValue } from "../contacts/typed-fields";
+import { JobsService } from "../jobs/jobs.service";
+import { SharedLine } from "../numbers/shared-line.service";
+import { VoiceService } from "../voice/voice.service";
+
+/** Places a campaign call's phone call. LiveKit in real life; tests swap in a fake. */
+export interface Dialer {
+  place(o: { callId: string; to: string; from: string; name: string }): Promise<void>;
+}
+
+const CLAIM_MS = 5 * 60_000; // a claim older than this without a call was a crash
+const STALE_CALL_MS = 25 * 60_000; // calls last at most 15 minutes
+const SCAN_MS = 60_000; // "keep calling": look for new people every minute…
+const FULL_SCAN_MS = 60 * 60_000; // …and through everyone every hour
+const BATCH = 50; // due people looked at per campaign per tick
+const DAY = 86_400_000;
+
+type CampaignRow = Row<"Campaign">;
+type Ctx = { ws: Types.ObjectId; settings: WorkspaceSettings; flows: Flow[]; defs: FieldDef[]; numbers: { id: string; shared?: boolean }[]; dnc: Set<string> };
+
+@Injectable()
+export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
+  private readonly log = new Logger("Campaigns");
+  private timer: NodeJS.Timeout | null = null;
+  private busy = false;
+  /** Swapped by the tests for a fake. */
+  dialer: Dialer = { place: (o) => this.voice.ring(o) };
+  /** The clock (the load test runs days in seconds). */
+  now: () => Date = () => new Date();
+
+  constructor(
+    @InjectModel("Campaign") private readonly campaigns: M<"Campaign">,
+    @InjectModel("Enrollment") private readonly enrollments: M<"Enrollment">,
+    @InjectModel("Call") private readonly calls: M<"Call">,
+    @InjectModel("Contact") private readonly contacts: M<"Contact">,
+    @InjectModel("Agent") private readonly agents: M<"Agent">,
+    @InjectModel("PhoneNumber") private readonly numbers: M<"PhoneNumber">,
+    private readonly people: ContactsService,
+    private readonly data: WorkspaceData,
+    private readonly voice: VoiceService,
+    private readonly line: SharedLine,
+    private readonly jobs: JobsService,
+    @Inject(ENV) private readonly env: Env,
+  ) {}
+
+  async onModuleInit() {
+    this.voice.onEnded((callId) => this.callEnded(callId));
+    await this.pauseOldRunning().catch((err) => this.log.warn(`pausing old campaigns: ${err instanceof Error ? err.message : err}`));
+    // The jobs worker starts in its own onModuleInit; look once everything is up.
+    setImmediate(() => {
+      const on = this.env.CAMPAIGNS === "on" || (this.env.CAMPAIGNS === "auto" && this.jobs.isWorker);
+      if (!on || this.env.NODE_ENV === "test") return;
+      this.timer = setInterval(() => void this.tick().catch((err) => this.log.warn(`tick: ${err instanceof Error ? err.message : err}`)), this.env.CAMPAIGN_TICK_MS);
+      this.log.log(`running campaigns every ${this.env.CAMPAIGN_TICK_MS / 1000} s`);
+    });
+  }
+
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  /**
+   * Before the engine, "running" only meant a label: campaigns marked running then were never
+   * started for real. They pause (with the reason) instead of starting to ring people on deploy.
+   */
+  private async pauseOldRunning() {
+    const res = await this.campaigns.updateMany({ status: "running", startedAt: null }, { $set: { status: "paused", pausedReason: "Campaigns now really call people. Check it and press Resume when you're ready." } });
+    if (res.modifiedCount) this.log.log(`paused ${res.modifiedCount} campaign(s) marked running before the engine existed`);
+  }
+
+  /** One pass over every running campaign. Safe to call any time; one pass at a time per process, and claims are atomic across processes. */
+  async tick(now = this.now()): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      await this.recover(now);
+      const running = await this.campaigns.find({ status: "running", deletedAt: null }).lean();
+      for (const c of running) {
+        try {
+          await this.runCampaign(c, now);
+        } catch (err) {
+          this.log.warn(`campaign ${String(c._id)}: ${err instanceof Error ? err.message : err}`);
+        }
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  // ---- after a crash ----
+
+  private async recover(now: Date) {
+    // Claims that never got as far as a call: back in the queue, the try not counted. With a call: follow it.
+    for (const e of await this.enrollments.find({ state: "dialling", lockedUntil: { $lt: now } }).limit(500).lean()) {
+      const call = await this.calls.findOne({ enrollmentId: e._id, attempt: e.attempt }, { _id: 1 }).lean();
+      if (call) await this.enrollments.updateOne({ _id: e._id, state: "dialling" }, { $set: { state: "calling", lastCallId: call._id } });
+      else await this.enrollments.updateOne({ _id: e._id, state: "dialling", attempt: e.attempt }, { $set: { state: "waiting", nextAttemptAt: now, lockedUntil: null }, $inc: { attempt: -1 } });
+    }
+    // Calls that never reported their end (the agent crashed, the room never started): closed as failed.
+    for (const call of await this.calls.find({ live: true, campaignId: { $type: "objectId" }, startedAt: { $lt: new Date(now.getTime() - STALE_CALL_MS) } }, { _id: 1 }).limit(200).lean()) {
+      const res = await this.calls.updateOne({ _id: call._id, live: true }, { $set: { live: false, endReason: "failed", outcome: "failed", summary: "The call never reported how it ended." } });
+      if (res.modifiedCount) {
+        void this.voice.closeCallRoom(String(call._id));
+        await this.voice.notifyEnded(call._id);
+      }
+    }
+    // Ended calls whose end was never acted on (a crash between filing and acting).
+    for (const call of await this.calls.find({ live: false, settled: false, enrollmentId: { $type: "objectId" }, startedAt: { $gte: new Date(now.getTime() - 7 * DAY) } }, { _id: 1 }).limit(200).lean()) {
+      await this.callEnded(call._id, now);
+    }
+  }
+
+  // ---- one campaign ----
+
+  private async context(ws: Types.ObjectId): Promise<Ctx> {
+    const [settings, flows, defs, nums] = await Promise.all([this.data.settings(ws), this.data.flows(ws), this.data.defs(ws), this.numbers.find({ workspaceId: ws }, { _id: 1, shared: 1 }).lean()]);
+    return { ws, settings, flows, defs, numbers: nums.map((n) => ({ id: String(n._id), shared: n.shared })), dnc: dncSet(settings.doNotCall ?? [], countryOfZone(settings.timezone)) };
+  }
+
+  private async pause(c: CampaignRow, reason: string) {
+    await this.campaigns.updateOne({ _id: c._id, status: "running" }, { $set: { status: "paused", pausedReason: reason }, $inc: { version: 1 } });
+    this.log.log(`campaign ${String(c._id)} paused: ${reason}`);
+  }
+
+  private async runCampaign(c: CampaignRow, now: Date) {
+    const cfg = campaignOut(c);
+    const ctx = await this.context(c.workspaceId);
+    const agent = ctx.flows.find((f) => f.id === cfg.agentId);
+    const problem = agentProblem(agent, ctx.defs, "The agent", ctx.numbers);
+    if (problem) return this.pause(c, problem);
+    if (!this.line.ready) return; // this server can't place phone calls: nothing to pause for
+
+    await this.enrol(c, cfg, ctx, now);
+
+    if (cfg.mode === "once" && c.enrolledAt && !(await this.enrollments.exists({ campaignId: c._id, state: { $in: ["waiting", "dialling", "calling"] } }))) {
+      await this.campaigns.updateOne({ _id: c._id, status: "running" }, { $set: { status: "done" }, $inc: { version: 1 } });
+      this.log.log(`campaign ${String(c._id)} is done: everyone has been called`);
+      return;
+    }
+
+    const recent = { live: true, toNumber: { $exists: true }, startedAt: { $gte: new Date(now.getTime() - STALE_CALL_MS) } };
+    const [mine, all] = await Promise.all([this.calls.countDocuments({ ...recent, campaignId: c._id }), this.calls.countDocuments(recent)]);
+    let slots = Math.min(cfg.concurrent - mine, this.env.PHONE_CALLS_MAX - all);
+    if (slots <= 0) return;
+
+    const due = await this.enrollments.find({ campaignId: c._id, state: "waiting", nextAttemptAt: { $lte: now } }).sort({ nextAttemptAt: 1 }).limit(BATCH).lean();
+    for (const e of due) {
+      if (slots <= 0) break;
+      if (await this.tryOne(c, cfg, ctx, e, now)) slots--;
+    }
+  }
+
+  /** Ring this person now if every rule allows it; otherwise move them to when it does. True if a call was placed. */
+  private async tryOne(c: CampaignRow, cfg: ReturnType<typeof campaignOut>, ctx: Ctx, e: Row<"Enrollment">, now: Date): Promise<boolean> {
+    const skip = (why: string) => this.enrollments.updateOne({ _id: e._id, state: "waiting" }, { $set: { state: "skipped", result: why } }).then(() => false);
+    const later = (at: Date) => this.enrollments.updateOne({ _id: e._id, state: "waiting" }, { $set: { nextAttemptAt: at } }).then(() => false);
+
+    const contact = await this.contacts.findOne({ _id: e.contactId, workspaceId: ctx.ws }, { phoneE164: 1, deletedAt: 1, name: 1 }).lean();
+    if (!contact || contact.deletedAt) return skip("removed");
+    const to = contact.phoneE164;
+    if (!to) return skip("no_number");
+    if (ctx.dnc.has(to)) return skip("do_not_call");
+    if (to === this.line.number) return skip("no_number");
+
+    const reach = reachOf(to);
+    const rules = { window: { days: cfg.days, startHour: cfg.startHour, endHour: cfg.endHour }, windowZones: cfg.contactTimezone ? reach.zones : [ctx.settings.timezone], reach, fallbackZone: ctx.settings.timezone };
+    const next = nextCallTime(now, rules);
+    if (!next) return skip("no_calling_time");
+    if (next.getTime() > now.getTime()) return later(next);
+
+    // The weekly cap: conversations (answered calls) with this person in the last 7 days, from any campaign.
+    const week = await this.calls.find({ workspaceId: ctx.ws, contactId: e.contactId, test: false, live: false, direction: "outbound", startedAt: { $gte: new Date(now.getTime() - 7 * DAY) }, endReason: { $nin: ["no_answer", "busy", "failed", "voicemail"] } }, { startedAt: 1 }).sort({ startedAt: 1 }).lean();
+    if (week.length >= cfg.maxPerWeek) return later(new Date(week[0].startedAt.getTime() + 7 * DAY));
+    // Another campaign is on the phone with them right now.
+    if (await this.calls.exists({ workspaceId: ctx.ws, contactId: e.contactId, live: true })) return later(new Date(now.getTime() + 15 * 60_000));
+
+    // The follow-up's own agent, if it has one, must be fit too.
+    const agentId = e.agentId ? String(e.agentId) : cfg.agentId;
+    if (e.agentId && agentProblem(ctx.flows.find((f) => f.id === agentId), ctx.defs, "The agent", ctx.numbers)) return skip("agent_unavailable");
+    const agentDoc = await this.agents.findOne({ _id: new Types.ObjectId(agentId), workspaceId: ctx.ws, deletedAt: null }, { publishedVersionId: 1, draft: 1 }).lean();
+    if (!agentDoc?.publishedVersionId) return skip("agent_unavailable");
+
+    // Claim the try. Only one claimer wins; the try is counted now.
+    const claimed = await this.enrollments.findOneAndUpdate({ _id: e._id, state: "waiting", nextAttemptAt: { $lte: now } }, { $set: { state: "dialling", lockedUntil: new Date(now.getTime() + CLAIM_MS) }, $inc: { attempt: 1 } }, { new: true }).lean();
+    if (!claimed) return false;
+
+    let callId: Types.ObjectId;
+    try {
+      const call = await this.calls.create({ workspaceId: ctx.ws, agentId: agentDoc._id, agentVersionId: agentDoc.publishedVersionId, campaignId: c._id, enrollmentId: claimed._id, attempt: claimed.attempt, contactId: e.contactId, direction: "outbound", fromNumber: this.line.number, toNumber: to, startedAt: now, live: true, test: false });
+      callId = call._id;
+    } catch (err) {
+      if ((err as { code?: number }).code !== 11000) throw err;
+      // This try already has its call (another process got here first): follow it, never ring again.
+      const existing = await this.calls.findOne({ enrollmentId: claimed._id, attempt: claimed.attempt }, { _id: 1 }).lean();
+      await this.enrollments.updateOne({ _id: claimed._id, state: "dialling" }, { $set: { state: "calling", lastCallId: existing?._id ?? null } });
+      return false;
+    }
+    await this.enrollments.updateOne({ _id: claimed._id, state: "dialling" }, { $set: { state: "calling", lastCallId: callId } });
+    try {
+      await this.dialer.place({ callId: String(callId), to, from: this.line.number!, name: (agentDoc.draft as { name?: string })?.name ?? "Lisna" });
+      this.log.log(`campaign ${String(c._id)}: ringing ${to.slice(0, -4)}•••• (try ${claimed.attempt})`);
+    } catch (err) {
+      this.log.warn(`campaign ${String(c._id)}: couldn't place call ${String(callId)}: ${err instanceof Error ? err.message : err}`);
+      const res = await this.calls.updateOne({ _id: callId, live: true }, { $set: { live: false, endReason: "failed", outcome: "failed", summary: "The call couldn't be placed." } });
+      if (res.modifiedCount) await this.voice.notifyEnded(callId);
+    }
+    return true;
+  }
+
+  // ---- who's in it ----
+
+  /** The campaign's audience as a database filter: its list and conditions, people with a number we can dial, minus the do-not-call list. */
+  private async audienceFilter(c: ReturnType<typeof campaignOut>, ctx: Ctx, extra: FilterQuery<Row<"Contact">>[] = []): Promise<FilterQuery<Row<"Contact">>> {
+    const base = await this.people.filterFor(ctx.ws, { search: "", list: c.audience.list, filter: c.audience.filter });
+    return { $and: [base, { phoneE164: { $type: "string", $nin: [...ctx.dnc] } }, ...extra] } as FilterQuery<Row<"Contact">>;
+  }
+
+  /** Add people (once each per round). Returns how many were new. */
+  private async add(c: CampaignRow, ids: Types.ObjectId[], round: string, nextAttemptAt: Date): Promise<number> {
+    if (!ids.length) return 0;
+    const res = await this.enrollments.bulkWrite(
+      ids.map((contactId) => ({ updateOne: { filter: { campaignId: c._id, contactId, round }, update: { $setOnInsert: { workspaceId: c.workspaceId, campaignId: c._id, contactId, round, state: "waiting", attempt: 0, nextAttemptAt } }, upsert: true } })),
+      { ordered: false },
+    );
+    return res.upsertedCount;
+  }
+
+  private async addAll(c: CampaignRow, filter: FilterQuery<Row<"Contact">>, round: string, at: Date): Promise<number> {
+    let added = 0;
+    let batch: Types.ObjectId[] = [];
+    for await (const row of this.contacts.find(filter, { _id: 1 }).sort({ _id: 1 }).lean().cursor({ batchSize: 1000 })) {
+      batch.push(row._id);
+      if (batch.length === 500) {
+        added += await this.add(c, batch, round, at);
+        batch = [];
+      }
+    }
+    return added + (await this.add(c, batch, round, at));
+  }
+
+  private async enrol(c: CampaignRow, cfg: ReturnType<typeof campaignOut>, ctx: Ctx, now: Date) {
+    const tz = ctx.settings.timezone;
+    if (cfg.mode === "once") {
+      if (c.enrolledAt) return; // fixed at the first start
+      const at = startInstant(cfg.startAt, tz) ?? now;
+      const n = await this.addAll(c, await this.audienceFilter(cfg, ctx), "", at);
+      await this.campaigns.updateOne({ _id: c._id }, { $set: { enrolledAt: now } });
+      this.log.log(`campaign ${String(c._id)}: ${n} people to call`);
+      return;
+    }
+    if (c.scannedAt && now.getTime() - c.scannedAt.getTime() < SCAN_MS) return;
+    const full = !c.fullScanAt || now.getTime() - c.fullScanAt.getTime() >= FULL_SCAN_MS;
+    // Between full passes, only people added or changed since the last look (2 minutes of overlap).
+    const changed: FilterQuery<Row<"Contact">>[] = full || !c.scannedAt ? [] : [{ updatedAt: { $gte: new Date(c.scannedAt.getTime() - 2 * 60_000) } }];
+    const t = cfg.trigger;
+    let added = 0;
+    const set: Record<string, unknown> = { scannedAt: now, ...(full ? { fullScanAt: now } : {}) };
+    if (t.kind === "added") {
+      added = await this.addAll(c, await this.audienceFilter(cfg, ctx, changed), "", now);
+    } else if (t.kind === "field_change") {
+      const match = await this.people.filterFor(ctx.ws, { search: "", list: null, filter: { match: "all", rules: [{ field: t.field, op: "is", value: t.becomes }] } });
+      added = await this.addAll(c, await this.audienceFilter(cfg, ctx, [match, ...changed]), "", now);
+    } else if (t.kind === "date_field") {
+      // Due today or yesterday (a day's grace for a window that was shut), in the workspace's calendar.
+      const today = localTime(now, tz).date;
+      const yesterday = localTime(new Date(now.getTime() - DAY), tz).date;
+      const filter = await this.audienceFilter(cfg, ctx, [{ [`fields.${t.field}`]: { $exists: true } }]);
+      const byDay = new Map<string, Types.ObjectId[]>();
+      for await (const row of this.contacts.find(filter).sort({ _id: 1 }).lean().cursor({ batchSize: 1000 })) {
+        const due = dueDate(t, contactOut(row));
+        if (!due) continue;
+        const day = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, "0")}-${String(due.getDate()).padStart(2, "0")}`;
+        if (day === today || day === yesterday) byDay.set(day, [...(byDay.get(day) ?? []), row._id]);
+      }
+      for (const [day, ids] of byDay) added += await this.add(c, ids, day, zonedInstant(`${day}T00:00`, tz) ?? now);
+    } else if (t.kind === "schedule") {
+      const r = scheduleRound(t.every, t.time, now, tz);
+      if (r.startsAt && c.round !== r.key && now.getTime() >= r.startsAt.getTime()) {
+        added = await this.addAll(c, await this.audienceFilter(cfg, ctx), r.key, r.startsAt);
+        set.round = r.key;
+      }
+    }
+    await this.campaigns.updateOne({ _id: c._id }, { $set: set });
+    if (added) this.log.log(`campaign ${String(c._id)}: ${added} new people to call`);
+  }
+
+  // ---- after a call ----
+
+  /** A campaign call has ended: move its person on, count it, write back, follow up, log. Acted on once per call. */
+  async callEnded(callId: Types.ObjectId, now = this.now()): Promise<void> {
+    const call = await this.calls.findOneAndUpdate({ _id: callId, enrollmentId: { $type: "objectId" }, live: false, settled: false }, { $set: { settled: true } }, { new: true }).lean();
+    if (!call?.campaignId || !call.enrollmentId) return;
+    const c = await this.campaigns.findById(call.campaignId).lean();
+    if (!c) return;
+    const cfg = campaignOut(c);
+    const answered = reached(call.endReason);
+
+    const next = afterAttempt({ endReason: call.endReason ?? "failed", outcome: call.outcome ?? "", attempt: call.attempt ?? 1, attempts: cfg.attempts, retryHours: cfg.retryHours, now });
+    await this.enrollments.updateOne(
+      { _id: call.enrollmentId, attempt: call.attempt, state: { $in: ["dialling", "calling"] } },
+      next.state === "waiting" ? { $set: { state: "waiting", nextAttemptAt: next.nextAttemptAt, lastCallId: call._id, lockedUntil: null } } : { $set: { state: "done", result: next.result, lastCallId: call._id, lockedUntil: null } },
+    );
+    await this.campaigns.updateOne({ _id: c._id }, { $inc: { called: 1, answered: answered ? 1 : 0 } });
+    if (call.contactId) await this.contacts.updateOne({ _id: call.contactId }, { $set: { lastCallAt: call.startedAt, lastOutcome: answered ? call.outcome || "done" : call.endReason } });
+    if (!answered || !call.contactId) return;
+
+    // Answers saved to the contact's fields (typed, like any edit).
+    if (cfg.writeBacks.length) {
+      const saved = (call.saved ?? {}) as Record<string, string>;
+      const defs = await this.data.defs(c.workspaceId);
+      const $set: Record<string, unknown> = {};
+      for (const w of cfg.writeBacks) {
+        const raw = saved[w.from];
+        if (raw === undefined || raw === "") continue;
+        const value = storeValue(raw, defs.find((d) => d.key === w.to)?.type ?? "text");
+        if (value !== undefined) $set[`fields.${w.to}`] = value;
+      }
+      if (Object.keys($set).length) await this.contacts.updateOne({ _id: call.contactId, workspaceId: c.workspaceId }, { $set, $inc: { version: 1 } });
+    }
+
+    // Follow-up calls for this outcome (texts can't be sent yet; a campaign with one can't start).
+    for (const f of cfg.followUps) {
+      if (f.action !== "call" || f.outcome !== call.outcome) continue;
+      await this.enrollments.updateOne(
+        { campaignId: c._id, contactId: call.contactId, round: `after:${String(call._id)}:${f.id}` },
+        { $setOnInsert: { workspaceId: c.workspaceId, state: "waiting", attempt: 0, nextAttemptAt: new Date(now.getTime() + f.afterDays * DAY), agentId: f.agentId && f.agentId !== cfg.agentId && Types.ObjectId.isValid(f.agentId) ? new Types.ObjectId(f.agentId) : null } },
+        { upsert: true },
+      );
+    }
+
+    // "Log each call in …": the connected CRMs the campaign names (in the background).
+    const crms = cfg.logTo.filter((id) => (CRMS as readonly string[]).includes(id));
+    if (crms.length) void this.logToCrms(call, crms);
+  }
+
+  private async logToCrms(call: Row<"Call">, providers: string[]) {
+    const draft = await this.voice.draftOf(call);
+    if (!draft) return;
+    const lines = [];
+    for (const provider of providers) {
+      const text = await this.voice.saveToCrm(call, draft, provider, { outcome: call.outcome ?? "", summary: call.summary ?? "", saved: (call.saved ?? {}) as Record<string, string>, keys: dataSchema(draft).map((s) => s.key) });
+      lines.push({ who: "action", text: `Campaign: ${text}` });
+    }
+    await this.calls.updateOne({ _id: call._id }, { $push: { transcript: { $each: lines } } });
+  }
+}

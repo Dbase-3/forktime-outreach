@@ -65,6 +65,17 @@ async function campaignCall(id: string, path: string): Promise<Campaign> {
   return c;
 }
 export const startCampaign = (id: string) => campaignCall(id, "/start");
+
+/**
+ * The campaign as the server has it now. The engine pauses or finishes a campaign by itself
+ * (and bumps its version), so the page takes the newer copy before anyone edits it.
+ */
+export function syncCampaign(server: V<Campaign>): void {
+  const current = read()?.campaigns.find((c) => c.id === server.id) as V<Campaign> | undefined;
+  if (current && (current.version ?? 0) >= server.version) return;
+  const { audienceCount: _a, firstIssue: _f, skipped: _s, issues: _i, ...campaign } = server as V<Campaign> & Record<string, unknown>;
+  patchState((s) => ({ ...s, campaigns: replaceById(s.campaigns, campaign as V<Campaign>) }));
+}
 export const pauseCampaign = (id: string) => campaignCall(id, "/pause");
 
 export async function deleteCampaign(id: string): Promise<void> {

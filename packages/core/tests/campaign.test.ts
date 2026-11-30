@@ -1,3 +1,4 @@
+import { outcomesOf } from "../src/flow-tree";
 import { describe, expect, it } from "vitest";
 import { audienceBreakdown, audienceOf, callRulesFor, campaignIssues, campaignSummary, daysWords, defaultCampaign, describeTrigger, dueDate, upcomingCalls } from "../src/campaign";
 import { TEMPLATES, flowFromTemplate } from "../src/templates";
@@ -16,6 +17,7 @@ const people = [
 const campaign = (over: Partial<Campaign> = {}): Campaign => ({ ...defaultCampaign("f1", now), ...over });
 
 const allDefs: FieldDef[] = [...defs, { key: "first_name", label: "First name", type: "text" }, { key: "car_model", label: "Car model", type: "text" }];
+const liveAgentOutcome = () => outcomesOf(liveAgent())[0];
 const liveAgent = () => ({ ...flowFromTemplate(TEMPLATES.find((t) => t.id === "service_check") ?? null, now, "Australia/Sydney"), id: "f1", name: "Service check-in", status: "live" as const, numberId: "n1" });
 
 describe("audience", () => {
@@ -32,8 +34,8 @@ describe("triggers and timing", () => {
   it("says the trigger in plain words", () => {
     expect(describeTrigger(dateTrigger, defs)).toBe("1 month after their purchase date");
     expect(describeTrigger({ ...dateTrigger, when: "before", offsetDays: 3 }, defs)).toBe("3 days before their purchase date");
-    expect(describeTrigger({ kind: "added" }, defs)).toBe("As soon as someone joins the audience");
-    expect(describeTrigger({ kind: "field_change", field: "tier", becomes: "Gold" }, defs)).toBe('When tier becomes "Gold"');
+    expect(describeTrigger({ kind: "added" }, defs)).toBe("Everyone in the audience when it starts, then each person as they join");
+    expect(describeTrigger({ kind: "field_change", field: "tier", becomes: "Gold" }, defs)).toBe('Each person whose tier is "Gold", now or later, once');
   });
 
   it("works out due dates and lists who's next, soonest first, only for always-on campaigns", () => {
@@ -77,7 +79,15 @@ describe("summary and checks", () => {
     expect(campaignIssues(campaign({ agentId: "nope" }), ctx())[0]).toMatch(/deleted/);
     expect(campaignIssues(campaign(), ctx({ flows: [{ ...liveAgent(), status: "draft" }] }))[0]).toMatch(/draft/);
     expect(campaignIssues(campaign({ days: [], startHour: 18, endHour: 9 }), ctx())).toEqual(["Pick at least one day to call.", "Calling hours end before they start."]);
-    expect(campaignIssues(campaign({ voicemail: "leave_message" }), ctx())).toEqual(["Write the voicemail message."]);
+    expect(campaignIssues(campaign({ voicemail: "leave_message" }), ctx())).toEqual(["Leaving a voicemail message isn't available yet. Pick Hang up."]);
+  });
+
+  it("needs a number that can really call, and no text follow-ups yet", () => {
+    const ctx = (over: Partial<Parameters<typeof campaignIssues>[1]> = {}) => ({ flows: [liveAgent()], defs: allDefs, audienceCount: 3, now, ...over });
+    const numberId = liveAgent().numberId!;
+    expect(campaignIssues(campaign(), ctx({ numbers: [{ id: numberId, shared: true }] }))).toEqual([]);
+    expect(campaignIssues(campaign(), ctx({ numbers: [{ id: numberId }] }))[0]).toMatch(/sample number, which can't make calls/);
+    expect(campaignIssues(campaign({ followUps: [{ id: "f", outcome: liveAgentOutcome(), action: "text", afterDays: 1, text: "Hi" }] }), ctx())).toEqual(["Texts can't be sent yet. Change the follow-up to a call, or remove it."]);
   });
 });
 
@@ -130,7 +140,7 @@ describe("start checks (audit)", () => {
       ctx(),
     );
     expect(issues.some((i) => /never ends that way/.test(i))).toBe(true);
-    expect(issues).toContain("Write the follow-up text.");
+    expect(issues).toContain("Texts can't be sent yet. Change the follow-up to a call, or remove it.");
     expect(issues.some((i) => /isn't collected/.test(i))).toBe(true);
     expect(issues).toContain("The webhook needs a full https:// address.");
   });

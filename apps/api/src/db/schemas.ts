@@ -234,12 +234,48 @@ export const CampaignSchema = new Schema(
     status: { type: String, enum: ["draft", "running", "paused", "done"], default: "draft" },
     called: { type: Number, default: 0 },
     answered: { type: Number, default: 0 },
+    // The campaign engine (Phase 4, campaigns/campaign-runner.ts):
+    startedAt: { type: Date, default: null }, // first started: "call everyone once" fixes its people then
+    enrolledAt: { type: Date, default: null }, // its people were enrolled
+    scannedAt: { type: Date, default: null }, // "keep calling": the audience was last checked for new people
+    fullScanAt: { type: Date, default: null }, // …and last checked in full (hourly), not only for recent changes
+    round: { type: String, default: "" }, // "on a schedule": the last round enrolled
+    pausedReason: { type: String, default: null }, // why it paused itself, shown on its page
     version: { type: Number, default: 1 },
     deletedAt: { type: Date, default: null },
   },
   opts,
 );
 CampaignSchema.index({ workspaceId: 1, deletedAt: 1, status: 1 });
+CampaignSchema.index({ status: 1, deletedAt: 1 });
+
+/**
+ * One person in one campaign (roadmap §2.2): where they are in it. `round` tells
+ * entries apart when the same person is due again: "" (once), the due date
+ * ("around a date"), the schedule period, or "after:<callId>:<followUpId>" for a
+ * follow-up call. The unique index is what stops a person being enrolled twice;
+ * the call's unique {enrollmentId, attempt} is what stops a try being dialled twice.
+ */
+export const EnrollmentSchema = new Schema(
+  {
+    workspaceId: { type: ObjectId, required: true },
+    campaignId: { type: ObjectId, required: true },
+    contactId: { type: ObjectId, required: true },
+    round: { type: String, default: "" },
+    agentId: { type: ObjectId, default: null }, // a follow-up with another agent; null = the campaign's
+    // waiting (due at nextAttemptAt) → dialling (claimed, the call being placed) → calling → waiting (a retry) or done; skipped = never called (why in `result`)
+    state: { type: String, enum: ["waiting", "dialling", "calling", "done", "skipped"], default: "waiting" },
+    attempt: { type: Number, default: 0 }, // tries made (the one being placed included)
+    nextAttemptAt: { type: Date, required: true },
+    lockedUntil: { type: Date, default: null }, // a claim that outlives this is a crashed one
+    lastCallId: { type: ObjectId, default: null },
+    result: { type: String, default: "" }, // done: the outcome, or no_answer / busy / failed; skipped: why
+  },
+  opts,
+);
+EnrollmentSchema.index({ campaignId: 1, contactId: 1, round: 1 }, { unique: true });
+EnrollmentSchema.index({ campaignId: 1, state: 1, nextAttemptAt: 1 });
+EnrollmentSchema.index({ state: 1, lockedUntil: 1 });
 
 // ---- Calls ----
 
@@ -250,6 +286,9 @@ export const CallSchema = new Schema(
     agentId: { type: ObjectId, required: true },
     agentVersionId: ObjectId,
     campaignId: ObjectId,
+    enrollmentId: ObjectId, // a campaign call: whose try it is…
+    attempt: Number, // …and which one
+    settled: { type: Boolean, default: false }, // a campaign call's end has been acted on (once)
     direction: { type: String, enum: ["inbound", "outbound"], required: true },
     fromNumber: String,
     toNumber: String,
@@ -282,6 +321,9 @@ CallSchema.index({ workspaceId: 1, startedAt: -1 });
 CallSchema.index({ workspaceId: 1, contactId: 1, startedAt: -1 });
 CallSchema.index({ workspaceId: 1, agentId: 1, startedAt: -1 });
 CallSchema.index({ campaignId: 1, startedAt: -1 }, { sparse: true });
+// One call per try: a campaign can't ring the same person twice for the same attempt, whatever crashes.
+CallSchema.index({ enrollmentId: 1, attempt: 1 }, { unique: true, partialFilterExpression: { enrollmentId: { $type: "objectId" } } });
+CallSchema.index({ live: 1, startedAt: 1 });
 
 // ---- Integrations ----
 
@@ -319,6 +361,7 @@ export const MODELS = {
   Upload: UploadSchema,
   KnowledgeChunk: KnowledgeChunkSchema,
   Campaign: CampaignSchema,
+  Enrollment: EnrollmentSchema,
   Call: CallSchema,
   Integration: IntegrationSchema,
 } as const;

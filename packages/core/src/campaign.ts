@@ -8,7 +8,7 @@ import { dataSchema } from "./agent-data";
 import { flowIssues, newId, outcomesOf } from "./flow-tree";
 import { hourLabel, WEEKDAYS } from "./format";
 import { countryOfZone, dncSet, toE164 } from "./phone";
-import type { Campaign, Contact, FieldDef, Flow, Trigger, WorkspaceSettings } from "./types";
+import type { Campaign, Contact, FieldDef, Flow, PhoneNumber, Trigger, WorkspaceSettings } from "./types";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -79,9 +79,9 @@ export function audienceOf(campaign: Pick<Campaign, "audience">, contacts: Conta
 }
 
 export function describeTrigger(trigger: Trigger, defs: FieldDef[]): string {
-  if (trigger.kind === "added") return "As soon as someone joins the audience";
-  if (trigger.kind === "field_change") return `When ${fieldLabel(trigger.field, defs).toLowerCase()} becomes "${trigger.becomes || "…"}"`;
-  if (trigger.kind === "schedule") return `Every ${trigger.every} at ${trigger.time}`;
+  if (trigger.kind === "added") return "Everyone in the audience when it starts, then each person as they join";
+  if (trigger.kind === "field_change") return `Each person whose ${fieldLabel(trigger.field, defs).toLowerCase()} is "${trigger.becomes || "…"}", now or later, once`;
+  if (trigger.kind === "schedule") return `Everyone in the audience every ${trigger.every}${trigger.every === "week" ? " (from Monday)" : trigger.every === "month" ? " (from the 1st)" : ""} at ${trigger.time}`;
   const field = fieldLabel(trigger.field, defs).toLowerCase() || "a date";
   if (trigger.when === "on") return `On their ${field}`;
   return `${daysLabel(trigger.offsetDays)} ${trigger.when} their ${field}`;
@@ -154,13 +154,16 @@ export interface CampaignContext {
   audienceCount: number;
   now?: Date;
   workspace?: Pick<WorkspaceSettings, "callingDays" | "callingStart" | "callingEnd">;
+  /** The workspace's numbers: only one that can really call (the Lisna line) can run a campaign. Left out: not checked. */
+  numbers?: Pick<PhoneNumber, "id" | "shared">[];
 }
 
-/** Is this agent fit to make calls right now? A reason, or null. */
-function agentProblem(agent: Flow | undefined, defs: FieldDef[], role = "The agent"): string | null {
+/** Is this agent fit to make calls right now? A reason, or null. The campaign runner asks this before every call. */
+export function agentProblem(agent: Flow | undefined, defs: FieldDef[], role = "The agent", numbers?: Pick<PhoneNumber, "id" | "shared">[]): string | null {
   if (!agent) return `${role} has been deleted. Pick another.`;
   if (agent.status !== "live") return `${role} (${agent.name}) is a draft. Put it live first.`;
   if (!agent.numberId) return `${role} (${agent.name}) has no phone number to call from.`;
+  if (numbers && !numbers.some((n) => n.id === agent.numberId && n.shared)) return `${role} (${agent.name}) has a sample number, which can't make calls. Give it the Lisna line: Config → Number.`;
   if (agent.direction === "inbound") return `${role} (${agent.name}) only answers calls. Set it to make calls.`;
   if (flowIssues(agent, [...defs.map((d) => ({ key: d.key, type: d.type })), "name", "phone"]).length) return `${role} (${agent.name}) has problems to fix first.`;
   return null;
@@ -173,7 +176,7 @@ export function campaignIssues(c: Campaign, ctx: CampaignContext): string[] {
   const agent = ctx.flows.find((f) => f.id === c.agentId);
   if (!c.agentId) issues.push("Pick an agent.");
   else {
-    const problem = agentProblem(agent, ctx.defs);
+    const problem = agentProblem(agent, ctx.defs, "The agent", ctx.numbers);
     if (problem) issues.push(problem);
   }
   if (c.days.length === 0) issues.push("Pick at least one day to call.");
@@ -187,15 +190,16 @@ export function campaignIssues(c: Campaign, ctx: CampaignContext): string[] {
   if (c.mode === "always" && c.trigger.kind === "date_field" && !c.trigger.field) issues.push("Pick the date field that starts the calls.");
   if (c.mode === "always" && c.trigger.kind === "field_change" && !c.trigger.field) issues.push("Pick the field to watch.");
   if (c.mode === "always" && c.trigger.kind === "field_change" && c.trigger.field && !c.trigger.becomes.trim()) issues.push("Say what value the field changes to.");
-  if (c.voicemail === "leave_message" && !c.voicemailText.trim()) issues.push("Write the voicemail message.");
+  // Not built yet (Phase 4 first slice): say so rather than silently not doing it.
+  if (c.voicemail === "leave_message") issues.push("Leaving a voicemail message isn't available yet. Pick Hang up.");
 
   // Follow-ups and write-backs must still fit the agent (bug B22).
   const outcomes = agent ? outcomesOf(agent) : [];
   for (const f of c.followUps) {
     if (agent && !outcomes.includes(f.outcome)) issues.push(`A follow-up waits for "${f.outcome || "…"}", but ${agent.name} never ends that way.`);
-    if (f.action === "text" && !f.text?.trim()) issues.push("Write the follow-up text.");
+    if (f.action === "text") issues.push("Texts can't be sent yet. Change the follow-up to a call, or remove it.");
     if (f.action === "call" && f.agentId && f.agentId !== c.agentId) {
-      const problem = agentProblem(ctx.flows.find((x) => x.id === f.agentId), ctx.defs, "The follow-up agent");
+      const problem = agentProblem(ctx.flows.find((x) => x.id === f.agentId), ctx.defs, "The follow-up agent", ctx.numbers);
       if (problem) issues.push(problem);
     }
   }

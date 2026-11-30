@@ -378,6 +378,8 @@ Each phase ends with a working, deployed slice and its tests. Phases 1–2 can o
 
 **Exit:** a 1,000-contact campaign across three time zones runs unattended, respects every window and cap, and survives a worker restart without double-dialling. Proven by a load test with a fake dialer.
 
+**First slice done (2026-12-01, on the demo-sized Lisna line):** enrolments, the scheduler tick (in the worker process, not a BullMQ dial queue: one shared line doesn't need one yet), atomic claims + one call per try, concurrency (campaign and line), per-contact time zone from the number, legal hours AU / US / CA + AU national holidays, retries by outcome, the weekly cap across campaigns, auto-pause with a reason, every trigger (added, date, field value, schedule), write-backs, follow-up calls, CRM log, progress on the page (polling, not SSE). The exit test passes (`apps/api/test/campaigns-engine.test.ts`). **Still open:** text follow-ups, voicemail detection and messages, signed webhooks, DNC register washing and consent records, state holidays, a field change log (today "field change" = "has the value"), SSE.
+
 ### Phase 5: post-call intelligence and analytics
 - **Judge job:** success checks with reasons, lead, engagement, mood, with a versioned rubric. Cost per call recorded.
 - **Wins:** come from End steps' `success` flag plus checks, not names.

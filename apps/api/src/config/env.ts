@@ -45,6 +45,12 @@ const EnvSchema = z.object({
   LISNA_OUTBOUND_TRUNK: z.string().optional(),
   /** Phone calls ringing or talking at once across the whole platform. */
   PHONE_CALLS_MAX: z.coerce.number().int().min(1).max(50).default(3),
+  /**
+   * The campaign engine (Phase 4). auto = it runs in the process that runs jobs (the worker, or the
+   * API with WORKER_IN_PROCESS); on / off force it. Tests call its tick themselves.
+   */
+  CAMPAIGNS: z.enum(["auto", "on", "off"]).default("auto"),
+  CAMPAIGN_TICK_MS: z.coerce.number().int().min(1000).max(600_000).default(5000),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

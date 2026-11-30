@@ -2,6 +2,8 @@
 
 // One campaign. The basics are always there (agent, who, when); conditions,
 // triggers, follow-ups and what happens after the call are added as needed.
+// Starting it really rings people from the Lisna line (Phase 4), so Start asks
+// first; once started, the progress card shows where everyone is.
 
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
@@ -12,10 +14,11 @@ import { useState, type ReactNode } from "react";
 import { Confirm } from "../confirm";
 import { dataSchema } from "@outreach/core/agent-data";
 import { daysLabel } from "@outreach/core/automation";
-import { campaignSummary } from "@outreach/core/campaign";
+import { campaignSummary, daysWords } from "@outreach/core/campaign";
 import { ApiError } from "@/lib/api";
 import { addField, deleteCampaign, pauseCampaign, startCampaign } from "@/lib/actions";
 import { useCampaignCheck } from "./use-check";
+import { CampaignProgress, useCampaignProgress } from "./campaign-progress";
 import { allColumns } from "@outreach/core/contacts-table";
 import { newId, outcomesOf } from "@outreach/core/flow-tree";
 import { WEEKDAYS, dayLabel, hourLabel, humanize } from "@outreach/core/format";
@@ -43,6 +46,7 @@ export function CampaignEditor({ id }: { id: string }) {
   const router = useRouter();
   const c = app.campaigns.find((x) => x.id === id);
   const check = useCampaignCheck(c, app.workspace.id);
+  const progress = useCampaignProgress(c ?? ({ id, status: "draft" } as Campaign), app.workspace.id);
   const [busy, setBusy] = useState(false);
   const [actionProblem, setActionProblem] = useState<string | null>(null);
   if (!c) return <EmptyState icon={<Play size={20} />} title="This campaign isn't here" body="It may have been deleted." action={<Link href="/campaigns" className="btn-primary">Back to campaigns</Link>} />;
@@ -67,6 +71,13 @@ export function CampaignEditor({ id }: { id: string }) {
     await deleteCampaign(c.id);
     router.push("/campaigns");
   });
+  const agent = app.flows.find((f) => f.id === c.agentId);
+  const line = app.numbers.find((n) => n.shared);
+  const startBody = (
+    <>
+      {agent?.name ?? "The agent"} will ring {c.mode === "once" ? `${count} ${count === 1 ? "person" : "people"}` : "the people in it"} from the Lisna line{line ? ` (${line.display})` : ""}, only {daysWords(c.days).toLowerCase()}, {hourLabel(c.startHour)} to {c.endHour === 24 ? "midnight" : hourLabel(c.endHour)}{c.contactTimezone ? " in each person's time zone" : ""}. These are real calls. You can pause any time.
+    </>
+  );
 
   return (
     <div>
@@ -76,13 +87,21 @@ export function CampaignEditor({ id }: { id: string }) {
         <Badge tone={STATUS[c.status].tone} dot>{STATUS[c.status].label}</Badge>
         {c.status === "running" ? (
           <button type="button" className="btn-secondary" disabled={busy} onClick={() => void run(() => pauseCampaign(c.id))}><Pause size={15} /> Pause</button>
-        ) : (
-          <button type="button" className="btn-primary" disabled={issues.length > 0 || busy} title={issues[0]} onClick={() => void run(() => startCampaign(c.id))}><Play size={15} /> {c.status === "paused" ? "Resume" : "Start"}</button>
+        ) : c.status === "done" ? null : (
+          <Confirm
+            title={c.status === "paused" ? "Resume calling?" : "Start calling?"}
+            body={startBody}
+            action={c.status === "paused" ? "Resume" : "Start calling"}
+            onConfirm={() => void run(() => startCampaign(c.id))}
+            trigger={<button type="button" className="btn-primary" disabled={issues.length > 0 || busy} title={issues[0]}><Play size={15} /> {c.status === "paused" ? "Resume" : "Start"}</button>}
+          />
         )}
       </div>
 
       {actionProblem && <p className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300" role="alert">{actionProblem}</p>}
-      {c.status === "running" && <p className="mb-4 text-sm text-fg-3">It&apos;s running: pause it to change who it calls, when, or with which agent.</p>}
+      {c.status === "paused" && c.pausedReason && <p className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300" role="status">Paused: {c.pausedReason}</p>}
+      {c.status === "running" && <p className="mb-4 text-sm text-fg-3">It&apos;s calling: pause it to change who it calls, when, or with which agent.</p>}
+      {c.status === "done" && <p className="mb-4 text-sm text-fg-3">Finished: everyone it was going to call has been called. Make a new campaign to call them again.</p>}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="space-y-3">
@@ -100,8 +119,9 @@ export function CampaignEditor({ id }: { id: string }) {
             trigger={<button type="button" className="btn-ghost text-rose-600 hover:bg-rose-500/10"><Trash2 size={15} /> Delete campaign</button>}
           />
         </div>
-        <aside className="lg:sticky lg:top-20 lg:self-start">
-          <Summary c={c} app={app} count={count} issues={issues} upcoming={check.data?.upcoming.next ?? []} />
+        <aside className="space-y-3 lg:sticky lg:top-20 lg:self-start">
+          {progress.data && <CampaignProgress p={progress.data} />}
+          <Summary c={c} app={app} count={count} issues={issues} upcoming={check.data?.upcoming.next ?? []} called={progress.data?.called ?? c.called} answered={progress.data?.answered ?? c.answered} />
         </aside>
       </div>
     </div>
@@ -204,8 +224,9 @@ function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit 
       <div className="mt-3 divide-y divide-line">
         {c.mode === "once" ? (
           <Row label="Start">
-            <Segmented<"now" | "at"> value={c.startAt ? "at" : "now"} onChange={(v) => edit((x) => ({ ...x, startAt: v === "now" ? null : localInput(new Date(Date.now() + 86400000)) }))} options={[{ value: "now", label: "When I start it" }, { value: "at", label: "At a set time" }]} />
-            {c.startAt && <input type="datetime-local" className="field w-auto" value={c.startAt.slice(0, 16)} onChange={(e) => edit((x) => ({ ...x, startAt: e.target.value }))} aria-label="Start at" />}
+            <Segmented<"now" | "at"> value={c.startAt ? "at" : "now"} onChange={(v) => edit((x) => ({ ...x, startAt: v === "now" ? null : new Date(Date.now() + 86400000).toISOString() }))} options={[{ value: "now", label: "When I start it" }, { value: "at", label: "At a set time" }]} />
+            {/* Saved with its zone (bug B5); shown in this browser's time. */}
+            {c.startAt && <input type="datetime-local" className="field w-auto" value={localInput(new Date(c.startAt))} onChange={(e) => e.target.value && edit((x) => ({ ...x, startAt: new Date(e.target.value).toISOString() }))} aria-label="Start at" />}
           </Row>
         ) : (
           <div className="py-2">
@@ -214,7 +235,7 @@ function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit 
                 <button key={opt.kind} type="button" onClick={() => opt.kind !== t.kind && setTrigger(opt.kind)} className={clsx("h-8 rounded-full border px-3 text-sm transition-colors", t.kind === opt.kind ? "border-fg bg-fg text-background" : "border-line text-fg-2 hover:border-line-strong")}>{opt.label}</button>
               ))}
             </div>
-            {t.kind === "added" && <p className="text-sm text-fg-3">Calls each new contact in the audience within minutes, inside calling hours: new CRM records, imports or contacts added by hand.</p>}
+            {t.kind === "added" && <p className="text-sm text-fg-3">Calls everyone in the audience when it starts, then each new person within minutes, inside calling hours: new CRM records, imports or contacts added by hand. Each person once.</p>}
             {t.kind === "date_field" && (
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 {t.when !== "on" && <input type="number" min={0} className="field h-9 w-20" value={t.offsetDays} onChange={(e) => edit((x) => ({ ...x, trigger: { ...t, offsetDays: Math.max(0, Number(e.target.value)) } }))} aria-label="Days" />}
@@ -274,6 +295,7 @@ function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit 
         </Row>
         <Row label="Voicemail">
           <Segmented<Campaign["voicemail"]> value={c.voicemail} onChange={(voicemail) => edit((x) => ({ ...x, voicemail }))} options={[{ value: "hang_up", label: "Hang up" }, { value: "leave_message", label: "Leave a message" }]} />
+          <p className="w-full text-xs text-fg-3">Answering machines aren&apos;t recognised yet: the agent talks as if someone picked up. Leaving a message comes later.</p>
           {c.voicemail === "leave_message" && <textarea className="field mt-1 min-h-16 w-full" value={c.voicemailText} onChange={(e) => edit((x) => ({ ...x, voicemailText: e.target.value }))} placeholder="Hi {first_name}, it's {agent} from {business}, the AI assistant. Sorry we missed you…" />}
         </Row>
         <Row label="Pace and limits">
@@ -304,7 +326,7 @@ function FollowUpSection({ c, app, edit }: { c: Campaign; app: AppState; edit: E
             </select>
             <select className="field h-8 w-auto py-0" value={f.action} onChange={(e) => set(f.id, { action: e.target.value as FollowUp["action"] })} aria-label="Then">
               <option value="call">call again</option>
-              <option value="text">send a text</option>
+              <option value="text" disabled={f.action !== "text"}>send a text (coming soon)</option>
             </select>
             <select className="field h-8 w-auto py-0" value={f.afterDays} onChange={(e) => set(f.id, { afterDays: Number(e.target.value) })} aria-label="When">{AFTER_DAYS.map((d) => <option key={d} value={d}>{d === 0 ? "straight away" : `after ${daysLabel(d)}`}</option>)}</select>
             {f.action === "call" && (
@@ -397,13 +419,14 @@ function AfterCallSection({ c, app, edit }: { c: Campaign; app: AppState; edit: 
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm text-fg-2">Webhook</span>
           <input className="field h-9 min-w-0 flex-1 font-mono text-sm" value={c.webhook} onChange={(e) => edit((x) => ({ ...x, webhook: e.target.value }))} placeholder="https://… gets the call's record as JSON" aria-label="Webhook" />
+          <span className="w-full text-xs text-fg-3">Not sent yet: webhooks come soon. Saving answers and logging to a connected CRM work now.</span>
         </div>
       </div>
     </Section>
   );
 }
 
-function Summary({ c, app, count, issues, upcoming }: { c: Campaign; app: AppState; count: number; issues: string[]; upcoming: { contact: { id: string; name: string }; due: string }[] }) {
+function Summary({ c, app, count, issues, upcoming, called, answered }: { c: Campaign; app: AppState; count: number; issues: string[]; upcoming: { contact: { id: string; name: string }; due: string }[]; called: number; answered: number }) {
   const lines = campaignSummary(c, app.flows, app.fieldDefs, count);
   const next = upcoming.slice(0, 5).map((u) => ({ contact: u.contact, due: new Date(u.due) }));
   return (
@@ -418,7 +441,7 @@ function Summary({ c, app, count, issues, upcoming }: { c: Campaign; app: AppSta
         </ul>
       )}
       <dl className="grid grid-cols-3 divide-x divide-line border-b border-line text-center">
-        {[{ label: "Audience", value: count }, { label: "Called", value: c.called }, { label: "Answered", value: c.answered }].map((m) => (
+        {[{ label: "Audience", value: count }, { label: "Called", value: called }, { label: "Answered", value: answered }].map((m) => (
           <div key={m.label} className="py-3">
             <dt className="metric-label text-2xs">{m.label}</dt>
             <dd className="mt-1 font-mono text-base tabular-nums">{m.value}</dd>

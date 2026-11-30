@@ -113,7 +113,9 @@ export class SampleService {
           ...ws,
           _id: idOf(id),
           config: { ...config, agentId: String(idOf(config.agentId)), followUps: config.followUps.map((f) => ({ ...f, agentId: f.agentId ? String(idOf(f.agentId)) : undefined })) },
-          status,
+          // Campaigns really call now (Phase 4): a sample one never starts by itself.
+          status: status === "running" ? "paused" : status,
+          pausedReason: status === "running" ? "A sample campaign: it calls only once you start it." : null,
           called,
           answered,
           createdAt: new Date(createdAt),

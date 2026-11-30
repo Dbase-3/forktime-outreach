@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { describeTrigger } from "@outreach/core/campaign";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, ws } from "@/lib/api";
-import { createCampaign, pauseCampaign, startCampaign } from "@/lib/actions";
+import { createCampaign, pauseCampaign, syncCampaign } from "@/lib/actions";
 import { useApp } from "@/lib/store";
 import type { Campaign } from "@outreach/core/types";
 import { STATUS } from "@/components/campaign/campaign-editor";
@@ -16,8 +16,16 @@ import { Badge, EmptyState, PageHeader } from "@/components/ui";
 export default function CampaignsPage() {
   const app = useApp();
   // Audience sizes and the first thing stopping each campaign, worked out on the server.
-  const list = useQuery({ queryKey: ["campaign-list", app.workspace.id, app.campaigns.map((c) => `${c.id}:${(c as { version?: number }).version}:${c.status}`).join()], queryFn: () => ws<(Campaign & { audienceCount: number; firstIssue: string | null })[]>("/campaigns") });
+  // Refreshed while any is calling: the engine updates counts, and pauses or finishes campaigns by itself.
+  const list = useQuery({
+    queryKey: ["campaign-list", app.workspace.id, app.campaigns.map((c) => `${c.id}:${(c as { version?: number }).version}:${c.status}`).join()],
+    queryFn: () => ws<(Campaign & { version: number; audienceCount: number; firstIssue: string | null })[]>("/campaigns"),
+    refetchInterval: app.campaigns.some((c) => c.status === "running") ? 10_000 : false,
+  });
   const facts = new Map((list.data ?? []).map((c) => [c.id, c]));
+  useEffect(() => {
+    for (const c of list.data ?? []) syncCampaign(c);
+  }, [list.data]);
   const [problem, setProblem] = useState<string | null>(null);
   const router = useRouter();
   const [query, setQuery] = useState("");
@@ -40,10 +48,10 @@ export default function CampaignsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const setStatus = async (id: string, status: "running" | "paused") => {
+  const pause = async (id: string) => {
     setProblem(null);
     try {
-      await (status === "running" ? startCampaign(id) : pauseCampaign(id));
+      await pauseCampaign(id);
     } catch (err) {
       const issues = err instanceof ApiError ? (err.details as { issues?: string[] } | undefined)?.issues : undefined;
       setProblem(issues?.length ? issues.join(" ") : err instanceof Error ? err.message : "That didn't work.");
@@ -89,14 +97,17 @@ export default function CampaignsPage() {
                       </td>
                       <td className="hidden truncate px-4 py-3 text-fg-2 lg:table-cell">{c.mode === "always" ? describeTrigger(c.trigger, app.fieldDefs) : "Everyone once"}</td>
                       <td className="hidden px-4 py-3 font-mono text-xs md:table-cell">{count ?? <span className="skeleton inline-block h-3 w-8 rounded" />}</td>
-                      <td className="hidden px-4 py-3 font-mono text-xs sm:table-cell">{c.answered} / {c.called}</td>
+                      <td className="hidden px-4 py-3 font-mono text-xs sm:table-cell">{facts.get(c.id)?.answered ?? c.answered} / {facts.get(c.id)?.called ?? c.called}</td>
                       <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                         <span className="inline-flex items-center gap-2">
-                          <Badge tone={STATUS[c.status].tone} dot>{STATUS[c.status].label}</Badge>
+                          <span title={c.pausedReason ?? undefined}><Badge tone={STATUS[c.status].tone} dot>{STATUS[c.status].label}</Badge></span>
                           {c.status === "running" ? (
-                            <button type="button" className="btn-icon h-7 w-7" onClick={() => void setStatus(c.id, "paused")} aria-label="Pause"><Pause size={14} /></button>
+                            <button type="button" className="btn-icon h-7 w-7" onClick={() => void pause(c.id)} aria-label="Pause"><Pause size={14} /></button>
+                          ) : c.status === "done" ? (
+                            <span className="h-7 w-7" aria-hidden />
                           ) : (
-                            <button type="button" className="btn-icon h-7 w-7" disabled={Boolean(blocked) || !facts.has(c.id)} title={blocked} onClick={() => void setStatus(c.id, "running")} aria-label="Start"><Play size={14} /></button>
+                            // Starting rings real people: it's done on the campaign's page, which asks first.
+                            <Link href={`/campaigns/${c.id}`} className="btn-icon h-7 w-7" title={blocked ?? "Open it to start"} aria-label={`Open ${c.name} to start it`}><Play size={14} /></Link>
                           )}
                         </span>
                       </td>

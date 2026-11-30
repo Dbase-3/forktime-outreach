@@ -1,7 +1,8 @@
 // Campaigns. Audiences are counted in the database (core rules → MongoDB,
 // minus the do-not-call list and numbers that can't be dialled). Starting runs
-// core campaignIssues on the server. While running, the agent, audience,
-// timing and trigger are locked: pause first (roadmap §2.2).
+// core campaignIssues on the server; the calls themselves are placed by
+// CampaignRunner. While running, the agent, audience, timing and trigger are
+// locked: pause first (roadmap §2.2).
 
 import { Body, Controller, Delete, Get, Param, Patch, Post } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
@@ -29,6 +30,9 @@ export class CampaignsController {
   constructor(
     @InjectModel("Campaign") private readonly campaigns: M<"Campaign">,
     @InjectModel("Contact") private readonly contacts: M<"Contact">,
+    @InjectModel("Enrollment") private readonly enrollments: M<"Enrollment">,
+    @InjectModel("Call") private readonly calls: M<"Call">,
+    @InjectModel("PhoneNumber") private readonly numbers: M<"PhoneNumber">,
     private readonly people: ContactsService,
     private readonly data: WorkspaceData,
   ) {}
@@ -53,8 +57,8 @@ export class CampaignsController {
   }
 
   private async issues(ws: Types.ObjectId, c: Campaign) {
-    const [flows, defs, settings, aud] = await Promise.all([this.data.flows(ws), this.data.defs(ws), this.data.settings(ws), this.audience(ws, c)]);
-    return campaignIssues(c, { flows, defs, audienceCount: aud.count, workspace: settings });
+    const [flows, defs, settings, aud, nums] = await Promise.all([this.data.flows(ws), this.data.defs(ws), this.data.settings(ws), this.audience(ws, c), this.numbers.find({ workspaceId: ws }, { _id: 1, shared: 1 }).lean()]);
+    return campaignIssues(c, { flows, defs, audienceCount: aud.count, workspace: settings, numbers: nums.map((n) => ({ id: String(n._id), shared: n.shared })) });
   }
 
   @Get()
@@ -103,16 +107,46 @@ export class CampaignsController {
   async start(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
     const { version } = parse(V, body);
     const current = await this.load(ctx.workspaceId!, id);
+    if (current.status === "done") throw unprocessable("This campaign has called everyone it was going to. Make a new one to call them again.");
     const issues = await this.issues(ctx.workspaceId!, campaignOut(current));
     if (issues.length) throw unprocessable("Fix these before starting.", { issues });
-    return campaignOut(await saveVersioned(this.campaigns, { _id: current._id, workspaceId: ctx.workspaceId! }, version, { $set: { status: "running" } }, campaignOut, "That campaign"));
+    // The runner places the calls from here on (within a few seconds).
+    return campaignOut(await saveVersioned(this.campaigns, { _id: current._id, workspaceId: ctx.workspaceId! }, version, { $set: { status: "running", pausedReason: null, startedAt: current.startedAt ?? new Date() } }, campaignOut, "That campaign"));
   }
 
   @Post(":id/pause")
   async pause(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
     const { version } = parse(V, body);
     const current = await this.load(ctx.workspaceId!, id);
-    return campaignOut(await saveVersioned(this.campaigns, { _id: current._id, workspaceId: ctx.workspaceId! }, version, { $set: { status: "paused" } }, campaignOut, "That campaign"));
+    return campaignOut(await saveVersioned(this.campaigns, { _id: current._id, workspaceId: ctx.workspaceId! }, version, { $set: { status: "paused", pausedReason: null } }, campaignOut, "That campaign"));
+  }
+
+  /** How far it's got: people by state, how the finished ones ended, who's next, the latest calls. */
+  @Get(":id/progress")
+  async progress(@Ctx() ctx: RequestContext, @Param("id") id: string) {
+    const c = await this.load(ctx.workspaceId!, id);
+    const [states, results, next, recent] = await Promise.all([
+      this.enrollments.aggregate<{ _id: string; n: number }>([{ $match: { campaignId: c._id } }, { $group: { _id: "$state", n: { $sum: 1 } } }]),
+      this.enrollments.aggregate<{ _id: string; n: number }>([{ $match: { campaignId: c._id, state: { $in: ["done", "skipped"] } } }, { $group: { _id: "$result", n: { $sum: 1 } } }, { $sort: { n: -1 } }]),
+      this.enrollments.findOne({ campaignId: c._id, state: "waiting" }, { nextAttemptAt: 1 }).sort({ nextAttemptAt: 1 }).lean(),
+      this.calls.find({ campaignId: c._id }, { transcript: 0, config: 0 }).sort({ startedAt: -1 }).limit(8).lean(),
+    ]);
+    const count = (k: string) => states.find((s) => s._id === k)?.n ?? 0;
+    const people = await this.contacts.find({ _id: { $in: recent.flatMap((r) => (r.contactId ? [r.contactId] : [])) }, workspaceId: ctx.workspaceId }, { name: 1, phone: 1 }).lean();
+    return {
+      status: c.status,
+      pausedReason: c.status === "paused" ? (c.pausedReason ?? null) : null,
+      people: states.reduce((n, s) => n + s.n, 0),
+      waiting: count("waiting"),
+      calling: count("dialling") + count("calling"),
+      done: count("done"),
+      skipped: count("skipped"),
+      results: results.map((r) => ({ result: r._id || "done", n: r.n })),
+      nextAt: next?.nextAttemptAt?.toISOString() ?? null,
+      called: c.called,
+      answered: c.answered,
+      recent: recent.map((r) => ({ id: String(r._id), contact: people.find((p) => String(p._id) === String(r.contactId))?.name ?? "", startedAt: r.startedAt.toISOString(), live: Boolean(r.live), outcome: r.outcome ?? "", endReason: r.endReason ?? null, attempt: r.attempt ?? 1, durationSec: r.durationSec ?? 0 })),
+    };
   }
 
   @Delete(":id")

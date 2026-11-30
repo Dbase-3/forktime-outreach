@@ -5,5 +5,5 @@ import { LiveKitService } from "./livekit.service";
 import { RuntimeController, RuntimeGuard, TestCallsController } from "./voice.controller";
 import { VoiceService } from "./voice.service";
 
-@Module({ imports: [IntegrationsModule, NumbersModule], controllers: [TestCallsController, RuntimeController], providers: [VoiceService, LiveKitService, RuntimeGuard] })
+@Module({ imports: [IntegrationsModule, NumbersModule], controllers: [TestCallsController, RuntimeController], providers: [VoiceService, LiveKitService, RuntimeGuard], exports: [VoiceService] })
 export class VoiceModule {}

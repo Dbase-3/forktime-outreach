@@ -1,4 +1,6 @@
 import type { INestApplication } from "@nestjs/common";
+import { getModelToken } from "@nestjs/mongoose";
+import { Types, type Model } from "mongoose";
 import { startApp, withWorkspace } from "./helpers";
 
 let app: INestApplication;
@@ -27,6 +29,12 @@ describe("campaigns", () => {
     const draftAgent = b.flows.find((f: { status: string }) => f.status === "draft");
     const live = b.flows.find((f: { status: string; direction: string }) => f.status === "live" && f.direction !== "inbound");
     const fresh = (await agent.post(`${ws}/campaigns`).send({ agentId: live.id, name: "Test run" }).expect(201)).body;
+    // A sample number can't make calls: a campaign on it won't start until the agent has a line that can.
+    const onSample = await agent.post(`${ws}/campaigns/${fresh.id}/start`).send({ version: fresh.version }).expect(422);
+    expect(onSample.body.error.details.issues.join(" ")).toMatch(/sample number, which can't make calls/);
+    const numbers: Model<{ _id: Types.ObjectId }> = app.get(getModelToken("PhoneNumber"));
+    const line = await numbers.create({ workspaceId: new Types.ObjectId(ws.split("/")[2]), e164: "+14375633151", display: "+1 437 563 3151", country: "CA", kind: "local", shared: true });
+    await (app.get(getModelToken("Agent")) as Model<unknown>).updateOne({ _id: new Types.ObjectId(live.id) }, { $set: { numberId: line._id } });
     const started = (await agent.post(`${ws}/campaigns/${fresh.id}/start`).send({ version: fresh.version }).expect(201)).body;
     expect(started.status).toBe("running");
     const locked = await agent.patch(`${ws}/campaigns/${fresh.id}`).send({ version: started.version, startHour: 10 }).expect(409);

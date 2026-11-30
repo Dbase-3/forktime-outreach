@@ -15,7 +15,17 @@ export function agentOut(a: Row<"Agent">): Versioned<Flow> & { publishedVersionI
 }
 
 export function campaignOut(c: Row<"Campaign">): Versioned<Campaign> {
-  return { ...(c.config as Omit<Campaign, "id" | "status" | "called" | "answered" | "createdAt">), id: String(c._id), status: c.status as Campaign["status"], called: c.called, answered: c.answered, createdAt: iso(c.createdAt), version: c.version };
+  return {
+    ...(c.config as Omit<Campaign, "id" | "status" | "called" | "answered" | "createdAt">),
+    id: String(c._id),
+    status: c.status as Campaign["status"],
+    called: c.called,
+    answered: c.answered,
+    createdAt: iso(c.createdAt),
+    startedAt: c.startedAt ? iso(c.startedAt) : null,
+    pausedReason: c.status === "paused" ? (c.pausedReason ?? null) : null,
+    version: c.version,
+  };
 }
 
 export function knowledgeOut(k: Row<"Knowledge">, withContent = false): Versioned<KnowledgeDoc> {
@@ -87,6 +97,8 @@ export function callOut(c: Row<"Call">): Call {
     engagement: (c.engagement ?? undefined) as Call["engagement"],
     transferTo: (c.transferTo ?? undefined) as Call["transferTo"],
     test: c.test || undefined,
+    campaignId: c.campaignId ? String(c.campaignId) : undefined,
+    attempt: c.attempt ?? undefined,
     path: c.path?.length ? c.path : undefined,
     missing: c.missing?.length ? c.missing : undefined,
   };

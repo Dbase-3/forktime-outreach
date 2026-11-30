@@ -1,0 +1,133 @@
+"use client";
+
+// How far a started campaign has got (Phase 4): everyone it will call, by where
+// they are, how the finished ones ended, when the next call is due, and the
+// latest calls. Read from the engine every few seconds while it runs.
+
+import { useQuery } from "@tanstack/react-query";
+import clsx from "clsx";
+import Link from "next/link";
+import { useEffect } from "react";
+import { humanize } from "@outreach/core/format";
+import type { Campaign } from "@outreach/core/types";
+import { ws } from "@/lib/api";
+import { syncCampaign } from "@/lib/actions";
+
+export interface Progress {
+  status: Campaign["status"];
+  pausedReason: string | null;
+  people: number;
+  waiting: number;
+  calling: number;
+  done: number;
+  skipped: number;
+  results: { result: string; n: number }[];
+  nextAt: string | null;
+  called: number;
+  answered: number;
+  recent: { id: string; contact: string; startedAt: string; live: boolean; outcome: string; endReason: string | null; attempt: number; durationSec: number }[];
+}
+
+/** Why someone was never called, or how their last try went, in words. */
+const RESULT: Record<string, string> = {
+  no_answer: "No answer, every try",
+  busy: "Busy, every try",
+  failed: "Couldn't connect",
+  voicemail: "Voicemail",
+  do_not_call: "On the do-not-call list",
+  no_number: "No number to call",
+  removed: "Contact deleted",
+  no_calling_time: "No calling time fits",
+  agent_unavailable: "Follow-up agent can't call",
+};
+const resultLabel = (r: string) => RESULT[r] ?? humanize(r);
+
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+
+export function useCampaignProgress(c: Campaign & { version?: number }, workspaceId: string) {
+  const started = c.status !== "draft" || Boolean(c.startedAt);
+  const q = useQuery({
+    queryKey: ["campaign-progress", workspaceId, c.id],
+    queryFn: () => ws<Progress>(`/campaigns/${c.id}/progress`),
+    enabled: started,
+    refetchInterval: c.status === "running" ? 4000 : false,
+  });
+  // The engine paused or finished it: take the server's copy so the page (and the next edit) agree.
+  const status = q.data?.status;
+  useEffect(() => {
+    if (!status || status === c.status) return;
+    void ws<Campaign & { version: number }>(`/campaigns/${c.id}`).then(syncCampaign).catch(() => undefined);
+  }, [status, c.status, c.id]);
+  return q;
+}
+
+export function CampaignProgress({ p }: { p: Progress }) {
+  const finished = p.done + p.skipped;
+  const pct = p.people ? Math.round((finished / p.people) * 100) : 0;
+  return (
+    <div className="card overflow-hidden">
+      <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <h2 className="text-sm font-semibold">Progress</h2>
+        {p.calling > 0 && (
+          <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" aria-hidden /> {p.calling} on the phone
+          </span>
+        )}
+      </div>
+      <div className="px-4 pt-3">
+        <div className="mb-1.5 flex items-baseline justify-between text-xs text-fg-3">
+          <span>{finished} of {p.people} {p.people === 1 ? "person" : "people"} finished</span>
+          <span className="font-mono">{pct}%</span>
+        </div>
+        <div className="h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Finished">
+          <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+      <dl className="grid grid-cols-4 divide-x divide-line border-b border-line py-3 text-center">
+        {[{ label: "Waiting", value: p.waiting }, { label: "Calling", value: p.calling }, { label: "Done", value: p.done }, { label: "Skipped", value: p.skipped }].map((m) => (
+          <div key={m.label}>
+            <dt className="metric-label text-2xs">{m.label}</dt>
+            <dd className="mt-1 font-mono text-base tabular-nums">{m.value}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="space-y-4 p-4">
+        {p.waiting > 0 && p.nextAt && (
+          <p className="text-sm text-fg-2">
+            {new Date(p.nextAt).getTime() <= Date.now() ? (p.status === "running" ? "Next calls go out now." : "Next calls are due; it's paused.") : <>Next call {when(p.nextAt)}, inside calling hours.</>}
+          </p>
+        )}
+        {p.results.length > 0 && (
+          <div>
+            <div className="mb-1.5 text-xs font-medium text-fg-2">How they ended</div>
+            <ul className="space-y-1 text-sm">
+              {p.results.slice(0, 6).map((r) => (
+                <li key={r.result} className="flex justify-between gap-3">
+                  <span className="truncate text-fg-2">{resultLabel(r.result)}</span>
+                  <span className="font-mono tabular-nums">{r.n}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {p.recent.length > 0 && (
+          <div>
+            <div className="mb-1.5 text-xs font-medium text-fg-2">Latest calls</div>
+            <ul className="divide-y divide-line">
+              {p.recent.map((r) => (
+                <li key={r.id}>
+                  <Link href={`/calls?open=${r.id}`} className="flex items-center gap-2 py-2 text-sm hover:text-fg">
+                    <span className={clsx("h-2 w-2 shrink-0 rounded-full", r.live ? "animate-pulse bg-emerald-500" : r.endReason && ["no_answer", "busy", "failed", "voicemail"].includes(r.endReason) ? "bg-fg-4" : "bg-accent")} aria-hidden />
+                    <span className="min-w-0 flex-1 truncate">{r.contact || "Unknown"}</span>
+                    <span className="shrink-0 text-xs text-fg-3">{r.live ? "On the phone" : r.endReason && ["no_answer", "busy", "failed", "voicemail"].includes(r.endReason) ? humanize(r.endReason) : humanize(r.outcome || "done")}{r.attempt > 1 ? ` · try ${r.attempt}` : ""}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {p.people === 0 && <p className="text-sm text-fg-3">{p.status === "running" ? "Finding who to call…" : "Nobody has been added yet."}</p>}
+      </div>
+    </div>
+  );
+}

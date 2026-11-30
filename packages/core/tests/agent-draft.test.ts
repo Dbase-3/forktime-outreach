@@ -14,7 +14,7 @@ const draft = (over: Partial<AgentDraftT> = {}): AgentDraftT => ({
     {
       kind: "branch",
       condition: { field: "wants_to_buy", op: "is_yes", value: "" },
-      yes: [{ kind: "action", action: "book", detail: "Sales" }, { kind: "end", outcome: "Meeting Booked", text: "Bye!" }],
+      yes: [{ kind: "action", action: "book", detail: "Sales", integration: "" }, { kind: "end", outcome: "Meeting Booked", text: "Bye!" }],
       no: [{ kind: "ask", question: "Which?", field: "pick", answerType: "choice", choices: ["Only one"] }, { kind: "end", outcome: "", text: "Bye." }],
     },
   ],
@@ -25,6 +25,7 @@ const draft = (over: Partial<AgentDraftT> = {}): AgentDraftT => ({
   checks: [{ label: "Booked", description: "A meeting was booked" }, { label: " ", description: "" }],
   agentName: "",
   business: "",
+  afterCall: [],
   ...over,
 });
 

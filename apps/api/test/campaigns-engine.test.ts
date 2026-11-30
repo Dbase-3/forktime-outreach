@@ -1,0 +1,262 @@
+// The campaign engine (Phase 4). The real runner, database and call filing; only the
+// phone call itself is a fake dialer, and the clock is simulated so days run in seconds.
+// Roadmap exit: "a 1,000-contact campaign across three time zones runs unattended,
+// respects every window and cap, and survives a worker restart without double-dialling."
+
+import type { INestApplication } from "@nestjs/common";
+import { getModelToken } from "@nestjs/mongoose";
+import { outcomesOf } from "@outreach/core/flow-tree";
+import { localTime } from "@outreach/core/dialing";
+import type { Flow } from "@outreach/core/types";
+import { Types, type Model } from "mongoose";
+import { CampaignRunner } from "../src/modules/campaigns/campaign-runner";
+import { VoiceService } from "../src/modules/voice/voice.service";
+import { startApp, withWorkspace } from "./helpers";
+
+const LINE = "+14375633151";
+let app: INestApplication;
+let stop: () => Promise<void>;
+let runner: CampaignRunner;
+let voice: VoiceService;
+type AnyModel = Model<Record<string, unknown>>;
+let calls: AnyModel, enrollments: AnyModel, contacts: AnyModel, agents: AnyModel, campaigns: AnyModel, workspaces: AnyModel;
+
+beforeAll(async () => {
+  process.env.AGENT_RUNTIME_KEY = "k".repeat(40);
+  process.env.LIVEKIT_URL = "ws://127.0.0.1:9";
+  process.env.LIVEKIT_API_KEY = "test-key";
+  process.env.LIVEKIT_API_SECRET = "test-secret-test-secret-test-secret";
+  process.env.LISNA_LINE = LINE;
+  process.env.LISNA_OUTBOUND_TRUNK = "ST_test";
+  process.env.PHONE_CALLS_MAX = "10";
+  ({ app, stop } = await startApp());
+  runner = app.get(CampaignRunner);
+  voice = app.get(VoiceService);
+  const m = (n: string) => app.get(getModelToken(n)) as AnyModel;
+  [calls, enrollments, contacts, agents, campaigns, workspaces] = ["Call", "Enrollment", "Contact", "Agent", "Campaign", "Workspace"].map(m);
+});
+afterAll(async () => {
+  for (const k of ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "LISNA_LINE", "LISNA_OUTBOUND_TRUNK", "PHONE_CALLS_MAX"]) delete process.env[k];
+  await stop();
+});
+
+/** A sample workspace whose first calling agent is live on the Lisna line; its contacts in `list`. */
+async function setup(email: string) {
+  const w = await withWorkspace(app, email, { sample: true });
+  const flows = (await w.agent.get(`${w.ws}/agents`).expect(200)).body as (Flow & { version: number })[];
+  const flow = flows.find((f) => f.name === "Service check-in")!; // outbound; collects km_now (a number)
+  const line = ((await w.agent.get(`${w.ws}/numbers`)).body as { id: string; shared?: boolean }[]).find((n) => n.shared)!;
+  await agents.updateOne({ _id: new Types.ObjectId(flow.id) }, { $set: { numberId: new Types.ObjectId(line.id) } });
+  const fresh = (await w.agent.get(`${w.ws}/agents`)).body.find((f: { id: string }) => f.id === flow.id);
+  await w.agent.post(`${w.ws}/agents/${flow.id}/publish`).send({ version: fresh.version }).expect(201);
+  await workspaces.updateOne({ _id: new Types.ObjectId(w.id) }, { $set: { "settings.callingDays": [0, 1, 2, 3, 4, 5, 6], "settings.callingStart": 8, "settings.callingEnd": 21 } });
+  const campaign = async (patch: Record<string, unknown>) => {
+    const created = (await w.agent.post(`${w.ws}/campaigns`).send({ agentId: flow.id, name: "Test" }).expect(201)).body;
+    const saved = (await w.agent.patch(`${w.ws}/campaigns/${created.id}`).send({ version: created.version, ...patch }).expect(200)).body;
+    return saved as { id: string; version: number };
+  };
+  const start = async (c: { id: string; version: number }) => (await w.agent.post(`${w.ws}/campaigns/${c.id}/start`).send({ version: c.version }).expect(201)).body;
+  const people = (list: string, numbers: string[]) => contacts.insertMany(numbers.map((phoneE164, i) => ({ workspaceId: new Types.ObjectId(w.id), name: `${list} ${i}`, phone: phoneE164, phoneE164, groups: [list], fields: {} })));
+  return { w, flow, line, campaign, start, people };
+}
+
+const ended = (callId: unknown, endReason: string, outcome = "", saved: Record<string, string> = {}) =>
+  voice.applyEvents(new Types.ObjectId(String(callId)), { events: [...Object.entries(saved).map(([field, value]) => ({ type: "saved", field, value })), { type: "ended", outcome, summary: "", endReason, durationSec: 60 }] });
+
+describe("the load test: 1,000 people in three time zones", () => {
+  it("runs unattended inside every window and cap, and never dials a try twice, through crashes", async () => {
+    const { w, flow, campaign, start, people } = await setup("load@example.com");
+    // New York, Chicago, Los Angeles: 334 / 333 / 333 people.
+    const areas = [{ code: "212", zone: "America/New_York" }, { code: "312", zone: "America/Chicago" }, { code: "213", zone: "America/Los_Angeles" }];
+    await people("Load", Array.from({ length: 1000 }, (_, i) => `+1${areas[i % 3].code}555${1000 + i}`));
+    const c = await campaign({ audience: { list: "Load", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], startHour: 9, endHour: 18, contactTimezone: true, attempts: 3, retryHours: 4, concurrent: 10, maxPerWeek: 1, followUps: [], writeBacks: [] });
+    expect((await w.agent.post(`${w.ws}/campaigns/check`).send({ config: (await w.agent.get(`${w.ws}/campaigns/${c.id}`)).body }).expect(201)).body.issues).toEqual([]);
+    await start(c);
+
+    // The fake phone: who it rang and when; each call ends on the next tick (or never, for the "crashed" ones).
+    let clock = new Date("2026-12-07T00:00:00Z"); // Sunday evening in the US
+    runner.now = () => clock;
+    const placed: { callId: string; to: string; at: Date }[] = [];
+    const live = new Set<string>();
+    let maxLive = 0;
+    let rng = 7;
+    const roll = () => ((rng = (rng * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+    runner.dialer = {
+      async place(o) {
+        if (roll() < 0.03) throw new Error("carrier said no"); // a few calls can't be placed
+        placed.push({ ...o, at: clock });
+        live.add(o.callId);
+        maxLive = Math.max(maxLive, live.size);
+      },
+    };
+    const outcome = outcomesOf(flow)[0] ?? "done";
+    const lost = new Set<string>(); // calls whose agent "crashed": they never report
+    const endLiveCalls = async () => {
+      for (const id of [...live]) {
+        live.delete(id);
+        if (lost.has(id)) continue;
+        const r = roll();
+        await ended(id, r < 0.45 ? "caller_hung_up" : r < 0.8 ? "no_answer" : r < 0.92 ? "busy" : "failed", outcome);
+      }
+    };
+
+    const STEP = 3 * 60_000;
+    let crashed = false;
+    for (let i = 0; i < 4 * 24 * 20; i++) {
+      await endLiveCalls();
+      await runner.tick(clock);
+      // Halfway through the first day: a worker dies mid-claim, two agents crash mid-call, and two processes tick at once.
+      if (!crashed && placed.length > 300) {
+        crashed = true;
+        const victims = await enrollments.find({ campaignId: new Types.ObjectId(c.id), state: "waiting", nextAttemptAt: { $lte: clock } }).limit(3).lean();
+        for (const v of victims) await enrollments.updateOne({ _id: v._id }, { $set: { state: "dialling", lockedUntil: new Date(clock.getTime() + 5 * 60_000) }, $inc: { attempt: 1 } });
+        for (const id of [...live].slice(0, 2)) lost.add(id);
+        const doc = await campaigns.findById(c.id).lean();
+        const r = runner as unknown as { runCampaign: (c: unknown, now: Date) => Promise<void> };
+        await Promise.all([r.runCampaign(doc, clock), r.runCampaign(doc, clock), r.runCampaign(doc, clock)]);
+      }
+      clock = new Date(clock.getTime() + STEP);
+      const open = await enrollments.countDocuments({ campaignId: new Types.ObjectId(c.id), state: { $nin: ["done", "skipped"] } });
+      if (open === 0 && live.size === 0) break;
+    }
+    expect(crashed).toBe(true);
+
+    // Everyone was dealt with, and the campaign finished by itself.
+    const all = await enrollments.find({ campaignId: new Types.ObjectId(c.id) }).lean();
+    expect(all).toHaveLength(1000);
+    expect(all.every((e) => e.state === "done")).toBe(true);
+    expect((await campaigns.findById(c.id).lean())!.status).toBe("done");
+
+    // Never two calls for one try; never more than three tries; retries at least 4 hours apart.
+    const made = await calls.find({ campaignId: new Types.ObjectId(c.id) }).sort({ startedAt: 1 }).lean();
+    const tries = new Map<string, { attempt: number; at: number }[]>();
+    for (const call of made) tries.set(String(call.enrollmentId), [...(tries.get(String(call.enrollmentId)) ?? []), { attempt: call.attempt as number, at: (call.startedAt as Date).getTime() }]);
+    for (const list of tries.values()) {
+      expect(list.length).toBeLessThanOrEqual(3);
+      expect(list.map((t) => t.attempt)).toEqual(list.map((_, i) => i + 1));
+      for (let i = 1; i < list.length; i++) expect(list[i].at - list[i - 1].at).toBeGreaterThanOrEqual(4 * 3_600_000);
+    }
+    expect(new Set(placed.map((p) => p.callId)).size).toBe(placed.length);
+
+    // Every call inside 9 to 6, Monday to Friday, in that person's own time zone.
+    for (const call of made) {
+      const zone = areas.find((a) => (call.toNumber as string).startsWith(`+1${a.code}`))!.zone;
+      const l = localTime(call.startedAt as Date, zone);
+      expect(l.weekday >= 1 && l.weekday <= 5 && l.minutes >= 9 * 60 && l.minutes < 18 * 60).toBe(true);
+    }
+
+    // Never more calls at once than the campaign allows.
+    expect(maxLive).toBeLessThanOrEqual(10);
+    // The weekly cap: at most one answered call per person.
+    const answeredPer = new Map<string, number>();
+    for (const call of made.filter((x) => x.endReason === "caller_hung_up")) answeredPer.set(String(call.contactId), (answeredPer.get(String(call.contactId)) ?? 0) + 1);
+    expect(Math.max(...answeredPer.values())).toBe(1);
+
+    // The counters match the calls; the crashed calls were closed as failed after 25 minutes and settled.
+    const doc = await campaigns.findById(c.id).lean();
+    expect(doc!.called).toBe(made.length);
+    expect(doc!.answered).toBe(made.filter((x) => x.endReason === "caller_hung_up").length);
+    expect(made.filter((x) => lost.has(String(x._id))).every((x) => x.endReason === "failed" && x.settled && !x.live)).toBe(true);
+    expect(made.every((x) => x.settled && !x.live)).toBe(true);
+
+    // Progress says the same.
+    const progress = (await w.agent.get(`${w.ws}/campaigns/${c.id}/progress`).expect(200)).body;
+    expect(progress).toMatchObject({ status: "done", people: 1000, done: 1000, waiting: 0, calling: 0, called: made.length });
+    expect(progress.recent).toHaveLength(8);
+  }, 600_000);
+});
+
+describe("the runner's rules", () => {
+  it("pauses itself when the agent can't call any more, and says why", async () => {
+    const { flow, campaign, start, people } = await setup("pause@example.com");
+    await people("P", ["+12125550101"]);
+    const c = await campaign({ audience: { list: "P", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [] });
+    await start(c);
+    await agents.updateOne({ _id: new Types.ObjectId(flow.id) }, { $set: { numberId: null } });
+    await runner.tick(new Date("2026-12-08T15:00:00Z"));
+    const doc = await campaigns.findById(c.id).lean();
+    expect(doc).toMatchObject({ status: "paused" });
+    expect(doc!.pausedReason).toMatch(/no phone number/);
+  });
+
+  it("won't start on an agent with a sample number; sample campaigns never start by themselves", async () => {
+    const { w, flow, campaign } = await setup("sample-number@example.com");
+    const sample = await app.get(getModelToken("PhoneNumber")).create({ workspaceId: new Types.ObjectId(w.id), e164: "+61491570999", display: "+61 491 570 999", country: "AU", kind: "mobile" });
+    await agents.updateOne({ _id: new Types.ObjectId(flow.id) }, { $set: { numberId: sample._id } });
+    const c = await campaign({ followUps: [], writeBacks: [] });
+    const res = await w.agent.post(`${w.ws}/campaigns/${c.id}/start`).send({ version: c.version }).expect(422);
+    expect(res.body.error.details.issues.join(" ")).toMatch(/sample number, which can't make calls/);
+    const seeded = await campaigns.find({ workspaceId: new Types.ObjectId(w.id), status: "running" }).lean();
+    expect(seeded).toHaveLength(0);
+  });
+
+  it("pauses campaigns marked running before the engine existed", async () => {
+    const id = new Types.ObjectId();
+    await campaigns.collection.insertOne({ _id: id, workspaceId: new Types.ObjectId(), config: {}, status: "running", called: 0, answered: 0, version: 1, deletedAt: null });
+    await (runner as unknown as { pauseOldRunning: () => Promise<void> }).pauseOldRunning();
+    expect(await campaigns.findById(id).lean()).toMatchObject({ status: "paused", pausedReason: expect.stringMatching(/really call/) });
+  });
+
+  it("skips the do-not-call list, files a failed dial and tries again later, and writes answers back and follows up", async () => {
+    const { w, flow, campaign, start, people } = await setup("rules@example.com");
+    const [a, b] = await people("R", ["+12125550201", "+12125550202"]);
+    const outcome = outcomesOf(flow)[0];
+    const c = await campaign({ audience: { list: "R", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], attempts: 2, retryHours: 4, writeBacks: [{ from: "km_now", to: "km" }], followUps: [{ id: "fu", outcome, action: "call", afterDays: 2 }] });
+    await start(c);
+
+    let now = new Date("2026-12-08T15:00:00Z"); // Tuesday 10 am in New York
+    runner.now = () => now;
+    const rang: string[] = [];
+    runner.dialer = { place: async (o) => void rang.push(o.to) };
+    // Both are enrolled at midnight (nobody is rung then); one goes on the do-not-call list before their turn.
+    await runner.tick(new Date("2026-12-08T05:00:00Z"));
+    expect(rang).toEqual([]);
+    await workspaces.updateOne({ _id: new Types.ObjectId(w.id) }, { $set: { "settings.doNotCall": ["+1 212 555 0202"] } });
+    await runner.tick(now);
+    expect(rang).toEqual(["+12125550201"]);
+    expect(await enrollments.findOne({ contactId: b._id }).lean()).toMatchObject({ state: "skipped", result: "do_not_call" });
+
+    // A dial the carrier refuses: filed as failed, tried again 4 hours later.
+    const first = await calls.findOne({ contactId: a._id }).lean();
+    await ended(first!._id, "failed", "failed");
+    expect(await enrollments.findOne({ contactId: a._id, round: "" }).lean()).toMatchObject({ state: "waiting", attempt: 1, nextAttemptAt: new Date(now.getTime() + 4 * 3_600_000) });
+    await runner.tick(new Date(now.getTime() + 60 * 60_000));
+    expect(rang).toHaveLength(1);
+
+    // The second try is answered: the kilometres land on the contact (as a number) and a follow-up is queued for 2 days later.
+    now = new Date(now.getTime() + 4 * 3_600_000);
+    await runner.tick(now);
+    expect(rang).toHaveLength(2);
+    const second = await calls.findOne({ contactId: a._id, attempt: 2 }).lean();
+    await ended(second!._id, "caller_hung_up", outcome, { km_now: "25000" });
+    expect((await contacts.findById(a._id).lean())!.fields).toMatchObject({ km: 25000 });
+    expect(await enrollments.findOne({ contactId: a._id, round: "" }).lean()).toMatchObject({ state: "done", result: outcome });
+    const follow = await enrollments.findOne({ contactId: a._id, round: { $regex: /^after:/ } }).lean();
+    expect(follow).toMatchObject({ state: "waiting", attempt: 0, nextAttemptAt: new Date(now.getTime() + 2 * 86_400_000) });
+
+    const progress = (await w.agent.get(`${w.ws}/campaigns/${c.id}/progress`).expect(200)).body;
+    expect(progress).toMatchObject({ people: 3, waiting: 1, done: 1, skipped: 1, called: 2, answered: 1 });
+    expect(progress.results).toEqual(expect.arrayContaining([{ result: outcome, n: 1 }, { result: "do_not_call", n: 1 }]));
+  });
+
+  it("keeps calling: each new person in the audience is called once", async () => {
+    const { campaign, start, people } = await setup("always@example.com");
+    await people("K", ["+12125550301"]);
+    const c = await campaign({ mode: "always", trigger: { kind: "added" }, audience: { list: "K", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [] });
+    await start(c);
+    const rang: string[] = [];
+    runner.dialer = { place: async (o) => void rang.push(o.to) };
+    let now = new Date("2026-12-08T15:00:00Z");
+    runner.now = () => now;
+    await runner.tick(now);
+    expect(rang).toEqual(["+12125550301"]);
+    // Someone joins the list (stamped on the test's clock, as a real edit would be on the real one).
+    now = new Date(now.getTime() + 2 * 60_000);
+    await contacts.collection.insertOne({ workspaceId: (await contacts.findOne({ phoneE164: "+12125550301" }).lean())!.workspaceId, name: "K new", phone: "+12125550302", phoneE164: "+12125550302", groups: ["K"], fields: {}, deletedAt: null, version: 1, createdAt: now, updatedAt: now });
+    await runner.tick(now);
+    expect(rang).toEqual(["+12125550301", "+12125550302"]);
+    now = new Date(now.getTime() + 2 * 60_000);
+    await runner.tick(now);
+    expect(rang).toHaveLength(2);
+  });
+});

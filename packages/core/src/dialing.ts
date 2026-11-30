@@ -10,8 +10,10 @@
 //   workspace's, when the campaign says so).
 // - The law, always in the person's zone: Australia Mon–Fri 9am–8pm, Sat
 //   9am–5pm, never Sunday or a national public holiday (Telemarketing and
-//   Research Calls Industry Standard 2017); the US and Canada 8am–9pm (TCPA);
-//   anywhere else 8am–9pm as a floor.
+//   Research Calls Industry Standard 2017); the US and Canada 8am–9pm (TCPA).
+//   Anywhere else the campaign's own hours decide (owner 2026-12-01: an
+//   8am–9pm floor everywhere held a Pakistani test call until morning although
+//   the campaign said any hour; only real laws are fixed).
 
 import { parsePhoneNumberFromString } from "libphonenumber-js/min";
 
@@ -196,7 +198,10 @@ export function auHolidays(year: number): Set<string> {
 
 const holidayCache = new Map<number, Set<string>>();
 
-/** The legal calling hours for a local day in `country`, as minutes [from, to), or null (no calls that day). */
+/** Countries whose calling hours are set by law (and so apply whatever a campaign says). */
+export const LEGAL_HOURS_COUNTRIES: Record<string, string> = { US: "the US", CA: "Canada", AU: "Australia" };
+
+/** The legal calling hours for a local day in `country`, as minutes [from, to), or null (no calls that day). No law: the whole day. */
 export function legalHours(country: string | null, local: Pick<LocalTime, "weekday" | "date" | "year">): [number, number] | null {
   if (country === "AU") {
     let h = holidayCache.get(local.year);
@@ -204,7 +209,8 @@ export function legalHours(country: string | null, local: Pick<LocalTime, "weekd
     if (local.weekday === 0 || h.has(local.date)) return null;
     return local.weekday === 6 ? [9 * 60, 17 * 60] : [9 * 60, 20 * 60];
   }
-  return [8 * 60, 21 * 60]; // US/Canada (TCPA) and the floor everywhere else
+  if (country === "US" || country === "CA") return [8 * 60, 21 * 60]; // TCPA
+  return [0, 24 * 60]; // no calling-hours law: the campaign's hours decide
 }
 
 // ---- may we call now, and when next ----
@@ -261,6 +267,15 @@ export function nextCallTime(from: Date, rules: CallRules, horizonDays = 14): Da
   if (nextCache.size > 20_000) nextCache.clear();
   nextCache.set(key, found);
   return found === null ? null : new Date(found);
+}
+
+/** Every day, every hour: a campaign set to "Call any time" (the law still applies where there is one). */
+export const ANY_TIME: CallWindow = { days: [0, 1, 2, 3, 4, 5, 6], startHour: 0, endHour: 24 };
+
+/** Why this person can't be rung at `at`: the campaign's days and hours, or the law where they are. Null: they can. */
+export function whyNotNow(at: Date, rules: CallRules): "campaign_hours" | "legal_hours" | null {
+  if (canCallAt(at, rules)) return null;
+  return canCallAt(at, { ...rules, window: ANY_TIME, windowZones: [] }) ? "campaign_hours" : "legal_hours";
 }
 
 // ---- after a call ----

@@ -130,6 +130,7 @@ export const CampaignInputSchema = z.object({
   voicemail: z.enum(["hang_up", "leave_message"]),
   voicemailText: text(1000),
   maxPerWeek: z.number().int().min(1).max(7),
+  anyTime: z.boolean().optional(), // "Call any time": no days or hours of its own (legal hours still apply)
   followUps: z.array(z.object({ id, outcome: z.string().max(64), action: z.enum(["call", "text"]), afterDays: z.number().int().min(0).max(365), agentId: z.string().max(64).optional(), text: text(600).optional() })).max(10),
   writeBacks: z.array(z.object({ from: z.string().max(64), to: z.string().max(64) })).max(30),
   logTo: z.array(short(40)).max(10),

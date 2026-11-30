@@ -97,7 +97,7 @@ export class CampaignTriggers {
     if (recent) return { status: "already_queued", contactId: String(contact), enrollmentId: String(recent._id) };
 
     const callAfter = new Date(now.getTime() + input.delayMinutes * 60_000);
-    const e = await this.enrollments.create({ workspaceId: ws, campaignId: c._id, contactId: contact, round: `link:${new Types.ObjectId().toHexString()}`, source: "link", purpose: input.purpose, consent: input.consent, state: "waiting", attempt: 0, nextAttemptAt: callAfter });
+    const e = await this.enrollments.create({ workspaceId: ws, campaignId: c._id, contactId: contact, round: `link:${new Types.ObjectId().toHexString()}`, source: "link", purpose: input.purpose, consent: input.consent, state: "waiting", attempt: 0, nextAttemptAt: callAfter, waitReason: input.delayMinutes ? "delay" : "" });
     this.live.emit(ws, { type: "campaign", id: String(c._id) });
     this.log.log(`campaign ${String(c._id)}: ${e164.slice(0, -4)}•••• sent by a link${input.delayMinutes ? `, in ${input.delayMinutes} min` : ""}`);
     return { status: "queued", contactId: String(contact), enrollmentId: String(e._id), callAfter: callAfter.toISOString(), paused: c.status === "paused" };

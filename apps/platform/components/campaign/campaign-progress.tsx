@@ -24,6 +24,7 @@ export interface Progress {
   skipped: number;
   results: { result: string; n: number }[];
   nextAt: string | null;
+  upNext?: { name: string; at: string; zone: string; wholeCountry: boolean; reason: string; country: string | null }[];
   called: number;
   answered: number;
   recent: { id: string; contact: string; startedAt: string; live: boolean; outcome: string; endReason: string | null; attempt: number; durationSec: number }[];
@@ -43,6 +44,31 @@ const RESULT: Record<string, string> = {
   no_longer_matches: "No longer matches who to call",
 };
 const resultLabel = (r: string) => RESULT[r] ?? humanize(r);
+
+/** Why someone is waiting, in words. */
+function waitWords(reason: string, country: string | null): string {
+  switch (reason) {
+    case "campaign_hours": return "outside this campaign's days and hours";
+    case "legal_hours": return `legal calling hours in ${country ?? "their country"}`;
+    case "retry": return "trying again after no answer";
+    case "weekly_cap": return "already spoken to this week";
+    case "on_call": return "on another call right now";
+    case "start_time": return "the campaign's start time";
+    case "delay": return "the delay the link asked for";
+    case "follow_up": return "follow-up";
+    default: return "";
+  }
+}
+
+/** "Tue 8:00 am" at their place, and which place. */
+function theirTime(iso: string, zone: string): string {
+  try {
+    const t = new Intl.DateTimeFormat(undefined, { timeZone: zone, weekday: "short", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+    return `${t} their time (${(zone.split("/").pop() ?? zone).replace(/_/g, " ")})`;
+  } catch {
+    return new Date(iso).toLocaleString();
+  }
+}
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
 
@@ -99,6 +125,26 @@ export function CampaignProgress({ p }: { p: Progress }) {
           <p className="text-sm text-fg-2">
             {new Date(p.nextAt).getTime() <= Date.now() ? (p.status === "running" ? "Next calls go out now." : "Next calls are due; it's paused.") : <>Next call {when(p.nextAt)}, inside calling hours.</>}
           </p>
+        )}
+        {(p.upNext?.length ?? 0) > 0 && (
+          <div>
+            <div className="mb-1.5 text-xs font-medium text-fg-2">Up next</div>
+            <ul className="space-y-1.5 text-sm">
+              {p.upNext!.map((u, i) => {
+                const due = new Date(u.at).getTime() <= Date.now();
+                const why = waitWords(u.reason, u.country);
+                return (
+                  <li key={i} className="flex flex-col">
+                    <span className="truncate">{u.name || "Unknown"}</span>
+                    <span className="text-xs text-fg-3">
+                      {due ? (p.status === "running" ? "Due now" : "Due, but the campaign is paused") : `${theirTime(u.at, u.zone)}${why ? ` · ${why}` : ""}`}
+                      {!due && u.wholeCountry ? " (hours that suit the whole country: their number doesn't say which time zone)" : ""}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         )}
         {p.results.length > 0 && (
           <div>

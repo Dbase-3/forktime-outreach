@@ -107,7 +107,7 @@ export function campaignSummary(c: Campaign, flows: Pick<Flow, "id" | "name">[],
   const lines = [
     `${agent} calls ${who}${rules.length ? ` where ${rules.join(c.audience.filter.match === "all" ? " and " : " or ")}` : ""} (${audienceCount} ${audienceCount === 1 ? "person" : "people"} now).`,
     c.mode === "always" ? `${describeTrigger(c.trigger, defs)}.` : c.startAt ? `Starting ${new Date(c.startAt).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}.` : "Starting as soon as you start it.",
-    `${daysWords(c.days)}, ${hourLabel(c.startHour)} to ${hourLabel(c.endHour)}${c.contactTimezone ? " in each person's time zone" : ""}. No answer or voicemail: ${c.attempts > 1 ? `${c.attempts - 1} more ${c.attempts === 2 ? "try" : "tries"}, ${c.retryHours} h apart` : "no retry"}${c.voicemail === "leave_message" ? ", with a message left on the last" : ""}.`,
+    `${c.anyTime ? "Any day, any time (legal hours still apply in the US, Canada and Australia)" : `${daysWords(c.days)}, ${hourLabel(c.startHour)} to ${hourLabel(c.endHour)}${c.contactTimezone ? " in each person's time zone" : ""}`}. No answer or voicemail: ${c.attempts > 1 ? `${c.attempts - 1} more ${c.attempts === 2 ? "try" : "tries"}, ${c.retryHours} h apart` : "no retry"}${c.voicemail === "leave_message" ? ", with a message left on the last" : ""}.`,
   ];
   for (const f of c.followUps) {
     const what = f.action === "call" ? `call again${f.agentId && f.agentId !== c.agentId ? ` with ${flows.find((x) => x.id === f.agentId)?.name ?? "another agent"}` : ""}` : "send a text";
@@ -180,10 +180,10 @@ export function campaignIssues(c: Campaign, ctx: CampaignContext): string[] {
     const problem = agentProblem(agent, ctx.defs, "The agent", ctx.numbers);
     if (problem) issues.push(problem);
   }
-  if (c.days.length === 0) issues.push("Pick at least one day to call.");
-  if (c.endHour <= c.startHour) issues.push("Calling hours end before they start.");
+  if (!c.anyTime && c.days.length === 0) issues.push("Pick at least one day to call.");
+  if (!c.anyTime && c.endHour <= c.startHour) issues.push("Calling hours end before they start.");
   const ws = ctx.workspace;
-  if (ws && (c.startHour < ws.callingStart || c.endHour > ws.callingEnd || c.days.some((d) => !ws.callingDays.includes(d)))) {
+  if (ws && !c.anyTime && (c.startHour < ws.callingStart || c.endHour > ws.callingEnd || c.days.some((d) => !ws.callingDays.includes(d)))) {
     issues.push(`These hours go outside your workspace's calling hours (${daysWords(ws.callingDays)}, ${hourLabel(ws.callingStart)} to ${hourLabel(ws.callingEnd)}). Change one or the other in Settings.`);
   }
   if (c.mode === "once" && ctx.audienceCount === 0) issues.push("Nobody in the audience can be called yet.");

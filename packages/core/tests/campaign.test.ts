@@ -145,3 +145,12 @@ describe("start checks (audit)", () => {
     expect(issues).toContain("The webhook needs a full https:// address.");
   });
 });
+
+describe("call any time", () => {
+  it("needs no days or hours, and isn't held to the workspace's hours", () => {
+    const c = { ...defaultCampaign("f1", now), anyTime: true, days: [], startHour: 18, endHour: 9 };
+    const issues = campaignIssues(c, { flows: [], defs: [], audienceCount: 3, now, workspace: { callingDays: [1, 2, 3, 4, 5], callingStart: 9, callingEnd: 17 } });
+    expect(issues.join(" ")).not.toMatch(/day to call|end before|workspace's calling hours/);
+    expect(campaignSummary(c, [], [], 3)[2]).toMatch(/^Any day, any time \(legal hours still apply in the US, Canada and Australia\)/);
+  });
+});

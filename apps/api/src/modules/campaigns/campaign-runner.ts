@@ -28,7 +28,7 @@ import { InjectModel } from "@nestjs/mongoose";
 import { dataSchema } from "@outreach/core/agent-data";
 import { agentProblem, dueDate } from "@outreach/core/campaign";
 import { CRMS } from "@outreach/core/calendar";
-import { afterAttempt, localTime, nextCallTime, reachOf, reached, scheduleRound, startInstant, zonedInstant } from "@outreach/core/dialing";
+import { ANY_TIME, afterAttempt, localTime, nextCallTime, reachOf, reached, scheduleRound, startInstant, whyNotNow, zonedInstant } from "@outreach/core/dialing";
 import { countryOfZone, dncSet } from "@outreach/core/phone";
 import type { FieldDef, Flow, WorkspaceSettings } from "@outreach/core/types";
 import { Types, type FilterQuery } from "mongoose";
@@ -103,6 +103,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     this.voice.onEnded((callId) => this.callEnded(callId));
     this.jobs.register("send-webhook", (d) => this.sendWebhook(new Types.ObjectId(d.callId)));
     await this.pauseOldRunning().catch((err) => this.log.warn(`pausing old campaigns: ${err instanceof Error ? err.message : err}`));
+    await this.recheckOldWaits().catch((err) => this.log.warn(`rechecking waits: ${err instanceof Error ? err.message : err}`));
     // The jobs worker starts in its own onModuleInit; look once everything is up.
     setImmediate(() => {
       const on = this.env.CAMPAIGNS === "on" || (this.env.CAMPAIGNS === "auto" && this.jobs.isWorker);
@@ -123,6 +124,25 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
   private async pauseOldRunning() {
     const res = await this.campaigns.updateMany({ status: "running", startedAt: null }, { $set: { status: "paused", pausedReason: "Campaigns now really call people. Check it and press Resume when you're ready." } });
     if (res.modifiedCount) this.log.log(`paused ${res.modifiedCount} campaign(s) marked running before the engine existed`);
+  }
+
+  /**
+   * People postponed before waits had reasons (2026-12-01) were held by the old 8am–9pm floor
+   * everywhere: check them again now (first tries of a campaign's own audience, in campaigns with
+   * no start time still ahead). Anyone still outside their hours is postponed again, with a reason.
+   */
+  private async recheckOldWaits(now = new Date()) {
+    const startLater = (await this.campaigns.find({ "config.startAt": { $type: "string" } }, { "config.startAt": 1 }).lean()).filter((c) => Date.parse((c.config as { startAt: string }).startAt) > now.getTime()).map((c) => c._id);
+    const res = await this.enrollments.updateMany(
+      { state: "waiting", attempt: 0, source: { $in: ["campaign", null] }, waitReason: { $in: ["", null] }, nextAttemptAt: { $gt: now }, campaignId: { $nin: startLater } },
+      { $set: { nextAttemptAt: now } },
+    );
+    if (res.modifiedCount) this.log.log(`checking ${res.modifiedCount} waiting people again under the new hours rules`);
+  }
+
+  /** Hours changed (a campaign resumed, maybe edited): people waiting only for their hours are checked again at once. */
+  async recheckHours(campaignId: Types.ObjectId, now = this.now()) {
+    await this.enrollments.updateMany({ campaignId, state: "waiting", waitReason: { $in: ["campaign_hours", "legal_hours"] }, nextAttemptAt: { $gt: now } }, { $set: { nextAttemptAt: now } });
   }
 
   /** One pass over every running campaign. Safe to call any time; one pass at a time per process, and claims are atomic across processes. */
@@ -214,7 +234,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
   /** Ring this person now if every rule allows it; otherwise move them to when it does. True if a call was placed. */
   private async tryOne(c: CampaignRow, cfg: ReturnType<typeof campaignOut>, ctx: Ctx, e: Row<"Enrollment">, now: Date): Promise<boolean> {
     const skip = (why: string) => this.enrollments.updateOne({ _id: e._id, state: "waiting" }, { $set: { state: "skipped", result: why } }).then(() => false);
-    const later = (at: Date) => this.enrollments.updateOne({ _id: e._id, state: "waiting" }, { $set: { nextAttemptAt: at } }).then(() => false);
+    const later = (at: Date, why: string) => this.enrollments.updateOne({ _id: e._id, state: "waiting" }, { $set: { nextAttemptAt: at, waitReason: why } }).then(() => false);
 
     const contact = await this.contacts.findOne({ _id: e.contactId, workspaceId: ctx.ws }, { phoneE164: 1, deletedAt: 1, name: 1 }).lean();
     if (!contact || contact.deletedAt) return skip("removed");
@@ -226,16 +246,17 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     if (ctx.audience && e.source !== "link" && !(await this.contacts.exists({ $and: [ctx.audience, { _id: e.contactId }] }))) return skip("no_longer_matches");
 
     const reach = reachOf(to);
-    const rules = { window: { days: cfg.days, startHour: cfg.startHour, endHour: cfg.endHour }, windowZones: cfg.contactTimezone ? reach.zones : [ctx.settings.timezone], reach, fallbackZone: ctx.settings.timezone };
+    // "Call any time": no days or hours of its own; the law still applies where there is one.
+    const rules = { window: cfg.anyTime ? ANY_TIME : { days: cfg.days, startHour: cfg.startHour, endHour: cfg.endHour }, windowZones: cfg.contactTimezone ? reach.zones : [ctx.settings.timezone], reach, fallbackZone: ctx.settings.timezone };
     const next = nextCallTime(now, rules);
     if (!next) return skip("no_calling_time");
-    if (next.getTime() > now.getTime()) return later(next);
+    if (next.getTime() > now.getTime()) return later(next, whyNotNow(now, rules) ?? "campaign_hours");
 
     // The weekly cap: conversations (answered calls) with this person in the last 7 days, from any campaign.
     const week = await this.calls.find({ workspaceId: ctx.ws, contactId: e.contactId, test: false, live: false, direction: "outbound", startedAt: { $gte: new Date(now.getTime() - 7 * DAY) }, endReason: { $nin: ["no_answer", "busy", "failed", "voicemail"] } }, { startedAt: 1 }).sort({ startedAt: 1 }).lean();
-    if (week.length >= cfg.maxPerWeek) return later(new Date(week[0].startedAt.getTime() + 7 * DAY));
+    if (week.length >= cfg.maxPerWeek) return later(new Date(week[0].startedAt.getTime() + 7 * DAY), "weekly_cap");
     // Another campaign is on the phone with them right now.
-    if (await this.calls.exists({ workspaceId: ctx.ws, contactId: e.contactId, live: true })) return later(new Date(now.getTime() + 15 * 60_000));
+    if (await this.calls.exists({ workspaceId: ctx.ws, contactId: e.contactId, live: true })) return later(new Date(now.getTime() + 15 * 60_000), "on_call");
 
     // The follow-up's own agent, if it has one, must be fit too.
     const agentId = e.agentId ? String(e.agentId) : cfg.agentId;
@@ -258,7 +279,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
       await this.enrollments.updateOne({ _id: claimed._id, state: "dialling" }, { $set: { state: "calling", lastCallId: existing?._id ?? null } });
       return false;
     }
-    await this.enrollments.updateOne({ _id: claimed._id, state: "dialling" }, { $set: { state: "calling", lastCallId: callId } });
+    await this.enrollments.updateOne({ _id: claimed._id, state: "dialling" }, { $set: { state: "calling", lastCallId: callId, waitReason: "" } });
     this.live.emit(ctx.ws, { type: "campaign", id: String(c._id) });
     this.live.emit(ctx.ws, { type: "call", id: String(callId) });
     try {
@@ -281,26 +302,26 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Add people (once each per round). Returns how many were new. */
-  private async add(c: CampaignRow, ids: Types.ObjectId[], round: string, nextAttemptAt: Date): Promise<number> {
+  private async add(c: CampaignRow, ids: Types.ObjectId[], round: string, nextAttemptAt: Date, waitReason = ""): Promise<number> {
     if (!ids.length) return 0;
     const res = await this.enrollments.bulkWrite(
-      ids.map((contactId) => ({ updateOne: { filter: { campaignId: c._id, contactId, round }, update: { $setOnInsert: { workspaceId: c.workspaceId, campaignId: c._id, contactId, round, state: "waiting", attempt: 0, nextAttemptAt } }, upsert: true } })),
+      ids.map((contactId) => ({ updateOne: { filter: { campaignId: c._id, contactId, round }, update: { $setOnInsert: { workspaceId: c.workspaceId, campaignId: c._id, contactId, round, state: "waiting", attempt: 0, nextAttemptAt, waitReason } }, upsert: true } })),
       { ordered: false },
     );
     return res.upsertedCount;
   }
 
-  private async addAll(c: CampaignRow, filter: FilterQuery<Row<"Contact">>, round: string, at: Date): Promise<number> {
+  private async addAll(c: CampaignRow, filter: FilterQuery<Row<"Contact">>, round: string, at: Date, waitReason = ""): Promise<number> {
     let added = 0;
     let batch: Types.ObjectId[] = [];
     for await (const row of this.contacts.find(filter, { _id: 1 }).sort({ _id: 1 }).lean().cursor({ batchSize: 1000 })) {
       batch.push(row._id);
       if (batch.length === 500) {
-        added += await this.add(c, batch, round, at);
+        added += await this.add(c, batch, round, at, waitReason);
         batch = [];
       }
     }
-    return added + (await this.add(c, batch, round, at));
+    return added + (await this.add(c, batch, round, at, waitReason));
   }
 
   private async enrol(c: CampaignRow, cfg: ReturnType<typeof campaignOut>, ctx: Ctx, now: Date) {
@@ -308,7 +329,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     if (cfg.mode === "once") {
       if (c.enrolledAt) return; // fixed at the first start
       const at = startInstant(cfg.startAt, tz) ?? now;
-      const n = await this.addAll(c, await this.audienceFilter(cfg, ctx), "", at);
+      const n = await this.addAll(c, await this.audienceFilter(cfg, ctx), "", at, at.getTime() > now.getTime() ? "start_time" : "");
       await this.campaigns.updateOne({ _id: c._id }, { $set: { enrolledAt: now } });
       this.log.log(`campaign ${String(c._id)}: ${n} people to call`);
       this.live.emit(c.workspaceId, { type: "campaign", id: String(c._id) });
@@ -385,7 +406,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     const next = afterAttempt({ endReason: call.endReason ?? "failed", outcome: call.outcome ?? "", attempt: call.attempt ?? 1, attempts: cfg.attempts, retryHours: cfg.retryHours, now });
     await this.enrollments.updateOne(
       { _id: call.enrollmentId, attempt: call.attempt, state: { $in: ["dialling", "calling"] } },
-      next.state === "waiting" ? { $set: { state: "waiting", nextAttemptAt: next.nextAttemptAt, lastCallId: call._id, lockedUntil: null } } : { $set: { state: "done", result: next.result, lastCallId: call._id, lockedUntil: null } },
+      next.state === "waiting" ? { $set: { state: "waiting", nextAttemptAt: next.nextAttemptAt, lastCallId: call._id, lockedUntil: null, waitReason: "retry" } } : { $set: { state: "done", result: next.result, lastCallId: call._id, lockedUntil: null } },
     );
     await this.campaigns.updateOne({ _id: c._id }, { $inc: { called: 1, answered: answered ? 1 : 0 } });
     this.live.emit(c.workspaceId, { type: "campaign", id: String(c._id) });
@@ -418,7 +439,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
       if (f.action !== "call" || f.outcome !== call.outcome) continue;
       await this.enrollments.updateOne(
         { campaignId: c._id, contactId: call.contactId, round: `after:${String(call._id)}:${f.id}` },
-        { $setOnInsert: { workspaceId: c.workspaceId, source: "follow_up", state: "waiting", attempt: 0, nextAttemptAt: new Date(now.getTime() + f.afterDays * DAY), agentId: f.agentId && f.agentId !== cfg.agentId && Types.ObjectId.isValid(f.agentId) ? new Types.ObjectId(f.agentId) : null } },
+        { $setOnInsert: { workspaceId: c.workspaceId, source: "follow_up", waitReason: f.afterDays ? "follow_up" : "", state: "waiting", attempt: 0, nextAttemptAt: new Date(now.getTime() + f.afterDays * DAY), agentId: f.agentId && f.agentId !== cfg.agentId && Types.ObjectId.isValid(f.agentId) ? new Types.ObjectId(f.agentId) : null } },
         { upsert: true },
       );
     }

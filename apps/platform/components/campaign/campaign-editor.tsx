@@ -293,6 +293,11 @@ function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit 
           </div>
         )}
 
+        <Row label="When">
+          <Segmented<"set" | "any"> value={c.anyTime ? "any" : "set"} onChange={(v) => edit((x) => ({ ...x, anyTime: v === "any" }))} options={[{ value: "set", label: "Set days and hours" }, { value: "any", label: "Call any time" }]} />
+          {c.anyTime && <p className="w-full text-xs text-fg-3">Calls go out as soon as people are due, any day and hour. Numbers in the US, Canada and Australia still only ring within their legal calling hours.</p>}
+        </Row>
+        {!c.anyTime && <>
         <Row label="Days">
           {WEEKDAYS.map((day, d) => {
             const on = c.days.includes(d);
@@ -305,6 +310,7 @@ function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit 
           <select className="field h-9 w-auto" value={c.endHour} onChange={(e) => edit((x) => ({ ...x, endHour: Number(e.target.value) }))} aria-label="Until">{[...hours.slice(1), 24].map((h) => <option key={h} value={h}>{h === 24 ? "midnight" : hourLabel(h)}</option>)}</select>
           <label className="ml-1 flex items-center gap-2 text-sm text-fg-2"><Toggle checked={c.contactTimezone} onChange={(v) => edit((x) => ({ ...x, contactTimezone: v }))} label="In each person's time zone" /> their time zone</label>
         </Row>
+        </>}
         <Row label="No answer">
           <select className="field h-9 w-auto" value={c.attempts} onChange={(e) => edit((x) => ({ ...x, attempts: Number(e.target.value) }))} aria-label="Tries">{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n === 1 ? "Don't try again" : `Try ${n - 1} more ${n === 2 ? "time" : "times"}`}</option>)}</select>
           {c.attempts > 1 && <select className="field h-9 w-auto" value={c.retryHours} onChange={(e) => edit((x) => ({ ...x, retryHours: Number(e.target.value) }))} aria-label="Gap">{[1, 2, 4, 24].map((h) => <option key={h} value={h}>{h === 24 ? "next day" : `${h} h later`}</option>)}</select>}

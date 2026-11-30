@@ -310,6 +310,8 @@ export const EnrollmentSchema = new Schema(
     source: { type: String, default: "campaign" }, // campaign (its audience), follow_up, link (another app sent them)
     purpose: { type: String, default: "" }, // why this call, as the sender said ("1-week check-in"): told to the agent
     consent: { type: Mixed, default: null }, // what the sender said about consent: { given, source }
+    // Why they're waiting (shown in the campaign's progress): campaign_hours, legal_hours, retry, weekly_cap, on_call, start_time, delay, follow_up; "" = due.
+    waitReason: { type: String, default: "" },
   },
   opts,
 );

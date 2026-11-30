@@ -9,6 +9,7 @@ import { CampaignRunner } from "./campaign-runner";
 import { CampaignTriggers } from "./campaign-triggers";
 import { InjectModel } from "@nestjs/mongoose";
 import { campaignIssues, defaultCampaign, dueDate } from "@outreach/core/campaign";
+import { LEGAL_HOURS_COUNTRIES, reachOf } from "@outreach/core/dialing";
 import { countryOfZone, dncSet } from "@outreach/core/phone";
 import { CAMPAIGN_LOCKED_WHILE_RUNNING, CampaignInputSchema } from "@outreach/core/schemas";
 import type { Campaign } from "@outreach/core/types";
@@ -121,7 +122,8 @@ export class CampaignsController {
     if (current.status === "done") throw unprocessable("This campaign has called everyone it was going to. Make a new one to call them again.");
     const issues = await this.issues(ctx.workspaceId!, campaignOut(current));
     if (issues.length) throw unprocessable("Fix these before starting.", { issues });
-    // The runner places the calls from here on (within a few seconds).
+    // The runner places the calls from here on (within a few seconds). Hours may have changed while it was paused.
+    await this.runner.recheckHours(current._id);
     return campaignOut(await saveVersioned(this.campaigns, { _id: current._id, workspaceId: ctx.workspaceId! }, version, { $set: { status: "running", pausedReason: null, startedAt: current.startedAt ?? new Date() } }, campaignOut, "That campaign"));
   }
 
@@ -150,12 +152,21 @@ export class CampaignsController {
   @Get(":id/progress")
   async progress(@Ctx() ctx: RequestContext, @Param("id") id: string) {
     const c = await this.load(ctx.workspaceId!, id);
-    const [states, results, next, recent] = await Promise.all([
+    const [states, results, next, recent, soon, settings] = await Promise.all([
       this.enrollments.aggregate<{ _id: string; n: number }>([{ $match: { campaignId: c._id } }, { $group: { _id: "$state", n: { $sum: 1 } } }]),
       this.enrollments.aggregate<{ _id: string; n: number }>([{ $match: { campaignId: c._id, state: { $in: ["done", "skipped"] } } }, { $group: { _id: "$result", n: { $sum: 1 } } }, { $sort: { n: -1 } }]),
       this.enrollments.findOne({ campaignId: c._id, state: "waiting" }, { nextAttemptAt: 1 }).sort({ nextAttemptAt: 1 }).lean(),
       this.calls.find({ campaignId: c._id }, { transcript: 0, config: 0 }).sort({ startedAt: -1 }).limit(8).lean(),
+      this.enrollments.find({ campaignId: c._id, state: "waiting" }, { contactId: 1, nextAttemptAt: 1, waitReason: 1 }).sort({ nextAttemptAt: 1 }).limit(5).lean(),
+      this.data.settings(ctx.workspaceId!),
     ]);
+    // Who's next and why they're waiting, at their own local time (owner 2026-12-01: "why is it not calling me?").
+    const soonPeople = await this.contacts.find({ _id: { $in: soon.map((e) => e.contactId) } }, { name: 1, phoneE164: 1 }).lean();
+    const upNext = soon.map((e) => {
+      const p = soonPeople.find((x) => String(x._id) === String(e.contactId));
+      const reach = reachOf(p?.phoneE164);
+      return { name: p?.name ?? "", at: e.nextAttemptAt.toISOString(), zone: reach.zones[0] ?? settings.timezone, wholeCountry: !reach.exact && reach.zones.length > 1, reason: e.waitReason ?? "", country: reach.country ? (LEGAL_HOURS_COUNTRIES[reach.country] ?? null) : null };
+    });
     const count = (k: string) => states.find((s) => s._id === k)?.n ?? 0;
     const people = await this.contacts.find({ _id: { $in: recent.flatMap((r) => (r.contactId ? [r.contactId] : [])) }, workspaceId: ctx.workspaceId }, { name: 1, phone: 1 }).lean();
     return {
@@ -170,6 +181,7 @@ export class CampaignsController {
       nextAt: next?.nextAttemptAt?.toISOString() ?? null,
       called: c.called,
       answered: c.answered,
+      upNext,
       recent: recent.map((r) => ({ id: String(r._id), contact: people.find((p) => String(p._id) === String(r.contactId))?.name ?? "", startedAt: r.startedAt.toISOString(), live: Boolean(r.live), outcome: r.outcome ?? "", endReason: r.endReason ?? null, attempt: r.attempt ?? 1, durationSec: r.durationSec ?? 0 })),
     };
   }

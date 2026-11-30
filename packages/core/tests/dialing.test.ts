@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterAttempt, auHolidays, canCallAt, localTime, nextCallTime, reachOf, scheduleRound, startInstant, zonedInstant, type CallRules } from "../src/dialing";
+import { ANY_TIME, whyNotNow, afterAttempt, auHolidays, canCallAt, localTime, nextCallTime, reachOf, scheduleRound, startInstant, zonedInstant, type CallRules } from "../src/dialing";
 
 const weekdays9to6 = { days: [1, 2, 3, 4, 5], startHour: 9, endHour: 18 };
 const rulesFor = (e164: string, window = weekdays9to6, fallbackZone = "Australia/Sydney"): CallRules => {
@@ -104,5 +104,19 @@ describe("schedule rounds", () => {
     expect(scheduleRound("day", "10:00", now, "Australia/Sydney")).toEqual({ key: "2026-12-03", startsAt: new Date("2026-12-02T23:00:00Z") });
     expect(scheduleRound("week", "10:00", now, "Australia/Sydney").key).toBe("2026-11-30");
     expect(scheduleRound("month", "10:00", now, "Australia/Sydney")).toEqual({ key: "2026-12", startsAt: new Date("2026-11-30T23:00:00Z") });
+  });
+});
+
+describe("hours: the law where there is one, the campaign's own everywhere else", () => {
+  const at3amKarachi = new Date("2026-11-30T22:00:00Z"); // 3 am in Pakistan, 5 pm in New York, 9 am in Sydney
+  it("Pakistan has no calling-hours law: an every-hour campaign rings at 3 am, a 9-to-6 one waits", () => {
+    expect(canCallAt(at3amKarachi, rulesFor("+923001234567", { days: [0, 1, 2, 3, 4, 5, 6], startHour: 0, endHour: 24 }))).toBe(true);
+    expect(whyNotNow(at3amKarachi, rulesFor("+923001234567", { days: [0, 1, 2, 3, 4, 5, 6], startHour: 9, endHour: 18 }))).toBe("campaign_hours");
+  });
+  it("'any time' still keeps US and Australian legal hours, and says that's why", () => {
+    const ny = rulesFor("+12125550123", ANY_TIME);
+    expect(whyNotNow(new Date("2026-12-01T07:00:00Z"), ny)).toBe("legal_hours"); // 2 am New York
+    expect(whyNotNow(new Date("2026-12-01T15:00:00Z"), ny)).toBeNull();
+    expect(whyNotNow(new Date("2026-12-06T01:00:00Z"), rulesFor("+61291234567", ANY_TIME))).toBe("legal_hours"); // Sunday noon in Sydney
   });
 });

@@ -64,6 +64,8 @@ const Event = z.discriminatedUnion("type", [
     durationSec: z.number().min(0).max(36000),
     /** They asked not to be called again: their number goes on the do-not-call list. */
     doNotCall: z.boolean().optional(),
+    /** A voicemail answered and the agent left a message. */
+    messageLeft: z.boolean().optional(),
   }),
 ]);
 export const EventsBody = z.object({ events: z.array(Event).min(1).max(200) });
@@ -295,14 +297,19 @@ export class VoiceService {
     };
   }
 
-  /** What a phone call we placed does at a recording: the campaign's message on its last try, else hang up. */
-  private async voicemailFor(call: { campaignId?: Types.ObjectId | null; attempt?: number | null }, values: Record<string, string>): Promise<{ action: "hang_up" | "leave_message"; text: string }> {
-    if (!call.campaignId) return { action: "hang_up", text: "" };
+  /**
+   * What a phone call we placed does at a voicemail (owner 2026-12-01: "we don't want to end the call
+   * on voicemail"): leave a message (the campaign's words, or "" = a short one the agent says), on the
+   * first voicemail for that person in the campaign; later tries hang up quietly. A campaign set to
+   * Hang up hangs up. Test calls leave one.
+   */
+  private async voicemailFor(call: { campaignId?: Types.ObjectId | null; enrollmentId?: Types.ObjectId | null }, values: Record<string, string>): Promise<{ action: "hang_up" | "leave_message"; text: string }> {
+    if (!call.campaignId) return { action: "leave_message", text: "" };
     const c = await this.campaigns.findById(call.campaignId, { config: 1 }).lean();
-    const cfg = c?.config as { voicemail?: string; voicemailText?: string; attempts?: number } | undefined;
-    const text = fill(cfg?.voicemailText ?? "", values).trim();
-    const last = (call.attempt ?? 1) >= (cfg?.attempts ?? 1);
-    return cfg?.voicemail === "leave_message" && text && last ? { action: "leave_message", text } : { action: "hang_up", text: "" };
+    const cfg = c?.config as { voicemail?: string; voicemailText?: string } | undefined;
+    if (cfg?.voicemail === "hang_up") return { action: "hang_up", text: "" };
+    if (call.enrollmentId && (await this.calls.exists({ enrollmentId: call.enrollmentId, messageLeft: true }))) return { action: "hang_up", text: "" };
+    return { action: "leave_message", text: fill(cfg?.voicemailText ?? "", values).trim() };
   }
 
   /**
@@ -340,7 +347,7 @@ export class VoiceService {
         const missing = draft ? structuredResult(dataSchema(draft), (done?.saved ?? {}) as Record<string, string>).missingRequired : [];
         const after = draft ? await this.afterCall(call.workspaceId, draft) : { lines: [], crm: [] };
         if (e.doNotCall && (await this.optOut(call))) after.lines.unshift({ who: "action", text: "Added to the do-not-call list: they asked not to be called again" });
-        await this.calls.updateOne({ _id: callId }, { $set: { live: false, outcome: e.outcome, summary: e.summary, endReason: e.endReason, durationSec: Math.round(e.durationSec), missing }, ...(after.lines.length ? { $push: { transcript: { $each: after.lines } } } : {}) });
+        await this.calls.updateOne({ _id: callId }, { $set: { live: false, outcome: e.outcome, summary: e.summary, endReason: e.endReason, durationSec: Math.round(e.durationSec), missing, messageLeft: Boolean(e.messageLeft) }, ...(after.lines.length ? { $push: { transcript: { $each: after.lines } } } : {}) });
         this.log.log(`call ${String(callId)} ended: ${e.outcome} (${e.endReason}, ${Math.round(e.durationSec)} s)`);
         // A phone call: make sure the line is hung up (the agent does it first; this is the backstop).
         if (call.toNumber) void this.livekit.closeRoom(roomOf(String(callId))).catch(() => undefined);

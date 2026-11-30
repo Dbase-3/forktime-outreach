@@ -324,24 +324,29 @@ describe("after the call: opt-outs, webhooks, voicemail", () => {
     expect(await enrollments.findOne({ contactId: p._id }).lean()).toMatchObject({ state: "done" });
   });
 
-  it("a recording: hang up on early tries, the campaign's message (filled in) on the last; test calls hang up", async () => {
+  it("a voicemail gets the campaign's message the first time, later tries hang up; Hang up campaigns hang up", async () => {
     const { campaign, start, people } = await setup("voicemail@example.com");
-    const [p] = await people("V", ["+12125550601"]);
-    const c = await campaign({ audience: { list: "V", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [], attempts: 2, retryHours: 4, voicemail: "leave_message", voicemailText: "Hi {first_name}, it's {agent}. We'll try you again soon." });
+    const [p, q] = await people("V", ["+12125550601", "+12125550602"]);
+    const c = await campaign({ audience: { list: "V", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [], attempts: 3, retryHours: 4, voicemail: "leave_message", voicemailText: "Hi {first_name}, it's {agent}. We'll try you again soon." });
     await start(c);
     let now = new Date("2026-12-08T15:00:00Z");
     runner.now = () => now;
     runner.dialer = { place: async () => undefined };
     await runner.tick(now);
     const first = await calls.findOne({ contactId: p._id, attempt: 1 }).lean();
-    expect((await voice.runtimeConfig(first!._id as Types.ObjectId)).voicemail).toEqual({ action: "hang_up", text: "" });
-    await ended(first!._id, "voicemail", "voicemail");
+    expect((await voice.runtimeConfig(first!._id as Types.ObjectId)).voicemail).toEqual({ action: "leave_message", text: expect.stringMatching(/^Hi V, it's .+\. We'll try you again soon\.$/) });
+    await voice.applyEvents(first!._id as Types.ObjectId, { events: [{ type: "ended", outcome: "voicemail", summary: "Message left.", endReason: "voicemail", durationSec: 20, messageLeft: true }] });
     now = new Date(now.getTime() + 4 * 3_600_000);
     await runner.tick(now);
     const second = await calls.findOne({ contactId: p._id, attempt: 2 }).lean();
-    expect((await voice.runtimeConfig(second!._id as Types.ObjectId)).voicemail).toEqual({ action: "leave_message", text: expect.stringMatching(/^Hi V, it's .+\. We'll try you again soon\.$/) });
-    await ended(second!._id, "voicemail", "voicemail");
-    expect(await enrollments.findOne({ contactId: p._id }).lean()).toMatchObject({ state: "done", result: "voicemail" });
+    expect((await voice.runtimeConfig(second!._id as Types.ObjectId)).voicemail).toEqual({ action: "hang_up", text: "" });
+
+    // Hang up, if the campaign says so (the other person, in a second campaign set that way).
+    const quiet = await campaign({ audience: { list: "V", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [], voicemail: "hang_up" });
+    await start(quiet);
+    await runner.tick(now);
+    const other = await calls.findOne({ contactId: q._id, campaignId: new Types.ObjectId(quiet.id) }).lean();
+    expect((await voice.runtimeConfig(other!._id as Types.ObjectId)).voicemail).toEqual({ action: "hang_up", text: "" });
   });
 });
 

@@ -107,9 +107,10 @@ class PlatformCall {
   }
 
   /**
-   * A phone call we placed: before replying to the first thing heard, check it's a person.
-   * A voicemail greeting or phone menu ends the call (leaving the campaign's message when it
-   * says to). False = the turn isn't answered by the model.
+   * A phone call we placed: before replying to the first thing heard, check who answered.
+   * A phone's call screening gets an introduction and the call goes on (owner 2026-12-01: iPhone
+   * screening was taken for a menu and hung up on); a voicemail gets a message (unless the
+   * campaign says hang up); a phone menu ends the call. False = the turn isn't answered as usual.
    */
   async screenFirstTurn(message) {
     if (!this.cfg.voicemail || this.lineChecked || this.ended) return true;
@@ -119,21 +120,46 @@ class PlatformCall {
     if (kind === "person") return true;
     this.log.log(`[Call] a ${kind} answered`);
     // The turn is dropped from the conversation, so it goes on the transcript here.
+    if (kind === "screening") this.screening = { at: this.lines.length };
     this.onItem({ role: "user", textContent: text });
-    void this.atRecording(kind);
+    void (kind === "screening" ? this.atScreening() : this.atRecording(kind));
     return false;
   }
 
-  /** A recording answered: hang up, or leave the message after the greeting (and its beep). */
+  /** The phone's call screening: say who's calling and why (in the agent's language), then keep listening for the person. */
+  async atScreening() {
+    if (this.session && typeof this.session.interrupt === "function") this.session.interrupt();
+    for (let waited = 0; this.userState === "speaking" && waited < 10_000; waited += 200) await sleep(200);
+    if (this.ended) return;
+    this.session.generateReply({
+      instructions:
+        "Their phone's call-screening assistant answered: it shows the person what you say, and they may pick up. In one or two short sentences say your name, that you're an AI assistant from " +
+        `${this.cfg.business}, who you're calling for and why. Then stop: no question yet. If the person comes on the line, carry on the call as normal.`,
+      toolChoice: "none",
+    });
+  }
+
+  /**
+   * A recording answered: a phone menu is hung up on; a voicemail gets a message after its greeting
+   * and beep (the campaign's own words, or a short one the model says in the agent's language),
+   * unless the campaign says hang up (owner 2026-12-01: "we don't want to end the call on voicemail").
+   */
   async atRecording(kind) {
     if (this.session && typeof this.session.interrupt === "function") this.session.interrupt();
-    const leave = kind === "voicemail" && this.cfg.voicemail.action === "leave_message" && this.cfg.voicemail.text;
+    const leave = kind === "voicemail" && this.cfg.voicemail.action === "leave_message";
     if (leave) {
       for (let waited = 0; this.userState === "speaking" && waited < 30_000; waited += 200) await sleep(200);
       await sleep(TIMING.beepWaitMs);
       if (this.ended) return;
-      const handle = this.session.say(this.cfg.voicemail.text, { allowInterruptions: false, addToChatCtx: true });
+      const handle = this.cfg.voicemail.text
+        ? this.session.say(this.cfg.voicemail.text, { allowInterruptions: false, addToChatCtx: true })
+        : this.session.generateReply({
+            instructions: `You reached their voicemail. Leave a short message now, in two or three short sentences: your name, that you're an AI assistant from ${this.cfg.business}, why you called, and that you'll try them again. Don't give a phone number or ask them to call back.`,
+            toolChoice: "none",
+            allowInterruptions: false,
+          });
       await handle.waitForPlayout().catch(() => undefined);
+      this.messageLeft = true;
     }
     this.filed = {
       outcome: "voicemail",
@@ -589,8 +615,13 @@ class PlatformCall {
         filed = { outcome: (filed && filed.outcome) || wrapped.outcome || "other", summary: (filed && filed.summary) || wrapped.summary || "" };
       }
     }
+    // Call screening answered and the person never came on: not reached (the campaign tries again).
+    if (this.screening && !lines.slice(this.screening.at + 1).some((l) => l.who === "caller")) {
+      endReason = "no_answer";
+      filed = { outcome: "no_answer", summary: "Their phone's call screening answered; the agent said who was calling, but they didn't pick up." };
+    }
     filed = filed || { outcome: lines.some((l) => l.who === "caller") ? "other" : "no_answer", summary: "" };
-    await this.api.report({ type: "ended", outcome: filed.outcome, summary: filed.summary || "", endReason, durationSec: this.secondsIn(), ...(this.doNotCall ? { doNotCall: true } : {}) });
+    await this.api.report({ type: "ended", outcome: filed.outcome, summary: filed.summary || "", endReason, durationSec: this.secondsIn(), ...(this.doNotCall ? { doNotCall: true } : {}), ...(this.messageLeft ? { messageLeft: true } : {}) });
     await this.api.flush();
     if (this.session) await this.session.close().catch(() => undefined);
     if (typeof this.ctx.shutdown === "function") this.ctx.shutdown("call ended");

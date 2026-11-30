@@ -68,7 +68,7 @@ describe("summary and checks", () => {
     expect(campaignSummary(c, flows, defs, 2)).toEqual([
       "Service check-in calls the Buyers list where tier is any of gold (2 people now).",
       "1 month after their purchase date.",
-      "Weekdays, 9 am to 6 pm in each person's time zone. No answer or voicemail: 1 more try, 4 h apart.",
+      "Weekdays, 9 am to 6 pm in each person's time zone. No answer or voicemail: 1 more try, 4 h apart. A voicemail gets a message the first time.",
       "If it ends not now, call again after 3 months.",
     ]);
   });
@@ -79,7 +79,7 @@ describe("summary and checks", () => {
     expect(campaignIssues(campaign({ agentId: "nope" }), ctx())[0]).toMatch(/deleted/);
     expect(campaignIssues(campaign(), ctx({ flows: [{ ...liveAgent(), status: "draft" }] }))[0]).toMatch(/draft/);
     expect(campaignIssues(campaign({ days: [], startHour: 18, endHour: 9 }), ctx())).toEqual(["Pick at least one day to call.", "Calling hours end before they start."]);
-    expect(campaignIssues(campaign({ voicemail: "leave_message" }), ctx())).toEqual(["Write the voicemail message."]);
+    expect(campaignIssues(campaign({ voicemail: "leave_message" }), ctx())).toEqual([]); // no text: the agent says its own
   });
 
   it("needs a number that can really call, and no text follow-ups yet", () => {

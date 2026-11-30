@@ -29,7 +29,7 @@ export function defaultCampaign(agentId: string, now = new Date()): Campaign {
     concurrent: 2,
     attempts: 2,
     retryHours: 4,
-    voicemail: "hang_up",
+    voicemail: "leave_message", // a short message on the first voicemail (owner 2026-12-01)
     voicemailText: "",
     maxPerWeek: 1,
     followUps: [],
@@ -107,7 +107,7 @@ export function campaignSummary(c: Campaign, flows: Pick<Flow, "id" | "name">[],
   const lines = [
     `${agent} calls ${who}${rules.length ? ` where ${rules.join(c.audience.filter.match === "all" ? " and " : " or ")}` : ""} (${audienceCount} ${audienceCount === 1 ? "person" : "people"} now).`,
     c.mode === "always" ? `${describeTrigger(c.trigger, defs)}.` : c.startAt ? `Starting ${new Date(c.startAt).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}.` : "Starting as soon as you start it.",
-    `${c.anyTime ? "Any day, any time (legal hours still apply in the US, Canada and Australia)" : `${daysWords(c.days)}, ${hourLabel(c.startHour)} to ${hourLabel(c.endHour)}${c.contactTimezone ? " in each person's time zone" : ""}`}. No answer or voicemail: ${c.attempts > 1 ? `${c.attempts - 1} more ${c.attempts === 2 ? "try" : "tries"}, ${c.retryHours} h apart` : "no retry"}${c.voicemail === "leave_message" ? ", with a message left on the last" : ""}.`,
+    `${c.anyTime ? "Any day, any time (legal hours still apply in the US, Canada and Australia)" : `${daysWords(c.days)}, ${hourLabel(c.startHour)} to ${hourLabel(c.endHour)}${c.contactTimezone ? " in each person's time zone" : ""}`}. No answer or voicemail: ${c.attempts > 1 ? `${c.attempts - 1} more ${c.attempts === 2 ? "try" : "tries"}, ${c.retryHours} h apart` : "no retry"}${c.voicemail === "leave_message" ? ". A voicemail gets a message the first time" : ". A voicemail is hung up on"}.`,
   ];
   for (const f of c.followUps) {
     const what = f.action === "call" ? `call again${f.agentId && f.agentId !== c.agentId ? ` with ${flows.find((x) => x.id === f.agentId)?.name ?? "another agent"}` : ""}` : "send a text";
@@ -191,7 +191,6 @@ export function campaignIssues(c: Campaign, ctx: CampaignContext): string[] {
   if (c.mode === "always" && c.trigger.kind === "date_field" && !c.trigger.field) issues.push("Pick the date field that starts the calls.");
   if (c.mode === "always" && c.trigger.kind === "field_change" && !c.trigger.field) issues.push("Pick the field to watch.");
   if (c.mode === "always" && c.trigger.kind === "field_change" && c.trigger.field && !c.trigger.becomes.trim()) issues.push("Say what value the field changes to.");
-  if (c.voicemail === "leave_message" && !c.voicemailText.trim()) issues.push("Write the voicemail message.");
 
   // Follow-ups and write-backs must still fit the agent (bug B22).
   const outcomes = agent ? outcomesOf(agent) : [];

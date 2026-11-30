@@ -1,13 +1,13 @@
 "use strict";
 
-// Who answered a phone call we placed: a person, a voicemail greeting, or a
-// phone menu? The model reads the first thing heard and answers with one word.
+// Who answered a phone call we placed: a person, a phone's call screening, a
+// voicemail greeting, or a phone menu? The model reads the first thing heard and answers with one word.
 // Asked this plainly it is reliable; asked to notice it mid-conversation it was
 // not (outreach agent, 2026-11-20). Same approach as apps/agent/src/lineCheck.js.
 //
 // Unsure means "person": hanging up on a person is the worse mistake.
 
-const KINDS = ["voicemail", "menu", "person"];
+const KINDS = ["screening", "voicemail", "menu", "person"];
 
 /** A voicemail greeting or menu is never this short: below it we don't ask, so a person's "Hello?" isn't slowed down. */
 const MIN_WORDS = 5;
@@ -17,6 +17,7 @@ function lineCheckPrompt(firstHeard) {
 "${firstHeard}"
 
 Who said it? Answer with exactly one word:
+screening - the phone's call-screening assistant asking who is calling and why, so the person can decide to pick up (like "if you record your name and reason for calling, I'll see if this person is available", or "the person you're calling is using a screening service, go ahead and say your name and why you're calling")
 voicemail - a recording that takes a message: the person's own greeting, or the phone company's "not available" / "voice message system" recording
 menu - a recording reading out options to press, or opening hours
 person - a person who answered and is waiting for a reply (a greeting, however formal, is a person)

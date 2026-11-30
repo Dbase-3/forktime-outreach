@@ -208,7 +208,7 @@ describe("who answers a phone call we placed", () => {
     const { call, reports } = makeCall();
     call.cfg.voicemail = voicemail;
     call.log = { log() {}, warn() {} };
-    call.session = { interrupt() {}, said: [], say(text) { this.said.push(text); return { waitForPlayout: async () => undefined }; } };
+    call.session = { interrupt() {}, said: [], replies: [], say(text) { this.said.push(text); return { waitForPlayout: async () => undefined }; }, generateReply(o) { this.replies.push(o); return { waitForPlayout: async () => undefined }; } };
     call.finalize = (endReason) => { call.endedWith = endReason; return Promise.resolve(); };
     return { call, reports };
   };
@@ -287,5 +287,68 @@ describe("the agent's voice", () => {
   it("older voices keep their sound; an unknown id gets the first voice", () => {
     expect(voiceSetup("v_ava", 1).options.voiceId).toBe("r1KmysJdVYZjJCm4mL3b");
     expect(voiceSetup("nope", 1)).toMatchObject({ provider: "elevenlabs", options: { voiceId: "kdnRe2koJdOK4Ovxn2DI" } });
+  });
+});
+
+describe("call screening and voicemail messages (owner 2026-12-01)", () => {
+  const { parseLineKind } = require("../src/line-check");
+  const phoneCall = (voicemail) => {
+    const { call, reports } = makeCall();
+    call.cfg.voicemail = voicemail;
+    call.log = { log() {}, warn() {} };
+    call.session = { interrupt() {}, said: [], replies: [], say(text) { this.said.push(text); return { waitForPlayout: async () => undefined }; }, generateReply(o) { this.replies.push(o); return { waitForPlayout: async () => undefined }; }, close: async () => undefined };
+    call.ctx.shutdown = () => {};
+    call.api.flush = async () => {};
+    return { call, reports };
+  };
+  const apple = "Hi, if you record your name and reason for calling, I'll see if this person is available.";
+
+  it("reads 'screening'", () => {
+    expect(parseLineKind("Screening")).toBe("screening");
+  });
+
+  it("the phone's call screening: the agent introduces itself and the call goes on", async () => {
+    const { call } = phoneCall({ action: "leave_message", text: "" });
+    call.classify = async () => "screening";
+    expect(await call.screenFirstTurn({ textContent: apple })).toBe(false);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(call.session.replies).toHaveLength(1);
+    expect(call.session.replies[0]).toMatchObject({ toolChoice: "none" });
+    expect(call.session.replies[0].instructions).toMatch(/call-screening assistant/);
+    expect(call.ended).toBe(false);
+  });
+
+  it("screening and the person never comes on: filed as not reached, so the campaign tries again", async () => {
+    const { call, reports } = phoneCall({ action: "leave_message", text: "" });
+    call.classify = async () => "screening";
+    await call.screenFirstTurn({ textContent: apple });
+    call.onItem({ role: "assistant", textContent: "Hi, this is Mia, an AI assistant from Northside, calling about your car." });
+    await call.closeCall("agent_ended");
+    expect(reports.find((e) => e.type === "ended")).toMatchObject({ endReason: "no_answer", outcome: "no_answer" });
+  });
+
+  it("screening and they pick up: an ordinary call", async () => {
+    const { call, reports } = phoneCall({ action: "leave_message", text: "" });
+    call.classify = async () => "screening";
+    call.filed = { outcome: "booked", summary: "Booked." };
+    await call.screenFirstTurn({ textContent: apple });
+    call.onItem({ role: "user", textContent: "Hi, yes, this is Sam." });
+    await call.closeCall("caller_hung_up");
+    expect(reports.find((e) => e.type === "ended")).toMatchObject({ endReason: "caller_hung_up", outcome: "booked" });
+  });
+
+  it("a voicemail with no campaign message: the model leaves a short one, and it's reported", async () => {
+    const { call } = phoneCall({ action: "leave_message", text: "" });
+    call.classify = async () => "voicemail";
+    const { TIMING } = require("../src/config");
+    TIMING.beepWaitMs = 0;
+    let ended = null;
+    call.finalize = (r) => { ended = r; return Promise.resolve(); };
+    await call.screenFirstTurn({ textContent: "Hi, you've reached Sam, leave a message after the tone" });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(call.session.replies[0].instructions).toMatch(/voicemail/);
+    expect(call.session.replies[0]).toMatchObject({ toolChoice: "none", allowInterruptions: false });
+    expect(call.messageLeft).toBe(true);
+    expect(ended).toBe("voicemail");
   });
 });

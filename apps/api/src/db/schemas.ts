@@ -335,6 +335,7 @@ export const CallSchema = new Schema(
     enrollmentId: ObjectId, // a campaign call: whose try it is…
     attempt: Number, // …and which one
     settled: { type: Boolean, default: false }, // a campaign call's end has been acted on (once)
+    messageLeft: { type: Boolean, default: false }, // a voicemail answered and the agent left a message
     direction: { type: String, enum: ["inbound", "outbound"], required: true },
     fromNumber: String,
     toNumber: String,

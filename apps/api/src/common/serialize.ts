@@ -88,6 +88,20 @@ function recordingOf(c: Row<"Call">): { recording: Call["recording"]; offset: nu
   return { recording: { ...(r.url ? { url: r.url } : {}), durationSec: r.durationSec ?? offset + (c.durationSec ?? 0) }, offset };
 }
 
+/**
+ * Lines in the order they started. They're stored as they're reported, when they FINISH, but stamped
+ * with when they started (since 2026-12-01), so a caller speaking over a long agent line came before
+ * it (owner's Hindi test call: 20.8 s shown above 10.7 s). A line with no time keeps its place after
+ * the line before it. Stable, so lines that started together keep their order.
+ */
+export function inTimeOrder<T extends { at?: number }>(lines: T[]): T[] {
+  let last = 0;
+  return lines
+    .map((l, i) => ({ l, i, at: typeof l.at === "number" ? (last = l.at) : last }))
+    .sort((a, b) => a.at - b.at || a.i - b.i)
+    .map((x) => x.l);
+}
+
 export function callOut(c: Row<"Call">): Call {
   const { recording, offset } = recordingOf(c);
   const transcript = (c.transcript ?? []) as Call["transcript"];
@@ -101,7 +115,7 @@ export function callOut(c: Row<"Call">): Call {
     outcome: c.outcome,
     summary: c.summary,
     saved: (c.saved ?? {}) as Record<string, string>,
-    transcript: offset ? transcript.map((l) => (typeof l.at === "number" ? { ...l, at: Math.max(0, Math.round((l.at + offset) * 10) / 10) } : l)) : transcript,
+    transcript: inTimeOrder(offset ? transcript.map((l) => (typeof l.at === "number" ? { ...l, at: Math.max(0, Math.round((l.at + offset) * 10) / 10) } : l)) : transcript),
     recording,
     endReason: (c.endReason ?? undefined) as Call["endReason"],
     actions: c.actions ?? [],

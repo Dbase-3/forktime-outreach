@@ -9,7 +9,7 @@ const fishaudio = require("@livekit/agents-plugin-fishaudio");
 const soniox = require("@livekit/agents-plugin-soniox");
 const { z } = require("zod");
 const { nextStep, answerFormat, lookahead, askedInReply } = require("@outreach/core/workflow-run");
-const { callInstructions, noteValue, BOOK_NOW } = require("@outreach/core/call-instructions");
+const { callInstructions, noteValue, BOOK_NOW, knownDetailsCheck } = require("@outreach/core/call-instructions");
 const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
@@ -591,7 +591,7 @@ class PlatformCall {
     Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);
     if (say.length) parts.push(`Say: "${say.join(" ")}"`);
     if (next.kind === "action") parts.push(`Then: ${BOOK_NOW}`);
-    else if (next.kind === "ask") parts.push(`Then ask: "${next.question}" Save the answer with note, field "${next.step.field}" (${answerFormat(next.step)}).`);
+    else if (next.kind === "ask") parts.push(`Then ask: "${next.question}" Save the answer with note, field "${next.step.field}" (${answerFormat(next.step)}). ${knownDetailsCheck(this.values)}`.trim());
     else parts.push("The workflow has no more steps. Help with anything else they need, then call end_call.");
     return parts.join(" ");
   }

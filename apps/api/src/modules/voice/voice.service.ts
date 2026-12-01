@@ -271,6 +271,7 @@ export class VoiceService {
       today: todayIn(draft.timezone || settings.timezone),
       first_name: person?.name.split(" ")[0] ?? "",
       name: person?.name ?? "",
+      email: person?.email ?? "", // so an email question checks the one on file instead of asking cold
       phone: theirNumber(call) || person?.phone || "", // the number this call is really on comes first
     };
 

@@ -25,6 +25,7 @@ const CONTACT_BASICS: Var[] = [
   { key: "first_name", label: "First name" },
   { key: "name", label: "Full name" },
   { key: "phone", label: "Phone number" },
+  { key: "email", label: "Email" },
 ];
 
 /**

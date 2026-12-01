@@ -735,4 +735,36 @@ describe("call me back (owner 2026-12-01: Aadeel asked for a call back in an hou
     await runner.tick(tuesday930pm);
     expect(rang).toEqual(["+12125551401"]);
   });
+
+  it("a call-back missed by more than an hour (campaign paused) waits for the campaign's hours instead of ringing late at night", async () => {
+    const { campaign, start, people } = await setup("callback-late@example.com");
+    const [p] = await people("CL", ["+12125551411"]); // New York
+    const c = await campaign({ audience: { list: "CL", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], startHour: 9, endHour: 18, maxPerWeek: 1, retryHours: 4, followUps: [], writeBacks: [] });
+    await start(c);
+    const rang: string[] = [];
+    runner.dialer = { place: async (o) => void (o.to === "+12125551411" && rang.push(o.to)) };
+    const zone = "America/New_York";
+    const today = localTime(new Date(), zone);
+    const daysToMonday = (8 - today.weekday) % 7 || 7;
+    const day = (offset: number) => new Date(Date.UTC(today.year, today.month - 1, today.day + daysToMonday + offset)).toISOString().slice(0, 10);
+    const monday4pm = zonedInstant(`${day(0)}T16:00`, zone)!;
+    runner.now = () => monday4pm;
+    await runner.tick(monday4pm);
+    expect(rang).toEqual(["+12125551411"]);
+    const call = (await calls.findOne({ contactId: p._id }).lean()) as { _id: Types.ObjectId };
+    // "Call me back in an hour" at 4 pm: due 5 pm. Nothing ticks this campaign until 11 pm (paused, resumed late).
+    await voice.applyEvents(call._id, { events: [{ type: "ended", outcome: "call_back_later", summary: "Busy.", endReason: "caller_hung_up", durationSec: 30, callBack: { at: `${day(0)} 17:00` } }] });
+    rang.length = 0;
+    const monday11pm = zonedInstant(`${day(0)}T23:00`, zone)!;
+    runner.now = () => monday11pm;
+    await runner.tick(monday11pm);
+    expect(rang).toEqual([]);
+    const back = await enrollments.findOne({ campaignId: new Types.ObjectId(c.id), round: /^callback:/ }).lean();
+    expect(back).toMatchObject({ state: "waiting", waitReason: "campaign_hours" });
+    expect(back!.nextAttemptAt).toEqual(zonedInstant(`${day(1)}T09:00`, zone));
+    const tuesday9am = zonedInstant(`${day(1)}T09:00`, zone)!;
+    runner.now = () => tuesday9am;
+    await runner.tick(tuesday9am);
+    expect(rang).toEqual(["+12125551411"]);
+  });
 });

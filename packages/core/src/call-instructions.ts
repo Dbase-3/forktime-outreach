@@ -128,12 +128,13 @@ const PERSONALITY: Record<Flow["agent"]["personality"], string> = {
 };
 
 /** The next line for each answer, in words for the model (from `lookahead`). */
-function describeAhead(ahead: Ahead): string {
+function describeAhead(ahead: Ahead, checks = ""): string {
+  const check = checks ? `; but ${checks}, since you already have it` : "";
   const line = (c: Ahead["cases"][number]) => {
     const lead = c.when === "any answer" ? "- Whatever they answer:" : `- If ${c.when}:`;
     if (c.then.kind === "end") return `${lead} call note only, with no words (the call is ending and the system says goodbye).`;
     if (c.then.kind === "wait") return `${lead} call note and wait; its result says what's next.`;
-    return `${lead} say "${[...c.then.say, c.then.question].join(" ")}" (ending with the question), then call note.`;
+    return `${lead} say "${[...c.then.say, c.then.question].join(" ")}" (ending with the question${check}), then call note.`;
   };
   return [`Once you've asked it and they answer it, reply in one turn (a reply to anything else, like the welcome, is not an answer: then just ask it, with no note): first say the words out loud (a word to acknowledge, then the line below in your own words, dropping any part they've already heard, like who you are), then call note with their answer to "${ahead.field}". Words first, then the note. But if your instructions say to read this answer back, this turn is only the read-back: no note, no next line until they confirm.`, ...ahead.cases.map(line)].join("\n");
 }
@@ -152,6 +153,40 @@ function askedBefore(history: CallHistory | null | undefined, position: Position
   const hits = [...fields].filter((f) => known.has(f));
   if (!hits.length) return "";
   return `\n${hits.map((f) => `They answered "${f}" on an earlier call: "${known.get(f)}". When you get to that question, don't ask it as if it's new: check it in your own words, like "Last time you said ${known.get(f)}, is that still right?", then stop and wait for their reply. No note in that turn: once they reply, note the answer they give (the old one if they confirm it, or the new one).`).join("\n")}`;
+}
+
+/** The contact's own details a question might ask for, as the call already has them. */
+const KNOWN_DETAILS: { key: string; label: string; check: (v: string) => string }[] = [
+  { key: "name", label: "name", check: (v) => `a question for their name becomes "I have you as ${v}, is that right?"` },
+  { key: "email", label: "email", check: (v) => `a question for their email becomes "Is ${v} still the best email for you?"` },
+  { key: "phone", label: "phone number", check: () => `a question for their phone number becomes "Is the number I'm calling the best one to reach you on?"` },
+];
+
+/**
+ * The call already has their name, email or phone (the contact's details) and a question is coming:
+ * said right at the line, like `askedBefore`. A general rule elsewhere changed nothing (turn-eval
+ * 2026-12-02: 16 of 20 still asked "Can I take your name?" of someone greeted by name; owner's
+ * Hindi test call, where Aadeel hung up on it).
+ */
+function knownDetails(values: Record<string, string>, position: Position, ahead?: Ahead | null): string {
+  const asking = position.next.kind === "ask" || (ahead?.cases ?? []).some((c) => c.then.kind === "ask");
+  const check = asking ? knownDetailsCheck(values) : "";
+  return check ? `\n${check}` : "";
+}
+
+/**
+ * The check itself, also added to `note`'s "Then ask" result (a reply that only noted reads that
+ * next, not the instructions). "" when the call has none of their details.
+ */
+/** "a question for their name becomes …; …" for the details this call has, or "". */
+function knownChecks(values: Record<string, string>): string {
+  return KNOWN_DETAILS.filter((d) => values[d.key]?.trim()).map((d) => d.check(values[d.key].trim())).join("; ");
+}
+
+export function knownDetailsCheck(values: Record<string, string>): string {
+  const have = KNOWN_DETAILS.filter((d) => values[d.key]?.trim());
+  if (!have.length) return "";
+  return `You already have their ${have.map((d) => `${d.label} (${values[d.key].trim()})`).join(", ")}. So whatever line you say next, never ask for one of those as if you didn't know: ${have.map((d) => d.check(values[d.key].trim())).join("; ")}. Say that instead of the question, in your own words and language, then stop and wait for their reply (if you've just said it, say nothing more). Once they confirm, note that value; if they correct it, note what they say. Other questions are asked as written.`;
 }
 
 /**
@@ -180,6 +215,7 @@ export function callInstructions(setup: CallSetup, position: Position, ahead?: A
     .map(([k, v]) => `- ${k}: ${v}`)
     .join("\n");
   const listen = schema.filter((f) => f.from === "listen");
+  const known = knownDetails(values, position, ahead);
   const knowledge = setup.knowledge.inline.length
     ? setup.knowledge.inline.map((d) => `<document name="${d.name}">\n${d.text}\n</document>`).join("\n")
     : "";
@@ -219,7 +255,7 @@ The call follows a workflow that the system runs. You never pick the next step y
         : ""
     }
 
-Right now: ${rightNow(setup, position)}${ahead ? `\n${describeAhead(ahead)}` : ""}${askedBefore(setup.history, position, ahead)}`,
+Right now: ${rightNow(setup, position)}${known}${ahead ? `\n${describeAhead(ahead, knownChecks(values))}` : ""}${askedBefore(setup.history, position, ahead)}`,
     setup.calendar
       ? `# Booking
 You can book into ${setup.calendar.name}. check_times gives the free times; book_time books one.

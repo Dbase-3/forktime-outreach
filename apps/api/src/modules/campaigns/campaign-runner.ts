@@ -62,6 +62,12 @@ const SCAN_MS = 60_000; // "keep calling": look for new people every minute…
 const FULL_SCAN_MS = 60 * 60_000; // …and through everyone every hour
 const BATCH = 50; // due people looked at per campaign per tick
 const DAY = 86_400_000;
+/**
+ * A call-back rings at the time they asked for, past the campaign's hours. Missed by more than this
+ * (the campaign was paused, the line was busy), it waits for the campaign's hours instead: a "call me
+ * in an hour" from the afternoon shouldn't ring at midnight when someone presses Resume.
+ */
+const CALL_BACK_LATE_MS = 60 * 60_000;
 
 type CampaignRow = Row<"Campaign">;
 type Ctx = { ws: Types.ObjectId; settings: WorkspaceSettings; flows: Flow[]; defs: FieldDef[]; numbers: { id: string; shared?: boolean }[]; dnc: Set<string>; audience?: FilterQuery<Row<"Contact">> };
@@ -262,7 +268,8 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     // Still in the list and still matching the conditions (not for people another app sent: the link chose them).
     if (ctx.audience && e.source !== "link" && !(await this.contacts.exists({ $and: [ctx.audience, { _id: e.contactId }] }))) return skip("no_longer_matches");
 
-    if (!cfg.anyTime && !e.callNow) {
+    const lateCallBack = e.source === "call_back" && e.nextAttemptAt && now.getTime() - new Date(e.nextAttemptAt).getTime() > CALL_BACK_LATE_MS;
+    if (!cfg.anyTime && (!e.callNow || lateCallBack)) {
       const zone = cfg.contactTimezone ? zoneOfNumber(to, ctx.settings.timezone) : ctx.settings.timezone;
       const next = nextCallTime(now, { window: { days: cfg.days, startHour: cfg.startHour, endHour: cfg.endHour }, zone });
       if (!next) return skip("no_calling_time");

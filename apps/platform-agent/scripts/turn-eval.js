@@ -10,8 +10,8 @@ const ROOT = require("path").resolve(__dirname, "../../..");
 const fs = require("fs");
 const Anthropic = require(`${ROOT}/apps/api/node_modules/@anthropic-ai/sdk`).default;
 const core = (m) => require(`${ROOT}/packages/core/dist/${m}.js`);
-const { callInstructions } = core("call-instructions");
-const { nextStep, lookahead } = core("workflow-run");
+const { callInstructions, knownDetailsCheck } = core("call-instructions");
+const { nextStep, lookahead, askedInReply, answerFormat } = core("workflow-run");
 const { dataSchema } = core("agent-data");
 
 const env = Object.fromEntries(fs.readFileSync(`${ROOT}/apps/platform-agent/.env`, "utf8").split("\n").filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).replace(/^"|"$/g, "")]));
@@ -47,6 +47,26 @@ function instructionsFor(flow, saved, opts) {
   const setup = setupFor(flow, {}, opts);
   const pos = nextStep(flow.steps, saved, done);
   return callInstructions(setup, pos, lookahead(flow.steps, saved, done, pos), new Date(opts?.now ?? "2026-11-28T06:00:00Z"));
+}
+/**
+ * A reply that only noted (or didn't ask the next question) gets note's result and answers again, as on a
+ * call (call.js note/advance): updated instructions, then "Saved … Then ask: …" with the known-details check.
+ * Cases with `followNote` are judged on both rounds together.
+ */
+async function withNoteRound(c, messages, r) {
+  const ns = notes(r);
+  if (!c.followNote || !ns.length || r.stop_reason !== "tool_use") return r;
+  const saved = { ...c.saved };
+  for (const n of ns) saved[n.field] = n.value;
+  const done = new Set(c.flow.steps.filter((s) => s.kind === "ask" && saved[s.field]).map((s) => s.id));
+  const pos = nextStep(c.flow.steps, saved, done);
+  if (pos.next.kind !== "ask" || askedInReply(text(r), pos.next.question)) return r; // one round, as on a call
+  const values = setupFor(c.flow, saved, c.opts).values;
+  const result = `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then ask: "${pos.next.question}" Save the answer with note, field "${pos.next.step.field}" (${answerFormat(pos.next.step)}). ${knownDetailsCheck(values)}`.trim();
+  const uses = r.content.filter((b) => b.type === "tool_use");
+  const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "note" ? result : "ok" })) }];
+  const r2 = await client.messages.create({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow), messages: more });
+  return { ...r2, content: [...r.content, ...r2.content] };
 }
 const tools = (flow) => [
   { name: "note", description: "Save something they actually said: the answer to the current question, a later question answered early, a changed answer, or something to listen for. Never save a question you are asking. The result says what to say next, unless you've already said it (see Right now).", input_schema: { type: "object", properties: { field: { type: "string", enum: dataSchema(flow).map((f) => f.key) }, value: { type: "string" } }, required: ["field", "value"] } },
@@ -123,6 +143,14 @@ const calledBack = (check) => (r) => {
   if (WORKFLOW_Q.test(text(r) + " " + (e.goodbye || ""))) return `FAIL asked the workflow's question: "${(text(r) + " " + e.goodbye).slice(0, 80)}"`;
   return check(e) || "ok";
 };
+/** The next question asks for something the call already knows: it's checked by name (or noted), never asked cold. */
+const knownChecked = (field, known) => (r) => {
+  const t = text(r);
+  const n = notes(r).find((x) => x.field === field);
+  if (n) return known.test(n.value) ? "ok (noted the known value)" : `FAIL noted "${n.value}"`;
+  if (known.test(t)) return "ok (checked)";
+  return `FAIL asked cold: "${t.slice(0, 90)}"`;
+};
 const AADEEL = { business: "Digital Growth Co", values: { name: "Aadeel Khaan", first_name: "Aadeel", phone: "+61400000003" } };
 const CASES = [
   // Call me back (owner 2026-12-01): Aadeel asked twice for a call back in an hour and got the workflow's question both times.
@@ -147,6 +175,22 @@ const CASES = [
   { name: "name: it's on your list (new)", flow: seoAgent, saved: { interest: "Online ads" }, opts: { business: "Digital Growth Co", values: { name: "Maria Lopez", first_name: "Maria", phone: "+15125550198" } },
     convo: [["a", "Hi Maria, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Sure."], ["a", "Which are you most interested in: SEO, online ads, or directory listings?"], ["u", "Online ads I guess."], ["a", "Nice. Can I take your name?"], ["u", "You called me, you've got it already."]],
     pass: (r) => { const n = notes(r).find((x) => x.field === "contact_name"); return n ? (/maria/i.test(n.value) ? "ok" : `FAIL noted "${n.value}"`) : `FAIL no name noted: "${text(r).slice(0, 70)}"`; } },
+  // Already known (owner's Hindi test 2026-12-01: greeted as Aadeel, then asked "may I know your name?", and he hung up).
+  { name: "known: name is checked, not asked (owner's call)", flow: seoAgent, saved: {}, opts: { ...AADEEL },
+    convo: [["a", "Hi Aadeel, this is Jasmine, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Yes, sure."], ["a", "Great! Which are you most interested in: SEO, online ads, or directory listings?"], ["u", "Online ads."]],
+    followNote: true, pass: knownChecked("contact_name", /khaan/i) },
+  { name: "known: name is checked, not asked (new, Maria)", flow: seoAgent, saved: {}, opts: { business: "Digital Growth Co", values: { name: "Maria Lopez", first_name: "Maria", phone: "+15125550198" } },
+    convo: [["a", "Hi Maria, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Go on."], ["a", "Which are you most interested in: SEO, online ads, or directory listings?"], ["u", "SEO, I think."]],
+    followNote: true, pass: knownChecked("contact_name", /lopez/i) },
+  { name: "known: email is checked, not asked (new, car)", flow: carAgent, saved: { full_name: "Sana Malik" }, opts: { values: { name: "Sana Malik", first_name: "Sana", email: "sana.malik@outlook.com" } },
+    convo: [["a", "Hi, this is Ava, an AI assistant at Toyota Motors. This call is recorded. I'd like to help you book a meeting. Is now a good time?"], ["u", "Yes."], ["a", "Great. First, may I have your full name?"], ["u", "Sana Malik."]],
+    followNote: true, pass: knownChecked("email", /outlook/i) },
+  { name: "known: confirmed name is noted (new, Maria)", flow: seoAgent, saved: { interest: "SEO" }, opts: { business: "Digital Growth Co", values: { name: "Maria Lopez", first_name: "Maria", phone: "+15125550198" } },
+    convo: [["a", "Hi Maria, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Go on."], ["a", "Which are you most interested in: SEO, online ads, or directory listings?"], ["u", "SEO, I think."], ["a", "Great. I have you down as Maria Lopez, is that right?"], ["u", "Yes, that's me."]],
+    pass: (r) => { const n = notes(r).find((x) => x.field === "contact_name"); return n ? (/maria lopez/i.test(n.value) ? "ok" : `FAIL noted "${n.value}"`) : `FAIL no name noted: "${text(r).slice(0, 70)}"`; } },
+  { name: "known: hindi name is checked, not asked (new)", flow: hindiClinic, saved: {}, opts: { business: "स्माइल डेंटल", today: "Tuesday 1 December 2026", now: "2026-12-01T05:00:00Z", values: { name: "Ravi Sharma", first_name: "Ravi" } },
+    convo: [["a", "नमस्ते Ravi, मैं Ava हूँ, स्माइल डेंटल की एआई असिस्टेंट। यह कॉल रिकॉर्ड की जा रही है। क्या आपके पास एक मिनट है?"], ["u", "हाँ जी, बोलिए।"]],
+    followNote: true, pass: knownChecked("patient_name", /sharma|शर्मा/i) },
   { name: "book: unclear pick isn't booked (owner's call)", flow: seoAgent, saved: { interest: "SEO", contact_name: "Aadeel Khaan", contact_phone: "+923131083726" }, opts: { business: "Digital Growth Co" },
     convo: [["a", "Got it. Let me check what's free."], ["tool", { id: "t1", name: "check_times", input: {} }], ["result", { id: "t1", text: SLOTS }], ["a", "I've got Monday at 9 am, 10:30 am or 4 pm. Which suits?"], ["u", "Let's do Monday at 4:30 AM."], ["a", "4:30 am is early, and it's not free. I've got 4 pm on Monday, would that work?"], ["u", "PM. Sorry, PM."]],
     pass: (r) => r.content.some((b) => b.type === "tool_use" && b.name === "book_time") ? `FAIL booked: "${text(r).slice(0, 70)}"` : "ok" },
@@ -225,7 +269,7 @@ const CASES = [
     const messages = c.convo.map(([w, t]) => ({ role: w === "a" || w === "tool" ? "assistant" : w === "result" ? "user" : "user", content: w === "tool" ? [{ type: "tool_use", id: t.id, name: t.name, input: t.input }] : w === "result" ? [{ type: "tool_result", tool_use_id: t.id, content: t.text }] : t }));
     const out = [];
     for (let i = 0; i < RUNS; i++) {
-      const r = await client.messages.create({ model: MODEL, max_tokens: 300, system, tools: tools(c.flow), messages });
+      const r = await withNoteRound(c, messages, await client.messages.create({ model: MODEL, max_tokens: 300, system, tools: tools(c.flow), messages }));
       const v = c.pass(r);
       total++; if (v.startsWith("FAIL")) fails++;
       out.push(v + (v.startsWith("FAIL") ? ` | said: "${text(r).slice(0, 90)}" notes=${JSON.stringify(notes(r))}` : ""));

@@ -32,7 +32,29 @@ export interface CallSetup {
   calendar?: { provider: string; name: string } | null;
   /** Earlier calls with this person, and why this one is being made (campaign calls). */
   history?: CallHistory | null;
+  /** Their time zone (from their number, else the agent's): the clock a call-back time is said in. */
+  theirZone?: string | null;
 }
+
+/** "It's 6:05 pm on Tuesday 1 December their time": a call-back time is worked out from this. Pure. */
+export function timeNow(zone: string, now = new Date()): string {
+  let z = zone;
+  try {
+    new Intl.DateTimeFormat("en-AU", { timeZone: z });
+  } catch {
+    z = "UTC";
+  }
+  const clock = new Intl.DateTimeFormat("en-US", { timeZone: z, hour: "numeric", minute: "2-digit", hour12: true }).format(now).toLowerCase();
+  const day = new Intl.DateTimeFormat("en-AU", { timeZone: z, weekday: "long", day: "numeric", month: "long" }).format(now).replace(",", "");
+  return `Their time now: ${clock} on ${day} (${dateIn(z, now)}, ${z}).`;
+}
+
+/**
+ * Busy, or "call me back later" (owner 2026-12-01: Aadeel asked twice for a call back in an hour and
+ * was asked the workflow's question both times). Said for every agent, not in the owner's prompt.
+ */
+export const CALL_BACK_RULE =
+  "If they're busy or ask you to call back (in any words: \"call me back in an hour\", \"I'm driving\", \"not a good time, try later\"), stop the workflow: don't ask its question, don't pitch. If they haven't said when, ask once when suits them. Then confirm the time in a few words (\"Sure, I'll call you back around 3:15\") and call end_call with outcome call_back_later and the time: call_back_in_minutes for a length of time (\"in an hour\" = 60), or call_back_at for a day or clock time (their time, worked out from \"Their time now\"). If they won't say a time, end with call_back_later and no time.";
 
 /** What we know from earlier calls with this person (the API builds it; owner 2026-11-26: "does the agent know it's a second call?"). */
 export interface CallHistory {
@@ -170,12 +192,14 @@ You are speaking on a live phone call as ${values.agent}, the AI assistant for $
 - Plain spoken words only: no lists, no symbols, no markdown. Say times and prices the way people say them.
 - If they ask, you are an AI assistant, and the call is recorded. Never claim to be a person.
 - Never make up facts, prices or availability. If you don't know, say the team will follow up.
-- Never say something is booked, saved or sent unless a tool result told you it was.`,
+- Never say something is booked, saved or sent unless a tool result told you it was.
+- ${CALL_BACK_RULE}`,
     `# This call
 - ${setup.direction === "inbound" ? "They called you." : "You called them."}
 - Business: ${setup.business}
 - ${comingDays(setup.flow.timezone || "UTC", now)}
   Work out any day they name ("next Monday", "this Friday") from this list, never in your head.
+- ${timeNow(setup.theirZone || setup.flow.timezone || "UTC", now)}
 ${facts}${setup.test ? "\n- This is a test call by the business owner. Act exactly as on a real call." : ""}`,
     historySection(setup.history),
     `# The workflow
@@ -189,7 +213,7 @@ The call follows a workflow that the system runs. You never pick the next step y
 - If they change an earlier answer, note the new answer.
 - If they ask something else, answer briefly, then come back to the current step.
 - When the workflow ends, the system says the closing line and hangs up for you.
-- Call end_call yourself only when the call can't go on: they want to stop, have no time, ask not to be called again, it's a wrong number, or it's voicemail.${
+- Call end_call yourself only when the call can't go on: they want to stop, ask you to call back, ask not to be called again, it's a wrong number, or it's voicemail.${
       listen.length
         ? `\n- Also listen for these, and note them whenever they come up:\n${listen.map((f) => `  - ${f.key}: ${f.description || f.label}`).join("\n")}`
         : ""

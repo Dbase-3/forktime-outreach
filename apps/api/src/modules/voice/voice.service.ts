@@ -2,6 +2,7 @@
 // sends the agent in; the agent fetches what it needs (signed) and reports
 // back as the call goes: lines, saved answers, the path, actions, the end.
 
+import { randomBytes } from "node:crypto";
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { businessOf } from "@outreach/core/variables";
@@ -18,6 +19,7 @@ import { KnowledgeIndex } from "../../common/knowledge-index";
 import { LiveEvents } from "../../common/live-events";
 import { ApiError, conflict, notFound, unprocessable } from "../../common/errors";
 import { countryOfZone, dncSet, toE164 } from "@outreach/core/phone";
+import { callBackLabel, callBackTime, zoneOfNumber } from "@outreach/core/dialing";
 import { ENV, type Env } from "../../config/env";
 import { SharedLine } from "../numbers/shared-line.service";
 import { WorkspaceData } from "../../common/workspace-data";
@@ -51,7 +53,7 @@ export interface RuntimeConfig extends CallSetup {
 
 const Line = z.object({ who: z.enum(["agent", "caller", "action"]), text: z.string().min(1).max(4000), at: z.number().min(0).max(36000).optional() });
 const Event = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("answered") }),
+  z.object({ type: z.literal("answered"), atMs: z.number().optional() }),
   z.object({ type: z.literal("line"), line: Line }),
   z.object({ type: z.literal("saved"), field: z.string().max(64), value: z.string().max(500) }),
   z.object({ type: z.literal("step"), path: z.array(z.string().max(64)).max(500) }),
@@ -66,6 +68,8 @@ const Event = z.discriminatedUnion("type", [
     doNotCall: z.boolean().optional(),
     /** A voicemail answered and the agent left a message. */
     messageLeft: z.boolean().optional(),
+    /** They asked to be called back: after a length of time, or at a day and time (theirs). */
+    callBack: z.object({ inMinutes: z.number().positive().max(60 * 24 * 60).optional(), at: z.string().max(40).optional() }).optional(),
   }),
 ]);
 export const EventsBody = z.object({ events: z.array(Event).min(1).max(200) });
@@ -133,6 +137,7 @@ export class VoiceService {
     const callId = String(call._id);
     try {
       await this.livekit.startRoom(roomOf(callId), callId, { phone: true });
+      await this.record(callId);
       await this.livekit.dial(roomOf(callId), { to, from: from.e164, trunk: this.env.LISNA_OUTBOUND_TRUNK!, name: draft.name });
       const pass = await this.livekit.listenerPass(roomOf(callId), `listen-${String(user.id)}`, user.email);
       this.log.log(`call ${callId}: ringing ${to.slice(0, -4)}•••• from the Lisna line`);
@@ -160,12 +165,48 @@ export class VoiceService {
     this.livekit.ready();
     if (!this.line.ready) throw new Error("the Lisna line isn't set up on this server");
     await this.livekit.startRoom(roomOf(o.callId), o.callId, { phone: true });
+    await this.record(o.callId);
     try {
       await this.livekit.dial(roomOf(o.callId), { to: o.to, from: o.from, trunk: this.env.LISNA_OUTBOUND_TRUNK!, name: o.name });
     } catch (err) {
       await this.livekit.closeRoom(roomOf(o.callId)).catch(() => undefined);
       throw err;
     }
+  }
+
+  /**
+   * Record the call (owner 2026-12-01: "why can't I hear the recording?"; every welcome says it's recorded).
+   * Started with the room, before the phone rings, so the welcome is never cut off; the file's name has a
+   * random part, so its public address can't be guessed. Never stops a call: a failure is logged.
+   */
+  private async record(callId: string): Promise<void> {
+    try {
+      const rec = await this.livekit.startRecording(roomOf(callId), `lisna/${callId}-${randomBytes(12).toString("hex")}.mp3`);
+      if (rec) await this.calls.updateOne({ _id: new Types.ObjectId(callId) }, { $set: { recording: { url: rec.url, egressId: rec.egressId, durationSec: 0 } } });
+    } catch (err) {
+      this.log.warn(`call ${callId}: recording didn't start: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
+  /**
+   * The call is over: stop its recording and line it up with the transcript (line times count from the
+   * pickup; the recording began earlier, while it rang). A call nobody answered keeps no recording.
+   */
+  private async finishRecording(callId: Types.ObjectId, answered: boolean, durationSec: number): Promise<void> {
+    const call = await this.calls.findById(callId, { recording: 1, answeredAt: 1 }).lean();
+    const rec = call?.recording as { url?: string; egressId?: string } | null | undefined;
+    if (!rec?.egressId) return;
+    await this.livekit.stopRecording(rec.egressId);
+    if (!answered) {
+      await this.calls.updateOne({ _id: callId }, { $unset: { recording: 1 } });
+      return;
+    }
+    const times = await this.livekit.recordingTimes(rec.egressId).catch(() => null);
+    // Seconds from the recording's first sample to the pickup: positive on a phone call (it rang first),
+    // a little negative on a browser test call (the recording begins just after the agent joins).
+    const offsetSec = times && call?.answeredAt ? Math.round((call.answeredAt.getTime() - times.startedMs) / 100) / 10 : 0;
+    await this.calls.updateOne({ _id: callId }, { $set: { "recording.offsetSec": offsetSec, "recording.durationSec": times?.durationSec ?? Math.max(0, Math.round(offsetSec + durationSec)) } });
+    this.live.emit(call!.workspaceId as Types.ObjectId, { type: "call", id: String(callId) });
   }
 
   /** Hang a call's phone up (the room closes). */
@@ -195,6 +236,7 @@ export class VoiceService {
     const callId = String(call._id);
     try {
       await this.livekit.startRoom(roomOf(callId), callId);
+      await this.record(callId);
       const pass = await this.livekit.browserPass(roomOf(callId), `owner-${String(user.id)}`, user.email);
       return { callId, room: roomOf(callId), ...pass };
     } catch (err) {
@@ -268,7 +310,13 @@ export class VoiceService {
       maxCallMinutes: call.test ? 10 : 15,
       voicemail: call.direction === "outbound" && call.toNumber ? await this.voicemailFor(call, values) : null,
       history: call.contactId ? await this.historyOf(call, draft, values, validZone(draft.timezone) || validZone(settings.timezone) || "UTC") : null,
+      theirZone: this.zoneOf(call, draft, settings),
     };
+  }
+
+  /** The person's time zone: their number's, else the agent's, else the workspace's. */
+  zoneOf(call: { direction?: string | null; fromNumber?: string | null; toNumber?: string | null }, draft: AgentDraft | undefined, settings: { timezone: string }): string {
+    return zoneOfNumber(theirNumber(call), validZone(draft?.timezone) || validZone(settings.timezone) || "UTC");
   }
 
   /**
@@ -335,7 +383,12 @@ export class VoiceService {
     if (!call) throw notFound("That call");
     if (!call.live) throw conflict("That call has ended.");
     for (const e of events) {
-      if (e.type === "answered") continue;
+      if (e.type === "answered") {
+        // The agent's clock at pickup, if it's believable; else now.
+        const at = e.atMs && Math.abs(e.atMs - Date.now()) < 10 * 60_000 ? new Date(e.atMs) : new Date();
+        await this.calls.updateOne({ _id: callId }, { $set: { answeredAt: at } });
+        continue;
+      }
       if (e.type === "line") await this.calls.updateOne({ _id: callId }, { $push: { transcript: e.line } });
       else if (e.type === "saved") await this.calls.updateOne({ _id: callId }, { $set: { [`saved.${e.field.replace(/[.$]/g, "_")}`]: e.value } });
       else if (e.type === "step") await this.calls.updateOne({ _id: callId }, { $set: { path: e.path } });
@@ -347,7 +400,15 @@ export class VoiceService {
         const missing = draft ? structuredResult(dataSchema(draft), (done?.saved ?? {}) as Record<string, string>).missingRequired : [];
         const after = draft ? await this.afterCall(call.workspaceId, draft) : { lines: [], crm: [] };
         if (e.doNotCall && (await this.optOut(call))) after.lines.unshift({ who: "action", text: "Added to the do-not-call list: they asked not to be called again" });
-        await this.calls.updateOne({ _id: callId }, { $set: { live: false, outcome: e.outcome, summary: e.summary, endReason: e.endReason, durationSec: Math.round(e.durationSec), missing, messageLeft: Boolean(e.messageLeft) }, ...(after.lines.length ? { $push: { transcript: { $each: after.lines } } } : {}) });
+        // They asked to be called back: the time, in their zone. A campaign books that call (campaign-runner).
+        const zone = this.zoneOf(call, draft, await this.data.settings(call.workspaceId));
+        const callBackAt = e.outcome === "call_back_later" ? callBackTime(e.callBack, zone, new Date()) : null;
+        if (e.outcome === "call_back_later") {
+          const when = callBackAt ? callBackLabel(callBackAt, zone) : null;
+          after.lines.unshift({ who: "action", text: when ? `Asked to be called back: ${when} their time${call.campaignId ? "" : " (only campaign calls call back)"}` : "Asked to be called back (no time given)" });
+        }
+        await this.calls.updateOne({ _id: callId }, { $set: { live: false, outcome: e.outcome, summary: e.summary, endReason: e.endReason, durationSec: Math.round(e.durationSec), missing, messageLeft: Boolean(e.messageLeft), ...(callBackAt ? { callBackAt } : {}) }, ...(after.lines.length ? { $push: { transcript: { $each: after.lines } } } : {}) });
+        void this.finishRecording(callId, !["no_answer", "busy", "failed"].includes(e.endReason), e.durationSec).catch((err) => this.log.warn(`call ${String(callId)}: recording: ${err instanceof Error ? err.message : err}`));
         this.log.log(`call ${String(callId)} ended: ${e.outcome} (${e.endReason}, ${Math.round(e.durationSec)} s)`);
         // A phone call: make sure the line is hung up (the agent does it first; this is the backstop).
         if (call.toNumber) void this.livekit.closeRoom(roomOf(String(callId))).catch(() => undefined);

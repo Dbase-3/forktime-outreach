@@ -451,9 +451,22 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    // They asked to be called back (owner 2026-12-01): one call at the time they asked for, past the campaign's
+    // own hours and the weekly limit (they asked for it; the law still applies). No time given: the campaign's
+    // retry gap, inside its hours. It replaces any follow-up set for "call back later".
+    const callBack = call.outcome === "call_back_later";
+    if (callBack) {
+      const at = call.callBackAt ?? new Date(now.getTime() + cfg.retryHours * 3_600_000);
+      await this.enrollments.updateOne(
+        { campaignId: c._id, contactId: call.contactId, round: `callback:${String(call._id)}` },
+        { $setOnInsert: { workspaceId: c.workspaceId, source: "call_back", waitReason: "call_back", state: "waiting", attempt: 0, nextAttemptAt: at, callNow: Boolean(call.callBackAt), agentId: null } },
+        { upsert: true },
+      );
+    }
+
     // Follow-up calls for this outcome (texts can't be sent yet; a campaign with one can't start).
     for (const f of cfg.followUps) {
-      if (f.action !== "call" || f.outcome !== call.outcome) continue;
+      if (f.action !== "call" || f.outcome !== call.outcome || callBack) continue;
       await this.enrollments.updateOne(
         { campaignId: c._id, contactId: call.contactId, round: `after:${String(call._id)}:${f.id}` },
         { $setOnInsert: { workspaceId: c.workspaceId, source: "follow_up", waitReason: f.afterDays ? "follow_up" : "", state: "waiting", attempt: 0, nextAttemptAt: new Date(now.getTime() + f.afterDays * DAY), agentId: f.agentId && f.agentId !== cfg.agentId && Types.ObjectId.isValid(f.agentId) ? new Types.ObjectId(f.agentId) : null } },
@@ -488,7 +501,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     const body = JSON.stringify({
       event: "call.ended",
       campaign: { id: String(c._id), name: campaignOut(c).name },
-      call: { id: String(call._id), startedAt: call.startedAt.toISOString(), durationSec: call.durationSec ?? 0, attempt: call.attempt ?? 1, answered: reached(call.endReason), endReason: call.endReason ?? null, outcome: call.outcome ?? "", summary: call.summary ?? "", answers: call.saved ?? {}, to: call.toNumber ?? null, from: call.fromNumber ?? null },
+      call: { id: String(call._id), startedAt: call.startedAt.toISOString(), durationSec: call.durationSec ?? 0, attempt: call.attempt ?? 1, answered: reached(call.endReason), endReason: call.endReason ?? null, outcome: call.outcome ?? "", summary: call.summary ?? "", answers: call.saved ?? {}, to: call.toNumber ?? null, from: call.fromNumber ?? null, callBackAt: call.callBackAt ? call.callBackAt.toISOString() : null, recordingUrl: (call.recording as { url?: string } | null)?.url ?? null },
       contact: person ? { id: person.id, name: person.name, phone: person.phone, email: person.email ?? null, fields: person.fields } : null,
     });
     const signature = webhookSignature(await this.secretOf(c.workspaceId), body, Math.floor(Date.now() / 1000));

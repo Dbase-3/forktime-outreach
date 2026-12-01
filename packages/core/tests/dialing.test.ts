@@ -120,3 +120,32 @@ describe("hours: the law where there is one, the campaign's own everywhere else"
     expect(whyNotNow(new Date("2026-12-06T01:00:00Z"), rulesFor("+61291234567", ANY_TIME))).toBe("legal_hours"); // Sunday noon in Sydney
   });
 });
+
+import { callBackLabel, callBackTime, zoneOfNumber } from "../src/dialing";
+
+describe("call-backs (owner 2026-12-01)", () => {
+  const now = new Date("2026-12-01T01:00:00Z"); // 8 pm Mon 30 Nov in New York
+  it("'in an hour' is an hour from now", () => {
+    expect(callBackTime({ inMinutes: 60 }, "America/New_York", now)?.toISOString()).toBe("2026-12-01T02:00:00.000Z");
+  });
+  it("a clock time is read in their zone", () => {
+    expect(callBackTime({ at: "2026-12-01 10:30" }, "America/New_York", now)?.toISOString()).toBe("2026-12-01T15:30:00.000Z");
+    expect(callBackTime({ at: "2026-12-02T09:05" }, "Australia/Sydney", now)?.toISOString()).toBe("2026-12-01T22:05:00.000Z");
+  });
+  it("too soon moves to five minutes; past or far off gives no time", () => {
+    expect(callBackTime({ inMinutes: 1 }, "UTC", now)?.toISOString()).toBe("2026-12-01T01:05:00.000Z");
+    expect(callBackTime({ at: "2026-11-30 09:00" }, "America/New_York", now)).toBeNull();
+    expect(callBackTime({ inMinutes: 60 * 24 * 40 }, "UTC", now)).toBeNull();
+    expect(callBackTime({ at: "tomorrow" }, "UTC", now)).toBeNull();
+    expect(callBackTime(null, "UTC", now)).toBeNull();
+  });
+  it("the zone comes from their number when it has one", () => {
+    expect(zoneOfNumber("+12125550147", "Asia/Karachi")).toBe("America/New_York");
+    expect(zoneOfNumber("+923001234567", "UTC")).toBe("Asia/Karachi");
+    expect(zoneOfNumber("+14155550100", "UTC")).toBe("America/Los_Angeles");
+    expect(zoneOfNumber(null, "Asia/Karachi")).toBe("Asia/Karachi");
+  });
+  it("says the time in words", () => {
+    expect(callBackLabel(new Date("2026-12-01T20:15:00Z"), "America/New_York")).toBe("Tue 1 Dec, 3:15 pm");
+  });
+});

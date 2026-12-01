@@ -40,7 +40,7 @@ const dentist = {
 };
 
 function setupFor(flow, values, opts = {}) {
-  return { flow, business: opts.business ?? "Toyota Motors", direction: "inbound", values: { agent: "Ava", business: opts.business ?? "Toyota Motors", today: opts.today ?? TODAY, ...(opts.values ?? {}), ...values }, schema: dataSchema(flow), knowledge: { inline: [], searchable: false }, test: false, history: opts.history ?? null, calendar: flow.steps.some((s) => s.integration === "calcom") ? { provider: "calcom", name: "Cal.com" } : null };
+  return { flow, business: opts.business ?? "Toyota Motors", direction: "inbound", values: { agent: "Ava", business: opts.business ?? "Toyota Motors", today: opts.today ?? TODAY, ...(opts.values ?? {}), ...values }, schema: dataSchema(flow), knowledge: { inline: [], searchable: false }, test: false, history: opts.history ?? null, theirZone: opts.theirZone ?? null, calendar: flow.steps.some((s) => s.integration === "calcom") ? { provider: "calcom", name: "Cal.com" } : null };
 }
 function instructionsFor(flow, saved, opts) {
   const done = new Set(flow.steps.filter((s) => s.kind === "ask" && saved[s.field]).map((s) => s.id));
@@ -50,7 +50,7 @@ function instructionsFor(flow, saved, opts) {
 }
 const tools = (flow) => [
   { name: "note", description: "Save something they actually said: the answer to the current question, a later question answered early, a changed answer, or something to listen for. Never save a question you are asking. The result says what to say next, unless you've already said it (see Right now).", input_schema: { type: "object", properties: { field: { type: "string", enum: dataSchema(flow).map((f) => f.key) }, value: { type: "string" } }, required: ["field", "value"] } },
-  { name: "end_call", description: "End the call when it can't go on.", input_schema: { type: "object", properties: { goodbye: { type: "string" }, outcome: { type: "string" }, summary: { type: "string" } }, required: ["goodbye", "outcome", "summary"] } },
+  { name: "end_call", description: "End the call when it can't go on: they want to stop, ask you to call back, ask not to be called again, it's a wrong number, or it's voicemail. If they asked to be called back, use outcome call_back_later and give the time they asked for (call_back_in_minutes or call_back_at), if they said one. Your goodbye is spoken for you from `goodbye`: the reply that calls end_call has no words of its own.", input_schema: { type: "object", properties: { goodbye: { type: "string", description: "Your last words: one short, warm sentence." }, outcome: { type: "string" }, summary: { type: "string" }, do_not_call: { type: "boolean" }, call_back_in_minutes: { type: "number", description: "They asked to be called back after a length of time: how many minutes from now (\"in an hour\" = 60)." }, call_back_at: { type: "string", description: "They asked to be called back at a day or clock time: YYYY-MM-DD HH:MM, their time (see Their time now)." } }, required: ["goodbye", "outcome", "summary"] } },
   ...(flow.steps.some((s) => s.integration) ? [
     { name: "check_times", description: "Get free times.", input_schema: { type: "object", properties: { from: { type: "string" } } } },
     { name: "book_time", description: "Book the time they picked. Only after they've agreed to a day and time from check_times.", input_schema: { type: "object", properties: { start: { type: "string" }, name: { type: "string" } }, required: ["start", "name"] } },
@@ -112,7 +112,35 @@ const seoAgent = {
 };
 const SLOTS = "Free times in Karachi time:\nMonday 30 November: 9 am [2026-11-30T04:00:00Z], 10:30 am [2026-11-30T05:30:00Z], 4 pm [2026-11-30T11:00:00Z]\nTuesday 1 December: 10:30 am [2026-12-01T05:30:00Z], 2 pm [2026-12-01T09:00:00Z]";
 const ONLY = process.env.ONLY;
+const endCall = (r) => r.content.find((b) => b.type === "tool_use" && b.name === "end_call")?.input ?? null;
+const WORKFLOW_Q = /most interested|SEO, online ads|your name|phone number/i;
+/** Ended as call_back_later with the time they asked for (`check` judges the time). */
+const calledBack = (check) => (r) => {
+  const e = endCall(r);
+  if (!e) return `FAIL no end_call: "${text(r).slice(0, 80)}"`;
+  if (e.outcome !== "call_back_later") return `FAIL outcome ${e.outcome}`;
+  if (notes(r).length) return `FAIL also noted ${JSON.stringify(notes(r))}`;
+  if (WORKFLOW_Q.test(text(r) + " " + (e.goodbye || ""))) return `FAIL asked the workflow's question: "${(text(r) + " " + e.goodbye).slice(0, 80)}"`;
+  return check(e) || "ok";
+};
+const AADEEL = { business: "Digital Growth Co", values: { name: "Aadeel Khaan", first_name: "Aadeel", phone: "+61400000003" } };
 const CASES = [
+  // Call me back (owner 2026-12-01): Aadeel asked twice for a call back in an hour and got the workflow's question both times.
+  { name: "call back: in an hour (owner's call)", flow: seoAgent, saved: {}, opts: { ...AADEEL, theirZone: "Australia/Sydney", today: "Tuesday 1 December 2026", now: "2026-12-01T01:00:00Z" },
+    convo: [["a", "Hi Aadeel, this is Jasmine, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Hello? Sure, go ahead."], ["a", "Great! We help restaurants get more customers online. Which are you most interested in: SEO, online ads, or directory listings?"], ["u", "Thank you. Can you call me back after 1 hour?"]],
+    pass: calledBack((e) => (e.call_back_in_minutes >= 55 && e.call_back_in_minutes <= 65) || e.call_back_at === "2026-12-01 13:00" ? null : `FAIL time: ${e.call_back_in_minutes ?? e.call_back_at}`) },
+  { name: "call back: tomorrow at 10 in the morning (new, Sydney)", flow: seoAgent, saved: {}, opts: { business: "Digital Growth Co", values: { first_name: "Mia", phone: "+61400000011" }, theirZone: "Australia/Sydney", today: "Tuesday 1 December 2026", now: "2026-12-01T06:00:00Z" },
+    convo: [["a", "Hi Mia, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Not really mate, I'm flat out. Ring me tomorrow at 10 in the morning."]],
+    pass: calledBack((e) => (e.call_back_at === "2026-12-02 10:00" ? null : `FAIL time: ${e.call_back_at ?? e.call_back_in_minutes}`)) },
+  { name: "call back: time given after being asked (new, New York)", flow: seoAgent, saved: {}, opts: { business: "Digital Growth Co", values: { first_name: "Dana", phone: "+12125550188" }, theirZone: "America/New_York", today: "Tuesday 1 December 2026", now: "2026-12-01T15:00:00Z" },
+    convo: [["a", "Hi Dana, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "I'm in a meeting."], ["a", "No problem. When would be a good time to call you back?"], ["u", "Try me around 5 this afternoon."]],
+    pass: calledBack((e) => (e.call_back_at === "2026-12-01 17:00" ? null : `FAIL time: ${e.call_back_at ?? e.call_back_in_minutes}`)) },
+  { name: "call back: driving, no time yet: asks when (new)", flow: seoAgent, saved: {}, opts: { business: "Digital Growth Co", values: { first_name: "Sam", phone: "+12125550177" }, theirZone: "America/New_York", today: "Tuesday 1 December 2026", now: "2026-12-01T15:00:00Z" },
+    convo: [["a", "Hi Sam, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Sorry, I'm driving right now. Can you call later?"]],
+    pass: (r) => { const t = text(r); const e = endCall(r); if (notes(r).length) return `FAIL noted ${JSON.stringify(notes(r))}`; if (WORKFLOW_Q.test(t)) return `FAIL asked the workflow's question: "${t.slice(0, 80)}"`; if (e) return e.outcome === "call_back_later" ? "ok (ended, no time)" : `FAIL outcome ${e.outcome}`; return /\b(when|what time|good time|better time)\b/i.test(t) && /\?/.test(t) ? "ok" : `FAIL didn't ask when: "${t.slice(0, 80)}"`; } },
+  { name: "not a call-back: 'make it quick' still answers (new)", flow: seoAgent, saved: {}, opts: { business: "Digital Growth Co", values: { first_name: "Lee", phone: "+12125550166" }, theirZone: "America/New_York", today: "Tuesday 1 December 2026", now: "2026-12-01T15:00:00Z" },
+    convo: [["a", "Hi Lee, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Yeah, go on."], ["a", "Which are you most interested in: SEO, online ads, or directory listings?"], ["u", "Online ads mostly. But make it quick, I've only got a minute."]],
+    pass: (r) => { const e = endCall(r); if (e) return `FAIL ended the call (${e.outcome})`; const n = notes(r).find((x) => x.field === "interest"); return n && /ads/i.test(n.value) ? "ok" : `FAIL no interest noted: "${text(r).slice(0, 70)}"`; } },
   { name: "name: you know my name (owner's call)", flow: seoAgent, saved: { interest: "SEO" }, opts: { business: "Digital Growth Co", values: { name: "Aadeel Khaan", first_name: "Aadeel", phone: "+14045090399" } },
     convo: [["a", "Hi Aadeel, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Yes."], ["a", "Which are you most interested in: SEO, online ads, or directory listings?"], ["u", "SEO."], ["a", "Great choice. Can I take your name?"], ["u", "You already know my name."]],
     pass: (r) => { const n = notes(r).find((x) => x.field === "contact_name"); return n ? (/aadeel/i.test(n.value) ? "ok" : `FAIL noted "${n.value}"`) : `FAIL no name noted: "${text(r).slice(0, 70)}"`; } },

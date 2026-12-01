@@ -56,6 +56,7 @@ function waitWords(reason: string, country: string | null): string {
     case "start_time": return "the campaign's start time";
     case "delay": return "the delay the link asked for";
     case "follow_up": return "follow-up";
+    case "call_back": return "they asked to be called back then";
     default: return "";
   }
 }

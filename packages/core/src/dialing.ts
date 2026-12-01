@@ -302,3 +302,50 @@ export function scheduleRound(every: "day" | "week" | "month", time: string, now
   } else if (every === "month") date = `${l.date.slice(0, 8)}01`;
   return { key: every === "month" ? date.slice(0, 7) : date, startsAt: zonedInstant(`${date}T${time}`, zone) };
 }
+
+// ---- call-backs (owner 2026-12-01: "can you call me back after 1 hour?" was ignored and never called back) ----
+
+/** What the agent heard about when to call back: a length of time, or a day and clock time in their zone. */
+export interface CallBackAsk {
+  inMinutes?: number | null;
+  at?: string | null; // "YYYY-MM-DD HH:MM", their local time
+}
+
+/** The earliest and latest a call-back is booked for (a few minutes is a hang-up, not a call-back). */
+export const CALL_BACK_MIN_MINUTES = 5;
+export const CALL_BACK_MAX_DAYS = 30;
+
+/**
+ * When to call back, from what they asked: `inMinutes` from now, or `at` read in their `zone`. Too soon
+ * moves to the minimum; a time already past, or further off than the maximum, gives null (no time).
+ */
+export function callBackTime(ask: CallBackAsk | null | undefined, zone: string, now: Date): Date | null {
+  if (!ask) return null;
+  const min = now.getTime() + CALL_BACK_MIN_MINUTES * 60_000;
+  const max = now.getTime() + CALL_BACK_MAX_DAYS * 86_400_000;
+  let t: number | null = null;
+  if (typeof ask.inMinutes === "number" && Number.isFinite(ask.inMinutes) && ask.inMinutes > 0) t = now.getTime() + Math.round(ask.inMinutes) * 60_000;
+  else if (ask.at) {
+    const m = ask.at.trim().match(/^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})/);
+    const at = m ? zonedInstant(`${m[1]}T${m[2].padStart(2, "0")}:${m[3]}`, zone) : null;
+    // Said "at 5" a minute ago: still that time, so up to 10 minutes past counts as now.
+    if (at && at.getTime() > now.getTime() - 10 * 60_000) t = at.getTime();
+  }
+  if (t === null || t > max) return null;
+  return new Date(Math.max(t, min));
+}
+
+/** A call-back time in words, in their zone: "Tue 1 Dec, 3:15 pm". */
+export function callBackLabel(at: Date, zone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-AU", { timeZone: zone, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(at).replace(/^(\w+),/, "$1").replace(/\s?(am|pm)$/i, (m) => ` ${m.trim().toLowerCase()}`);
+  } catch {
+    return at.toISOString();
+  }
+}
+
+/** The person's zone for clock times: their number's zone when it has one, else `fallback`. */
+export function zoneOfNumber(e164: string | null | undefined, fallback: string): string {
+  const r = reachOf(e164);
+  return r.zones.length === 1 ? r.zones[0] : fallback;
+}

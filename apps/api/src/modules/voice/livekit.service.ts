@@ -2,7 +2,7 @@
 // pass for the browser on test calls. The audio itself never touches the API.
 
 import { Inject, Injectable } from "@nestjs/common";
-import { AccessToken, AgentDispatchClient, RoomServiceClient, SipClient } from "livekit-server-sdk";
+import { AccessToken, AgentDispatchClient, EgressClient, EncodedFileOutput, EncodedFileType, RoomServiceClient, S3Upload, SipClient } from "livekit-server-sdk";
 import { ENV, type Env } from "../../config/env";
 import { ApiError } from "../../common/errors";
 
@@ -68,5 +68,54 @@ export class LiveKitService {
   async closeRoom(room: string): Promise<void> {
     const c = this.creds();
     await new RoomServiceClient(c.host, c.key, c.secret).deleteRoom(room).catch(() => undefined);
+  }
+
+  /** Recording is set up: a bucket, its keys and its public address. */
+  get recordingOn(): boolean {
+    const e = this.env;
+    return Boolean(e.EGRESS_S3_BUCKET && e.EGRESS_S3_ACCESS_KEY && e.EGRESS_S3_SECRET && e.EGRESS_S3_PUBLIC_URL);
+  }
+
+  /**
+   * Record the room's audio (both sides, mixed) to `path` in the bucket, as MP3 so every browser plays it.
+   * Returns the egress id and where the file will be served, or null (recording off, or it couldn't start:
+   * the call goes on regardless).
+   */
+  async startRecording(room: string, path: string): Promise<{ egressId: string; url: string } | null> {
+    if (!this.recordingOn) return null;
+    const c = this.creds();
+    const e = this.env;
+    const file = new EncodedFileOutput({
+      fileType: EncodedFileType.MP3,
+      filepath: path,
+      output: { case: "s3", value: new S3Upload({ accessKey: e.EGRESS_S3_ACCESS_KEY!, secret: e.EGRESS_S3_SECRET!, bucket: e.EGRESS_S3_BUCKET!, region: e.EGRESS_S3_REGION, endpoint: e.EGRESS_S3_ENDPOINT ?? "", forcePathStyle: true }) },
+    });
+    const info = await new EgressClient(c.host, c.key, c.secret).startRoomCompositeEgress(room, file, { audioOnly: true });
+    return { egressId: info.egressId, url: `${e.EGRESS_S3_PUBLIC_URL!.replace(/\/$/, "")}/${path}` };
+  }
+
+  /**
+   * When the recording's first sample was taken (ms since 1970) and how long the file runs, once the
+   * file is finished (asked again for up to `waitMs`). The egress's own start is earlier than its first
+   * sample (1.8 s on a test call, 2026-12-01), so only the file's start lines the transcript up.
+   */
+  async recordingTimes(egressId: string, waitMs = 20_000): Promise<{ startedMs: number; durationSec: number | null } | null> {
+    const c = this.creds();
+    const client = new EgressClient(c.host, c.key, c.secret);
+    for (let waited = 0; ; waited += 1500) {
+      const [info] = await client.listEgress({ egressId });
+      const file = info?.fileResults?.[0] ?? (info?.result?.case === "file" ? info.result.value : undefined);
+      const ns = file?.startedAt ? Number(file.startedAt) : 0;
+      if (ns > 0) return { startedMs: Math.round(ns / 1e6), durationSec: file?.duration ? Math.round(Number(file.duration) / 1e9) : null };
+      // Finished without a file (failed, aborted), or still writing after the wait: no times.
+      if (!info || (info.status ?? 0) >= 3 || waited >= waitMs) return null;
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+
+  /** Stop a recording (the file is finished and uploaded). A room that's gone has stopped it already. */
+  async stopRecording(egressId: string): Promise<void> {
+    const c = this.creds();
+    await new EgressClient(c.host, c.key, c.secret).stopEgress(egressId).catch(() => undefined);
   }
 }

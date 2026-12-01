@@ -46,6 +46,17 @@ const EnvSchema = z.object({
   /** Phone calls ringing or talking at once across the whole platform. */
   PHONE_CALLS_MAX: z.coerce.number().int().min(1).max(50).default(3),
   /**
+   * Call recordings (owner 2026-12-01: every welcome says the call is recorded): LiveKit Egress writes
+   * each call's audio to this S3-compatible bucket (the outreach agent's), under lisna/. Unset = not recorded.
+   */
+  EGRESS_S3_BUCKET: z.string().optional(),
+  EGRESS_S3_ACCESS_KEY: z.string().optional(),
+  EGRESS_S3_SECRET: z.string().optional(),
+  EGRESS_S3_ENDPOINT: z.string().optional(),
+  EGRESS_S3_REGION: z.string().default("auto"),
+  /** The bucket's public address: a recording plays from here. */
+  EGRESS_S3_PUBLIC_URL: z.string().optional(),
+  /**
    * The campaign engine (Phase 4). auto = it runs in the process that runs jobs (the worker, or the
    * API with WORKER_IN_PROCESS); on / off force it. Tests call its tick themselves.
    */

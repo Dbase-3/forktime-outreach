@@ -4,6 +4,10 @@
 // ending ran), the model reads the transcript once: a short summary, an
 // outcome if none was filed, and any listen-for fields still missing.
 // Everything it returns is checked; anything that doesn't fit is dropped.
+// A call that ended on "call me back in an hour" also gets the time they asked
+// for (owner 2026-12-01: Aadeel hung up after asking twice, and nobody called back).
+
+const { timeNow } = require("@outreach/core/call-instructions");
 
 function wrapUpPrompt(lines, cfg, fields) {
   const transcript = lines.map((l) => `${l.who === "agent" ? cfg.voice.name : "Them"}: ${l.text}`).join("\n");
@@ -13,8 +17,9 @@ function wrapUpPrompt(lines, cfg, fields) {
 ${transcript}
 
 Reply with one JSON object and nothing else, however little was said:
-{"outcome": one of ${JSON.stringify(cfg.outcomes)}, "summary": two short factual sentences about who they were and what happened, "data": {${wanted}}}
-Use only what was said. If they hung up before anything was settled, the outcome is "other".`;
+{"outcome": one of ${JSON.stringify(cfg.outcomes)}, "summary": two short factual sentences about who they were and what happened, "data": {${wanted}}, "call_back": null}
+Use only what was said. If they hung up before anything was settled, the outcome is "other".
+If they asked to be called back, the outcome is "call_back_later", and if they said when, "call_back" is {"in_minutes": a number} for a length of time ("in an hour" = 60) or {"at": "YYYY-MM-DD HH:MM"} for a day or clock time, their time. ${timeNow(cfg.theirZone || cfg.flow.timezone || "UTC")}`;
 }
 
 /** The useful parts of the model's reply, or null. Pure. */
@@ -36,9 +41,19 @@ function parseWrapUp(reply, cfg, fields) {
   }
   return {
     outcome: cfg.outcomes.includes(raw.outcome) ? raw.outcome : null,
+    callBack: callBackOf(raw.call_back),
     summary: typeof raw.summary === "string" ? raw.summary.trim().slice(0, 1200) : null,
     data,
   };
+}
+
+/** A call-back ask from a tool or a wrap-up: {inMinutes} or {at: "YYYY-MM-DD HH:MM"}, or null. Pure. */
+function callBackOf(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const minutes = Number(raw.in_minutes ?? raw.inMinutes);
+  if (Number.isFinite(minutes) && minutes > 0) return { inMinutes: Math.round(minutes) };
+  const at = typeof raw.at === "string" ? raw.at.trim() : "";
+  return /^\d{4}-\d{2}-\d{2}[ T]\d{1,2}:\d{2}$/.test(at) ? { at } : null;
 }
 
 /** Never throws; null when it can't. */
@@ -63,4 +78,4 @@ async function wrapUp({ llmModel, lines, cfg, fields, ChatContext, timeoutMs = 1
   }
 }
 
-module.exports = { wrapUp, parseWrapUp, wrapUpPrompt };
+module.exports = { wrapUp, parseWrapUp, wrapUpPrompt, callBackOf };

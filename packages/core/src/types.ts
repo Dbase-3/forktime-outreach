@@ -283,6 +283,7 @@ export interface Call {
   attempt?: number; // …on this try for the person
   path?: string[]; // the workflow steps a real call walked, in order
   missing?: string[]; // required answers the call didn't get (labels)
+  callBackAt?: string; // they asked to be called back then (ISO); a campaign call books that call
 }
 
 // ---- Workspace ----

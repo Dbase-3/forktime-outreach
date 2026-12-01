@@ -6,7 +6,7 @@
 import type { INestApplication } from "@nestjs/common";
 import { getModelToken } from "@nestjs/mongoose";
 import { outcomesOf } from "@outreach/core/flow-tree";
-import { localTime } from "@outreach/core/dialing";
+import { localTime, zonedInstant } from "@outreach/core/dialing";
 import type { Flow } from "@outreach/core/types";
 import { Types, type Model } from "mongoose";
 import { CampaignRunner, webhookSignature } from "../src/modules/campaigns/campaign-runner";
@@ -661,5 +661,48 @@ describe("edits to a live agent", () => {
     a = (await w.agent.post(`${w.ws}/agents/${flow.id}/publish`).send({ version: a.version }).expect(201)).body;
     expect(a.unpublishedChanges).toBe(false);
     expect(await live()).toBe("fish_sarah");
+  });
+});
+
+describe("call me back (owner 2026-12-01: Aadeel asked for a call back in an hour and nobody called)", () => {
+  it("books one call at the time they asked for, past the campaign's hours and the weekly limit; no time = the retry gap", async () => {
+    const { w, campaign, start, people } = await setup("callback@example.com");
+    const [p, q] = await people("CB", ["+12125551401", "+12125551402"]); // New York
+    const c = await campaign({ audience: { list: "CB", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], startHour: 9, endHour: 18, maxPerWeek: 1, retryHours: 4, followUps: [], writeBacks: [] });
+    await start(c);
+    const rang: string[] = [];
+    runner.dialer = { place: async (o) => void (o.to.startsWith("+1212555140") && rang.push(o.to)) }; // other tests' campaigns ring too
+    const zone = "America/New_York";
+    const today = localTime(new Date(), zone);
+    const daysToMonday = (8 - today.weekday) % 7 || 7;
+    const day = (offset: number) => new Date(Date.UTC(today.year, today.month - 1, today.day + daysToMonday + offset)).toISOString().slice(0, 10);
+    const monday10am = zonedInstant(`${day(0)}T10:00`, zone)!;
+    runner.now = () => monday10am;
+    await runner.tick(monday10am);
+    expect(rang.sort()).toEqual(["+12125551401", "+12125551402"]);
+
+    const callOf = async (contactId: unknown) => (await calls.findOne({ contactId }).lean()) as { _id: Types.ObjectId };
+    // Asked for 8:30 pm on Tuesday (their time): outside the campaign's 9 to 6, inside the US legal hours (8 am to 9 pm).
+    const tuesday830pm = zonedInstant(`${day(1)}T20:30`, zone)!;
+    await voice.applyEvents((await callOf(p._id))._id, { events: [{ type: "ended", outcome: "call_back_later", summary: "Busy.", endReason: "caller_hung_up", durationSec: 30, callBack: { at: `${day(1)} 20:30` } }] });
+    // Said "call me later" and hung up before giving a time.
+    await voice.applyEvents((await callOf(q._id))._id, { events: [{ type: "ended", outcome: "call_back_later", summary: "Busy.", endReason: "caller_hung_up", durationSec: 30 }] });
+
+    const pCall = (await calls.findOne({ contactId: p._id }).lean()) as unknown as { callBackAt?: Date; transcript: { text: string }[] };
+    expect(pCall.callBackAt).toEqual(tuesday830pm);
+    expect(pCall.transcript.map((l) => l.text)).toContainEqual(expect.stringMatching(/^Asked to be called back: Tue .*8:30 pm their time$/));
+    const back = (await enrollments.find({ campaignId: new Types.ObjectId(c.id), round: /^callback:/ }).lean()) as unknown as { contactId: Types.ObjectId; nextAttemptAt: Date; callNow: boolean; waitReason: string; source: string }[];
+    expect(back).toHaveLength(2);
+    const pBack = back.find((e) => String(e.contactId) === String(p._id))!;
+    const qBack = back.find((e) => String(e.contactId) === String(q._id))!;
+    expect(pBack).toMatchObject({ callNow: true, waitReason: "call_back", source: "call_back" });
+    expect(pBack.nextAttemptAt).toEqual(tuesday830pm);
+    expect(qBack.callNow).toBe(false);
+    expect(qBack.nextAttemptAt).toEqual(zonedInstant(`${day(0)}T14:00`, zone));
+
+    rang.length = 0;
+    runner.now = () => tuesday830pm;
+    await runner.tick(tuesday830pm); // they asked for it, so the 9-to-6 and the weekly limit of 1 don't hold it
+    expect(rang).toEqual(["+12125551401"]);
   });
 });

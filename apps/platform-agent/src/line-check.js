@@ -20,7 +20,7 @@ Who said it? Answer with exactly one word:
 screening - the phone's call-screening assistant asking who is calling and why, so the person can decide to pick up (like "if you record your name and reason for calling, I'll see if this person is available", or "the person you're calling is using a screening service, go ahead and say your name and why you're calling")
 voicemail - a recording that takes a message: the person's own greeting, or the phone company's "not available" / "voice message system" recording
 menu - a recording reading out options to press, or opening hours
-person - a person who answered and is waiting for a reply (a greeting, however formal, is a person)
+person - someone who answered and is waiting for a reply: a person, or an AI or virtual receptionist that greets and asks how it can help (a greeting, however formal, that ends by asking what you need is a person, even if it says it's an AI assistant or that the call is recorded)
 If you are not sure, answer person.`;
 }
 

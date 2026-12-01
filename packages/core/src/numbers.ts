@@ -5,6 +5,8 @@
 // the backend will list the carrier's real stock. Pure.
 
 import type { Flow, PhoneNumber } from "./types";
+import { PLAN } from "./billing";
+import { getCountries } from "libphonenumber-js/min";
 
 export type NumberKind = PhoneNumber["kind"];
 
@@ -83,6 +85,10 @@ export interface Offer {
   country: string;
   kind: NumberKind;
   area?: string;
+  /** A real number for sale (owner 2026-12-02): the plan's included one, or an extra one at 10 a month. */
+  price?: "included" | "extra";
+  /** The town the carrier lists it under, when it says. */
+  locality?: string | null;
 }
 
 /** Numbers you could add right now, skipping ones the workspace already has. */
@@ -109,4 +115,28 @@ export function randomAgentName(taken: string[], rand: () => number = Math.rando
     if (!used.has(name.toLowerCase())) return name;
   }
   return `Agent ${taken.length + 1}`;
+}
+
+// ---- Real numbers (owner 2026-12-02: one number comes with the subscription, each extra one is
+// 10 a month; any country the carrier sells in) ----
+
+/** A number that can really make calls: the shared Lisna line, or one bought from the carrier. */
+export const canCall = (n: Pick<PhoneNumber, "shared" | "real">) => Boolean(n.shared || n.real);
+
+/** How many bought numbers are paid for on top of the plan, when the workspace has `owned`. */
+export const extraNumbers = (owned: number) => Math.max(0, owned - PLAN.includedNumbers);
+
+/** What the next bought number costs: the one the plan includes, or an extra one. */
+export const nextNumberIs = (owned: number): "included" | "extra" => (owned < PLAN.includedNumbers ? "included" : "extra");
+
+/** The carrier's word for each kind. */
+export const CARRIER_KIND: Record<NumberKind, string> = { local: "local", mobile: "mobile", tollfree: "toll_free" };
+
+/** Every country, by name, for the number search (the carrier says what it has in each). */
+export function allCountries(locale = "en"): { code: string; label: string }[] {
+  const names = new Intl.DisplayNames([locale], { type: "region" });
+  return getCountries()
+    .map((code) => ({ code, label: names.of(code) ?? code }))
+    .filter((c) => c.label !== c.code)
+    .sort((a, b) => a.label.localeCompare(b.label));
 }

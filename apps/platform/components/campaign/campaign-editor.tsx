@@ -72,10 +72,12 @@ export function CampaignEditor({ id }: { id: string }) {
     router.push("/campaigns");
   });
   const agent = app.flows.find((f) => f.id === c.agentId);
-  const line = app.numbers.find((n) => n.shared);
+  // The agent's own number, else the shared Lisna line (what the runner dials from).
+  const own = app.numbers.find((n) => n.id === agent?.numberId && n.real);
+  const line = own ?? app.numbers.find((n) => n.shared);
   const startBody = (
     <>
-      {agent?.name ?? "The agent"} will ring {c.mode === "once" ? `${count} ${count === 1 ? "person" : "people"}` : "the people in it"} from the Lisna line{line ? ` (${line.display})` : ""}, only {daysWords(c.days).toLowerCase()}, {hourLabel(c.startHour)} to {c.endHour === 24 ? "midnight" : hourLabel(c.endHour)}{c.contactTimezone ? " in each person's time zone" : ""}. These are real calls. You can pause any time.
+      {agent?.name ?? "The agent"} will ring {c.mode === "once" ? `${count} ${count === 1 ? "person" : "people"}` : "the people in it"} from {own ? own.display : `the Lisna line${line ? ` (${line.display})` : ""}`}, only {daysWords(c.days).toLowerCase()}, {hourLabel(c.startHour)} to {c.endHour === 24 ? "midnight" : hourLabel(c.endHour)}{c.contactTimezone ? " in each person's time zone" : ""}. These are real calls. You can pause any time.
     </>
   );
 

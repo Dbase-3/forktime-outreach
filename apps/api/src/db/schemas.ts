@@ -128,12 +128,18 @@ export const NumberSchema = new Schema(
     status: { type: String, enum: ["active", "releasing"], default: "active" },
     /** The Lisna line: one real number every workspace has a copy of (owner 2026-11-28). Outbound only for now. */
     shared: { type: Boolean, default: false },
+    /** A bought number (provider "telnyx"): what Telnyx charges us a month (USD), and when it was bought. */
+    monthlyUsd: Number,
+    boughtAt: Date,
   },
   opts,
 );
 // A number belongs to one workspace, except the shared Lisna line, which every workspace has.
 NumberSchema.index({ e164: 1 }, { unique: true, partialFilterExpression: { shared: false }, name: "e164_unique_unless_shared" });
 NumberSchema.index({ workspaceId: 1, e164: 1 }, { unique: true });
+
+/** Small platform-wide records the API keeps for itself, by key (e.g. Lisna's LiveKit inbound trunk and rule ids). */
+export const PlatformStateSchema = new Schema({ key: { type: String, required: true, unique: true }, value: { type: Schema.Types.Mixed, default: {} } }, opts);
 
 // ---- Contacts ----
 
@@ -356,6 +362,8 @@ export const CallSchema = new Schema(
     direction: { type: String, enum: ["inbound", "outbound"], required: true },
     fromNumber: String,
     toNumber: String,
+    /** The LiveKit room, when it isn't pf-<callId>: a call to a bought number is in the room LiveKit made for it (lisna-in-…). */
+    room: String,
     startedAt: { type: Date, required: true },
     durationSec: { type: Number, default: 0 },
     outcome: { type: String, default: "" },
@@ -419,6 +427,7 @@ export const MODELS = {
   Agent: AgentSchema,
   AgentVersion: AgentVersionSchema,
   PhoneNumber: NumberSchema,
+  PlatformState: PlatformStateSchema,
   FieldDef: FieldDefSchema,
   Contact: ContactSchema,
   Source: SourceSchema,

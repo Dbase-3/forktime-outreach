@@ -54,6 +54,24 @@ export class TestCallsController {
   }
 }
 
+/**
+ * A call to a bought number has arrived (the agent asks, signed like every runtime request): which call
+ * it is, or that nobody answers it. `to` is the number they called, `from` theirs ("" when hidden).
+ */
+@Public()
+@UseGuards(RuntimeGuard)
+@Controller("runtime/inbound")
+export class InboundController {
+  constructor(private readonly voice: VoiceService) {}
+
+  @Post()
+  @HttpCode(200)
+  start(@Body() body: unknown) {
+    const o = parse(z.object({ to: z.string().trim().min(5).max(40), from: z.string().trim().max(40).default(""), room: z.string().trim().min(1).max(120) }), body);
+    return this.voice.startInbound(o);
+  }
+}
+
 @Public()
 @UseGuards(RuntimeGuard)
 @Controller("runtime/calls/:id")

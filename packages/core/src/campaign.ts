@@ -2,6 +2,7 @@
 // A basic campaign is an agent + an audience + timing; triggers, conditions,
 // follow-ups and write-backs are added only when wanted. Pure.
 
+import { canCall } from "./numbers";
 import { daysLabel, fieldLabel } from "./automation";
 import { describe as describeRule, groupHolds } from "./conditions";
 import { dataSchema } from "./agent-data";
@@ -155,16 +156,16 @@ export interface CampaignContext {
   audienceCount: number;
   now?: Date;
   workspace?: Pick<WorkspaceSettings, "callingDays" | "callingStart" | "callingEnd">;
-  /** The workspace's numbers: only one that can really call (the Lisna line) can run a campaign. Left out: not checked. */
+  /** The workspace's numbers: only one that can really call (the Lisna line or a bought one) can run a campaign. Left out: not checked. */
   numbers?: Pick<PhoneNumber, "id" | "shared">[];
 }
 
 /** Is this agent fit to make calls right now? A reason, or null. The campaign runner asks this before every call. */
-export function agentProblem(agent: Flow | undefined, defs: FieldDef[], role = "The agent", numbers?: Pick<PhoneNumber, "id" | "shared">[]): string | null {
+export function agentProblem(agent: Flow | undefined, defs: FieldDef[], role = "The agent", numbers?: Pick<PhoneNumber, "id" | "shared" | "real">[]): string | null {
   if (!agent) return `${role} has been deleted. Pick another.`;
   if (agent.status !== "live") return `${role} (${agent.name}) is a draft. Put it live first.`;
   if (!agent.numberId) return `${role} (${agent.name}) has no phone number to call from.`;
-  if (numbers && !numbers.some((n) => n.id === agent.numberId && n.shared)) return `${role} (${agent.name}) has a sample number, which can't make calls. Give it the Lisna line: Config → Number.`;
+  if (numbers && !numbers.some((n) => n.id === agent.numberId && canCall(n))) return `${role} (${agent.name}) has a sample number, which can't make calls. Give it a real number: Config → Number.`;
   if (agent.direction === "inbound") return `${role} (${agent.name}) only answers calls. Set it to make calls.`;
   if (flowIssues(agent, [...defs.map((d) => ({ key: d.key, type: d.type })), "name", "phone"]).length) return `${role} (${agent.name}) has problems to fix first.`;
   return null;

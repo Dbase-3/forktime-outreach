@@ -46,7 +46,7 @@ const ORB: Record<VoicePhase, string> = { idle: "idle", connecting: "idle", ring
 export function LiveVoice({ flow, contactId, onActiveStep, onSaved }: { flow: Flow; contactId: string | null; onActiveStep: (id: string | null) => void; onSaved: (values: Record<string, string>) => void }) {
   const v = useVoiceCall(flow.id);
   const app = useApp();
-  const line = app.numbers.find((n) => n.id === flow.numberId && n.shared);
+  const line = app.numbers.find((n) => n.id === flow.numberId && (n.shared || n.real));
   const [to, setTo] = useState("");
   useEffect(() => setTo(readLast()), []);
   const callPhone = () => {
@@ -111,7 +111,7 @@ export function LiveVoice({ flow, contactId, onActiveStep, onSaved }: { flow: Fl
           )}
         </div>
 
-        {v.phoneTo && inCall && <p className="mt-3 font-mono text-xs text-fg-3">Calling {v.phoneTo} from the Lisna line · the call is on the phone only; captions show here</p>}
+        {v.phoneTo && inCall && <p className="mt-3 font-mono text-xs text-fg-3">Calling {v.phoneTo} from {line?.real ? line.display : "the Lisna line"} · the call is on the phone only; captions show here</p>}
 
         {!inCall && (
           <div className="mt-6 w-full border-t border-line pt-4 text-left">
@@ -130,7 +130,7 @@ export function LiveVoice({ flow, contactId, onActiveStep, onSaved }: { flow: Fl
                 </button>
               </form>
             ) : (
-              <p className="text-xs text-fg-3">To ring a real phone, give {flow.agent.name} the Lisna line in Config → Number.</p>
+              <p className="text-xs text-fg-3">To ring a real phone, give {flow.agent.name} a real number (yours, or the Lisna line) in Config → Number.</p>
             )}
             {line && <p className="mt-1.5 text-xs text-fg-3">{flow.agent.name} calls from {line.display}. The conversation happens on that phone only; this page shows its progress and captions. Include the country code.</p>}
           </div>

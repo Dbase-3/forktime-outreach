@@ -1,0 +1,260 @@
+// Real numbers (owner 2026-12-02): bought from Telnyx, one included with the subscription, extra ones
+// 10 a month on the Stripe subscription, calls to them answered by the agent that has the number.
+// Telnyx, LiveKit's SIP API and Stripe are faked at their clients; everything else is real.
+
+import type { INestApplication } from "@nestjs/common";
+import { getModelToken } from "@nestjs/mongoose";
+import { Types, type Model } from "mongoose";
+import request from "supertest";
+import { signRuntime } from "../src/common/runtime-signature";
+import { BillingService } from "../src/modules/billing/billing.service";
+import { CampaignRunner } from "../src/modules/campaigns/campaign-runner";
+import { InboundLine } from "../src/modules/numbers/inbound-line.service";
+import { NumberBuying } from "../src/modules/numbers/number-buying.service";
+import { TelnyxError } from "../src/modules/numbers/telnyx";
+import { startApp, withWorkspace } from "./helpers";
+
+const KEY = "k".repeat(40);
+let app: INestApplication;
+let stop: () => Promise<void>;
+type AnyModel = Model<Record<string, unknown>>;
+let workspaces: AnyModel, agents: AnyModel, numbers: AnyModel, calls: AnyModel, contacts: AnyModel;
+
+// ---- Telnyx ----
+const stock = new Map<string, number>(); // for sale: e164 → monthly USD
+const telnyx = {
+  orders: [] as { e164: string; connectionId: string; reference: string }[],
+  released: [] as string[],
+  failNextOrder: null as null | number,
+  async search(o: { country: string; type: string }) {
+    if (o.country === "ZZ") throw new TelnyxError("Country not supported", 422);
+    return [...stock].filter(([e]) => e.startsWith(o.country === "AU" ? "+61" : "+1")).map(([e164, monthlyUsd]) => ({ e164, monthlyUsd, upfrontUsd: monthlyUsd, locality: "Somewhere", region: null }));
+  },
+  async order(o: { e164: string; connectionId: string; reference: string }) {
+    if (telnyx.failNextOrder) {
+      const status = telnyx.failNextOrder;
+      telnyx.failNextOrder = null;
+      throw new TelnyxError(status < 500 ? "Number not available" : "Upstream timeout", status);
+    }
+    telnyx.orders.push(o);
+    stock.delete(o.e164);
+    return { orderId: `ord_${telnyx.orders.length}`, status: "pending" };
+  },
+  orderStatus: async () => "success",
+  find: async (e164: string) => ({ id: `pn_${e164.slice(1)}`, connectionId: "conn_1" }),
+  release: async (id: string) => void telnyx.released.push(id),
+};
+
+// ---- LiveKit SIP ----
+const sip = {
+  trunks: new Map<string, { numbers: string[]; name: string }>(),
+  rules: new Map<string, { trunkIds: string[]; agentName: string; metadata: string; prefix: string }>(),
+  n: 0,
+  async createSipInboundTrunk(name: string, nums: string[]) {
+    const id = `ST_${++sip.n}`;
+    sip.trunks.set(id, { name, numbers: [...nums] });
+    return { sipTrunkId: id };
+  },
+  async createSipDispatchRule(rule: { roomPrefix: string }, o: { trunkIds: string[]; roomConfig: { agents: { agentName: string; metadata: string }[] } }) {
+    const id = `SDR_${++sip.n}`;
+    sip.rules.set(id, { trunkIds: o.trunkIds, agentName: o.roomConfig.agents[0].agentName, metadata: o.roomConfig.agents[0].metadata, prefix: rule.roomPrefix });
+    return { sipDispatchRuleId: id };
+  },
+  async listSipInboundTrunk(o: { trunkIds: string[] }) {
+    return o.trunkIds.map((id) => (sip.trunks.has(id) ? { sipTrunkId: id, numbers: sip.trunks.get(id)!.numbers } : undefined));
+  },
+  async updateSipInboundTrunkFields(id: string, f: { numbers: { set: string[] } }) {
+    sip.trunks.get(id)!.numbers = [...f.numbers.set];
+    return {};
+  },
+  deleteSipTrunk: async (id: string) => void sip.trunks.delete(id),
+  deleteSipDispatchRule: async (id: string) => void sip.rules.delete(id),
+};
+
+// ---- Stripe ----
+const items = new Map<string, { id: string; quantity: number; price: { lookup_key: string } }[]>();
+const now = Math.floor(Date.now() / 1000);
+const stripe = {
+  webhooks: {},
+  prices: { list: async () => ({ data: [{ id: "price_plan", lookup_key: "lisna_monthly" }, { id: "price_extra", lookup_key: "lisna_extra_number" }] }) },
+  subscriptions: {
+    retrieve: async (id: string) => ({
+      id,
+      status: "active",
+      customer: `cus_${id}`,
+      currency: "aud",
+      metadata: { workspaceId: id.slice(4) },
+      cancel_at_period_end: false,
+      cancel_at: null,
+      items: { data: [{ id: "si_plan", quantity: 1, price: { lookup_key: "lisna_monthly" }, current_period_start: now - 86_400, current_period_end: now + 29 * 86_400 }, ...(items.get(id) ?? []).map((i) => ({ ...i, current_period_start: now - 86_400, current_period_end: now + 29 * 86_400 }))] },
+    }),
+  },
+  subscriptionItems: {
+    create: async (o: { subscription: string; price: string; quantity: number }) => void items.set(o.subscription, [{ id: `si_x_${o.subscription}`, quantity: o.quantity, price: { lookup_key: "lisna_extra_number" } }]),
+    update: async (id: string, o: { quantity: number }) => void [...items.values()].flat().filter((i) => i.id === id).forEach((i) => (i.quantity = o.quantity)),
+    del: async (id: string) => void [...items].forEach(([k, v]) => items.set(k, v.filter((i) => i.id !== id))),
+  },
+};
+
+beforeAll(async () => {
+  Object.assign(process.env, {
+    STRIPE_SECRET_KEY: "sk_test_fake",
+    NUMBER_BUY: "on",
+    TELNYX_API_KEY: "KEY_fake",
+    TELNYX_CONNECTION_ID: "conn_1",
+    NUMBER_MAX_MONTHLY_USD: "8",
+    AGENT_RUNTIME_KEY: KEY,
+    LIVEKIT_URL: "ws://127.0.0.1:9",
+    LIVEKIT_API_KEY: "test-key",
+    LIVEKIT_API_SECRET: "test-secret-test-secret-test-secret",
+    LISNA_LINE: "+14375633151",
+    LISNA_OUTBOUND_TRUNK: "ST_out",
+    PLATFORM_AGENT_NAME: "platform-agent-test",
+  });
+  ({ app, stop } = await startApp());
+  const buying = app.get(NumberBuying);
+  buying.telnyxFactory = () => telnyx;
+  buying.pollMs = 5;
+  app.get(InboundLine).sipFactory = () => sip as never;
+  (app.get(BillingService) as unknown as { client: unknown }).client = stripe;
+  const m = (n: string) => app.get(getModelToken(n)) as AnyModel;
+  [workspaces, agents, numbers, calls, contacts] = ["Workspace", "Agent", "PhoneNumber", "Call", "Contact"].map(m);
+});
+afterAll(async () => {
+  await stop();
+  for (const k of ["STRIPE_SECRET_KEY", "NUMBER_BUY", "TELNYX_API_KEY", "TELNYX_CONNECTION_ID", "NUMBER_MAX_MONTHLY_USD", "LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "LISNA_LINE", "LISNA_OUTBOUND_TRUNK", "PLATFORM_AGENT_NAME"]) delete process.env[k];
+});
+
+/** A sample workspace with a working subscription (as the webhook would leave it). */
+async function subscribed(email: string) {
+  const w = await withWorkspace(app, email, { sample: true });
+  const sub = `sub_${w.id}`;
+  await workspaces.updateOne({ _id: new Types.ObjectId(w.id) }, { $set: { billing: { status: "active", subscriptionId: sub, customerId: `cus_${sub}`, currency: "aud", periodStart: new Date((now - 86_400) * 1000), periodEnd: new Date((now + 29 * 86_400) * 1000), extraNumbers: 0 } } });
+  return { ...w, sub };
+}
+
+const signedPost = (path: string, body: object) => {
+  const raw = JSON.stringify(body);
+  return request(app.getHttpServer()).post(path).set("content-type", "application/json").set("x-runtime-signature", signRuntime(KEY, "POST", path, raw)).send(raw);
+};
+
+describe("real numbers (owner 2026-12-02)", () => {
+  it("searches Telnyx, leaves out numbers that cost us too much, and says the first one is included", async () => {
+    const w = await subscribed("search@example.com");
+    stock.set("+12125550101", 1).set("+12125550102", 1).set("+12125550199", 25);
+    const offers = (await w.agent.post(`${w.ws}/numbers/search`).send({ country: "US", kind: "local", area: "212" }).expect(201)).body;
+    expect(offers.map((o: { e164: string }) => o.e164)).toEqual(["+12125550101", "+12125550102"]);
+    expect(offers[0]).toMatchObject({ country: "US", kind: "local", price: "included", display: expect.any(String) });
+    // A country Telnyx doesn't sell in: no numbers, not an error.
+    expect((await w.agent.post(`${w.ws}/numbers/search`).send({ country: "ZZ", kind: "local" }).expect(201)).body).toEqual([]);
+  });
+
+  it("can't buy without a subscription, or a number it wasn't shown", async () => {
+    const w = await withWorkspace(app, "nosub@example.com", { sample: true });
+    stock.set("+12125550111", 1);
+    await w.agent.post(`${w.ws}/numbers/search`).send({ country: "US", kind: "local" }).expect(201);
+    expect((await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550111" })).status).toBe(402);
+    const s = await subscribed("notshown@example.com");
+    expect((await s.agent.post(`${s.ws}/numbers`).send({ e164: "+12125550111" })).status).toBe(422);
+  });
+
+  it("buys onto the Telnyx connection, puts it on Lisna's own LiveKit trunk, and charges from the second number", async () => {
+    const w = await subscribed("buy@example.com");
+    stock.set("+12125550121", 1).set("+12125550122", 1);
+    await w.agent.post(`${w.ws}/numbers/search`).send({ country: "US", kind: "local" }).expect(201);
+    const first = (await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550121" }).expect(201)).body;
+    expect(first).toMatchObject({ e164: "+12125550121", real: true, country: "US", kind: "local" });
+    expect(telnyx.orders.at(-1)).toEqual({ e164: "+12125550121", connectionId: "conn_1", reference: `lisna:${w.id}` });
+    // The trunk is made with the number and a rule that names it, sending calls to the platform agent as inbound.
+    const [[trunkId, trunk]] = [...sip.trunks];
+    expect(trunk).toEqual({ name: "lisna", numbers: ["+12125550121"] });
+    const [rule] = [...sip.rules.values()];
+    expect(rule).toEqual({ trunkIds: [trunkId], agentName: "platform-agent-test", metadata: JSON.stringify({ kind: "platform", inbound: true }), prefix: "lisna-in-" });
+    expect(items.get(w.sub)).toBeUndefined(); // the first number is included
+
+    const offers = (await w.agent.post(`${w.ws}/numbers/search`).send({ country: "US", kind: "local" }).expect(201)).body;
+    expect(offers[0].price).toBe("extra");
+    await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550122" }).expect(201);
+    expect(sip.trunks.get(trunkId)!.numbers).toEqual(["+12125550121", "+12125550122"]);
+    expect(items.get(w.sub)).toEqual([expect.objectContaining({ quantity: 1, price: { lookup_key: "lisna_extra_number" } })]);
+    expect((await w.agent.get(`${w.ws}/billing`)).body.numbers).toEqual({ included: 1, extra: 1 });
+
+    // Release: Telnyx stops charging, the extra line goes, the trunk drops it.
+    const list = (await w.agent.get(`${w.ws}/numbers`)).body as { id: string; e164: string }[];
+    const second = list.find((n) => n.e164 === "+12125550122")!;
+    await w.agent.delete(`${w.ws}/numbers/${second.id}`).expect(200);
+    expect(telnyx.released).toContain("pn_12125550122");
+    expect(items.get(w.sub)).toEqual([]);
+    expect(sip.trunks.get(trunkId)!.numbers).toEqual(["+12125550121"]);
+    // The last bought number gone: the trunk and its rule go too (an empty trunk would take any number).
+    await w.agent.delete(`${w.ws}/numbers/${first.id}`).expect(200);
+    expect(sip.trunks.size).toBe(0);
+    expect(sip.rules.size).toBe(0);
+  });
+
+  it("a number Telnyx refuses isn't saved; an order with no answer says to check before trying again", async () => {
+    const w = await subscribed("refused@example.com");
+    stock.set("+12125550131", 1);
+    await w.agent.post(`${w.ws}/numbers/search`).send({ country: "US", kind: "local" }).expect(201);
+    telnyx.failNextOrder = 422;
+    expect((await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550131" })).status).toBe(409);
+    telnyx.failNextOrder = 504;
+    const res = await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550131" });
+    expect(res.status).toBe(502);
+    expect(res.body.error.message).toMatch(/Check Numbers in a few minutes/);
+    expect(await numbers.countDocuments({ e164: "+12125550131" })).toBe(0);
+  });
+
+  it("a call to a bought number is filed for the live agent that has it; anything else is hung up", async () => {
+    const w = await subscribed("inbound@example.com");
+    stock.set("+12125550141", 1);
+    await w.agent.post(`${w.ws}/numbers/search`).send({ country: "US", kind: "local" }).expect(201);
+    const num = (await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550141" }).expect(201)).body;
+    const room = "lisna-in-_+15125550000_abc";
+    // Nobody has the number yet.
+    expect((await signedPost("/runtime/inbound", { to: "+12125550141", from: "+15125550000", room }).expect(200)).body).toEqual({ refuse: "no_agent" });
+    expect((await signedPost("/runtime/inbound", { to: "+19999999999", from: "", room }).expect(200)).body).toEqual({ refuse: "unknown_number" });
+    // Give it to a live agent; a known caller is matched to their contact.
+    const flow = ((await w.agent.get(`${w.ws}/agents`)).body as { id: string; version: number }[])[0];
+    await agents.updateOne({ _id: new Types.ObjectId(flow.id) }, { $set: { numberId: new Types.ObjectId(num.id) } });
+    const fresh = (await w.agent.get(`${w.ws}/agents`)).body.find((f: { id: string }) => f.id === flow.id);
+    await w.agent.post(`${w.ws}/agents/${flow.id}/publish`).send({ version: fresh.version }).expect(201);
+    const contact = await contacts.create({ workspaceId: new Types.ObjectId(w.id), name: "Dana Caller", phone: "+15125550000", phoneE164: "+15125550000", groups: [], fields: {} });
+    const res = (await signedPost("/runtime/inbound", { to: "+12125550141", from: "+15125550000", room }).expect(200)).body;
+    expect(res.callId).toMatch(/^[a-f0-9]{24}$/);
+    const call = await calls.findById(res.callId).lean();
+    expect(call).toMatchObject({ direction: "inbound", fromNumber: "+15125550000", toNumber: "+12125550141", room, test: false, live: true, contactId: contact._id });
+    // Its setup is the published agent's, as on any real call; the caller's number fills {phone}.
+    const path = `/runtime/calls/${res.callId}`;
+    const cfg = (await request(app.getHttpServer()).get(path).set("x-runtime-signature", signRuntime(KEY, "GET", path, "")).expect(200)).body;
+    expect(cfg.values.phone).toBe("+15125550000");
+    // Unsigned: refused.
+    await request(app.getHttpServer()).post("/runtime/inbound").send({ to: "+12125550141", from: "", room }).expect(401);
+    // No subscription: hung up.
+    await workspaces.updateOne({ _id: new Types.ObjectId(w.id) }, { $set: { "billing.status": "canceled" } });
+    (app.get(BillingService) as unknown as { cache: Map<string, unknown> }).cache.clear();
+    expect((await signedPost("/runtime/inbound", { to: "+12125550141", from: "", room }).expect(200)).body).toEqual({ refuse: "billing" });
+  });
+
+  it("campaigns call from the agent's own number once it has one", async () => {
+    const w = await subscribed("campaign-own@example.com");
+    stock.set("+12125550151", 1);
+    await w.agent.post(`${w.ws}/numbers/search`).send({ country: "US", kind: "local" }).expect(201);
+    const num = (await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550151" }).expect(201)).body;
+    const flows = (await w.agent.get(`${w.ws}/agents`)).body as { id: string; name: string }[];
+    const flow = flows.find((f) => f.name === "Service check-in")!;
+    await agents.updateOne({ _id: new Types.ObjectId(flow.id) }, { $set: { numberId: new Types.ObjectId(num.id) } });
+    const fresh = (await w.agent.get(`${w.ws}/agents`)).body.find((f: { id: string }) => f.id === flow.id);
+    await w.agent.post(`${w.ws}/agents/${flow.id}/publish`).send({ version: fresh.version }).expect(201);
+    await workspaces.updateOne({ _id: new Types.ObjectId(w.id) }, { $set: { "settings.callingDays": [0, 1, 2, 3, 4, 5, 6] } });
+    await contacts.create({ workspaceId: new Types.ObjectId(w.id), name: "Own Line", phone: "+15125550161", phoneE164: "+15125550161", groups: ["OWN"], fields: {} });
+    const created = (await w.agent.post(`${w.ws}/campaigns`).send({ agentId: flow.id, name: "Own line" }).expect(201)).body;
+    const saved = (await w.agent.patch(`${w.ws}/campaigns/${created.id}`).send({ version: created.version, audience: { list: "OWN", filter: { match: "all", rules: [] } }, anyTime: true }).expect(200)).body;
+    await w.agent.post(`${w.ws}/campaigns/${saved.id}/start`).send({ version: saved.version }).expect(201);
+    const placed: { to: string; from: string }[] = [];
+    const runner = app.get(CampaignRunner);
+    runner.dialer = { place: async (o) => void (o.to === "+15125550161" && placed.push({ to: o.to, from: o.from })) };
+    await runner.tick(new Date());
+    expect(placed).toEqual([{ to: "+15125550161", from: "+12125550151" }]);
+  });
+});

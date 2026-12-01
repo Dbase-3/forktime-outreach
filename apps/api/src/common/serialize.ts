@@ -61,6 +61,7 @@ export function numberOut(n: Row<"PhoneNumber">): PhoneNumber {
     addedAt: iso(n.createdAt),
     ...(n.shared ? { shared: true, outboundOnly: true } : {}),
     ...(n.provider === "fake" ? { sample: true } : {}),
+    ...(n.provider === "telnyx" && !n.shared ? { real: true } : {}),
   };
 }
 

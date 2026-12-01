@@ -41,6 +41,11 @@ export function phoneParts(e164: string): { country: string; callingCode: string
   return { country: parsed.country ?? "", callingCode: `+${parsed.countryCallingCode}`, national: String(parsed.nationalNumber) };
 }
 
+/** "+61251541386" → "(02) 5154 1386": how people in its own country write it. The number itself if it can't be read. */
+export function localNumber(e164: string): string {
+  return parsePhoneNumberFromString(e164)?.formatNational() ?? e164;
+}
+
 /** "+14375633151" → "+1 437 563 3151", for showing a number. The number itself if it can't be read. */
 export function displayNumber(e164: string): string {
   return parsePhoneNumberFromString(e164)?.formatInternational() ?? e164;

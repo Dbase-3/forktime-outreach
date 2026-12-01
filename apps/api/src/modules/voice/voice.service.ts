@@ -120,12 +120,12 @@ export class VoiceService {
     await this.billing.assertCanCall(ws); // a subscription with minutes left
     const agent = await this.agents.findOne({ _id: agentId, workspaceId: ws, deletedAt: null }).lean();
     if (!agent) throw notFound("That agent");
-    const from = agent.numberId ? await this.numbers.findOne({ _id: agent.numberId, workspaceId: ws }).lean() : null;
-    if (!from?.shared) throw unprocessable("Give this agent the Lisna line first: Config → Number.");
+    const from = agent.numberId ? await this.numbers.findOne({ _id: agent.numberId, workspaceId: ws, status: "active" }).lean() : null;
+    if (!from?.shared && from?.provider !== "telnyx") throw unprocessable("Give this agent a real number first (yours, or the Lisna line): Config → Number.");
     const settings = await this.data.settings(ws);
     const to = toE164(o.to, countryOfZone(settings.timezone));
     if (!to) throw unprocessable("That isn't a phone number we can call. Include the country code, like +1 or +61.");
-    if (to === from.e164) throw unprocessable("That's the Lisna line itself.");
+    if (to === from.e164) throw unprocessable("That's the agent's own number.");
     if (dncSet(settings.doNotCall ?? [], countryOfZone(settings.timezone)).has(to)) throw unprocessable("That number is on your do-not-call list.");
     const recent = { live: true, toNumber: { $exists: true }, startedAt: { $gte: new Date(Date.now() - 15 * 60_000) } };
     // One test phone call per workspace (a running campaign's calls don't block it); the line's limit counts every call.
@@ -143,7 +143,7 @@ export class VoiceService {
       await this.record(callId);
       await this.livekit.dial(roomOf(callId), { to, from: from.e164, trunk: this.env.LISNA_OUTBOUND_TRUNK!, name: draft.name });
       const pass = await this.livekit.listenerPass(roomOf(callId), `listen-${String(user.id)}`, user.email);
-      this.log.log(`call ${callId}: ringing ${to.slice(0, -4)}•••• from the Lisna line`);
+      this.log.log(`call ${callId}: ringing ${to.slice(0, -4)}•••• from ${from.shared ? "the Lisna line" : "its own number"}`);
       return { callId, room: roomOf(callId), to, ...pass };
     } catch (err) {
       await this.calls.updateOne({ _id: call._id }, { $set: { live: false, endReason: "failed", outcome: "failed" } });
@@ -151,6 +151,39 @@ export class VoiceService {
       this.log.warn(`call ${callId}: couldn't place the phone call: ${err instanceof Error ? err.message : err}`);
       throw new ApiError(502, "phone_failed", "The phone call couldn't be placed. Try again in a minute.");
     }
+  }
+
+  /**
+   * A call TO a bought number (owner 2026-12-02): LiveKit's "lisna" dispatch rule put it in its own room
+   * and sent the agent, which asks here which call it is. It's filed for the agent that has the number,
+   * running its published version, and recorded. `refuse` (the agent hangs up) when the number isn't
+   * ours, no live agent has it, or the workspace can't take calls (no subscription, minutes used up).
+   */
+  async startInbound(o: { to: string; from: string; room: string }): Promise<{ callId: string } | { refuse: string }> {
+    const to = toE164(o.to, "US");
+    const num = to ? await this.numbers.findOne({ e164: to, provider: "telnyx", status: "active", shared: { $ne: true } }).lean() : null;
+    if (!num) return { refuse: "unknown_number" };
+    const ws = num.workspaceId as Types.ObjectId;
+    const agent = await this.agents.findOne({ workspaceId: ws, numberId: num._id, deletedAt: null }).lean();
+    if (!agent || agent.status !== "live" || !agent.publishedVersionId) {
+      this.log.warn(`call to ${num.e164}: no live agent has this number; hung up`);
+      return { refuse: "no_agent" };
+    }
+    const blocked = await this.billing.callBlock(ws);
+    if (blocked) {
+      this.log.warn(`call to ${num.e164}: ${blocked}`);
+      return { refuse: "billing" };
+    }
+    const settings = await this.data.settings(ws);
+    const from = toE164(o.from, countryOfZone(settings.timezone)); // null: a hidden number
+    const contact = from ? await this.contacts.findOne({ workspaceId: ws, phoneE164: from, deletedAt: null }, { _id: 1 }).lean() : null;
+    const now = new Date();
+    const call = await this.calls.create({ workspaceId: ws, agentId: agent._id, agentVersionId: agent.publishedVersionId, contactId: contact?._id ?? null, direction: "inbound", ...(from ? { fromNumber: from } : {}), toNumber: num.e164, room: o.room, startedAt: now, answeredAt: now, live: true, test: false });
+    const callId = String(call._id);
+    await this.record(callId, o.room);
+    this.live.emit(ws, { type: "call", id: callId });
+    this.log.log(`call ${callId}: ${from ? `${from.slice(0, -4)}••••` : "a hidden number"} called ${num.e164}`);
+    return { callId };
   }
 
   /** Run `fn` after every call is filed as ended (awaited, so a test sees its effect at once; errors are logged, never thrown at the agent). */
@@ -182,9 +215,9 @@ export class VoiceService {
    * Started with the room, before the phone rings, so the welcome is never cut off; the file's name has a
    * random part, so its public address can't be guessed. Never stops a call: a failure is logged.
    */
-  private async record(callId: string): Promise<void> {
+  private async record(callId: string, room = roomOf(callId)): Promise<void> {
     try {
-      const rec = await this.livekit.startRecording(roomOf(callId), `lisna/${callId}-${randomBytes(12).toString("hex")}.mp3`);
+      const rec = await this.livekit.startRecording(room, `lisna/${callId}-${randomBytes(12).toString("hex")}.mp3`);
       if (rec) await this.calls.updateOne({ _id: new Types.ObjectId(callId) }, { $set: { recording: { url: rec.url, egressId: rec.egressId, durationSec: 0 } } });
     } catch (err) {
       this.log.warn(`call ${callId}: recording didn't start: ${err instanceof Error ? err.message : err}`);
@@ -214,7 +247,8 @@ export class VoiceService {
 
   /** Hang a call's phone up (the room closes). */
   async closeCallRoom(callId: string): Promise<void> {
-    await this.livekit.closeRoom(roomOf(callId)).catch(() => undefined);
+    const call = Types.ObjectId.isValid(callId) ? await this.calls.findById(callId, { room: 1 }).lean() : null;
+    await this.livekit.closeRoom(call?.room || roomOf(callId)).catch(() => undefined);
   }
 
   /** The owner talks to the agent's current draft from the browser. */
@@ -384,7 +418,7 @@ export class VoiceService {
   /** The agent's reports, in order. Unknown or finished calls refuse them. */
   async applyEvents(callId: Types.ObjectId, body: unknown) {
     const { events } = parse(EventsBody, body);
-    const call = await this.calls.findById(callId, { live: 1, workspaceId: 1, config: 1, agentVersionId: 1, toNumber: 1, fromNumber: 1, direction: 1, contactId: 1, campaignId: 1 }).lean();
+    const call = await this.calls.findById(callId, { live: 1, workspaceId: 1, config: 1, agentVersionId: 1, toNumber: 1, fromNumber: 1, direction: 1, contactId: 1, campaignId: 1, room: 1 }).lean();
     if (!call) throw notFound("That call");
     if (!call.live) throw conflict("That call has ended.");
     for (const e of events) {
@@ -416,7 +450,7 @@ export class VoiceService {
         void this.finishRecording(callId, !["no_answer", "busy", "failed"].includes(e.endReason), e.durationSec).catch((err) => this.log.warn(`call ${String(callId)}: recording: ${err instanceof Error ? err.message : err}`));
         this.log.log(`call ${String(callId)} ended: ${e.outcome} (${e.endReason}, ${Math.round(e.durationSec)} s)`);
         // A phone call: make sure the line is hung up (the agent does it first; this is the backstop).
-        if (call.toNumber) void this.livekit.closeRoom(roomOf(String(callId))).catch(() => undefined);
+        if (call.toNumber) void this.livekit.closeRoom(call.room || roomOf(String(callId))).catch(() => undefined);
         // CRM saves run after the call is filed, so the agent isn't kept waiting; each adds its line.
         if (draft && after.crm.length) void this.runAfterCallCrm(callId, draft, after.crm, { outcome: e.outcome, summary: e.summary, saved: (done?.saved ?? {}) as Record<string, string> });
         await this.notifyEnded(callId);

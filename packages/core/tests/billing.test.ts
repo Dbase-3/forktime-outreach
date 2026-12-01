@@ -52,3 +52,28 @@ describe("the Lisna plan", () => {
     expect([m.start.toISOString(), m.end.toISOString()]).toEqual(["2026-12-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z"]);
   });
 });
+
+import { allCountries, canCall, extraNumbers, nextNumberIs } from "../src/numbers";
+import { agentProblem } from "../src/campaign";
+import { TEMPLATES, flowFromTemplate } from "../src/templates";
+
+describe("real numbers (owner 2026-12-02)", () => {
+  it("includes one number, charges the rest, and only real or shared numbers can call", () => {
+    expect([nextNumberIs(0), nextNumberIs(1), nextNumberIs(4)]).toEqual(["included", "extra", "extra"]);
+    expect([extraNumbers(0), extraNumbers(1), extraNumbers(3)]).toEqual([0, 0, 2]);
+    expect([canCall({ shared: true }), canCall({ real: true }), canCall({})]).toEqual([true, true, false]);
+  });
+
+  it("lets a campaign run on the agent's own bought number", () => {
+    const outbound = TEMPLATES.find((t) => flowFromTemplate(t).direction !== "inbound")!;
+    const agent = { ...flowFromTemplate(outbound), status: "live" as const, numberId: "n1" };
+    expect(agentProblem(agent, [], "The agent", [{ id: "n1", real: true }]) ?? "").not.toMatch(/sample number/);
+    expect(agentProblem(agent, [], "The agent", [{ id: "n1" }])).toMatch(/sample number/);
+  });
+
+  it("lists every country by name for the search", () => {
+    const all = allCountries();
+    expect(all.length).toBeGreaterThan(200);
+    expect(all.find((c) => c.code === "AU")?.label).toBe("Australia");
+  });
+});

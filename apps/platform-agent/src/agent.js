@@ -25,6 +25,22 @@ function callIdFrom(raw) {
   }
 }
 
+/** A call to one of Lisna's bought numbers, sent here by the "lisna" dispatch rule. Pure. */
+function isInbound(raw) {
+  try {
+    const meta = JSON.parse(raw || "");
+    return Boolean(meta && meta.kind === "platform" && meta.inbound === true);
+  } catch {
+    return false;
+  }
+}
+
+/** The number called and the caller's, from a SIP participant. Pure. */
+function sipNumbers(participant) {
+  const a = (participant && participant.attributes) || {};
+  return { to: a["sip.trunkPhoneNumber"] || "", from: a["sip.phoneNumber"] || "" };
+}
+
 const agent = defineAgent({
   prewarm: async (proc) => {
     proc.userData.vad = await silero.VAD.load(VOICE.vad);
@@ -36,7 +52,25 @@ const agent = defineAgent({
     const { createApi } = require("./api");
     const { PlatformCall } = require("./call");
     await ctx.connect();
-    const callId = callIdFrom(ctx.job.metadata) || callIdFrom(ctx.room.metadata);
+    let callId = callIdFrom(ctx.job.metadata) || callIdFrom(ctx.room.metadata);
+    // A call to a bought number: the caller is already here; the API says which call it is.
+    let caller = null;
+    if (!callId && isInbound(ctx.job.metadata)) {
+      caller = await ctx.waitForParticipant();
+      const { to, from } = sipNumbers(caller);
+      try {
+        const res = await require("./api").startInbound({ baseUrl: env.apiUrl(), key: env.runtimeKey() }, { to, from, room: ctx.room.name });
+        if (res.callId) callId = res.callId;
+        else console.warn(`[Platform] call to ${to}: not answered (${res.refuse})`);
+      } catch (err) {
+        console.error(`[Platform] call to ${to}: ${err.message}`);
+      }
+      if (!callId) {
+        await ctx.deleteRoom().catch(() => undefined); // hang up: nobody answers this number
+        ctx.shutdown("inbound refused");
+        return;
+      }
+    }
     if (!callId) {
       console.error(`[Platform] room ${ctx.room.name} has no call; leaving`);
       ctx.shutdown("unknown call");
@@ -54,8 +88,8 @@ const agent = defineAgent({
     console.log(`[Platform] call ${callId}: ${cfg.flow.name}${cfg.test ? " (test)" : ""}`);
     // A phone call: the phone's participant, whoever else joins (the owner may listen in from the browser).
     const { phoneIdentityFrom } = require("./phone");
-    const phone = phoneIdentityFrom(ctx.job.metadata) || phoneIdentityFrom(ctx.room.metadata);
-    const participant = await ctx.waitForParticipant(phone || undefined);
+    const phone = caller ? caller.identity : phoneIdentityFrom(ctx.job.metadata) || phoneIdentityFrom(ctx.room.metadata);
+    const participant = caller || (await ctx.waitForParticipant(phone || undefined));
     const call = new PlatformCall({ ctx, api, cfg, vad: ctx.proc.userData.vad });
     ctx.addShutdownCallback(async () => {
       await call.finalize("failed").catch(() => undefined);
@@ -71,6 +105,8 @@ const agent = defineAgent({
 
 module.exports = agent;
 module.exports.callIdFrom = callIdFrom;
+module.exports.isInbound = isInbound;
+module.exports.sipNumbers = sipNumbers;
 
 // Run as a worker only when started directly; tests load this file for its helpers.
 if (require.main === module) {

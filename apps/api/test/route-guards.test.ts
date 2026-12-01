@@ -20,7 +20,7 @@ const KEYED = new Set(["/hooks/campaigns/:token"]);
 // The voice agent's door: public to the session guard, but each request must be signed (RuntimeGuard, tested in voice.test.ts).
 // Stripe's events: checked against STRIPE_WEBHOOK_SECRET (billing.test.ts).
 const STRIPE = new Set(["/billing/stripe/webhook"]);
-const SIGNED = new Set(["/runtime/calls/:id", "/runtime/calls/:id/events", "/runtime/calls/:id/search", "/runtime/calls/:id/calendar/times", "/runtime/calls/:id/calendar/book", "/runtime/calls/:id/crm", "/runtime/calls/:id/calendar/mine", "/runtime/calls/:id/calendar/change"]);
+const SIGNED = new Set(["/runtime/inbound", "/runtime/calls/:id", "/runtime/calls/:id/events", "/runtime/calls/:id/search", "/runtime/calls/:id/calendar/times", "/runtime/calls/:id/calendar/book", "/runtime/calls/:id/crm", "/runtime/calls/:id/calendar/mine", "/runtime/calls/:id/calendar/change"]);
 
 it("every route is guarded by sign-in and, where it holds data, by workspace membership", () => {
   const discovery = app.get(DiscoveryService);

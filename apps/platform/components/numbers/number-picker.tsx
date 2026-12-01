@@ -2,28 +2,41 @@
 
 // Choosing an agent's phone number. A number belongs to one agent: picking one
 // that's taken shows who has it (owner 2026-11-26). "Decide later" never blocks
-// anyone. For now every workspace has one real number, the shared Lisna line
-// (outbound only), and numbers can't be bought (owner 2026-11-28): the old
-// made-up sample numbers are listed apart, as samples that can't call.
+// anyone. Real numbers (owner 2026-12-02) are bought on Numbers and make and
+// answer calls; the shared Lisna line only makes them; old made-up sample
+// numbers are listed apart, as samples that can't call.
 
 import clsx from "clsx";
-import { AlertTriangle, Check, Phone, Plus } from "lucide-react";
+import { AlertTriangle, Check, Loader2, Phone, Search } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { COUNTRIES, KIND_LABEL, countryOf, numberOwner, type NumberKind } from "@outreach/core/numbers";
+import { useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { KIND_LABEL, allCountries, numberOwner, type NumberKind, type Offer } from "@outreach/core/numbers";
+import { PLAN, money } from "@outreach/core/billing";
+import { countryOfZone } from "@outreach/core/phone";
+import { useApp } from "@/lib/store";
+import { useBilling } from "../billing";
 import { addNumber, searchNumbers } from "@/lib/actions";
 import type { Flow, PhoneNumber } from "@outreach/core/types";
 import { Segmented } from "../ui";
 
+const countryName = (code: string) => {
+  try {
+    return new Intl.DisplayNames(["en"], { type: "region" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+};
+
 export function describeNumber(n: PhoneNumber): string {
-  if (n.shared) return "Lisna line · makes calls, doesn't take them yet";
+  if (n.shared) return "Lisna line · makes calls, doesn't take them";
   if (n.sample) return "Sample number · can't call";
-  return `${KIND_LABEL[n.kind]} · ${countryOf(n.country).label}`;
+  return `${KIND_LABEL[n.kind]} · ${countryName(n.country)}${n.real ? " · makes and answers calls" : ""}`;
 }
 
-/** Real numbers first (the Lisna line on top), samples last. */
-export const byUse = (a: PhoneNumber, b: PhoneNumber) => Number(Boolean(b.shared)) - Number(Boolean(a.shared)) || Number(Boolean(a.sample)) - Number(Boolean(b.sample));
+/** Your own numbers first, then the Lisna line, samples last. */
+const rank = (n: PhoneNumber) => (n.real ? 0 : n.shared ? 1 : n.sample ? 3 : 2);
+export const byUse = (a: PhoneNumber, b: PhoneNumber) => rank(a) - rank(b);
 
 
 export function NumberPicker({
@@ -89,91 +102,123 @@ export function NumberPicker({
         </div>
       ) : (
         <p className="text-xs text-fg-3">
-          {current?.shared
-            ? "It calls from the Lisna line. Calls to this number aren't answered yet."
-            : current?.sample
-              ? "A sample number can't call. Pick the Lisna line to make real calls."
-              : "It needs a number before it goes live. Pick the Lisna line to make real calls."}
+          {current?.real
+            ? "It calls from this number, and answers calls to it."
+            : current?.shared
+              ? "It calls from the Lisna line. Calls to the Lisna line aren't answered: get your own number on Numbers for that."
+              : current?.sample
+                ? "A sample number can't call. Pick your own number or the Lisna line."
+                : "It needs a number before it goes live. Get your own on Numbers, or use the Lisna line to make calls."}
         </p>
       )}
     </div>
   );
 }
 
-const NEW = "__new";
-
-/** Search for a number by country, type and area, and add one. */
-export function GetNumber({ taken, onAdded, defaultCountry = "AU" }: { taken: string[]; onAdded: (n: PhoneNumber) => void; defaultCountry?: string }) {
-  const [country, setCountry] = useState(defaultCountry);
-  const c = countryOf(country);
+/**
+ * Get a real number (owner 2026-12-02): any country the phone company sells in, by type and an optional
+ * area code. The first one comes with the subscription; each one after that is 10 a month. Buying asks
+ * once more, because it can't be undone for free.
+ */
+export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
+  const app = useApp();
+  const queries = useQueryClient();
+  const { data: billing } = useBilling();
+  const countries = useMemo(() => allCountries(), []);
+  const [country, setCountry] = useState<string>(countryOfZone(app.settings.timezone));
   const [kind, setKind] = useState<NumberKind>("local");
-  const [area, setArea] = useState(c.areas[0].id);
-  // The server offers numbers (fictional ranges until Phase 3) and skips ones anyone has.
-  const offersQuery = useQuery({ queryKey: ["number-offers", country, kind, kind === "local" ? area : ""], queryFn: () => searchNumbers(country, kind, kind === "local" ? area : "") });
+  const [area, setArea] = useState("");
+  const [asked, setAsked] = useState<{ country: string; kind: NumberKind; area: string } | null>(null);
+  const offersQuery = useQuery({ queryKey: ["number-offers", asked], queryFn: () => searchNumbers(asked!.country, asked!.kind, asked!.area), enabled: asked !== null, staleTime: 60_000 });
   const offers = offersQuery.data ?? [];
+  const [confirm, setConfirm] = useState<Offer | null>(null);
+  const [buying, setBuying] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [added, setAdded] = useState<string | null>(null);
+  const extraPrice = billing ? `${money(PLAN.extraNumberMonthly, billing.currency)} a month` : "an extra charge";
 
-  const changeCountry = (code: string) => {
-    const next = countryOf(code);
-    setCountry(code);
-    setArea(next.areas[0].id);
-    if (!next.kinds.includes(kind)) setKind(next.kinds[0]);
+  const buy = async (o: Offer) => {
+    setBuying(true);
+    setProblem(null);
+    try {
+      const n = await addNumber(o);
+      void queries.invalidateQueries({ queryKey: ["billing", app.workspace.id] });
+      onAdded(n);
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : "Couldn't get that number.");
+      void offersQuery.refetch();
+    } finally {
+      setBuying(false);
+      setConfirm(null);
+    }
   };
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block">
-          <span className="label">Country</span>
-          <select className="field" value={country} onChange={(e) => changeCountry(e.target.value)}>
-            {COUNTRIES.map((x) => <option key={x.code} value={x.code}>{x.label}</option>)}
-          </select>
-        </label>
-        <label className={clsx("block", kind !== "local" && "opacity-50")}>
-          <span className="label">Area</span>
-          <select className="field" value={area} onChange={(e) => setArea(e.target.value)} disabled={kind !== "local"}>
-            {c.areas.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
-          </select>
-        </label>
-      </div>
-      <div>
-        <span className="label">Type</span>
-        <Segmented<NumberKind> value={kind} onChange={setKind} options={c.kinds.map((k) => ({ value: k, label: KIND_LABEL[k] }))} />
-        <p className="mt-1.5 text-xs text-fg-3">{kind === "local" ? "Looks local to the people you call. Best for most businesses." : kind === "mobile" ? "Can also send and receive texts in more places." : "Free for callers to ring. Good for answering lines."}</p>
-      </div>
-      <div>
-        <span className="label">Available now</span>
-        <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
-          {offersQuery.isLoading && Array.from({ length: 3 }, (_, i) => <li key={i} className="px-3 py-3"><span className="skeleton block h-4 w-36 rounded" /></li>)}
-          {offers.map((o) => (
-            <li key={o.e164} className="flex items-center gap-3 px-3 py-2.5">
-              <Phone size={14} className="shrink-0 text-fg-4" />
-              <span className="flex-1 font-mono text-sm">{o.display}</span>
-              <button
-                type="button"
-                className="btn-secondary h-8 px-3 text-sm"
-                disabled={added !== null}
-                onClick={async () => {
-                  setAdded(o.e164);
-                  setProblem(null);
-                  try {
-                    onAdded(await addNumber(o));
-                  } catch (err) {
-                    setAdded(null);
-                    setProblem(err instanceof Error ? err.message : "Couldn't add it.");
-                    void offersQuery.refetch();
-                  }
-                }}
-              >
-                {added === o.e164 ? <><Check size={14} /> Added</> : "Add"}
-              </button>
-            </li>
-          ))}
-        </ul>
-        {problem && <p className="mt-1.5 text-xs text-rose-700 dark:text-rose-400">{problem}</p>}
-        <p className="mt-1.5 text-xs text-fg-3">Numbers are added to your workspace straight away. You can see them all on <Link href="/numbers" className="underline hover:text-fg">Numbers</Link>.</p>
-      </div>
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setProblem(null);
+          setAsked({ country, kind, area: kind === "local" ? area : "" });
+        }}
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className="label">Country</span>
+            <select className="field" value={country} onChange={(e) => setCountry(e.target.value)}>
+              {countries.map((x) => <option key={x.code} value={x.code}>{x.label}</option>)}
+            </select>
+          </label>
+          <label className={clsx("block", kind !== "local" && "opacity-50")}>
+            <span className="label">Area code (if you want one)</span>
+            <input className="field font-mono" inputMode="numeric" value={area} disabled={kind !== "local"} onChange={(e) => setArea(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="e.g. 2, 415" />
+          </label>
+        </div>
+        <div>
+          <span className="label">Type</span>
+          <Segmented<NumberKind> value={kind} onChange={setKind} options={(["local", "mobile", "tollfree"] as NumberKind[]).map((k) => ({ value: k, label: KIND_LABEL[k] }))} />
+          <p className="mt-1.5 text-xs text-fg-3">{kind === "local" ? "Looks local to the people you call. Best for most businesses." : kind === "mobile" ? "A mobile number, where the country sells them." : "Free for callers to ring. Good for answering lines."}</p>
+        </div>
+        <button type="submit" className="btn-secondary" disabled={offersQuery.isFetching}>
+          {offersQuery.isFetching ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />} Find numbers
+        </button>
+      </form>
+
+      {asked && (
+        <div>
+          <span className="label">Available now</span>
+          <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
+            {offersQuery.isLoading && Array.from({ length: 3 }, (_, i) => <li key={i} className="px-3 py-3"><span className="skeleton block h-4 w-36 rounded" /></li>)}
+            {!offersQuery.isLoading && !offers.length && <li className="px-3 py-3 text-sm text-fg-3">{offersQuery.error ? (offersQuery.error as Error).message : "None for sale there right now. Try another area code or type."}</li>}
+            {offers.map((o) => (
+              <li key={o.e164} className="px-3 py-2.5">
+                <div className="flex items-center gap-3">
+                  <Phone size={14} className="shrink-0 text-fg-4" />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-mono text-sm">{o.display}</div>
+                    <div className="truncate text-xs text-fg-3">{[o.locality, o.price === "included" ? "Included with your plan" : extraPrice].filter(Boolean).join(" · ")}</div>
+                  </div>
+                  <button type="button" className="btn-secondary h-8 px-3 text-sm" disabled={buying} onClick={() => setConfirm(o)}>
+                    Get it
+                  </button>
+                </div>
+                {confirm?.e164 === o.e164 && (
+                  <div className="mt-2.5 rounded-lg border border-line bg-subtle/60 p-3 text-sm">
+                    <p>{o.price === "included" ? `${o.display} comes with your plan.` : `${o.display} adds ${extraPrice} to your subscription.`} It makes and answers calls for the agent you give it to.</p>
+                    <div className="mt-2.5 flex gap-2">
+                      <button type="button" className="btn-primary h-8 px-3 text-sm" disabled={buying} onClick={() => void buy(o)}>
+                        {buying ? <><Loader2 size={14} className="animate-spin" /> Getting it…</> : <><Check size={14} /> Get {o.display}</>}
+                      </button>
+                      <button type="button" className="btn-ghost h-8 px-3 text-sm" disabled={buying} onClick={() => setConfirm(null)}>Cancel</button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+          {problem && <p className="mt-1.5 text-sm text-rose-700 dark:text-rose-400">{problem}</p>}
+        </div>
+      )}
     </div>
   );
 }

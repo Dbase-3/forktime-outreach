@@ -89,4 +89,17 @@ function createApi({ baseUrl, key, callId, fetchImpl = fetch, log = console }) {
   };
 }
 
-module.exports = { sign, createApi };
+/**
+ * A call to a bought number has arrived (owner 2026-12-02): ask the API which call it is.
+ * Resolves to {callId} or {refuse: reason}; throws when the API can't be reached.
+ */
+async function startInbound({ baseUrl, key, fetchImpl = fetch }, { to, from, room }) {
+  const path = "/runtime/inbound";
+  const body = JSON.stringify({ to, from: from || "", room });
+  const res = await fetchImpl(`${baseUrl}${path}`, { method: "POST", headers: { "x-runtime-signature": sign(key, "POST", path, body), "content-type": "application/json" }, body });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`POST ${path}: ${res.status} ${text.slice(0, 200)}`);
+  return JSON.parse(text);
+}
+
+module.exports = { sign, createApi, startInbound };

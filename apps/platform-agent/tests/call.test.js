@@ -415,3 +415,14 @@ describe("after call screening: wait for the person, then the welcome again (Aad
     expect(reports.find((e) => e.type === "ended")).toMatchObject({ endReason: "no_answer", outcome: "no_answer" });
   });
 });
+
+describe("calls to a bought number (owner 2026-12-02)", () => {
+  const { isInbound, sipNumbers } = require("../src/agent.js");
+  it("knows the lisna rule's rooms and reads the numbers off the caller", () => {
+    expect(isInbound(JSON.stringify({ kind: "platform", inbound: true }))).toBe(true);
+    expect(isInbound(JSON.stringify({ kind: "platform", callId: "a".repeat(24) }))).toBe(false);
+    expect(isInbound("not json")).toBe(false);
+    expect(sipNumbers({ attributes: { "sip.trunkPhoneNumber": "+12125550141", "sip.phoneNumber": "+15125550000" } })).toEqual({ to: "+12125550141", from: "+15125550000" });
+    expect(sipNumbers({})).toEqual({ to: "", from: "" });
+  });
+});

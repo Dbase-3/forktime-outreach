@@ -71,7 +71,7 @@ const DAY = 86_400_000;
 const CALL_BACK_LATE_MS = 60 * 60_000;
 
 type CampaignRow = Row<"Campaign">;
-type Ctx = { ws: Types.ObjectId; settings: WorkspaceSettings; flows: Flow[]; defs: FieldDef[]; numbers: { id: string; shared?: boolean }[]; dnc: Set<string>; audience?: FilterQuery<Row<"Contact">> };
+type Ctx = { ws: Types.ObjectId; settings: WorkspaceSettings; flows: Flow[]; defs: FieldDef[]; numbers: { id: string; shared?: boolean; real?: boolean; e164: string }[]; dnc: Set<string>; audience?: FilterQuery<Row<"Contact">> };
 
 @Injectable()
 export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
@@ -215,8 +215,8 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
   // ---- one campaign ----
 
   private async context(ws: Types.ObjectId): Promise<Ctx> {
-    const [settings, flows, defs, nums] = await Promise.all([this.data.settings(ws), this.data.flows(ws), this.data.defs(ws), this.numbers.find({ workspaceId: ws }, { _id: 1, shared: 1 }).lean()]);
-    return { ws, settings, flows, defs, numbers: nums.map((n) => ({ id: String(n._id), shared: n.shared })), dnc: dncSet(settings.doNotCall ?? [], countryOfZone(settings.timezone)) };
+    const [settings, flows, defs, nums] = await Promise.all([this.data.settings(ws), this.data.flows(ws), this.data.defs(ws), this.numbers.find({ workspaceId: ws }, { _id: 1, shared: 1, provider: 1, status: 1, e164: 1 }).lean()]);
+    return { ws, settings, flows, defs, numbers: nums.map((n) => ({ id: String(n._id), shared: n.shared, real: n.provider === "telnyx" && n.status === "active" && !n.shared, e164: n.e164 })), dnc: dncSet(settings.doNotCall ?? [], countryOfZone(settings.timezone)) };
   }
 
   private async pause(c: CampaignRow, reason: string) {
@@ -271,7 +271,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     const to = contact.phoneE164;
     if (!to) return skip("no_number");
     if (ctx.dnc.has(to)) return skip("do_not_call");
-    if (to === this.line.number) return skip("no_number");
+    if (to === this.line.number || ctx.numbers.some((n) => n.e164 === to)) return skip("no_number"); // one of our own lines
     // Still in the list and still matching the conditions (not for people another app sent: the link chose them).
     if (ctx.audience && e.source !== "link" && !(await this.contacts.exists({ $and: [ctx.audience, { _id: e.contactId }] }))) return skip("no_longer_matches");
 
@@ -294,8 +294,11 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     // The follow-up's own agent, if it has one, must be fit too.
     const agentId = e.agentId ? String(e.agentId) : cfg.agentId;
     if (e.agentId && agentProblem(ctx.flows.find((f) => f.id === agentId), ctx.defs, "The agent", ctx.numbers)) return skip("agent_unavailable");
-    const agentDoc = await this.agents.findOne({ _id: new Types.ObjectId(agentId), workspaceId: ctx.ws, deletedAt: null }, { publishedVersionId: 1, draft: 1 }).lean();
+    const agentDoc = await this.agents.findOne({ _id: new Types.ObjectId(agentId), workspaceId: ctx.ws, deletedAt: null }, { publishedVersionId: 1, draft: 1, numberId: 1 }).lean();
     if (!agentDoc?.publishedVersionId) return skip("agent_unavailable");
+    // The agent's own bought number when it has one (owner 2026-12-02), else the shared Lisna line.
+    const own = ctx.numbers.find((n) => n.id === String(agentDoc.numberId));
+    const fromNumber = own?.real ? own.e164 : this.line.number!;
 
     // Claim the try. Only one claimer wins; the try is counted now.
     const claimed = await this.enrollments.findOneAndUpdate({ _id: e._id, state: "waiting", nextAttemptAt: { $lte: now } }, { $set: { state: "dialling", lockedUntil: new Date(now.getTime() + CLAIM_MS) }, $inc: { attempt: 1 } }, { new: true }).lean();
@@ -303,7 +306,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
 
     let callId: Types.ObjectId;
     try {
-      const call = await this.calls.create({ workspaceId: ctx.ws, agentId: agentDoc._id, agentVersionId: agentDoc.publishedVersionId, campaignId: c._id, enrollmentId: claimed._id, attempt: claimed.attempt, contactId: e.contactId, direction: "outbound", fromNumber: this.line.number, toNumber: to, startedAt: now, live: true, test: false });
+      const call = await this.calls.create({ workspaceId: ctx.ws, agentId: agentDoc._id, agentVersionId: agentDoc.publishedVersionId, campaignId: c._id, enrollmentId: claimed._id, attempt: claimed.attempt, contactId: e.contactId, direction: "outbound", fromNumber, toNumber: to, startedAt: now, live: true, test: false });
       callId = call._id;
     } catch (err) {
       if ((err as { code?: number }).code !== 11000) throw err;
@@ -316,7 +319,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     this.live.emit(ctx.ws, { type: "campaign", id: String(c._id) });
     this.live.emit(ctx.ws, { type: "call", id: String(callId) });
     try {
-      await this.dialer.place({ callId: String(callId), to, from: this.line.number!, name: (agentDoc.draft as { name?: string })?.name ?? "Lisna" });
+      await this.dialer.place({ callId: String(callId), to, from: fromNumber, name: (agentDoc.draft as { name?: string })?.name ?? "Lisna" });
       this.log.log(`campaign ${String(c._id)}: ringing ${to.slice(0, -4)}•••• (try ${claimed.attempt})`);
     } catch (err) {
       this.log.warn(`campaign ${String(c._id)}: couldn't place call ${String(callId)}: ${err instanceof Error ? err.message : err}`);

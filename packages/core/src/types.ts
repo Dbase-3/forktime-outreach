@@ -324,6 +324,8 @@ export interface PhoneNumber {
   outboundOnly?: boolean;
   /** A made-up sample number: shown, but it can't call. */
   sample?: boolean;
+  /** Bought from the carrier for this workspace (owner 2026-12-02): it makes calls and its agent answers calls to it. */
+  real?: boolean;
 }
 
 export interface AppState {

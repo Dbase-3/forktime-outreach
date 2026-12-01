@@ -1,6 +1,18 @@
-import { Module } from "@nestjs/common";
+import { Inject, Logger, Module, type OnApplicationBootstrap } from "@nestjs/common";
+import { ENV, type Env } from "../../config/env";
+import { BillingModule } from "../billing/billing.module";
+import { InboundLine } from "./inbound-line.service";
+import { NumberBuying } from "./number-buying.service";
 import { NumbersController } from "./numbers.controller";
 import { SharedLine } from "./shared-line.service";
 
-@Module({ controllers: [NumbersController], providers: [SharedLine], exports: [SharedLine] })
-export class NumbersModule {}
+@Module({ imports: [BillingModule], controllers: [NumbersController], providers: [SharedLine, InboundLine, NumberBuying], exports: [SharedLine, InboundLine] })
+export class NumbersModule implements OnApplicationBootstrap {
+  constructor(private readonly inbound: InboundLine, @Inject(ENV) private readonly env: Env) {}
+
+  /** A trunk update that failed after a purchase is made good at the next start. */
+  onApplicationBootstrap() {
+    if (this.env.NODE_ENV === "test") return;
+    void this.inbound.sync().catch((err) => new Logger("NumbersModule").error(`inbound trunk sync: ${err instanceof Error ? err.message : err}`));
+  }
+}

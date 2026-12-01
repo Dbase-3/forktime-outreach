@@ -71,8 +71,8 @@ export class CampaignsController {
   }
 
   private async issues(ws: Types.ObjectId, c: Campaign) {
-    const [flows, defs, settings, aud, nums] = await Promise.all([this.data.flows(ws), this.data.defs(ws), this.data.settings(ws), this.audience(ws, c), this.numbers.find({ workspaceId: ws }, { _id: 1, shared: 1 }).lean()]);
-    return campaignIssues(c, { flows, defs, audienceCount: aud.count, workspace: settings, numbers: nums.map((n) => ({ id: String(n._id), shared: n.shared })) });
+    const [flows, defs, settings, aud, nums] = await Promise.all([this.data.flows(ws), this.data.defs(ws), this.data.settings(ws), this.audience(ws, c), this.numbers.find({ workspaceId: ws }, { _id: 1, shared: 1, provider: 1, status: 1 }).lean()]);
+    return campaignIssues(c, { flows, defs, audienceCount: aud.count, workspace: settings, numbers: nums.map((n) => ({ id: String(n._id), shared: n.shared, real: n.provider === "telnyx" && n.status === "active" && !n.shared })) });
   }
 
   @Get()

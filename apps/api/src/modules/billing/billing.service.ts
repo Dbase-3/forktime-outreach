@@ -209,6 +209,30 @@ export class BillingService {
     return again?.billing?.customerId ?? c.id;
   }
 
+  /**
+   * Charge for `count` extra numbers on the workspace's subscription (owner 2026-12-02: 10 a month each,
+   * in the subscription's currency). 0 removes the line. Stripe prorates the change. An exempt workspace,
+   * or one without a subscription, isn't charged.
+   */
+  async setExtraNumbers(ws: Types.ObjectId, count: number): Promise<void> {
+    if (!this.on) return;
+    const w = await this.workspaces.findById(ws, { billing: 1, createdAt: 1 }).lean();
+    if (!w || this.exempt(w) || !w.billing?.subscriptionId) return;
+    const stripe = this.stripe();
+    const sub = await stripe.subscriptions.retrieve(w.billing.subscriptionId);
+    if (!(WORKING_STATUSES as readonly string[]).includes(sub.status)) return;
+    const item = sub.items.data.find((i) => i.price.lookup_key === PRICE_KEYS.extraNumber);
+    if (count <= 0) {
+      if (item) await stripe.subscriptionItems.del(item.id, { proration_behavior: "create_prorations" });
+    } else if (item) {
+      if (item.quantity !== count) await stripe.subscriptionItems.update(item.id, { quantity: count, proration_behavior: "create_prorations" });
+    } else {
+      const { extraNumber } = await this.loadPrices();
+      await stripe.subscriptionItems.create({ subscription: sub.id, price: extraNumber.id, quantity: count, proration_behavior: "create_prorations" });
+    }
+    await this.syncSubscription(sub.id);
+  }
+
   // ---- keeping our copy right ----
 
   /** Read a subscription from Stripe and copy it onto its workspace. */

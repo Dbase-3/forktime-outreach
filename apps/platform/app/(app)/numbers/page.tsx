@@ -1,32 +1,43 @@
 "use client";
 
-// Every number in the workspace and the agent using it (one agent per number).
-// For now that's the shared Lisna line (outbound only) plus any old sample
-// numbers; buying numbers comes later (owner 2026-11-28). A sample number no
-// agent uses can be removed; the Lisna line can't.
+// Every number in the workspace and the agent using it (one agent per number): your own numbers (owner
+// 2026-12-02: one comes with the subscription, extra ones 10 a month, any country), the shared Lisna line
+// (makes calls, doesn't take them) and any old sample numbers. A number no agent uses can be released;
+// the Lisna line can't.
 
-import { Phone, Trash2 } from "lucide-react";
+import { Phone, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { relativeTime } from "@outreach/core/format";
 import { numberOwner } from "@outreach/core/numbers";
 import { releaseNumber } from "@/lib/actions";
 import { useApp } from "@/lib/store";
-import { byUse, describeNumber } from "@/components/numbers/number-picker";
+import { GetNumber, byUse, describeNumber } from "@/components/numbers/number-picker";
 import { Popover } from "@/components/popover";
-import { EmptyState, PageHeader } from "@/components/ui";
+import { EmptyState, PageHeader, Sheet } from "@/components/ui";
 
 export default function NumbersPage() {
   const app = useApp();
   const [releasing, setReleasing] = useState<string | null>(null);
+  const [getting, setGetting] = useState(false);
+  const [released, setReleased] = useState<string | null>(null);
+  const mine = app.numbers.filter((n) => n.real).length;
   const numbers = [...app.numbers].sort(byUse);
   const free = numbers.filter((n) => !numberOwner(app.flows, n.id)).length;
 
   return (
     <div className="max-w-4xl">
-      <PageHeader title="Numbers" subtitle="Each number belongs to one agent at a time. For now your agents call from the Lisna line; it can't take calls yet, and getting your own numbers comes later." />
+      <PageHeader
+        title="Numbers"
+        subtitle={mine ? "Each number belongs to one agent at a time. Your own numbers make and answer calls." : "Your first number comes with your plan. It makes and answers calls for the agent you give it to."}
+        actions={<button type="button" className="btn-primary" onClick={() => setGetting(true)}><Plus size={14} /> Get a number</button>}
+      />
+      <Sheet open={getting} onClose={() => setGetting(false)} title="Get a number">
+        <GetNumber onAdded={() => setGetting(false)} />
+      </Sheet>
+      {released && <p className="mb-3 text-sm text-rose-700 dark:text-rose-400" role="alert">{released}</p>}
       {numbers.length === 0 ? (
-        <EmptyState icon={<Phone size={20} />} title="No numbers yet" body="The Lisna line appears here once phone calls are set up." />
+        <EmptyState icon={<Phone size={20} />} title="No numbers yet" body="Get your first number: it comes with your plan." action={<button type="button" className="btn-primary" onClick={() => setGetting(true)}><Plus size={14} /> Get a number</button>} />
       ) : (
         <>
           <p className="mb-2 text-xs text-fg-3">{numbers.length} {numbers.length === 1 ? "number" : "numbers"} · {free} not in use</p>
@@ -63,7 +74,7 @@ export default function NumbersPage() {
                             trigger={<button type="button" className="btn-icon h-8 w-8 hover:text-rose-600" aria-label={`Release ${n.display}`}><Trash2 size={15} /></button>}
                           >
                             <div className="text-sm font-medium">Release {n.display}?</div>
-                            <p className="mt-1 text-xs text-fg-3">It leaves your workspace and may not be available again.</p>
+                            <p className="mt-1 text-xs text-fg-3">{n.real ? "It goes back to the phone company and stops costing you. Calls to it stop, and you may not get it back." : "It leaves your workspace and may not be available again."}</p>
                             <div className="mt-3 flex justify-end gap-2">
                               <button type="button" className="btn-ghost h-8 px-3 text-sm" onClick={() => setReleasing(null)}>Keep</button>
                               <button
@@ -71,7 +82,10 @@ export default function NumbersPage() {
                                 className="btn-primary h-8 px-3 text-sm"
                                 onClick={async () => {
                                   try {
+                                    setReleased(null);
                                     await releaseNumber(n.id);
+                                  } catch (err) {
+                                    setReleased(err instanceof Error ? err.message : "It couldn't be released. Try again.");
                                   } finally {
                                     setReleasing(null);
                                   }

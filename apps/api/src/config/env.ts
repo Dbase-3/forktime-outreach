@@ -46,6 +46,19 @@ const EnvSchema = z.object({
   /** Phone calls ringing or talking at once across the whole platform. */
   PHONE_CALLS_MAX: z.coerce.number().int().min(1).max(50).default(3),
   /**
+   * Buying real numbers (owner 2026-12-02: one comes with the subscription, extra ones 10 a month, any country
+   * Telnyx sells in). On Forktime's Telnyx account; a bought number is put on TELNYX_CONNECTION_ID (the
+   * connection that sends calls to LiveKit) and on Lisna's own LiveKit inbound trunk (made on the first buy).
+   * NUMBER_BUY=on to spend money; otherwise production refuses and elsewhere sample numbers are handed out.
+   */
+  TELNYX_API_KEY: z.string().optional(),
+  TELNYX_CONNECTION_ID: z.string().optional(),
+  NUMBER_BUY: z.enum(["on", "off"]).default("off"),
+  /** The most a number may cost us a month (USD), so an expensive country can't slip through. */
+  NUMBER_MAX_MONTHLY_USD: z.coerce.number().min(0.5).max(100).default(8),
+  /** Numbers bought across Lisna in 24 hours, at most. */
+  NUMBER_BUY_DAILY_CAP: z.coerce.number().int().min(1).max(500).default(20),
+  /**
    * Call recordings (owner 2026-12-01: every welcome says the call is recorded): LiveKit Egress writes
    * each call's audio to this S3-compatible bucket (the outreach agent's), under lisna/. Unset = not recorded.
    */

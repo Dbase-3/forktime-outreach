@@ -51,12 +51,12 @@ describe("calling a phone from the line", () => {
     const call = (to: string) => w.agent.post(`${w.ws}/agents/${agentId}/phone-call`).send({ to });
 
     await agents.updateOne({ _id: new Types.ObjectId(agentId) }, { $unset: { numberId: 1 } });
-    expect((await call("+61400111222").expect(422)).body.error.message).toMatch(/Lisna line first/);
+    expect((await call("+61400111222").expect(422)).body.error.message).toMatch(/real number first/);
 
     const line = ((await w.agent.get(`${w.ws}/numbers`)).body as Num[]).find((n) => n.shared)!;
     await agents.updateOne({ _id: new Types.ObjectId(agentId) }, { $set: { numberId: new Types.ObjectId(line.id) } });
     expect((await call("12345").expect(422)).body.error.message).toMatch(/isn't a phone number/);
-    expect((await call(LINE).expect(422)).body.error.message).toMatch(/Lisna line itself/);
+    expect((await call(LINE).expect(422)).body.error.message).toMatch(/agent.s own number/);
     await workspaces.updateOne({ _id: new Types.ObjectId(w.id) }, { $set: { "settings.doNotCall": ["0400 999 888"] } });
     expect((await call("+61400999888").expect(422)).body.error.message).toMatch(/do-not-call/);
 

@@ -12,6 +12,8 @@ import { relativeTime } from "@outreach/core/format";
 import { numberOwner } from "@outreach/core/numbers";
 import { releaseNumber } from "@/lib/actions";
 import { me, useApp } from "@/lib/store";
+import { PLAN, money } from "@outreach/core/billing";
+import { useBilling } from "@/components/billing";
 import { GetNumber, byUse, describeNumber } from "@/components/numbers/number-picker";
 import { WaitingRequests } from "@/components/numbers/number-requests";
 import { Popover } from "@/components/popover";
@@ -25,6 +27,10 @@ export default function NumbersPage() {
   const mine = app.numbers.filter((n) => n.real).length;
   const numbers = [...app.numbers].sort(byUse);
   const free = numbers.filter((n) => !numberOwner(app.flows, n.id)).length;
+  // What each of your own numbers costs: the oldest comes with the plan, the rest are extra (none for workspaces that don't pay).
+  const { data: billing } = useBilling();
+  const included = [...app.numbers].filter((n) => n.real).sort((a, b) => a.addedAt.localeCompare(b.addedAt))[0]?.id;
+  const priceOf = (n: (typeof numbers)[number]) => (!n.real || !billing?.required ? null : n.id === included ? "Included in your plan" : `${money(PLAN.extraNumberMonthly, billing.currency)} a month`);
 
   return (
     <div className="max-w-4xl">
@@ -65,7 +71,7 @@ export default function NumbersPage() {
                     <tr key={n.id}>
                       <td className="px-4 py-3">
                         <span className="block truncate font-mono font-medium">{n.display}</span>
-                        <span className="block truncate text-xs text-fg-3">{describeNumber(n)}</span>
+                        <span className="block truncate text-xs text-fg-3">{[describeNumber(n), priceOf(n)].filter(Boolean).join(" · ")}</span>
                       </td>
                       <td className="px-4 py-3">
                         {owner ? <Link href={`/agents/${owner.id}`} className="block truncate font-medium hover:underline">{owner.name}</Link> : <span className="text-fg-3">Not in use</span>}

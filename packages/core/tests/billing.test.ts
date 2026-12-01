@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callBlock, calendarMonth, currencyOf, minutesLeft, minutesOf, money, subscribeBlock, type BillingInfo } from "../src/billing";
+import { callBlock, calendarMonth, currencyOf, minutesLeft, minutesOf, minutesState, money, subscribeBlock, type BillingInfo } from "../src/billing";
 
 const base: BillingInfo = {
   required: true,
@@ -75,5 +75,17 @@ describe("real numbers (owner 2026-12-02)", () => {
     const all = allCountries();
     expect(all.length).toBeGreaterThan(200);
     expect(all.find((c) => c.code === "AU")?.label).toBe("Australia");
+  });
+});
+
+describe("minutesState", () => {
+  const at = (usedMin: number) => minutesState({ usedSeconds: usedMin * 60, includedSeconds: 250 * 60 });
+  it("plenty above a quarter left, low at a quarter or less, out under a minute", () => {
+    expect(at(0)).toBe("plenty");
+    expect(at(187)).toBe("plenty"); // 63 left
+    expect(at(188)).toBe("low"); // 62 left, under a quarter
+    expect(at(249)).toBe("low"); // 1 left
+    expect(at(249.5)).toBe("out"); // 30 s left: no whole minute
+    expect(at(300)).toBe("out");
   });
 });

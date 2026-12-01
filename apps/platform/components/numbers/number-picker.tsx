@@ -200,7 +200,7 @@ export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
                   <Phone size={14} className="shrink-0 text-fg-4" />
                   <div className="min-w-0 flex-1">
                     <div className="font-mono text-sm">{o.display}</div>
-                    <div className="truncate text-xs text-fg-3">{[o.locality, o.price === "included" ? "Included with your plan" : extraPrice].filter(Boolean).join(" · ")}</div>
+                    <div className="truncate text-xs text-fg-3">{[o.locality, o.price === "included" ? "Included with your plan, no extra charge" : extraPrice].filter(Boolean).join(" · ")}</div>
                   </div>
                   <button type="button" className="btn-secondary h-8 px-3 text-sm" disabled={buying} onClick={() => setConfirm(o)}>
                     Get it
@@ -208,7 +208,7 @@ export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
                 </div>
                 {confirm?.e164 === o.e164 && (
                   <div className="mt-2.5 rounded-lg border border-line bg-subtle/60 p-3 text-sm">
-                    <p>{o.price === "included" ? `${o.display} comes with your plan.` : `${o.display} adds ${extraPrice} to your subscription.`} It makes and answers calls for the agent you give it to.</p>
+                    <p>{o.price === "included" ? `${o.display} comes with your plan: no extra charge.` : `${o.display} adds ${extraPrice} to your subscription. The rest of this month is charged to your card now.`} It makes and answers calls for the agent you give it to.</p>
                     <div className="mt-2.5 flex gap-2">
                       <button type="button" className="btn-primary h-8 px-3 text-sm" disabled={buying} onClick={() => void buy(o)}>
                         {buying ? <><Loader2 size={14} className="animate-spin" /> Getting it…</> : <><Check size={14} /> Get {o.display}</>}

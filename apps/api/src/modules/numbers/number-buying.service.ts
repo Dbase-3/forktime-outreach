@@ -12,7 +12,7 @@ import { CARRIER_KIND, KIND_LABEL, extraNumbers, nextNumberIs, type NumberKind }
 import { ENV, type Env } from "../../config/env";
 import { ApiError, conflict, notFound, unprocessable } from "../../common/errors";
 import type { M } from "../../db/models";
-import { BillingService } from "../billing/billing.service";
+import { BillingService, isCardRefusal } from "../billing/billing.service";
 import { InboundLine } from "./inbound-line.service";
 import { TelnyxClient, TelnyxError } from "./telnyx";
 
@@ -20,6 +20,7 @@ const ORDER_WAIT_MS = 30_000;
 const ORDER_POLL_MS = 2_000;
 const OFFER_TTL_MS = 20 * 60_000;
 const DAY_MS = 86_400_000;
+const cardRefused = (message: string) => new ApiError(402, "card_refused", message);
 
 export interface NumberOffer {
   e164: string;
@@ -150,14 +151,33 @@ export class NumberBuying {
     const doc = await this.numbers.create({ workspaceId: ws, e164, display: displayOf(e164), country: offer.country, kind: offer.kind, area: offer.area, provider: "telnyx", providerId: found?.id, status: "active", monthlyUsd: offer.monthlyUsd, boughtAt: new Date() });
     this.shown.get(String(ws))?.delete(e164);
     this.log.log(`bought ${e164} for workspace ${String(ws)} ($${offer.monthlyUsd}/month to us)`);
-    await this.settle(ws, e164);
+    if (!(await this.settle(ws, e164))) {
+      // Their card was refused for the extra number: it goes straight back to Telnyx.
+      await this.numbers.deleteOne({ _id: doc._id });
+      const id = found?.id ?? (await telnyx.find(e164).catch(() => null))?.id;
+      const handBack = id ? telnyx.release(id) : Promise.reject(new Error("not found on the account"));
+      await handBack.catch((err) => this.log.error(`${e164}: card refused, but Telnyx didn't take it back; release it by hand: ${err instanceof Error ? err.message : err}`));
+      await this.inbound.sync().catch(() => undefined);
+      throw cardRefused("Your card didn't go through for the extra number, so it wasn't added. Update your card in Settings → Billing and try again.");
+    }
     return doc.toObject();
   }
 
-  /** After a number arrives or goes: Lisna's inbound trunk lists exactly the bought numbers, and the subscription charges the extras. */
-  private async settle(ws: Types.ObjectId, e164: string) {
+  /**
+   * After a number arrives or goes: Lisna's inbound trunk lists exactly the bought numbers, and the
+   * subscription charges the extras. False only when the card was refused for an added number (the caller
+   * takes it back); any other failure is logged and the number stays (the charge is fixed by hand).
+   */
+  private async settle(ws: Types.ObjectId, e164: string): Promise<boolean> {
     await this.inbound.sync().catch((err) => this.log.error(`${e164}: inbound trunk not updated (fixed at the next start): ${err instanceof Error ? err.message : err}`));
-    await this.billing.setExtraNumbers(ws, extraNumbers(await this.owned(ws))).catch((err) => this.log.error(`${e164}: extra-number charge not updated for workspace ${String(ws)}: ${err instanceof Error ? err.message : err}`));
+    try {
+      await this.billing.setExtraNumbers(ws, extraNumbers(await this.owned(ws)));
+      return true;
+    } catch (err) {
+      if (isCardRefusal(err)) return false;
+      this.log.error(`${e164}: extra-number charge not updated for workspace ${String(ws)}: ${err instanceof Error ? err.message : err}`);
+      return true;
+    }
   }
 
   /**
@@ -194,7 +214,12 @@ export class NumberBuying {
     }
     const doc = await this.numbers.create({ workspaceId: ws, e164, display: displayOf(e164), country: o.country, kind: o.kind, area: o.area, provider: "telnyx", providerId: found.id, status: "active", boughtAt: new Date() });
     this.log.log(`attached ${e164} to workspace ${String(ws)} (bought by hand)`);
-    await this.settle(ws, e164);
+    if (!(await this.settle(ws, e164))) {
+      // Their card was refused: it stays on the Telnyx account (the documents were done), not in the workspace.
+      await this.numbers.deleteOne({ _id: doc._id });
+      await this.inbound.sync().catch(() => undefined);
+      throw cardRefused("Their card was refused for the extra number, so it wasn't given. It's still on the Telnyx account; try again once they've updated their card.");
+    }
     return doc.toObject();
   }
 

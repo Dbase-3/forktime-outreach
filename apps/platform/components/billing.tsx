@@ -9,7 +9,7 @@ import clsx from "clsx";
 import { Check, Loader2 } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { PLAN, callBlock, minutesLeft, minutesOf, money, type BillingInfo } from "@outreach/core/billing";
+import { PLAN, callBlock, minutesLeft, minutesOf, minutesState, money, type BillingInfo, type MinutesState } from "@outreach/core/billing";
 import { ApiError, ws } from "@/lib/api";
 import { useApp } from "@/lib/store";
 import { LisnaLogo } from "./brand";
@@ -99,6 +99,39 @@ function CallsHeldBanner({ info }: { info: BillingInfo }) {
       <span className="flex-1">{why}</span>
       <Link href="/settings/billing" className="font-medium underline underline-offset-2">Billing</Link>
     </div>
+  );
+}
+
+/** The minutes' colours: the app's status shades (text tokens checked for contrast in both themes). */
+const MINUTES_TONE: Record<MinutesState, { text: string; dot: string; bar: string }> = {
+  plenty: { text: "text-emerald-700 dark:text-emerald-400", dot: "bg-emerald-500", bar: "bg-accent" },
+  low: { text: "text-amber-800 dark:text-amber-400", dot: "bg-amber-500", bar: "bg-amber-500" },
+  out: { text: "text-rose-700 dark:text-rose-400", dot: "bg-rose-600", bar: "bg-rose-600" },
+};
+
+/**
+ * Minutes left this month, always in the top bar (owner 2026-12-02: "so people consistently see it"), green
+ * with plenty, amber at a quarter or less, red when used up; opens Billing. Nothing for workspaces that
+ * don't pay (no limit). `compact` = phones.
+ */
+export function MinutesLeft({ compact = false }: { compact?: boolean }) {
+  const { data } = useBilling();
+  if (!data || !data.required || !data.active) return null;
+  const left = minutesLeft(data);
+  const tone = MINUTES_TONE[minutesState(data)];
+  const label = `${left} of ${PLAN.minutes} call minutes left this month`;
+  const link = (
+    <Link href="/settings/billing" title={label} aria-label={label} className={clsx("flex items-center gap-1.5 rounded font-mono text-2xs font-medium uppercase tracking-[0.08em] transition-opacity hover:opacity-80", tone.text, compact && "px-2")}>
+      <span className={clsx("h-1.5 w-1.5 rounded-[1px]", tone.dot)} />
+      {compact ? `${left} min` : `${left} / ${data.includedSeconds / 60} min left`}
+    </Link>
+  );
+  if (compact) return link;
+  return (
+    <>
+      {link}
+      <span className="h-3 w-px bg-line" aria-hidden />
+    </>
   );
 }
 
@@ -219,7 +252,7 @@ export function BillingPanel() {
           {used} of {included} used{info.required ? ` · ${left} left` : ""}
         </div>
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={included} aria-valuenow={used} aria-label="Minutes used">
-          <div className={clsx("h-full rounded-full", share >= 1 ? "bg-rose-600" : share >= 0.9 ? "bg-amber-500" : "bg-accent")} style={{ width: `${Math.round(share * 100)}%` }} />
+          <div className={clsx("h-full rounded-full", MINUTES_TONE[minutesState(info)].bar)} style={{ width: `${Math.round(share * 100)}%` }} />
         </div>
         <p className="mt-3 text-sm text-fg-3">Phone-call talk time, from when they pick up. Trying an agent in the browser doesn&apos;t count. When the minutes are used up, phone calls and campaigns wait until it resets.</p>
       </section>

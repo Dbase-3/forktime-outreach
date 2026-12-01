@@ -10,7 +10,7 @@ import { LisnaLogo } from "./brand";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useEffect, useState, type ReactNode } from "react";
-import { BillingGate } from "./billing";
+import { BillingGate, MinutesLeft } from "./billing";
 import { boot, dismissSaveProblem, flush, loadWorkspace, me, useApp, useSaveProblem, useSaving, useStatus } from "@/lib/store";
 import { request, ws } from "@/lib/api";
 import { useRouter } from "next/navigation";
@@ -305,6 +305,7 @@ function Breadcrumbs() {
         ))}
       </nav>
       <div className="flex items-center gap-4">
+        <MinutesLeft />
         <span className="metric-label">Current status</span>
         <span className="flex items-center gap-1.5 font-mono text-2xs font-medium uppercase tracking-[0.08em] text-emerald-700 dark:text-emerald-400">
           <span className="h-1.5 w-1.5 rounded-[1px] bg-emerald-500" />
@@ -325,6 +326,7 @@ function MobileTopBar({ onSearch }: { onSearch: () => void }) {
     <header className="sticky top-0 z-30 flex h-12 items-center justify-between border-b border-line bg-background/80 px-4 backdrop-blur-md lg:hidden">
       <Brand />
       <div className="flex items-center">
+        <MinutesLeft compact />
         <button type="button" className="btn-icon" onClick={onSearch} aria-label="Search">
           <Search size={16} />
         </button>

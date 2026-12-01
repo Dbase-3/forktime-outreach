@@ -58,6 +58,17 @@ export const minutesOf = (seconds: number) => Math.ceil(Math.max(0, seconds) / 6
 /** Whole minutes left this period (0 once used up). */
 export const minutesLeft = (b: Pick<BillingInfo, "usedSeconds" | "includedSeconds">) => Math.max(0, Math.floor((b.includedSeconds - b.usedSeconds) / 60));
 
+/**
+ * How the minutes stand, for the colour wherever they're shown (the top bar, Billing): plenty, low (a quarter
+ * or less left: time to watch), or used up (phone calls wait for the renewal).
+ */
+export type MinutesState = "plenty" | "low" | "out";
+export function minutesState(b: Pick<BillingInfo, "usedSeconds" | "includedSeconds">): MinutesState {
+  const left = b.includedSeconds - b.usedSeconds;
+  if (left < 60) return "out";
+  return left <= b.includedSeconds / 4 ? "low" : "plenty";
+}
+
 const day = (iso: string) => new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(iso));
 
 /** Why the workspace can't use Lisna at all right now (not subscribed), or null. */

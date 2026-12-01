@@ -97,9 +97,25 @@ const stripe = {
       items: { data: [{ id: "si_plan", quantity: 1, price: { lookup_key: "lisna_monthly" }, current_period_start: now - 86_400, current_period_end: now + 29 * 86_400 }, ...(items.get(id) ?? []).map((i) => ({ ...i, current_period_start: now - 86_400, current_period_end: now + 29 * 86_400 }))] },
     }),
   },
+  // How each change was charged; `declineNext` refuses the card the way Stripe does for error_if_incomplete.
+  changes: [] as { quantity: number; proration_behavior?: string; payment_behavior?: string }[],
+  declineNext: false,
+  refuse() {
+    if (!stripe.declineNext) return;
+    stripe.declineNext = false;
+    throw Object.assign(new Error("Your card was declined."), { type: "StripeCardError", statusCode: 402 });
+  },
   subscriptionItems: {
-    create: async (o: { subscription: string; price: string; quantity: number }) => void items.set(o.subscription, [{ id: `si_x_${o.subscription}`, quantity: o.quantity, price: { lookup_key: "lisna_extra_number" } }]),
-    update: async (id: string, o: { quantity: number }) => void [...items.values()].flat().filter((i) => i.id === id).forEach((i) => (i.quantity = o.quantity)),
+    create: async (o: { subscription: string; price: string; quantity: number; proration_behavior?: string; payment_behavior?: string }) => {
+      stripe.refuse();
+      stripe.changes.push({ quantity: o.quantity, proration_behavior: o.proration_behavior, payment_behavior: o.payment_behavior });
+      items.set(o.subscription, [{ id: `si_x_${o.subscription}`, quantity: o.quantity, price: { lookup_key: "lisna_extra_number" } }]);
+    },
+    update: async (id: string, o: { quantity: number; proration_behavior?: string; payment_behavior?: string }) => {
+      if (o.payment_behavior) stripe.refuse();
+      stripe.changes.push({ quantity: o.quantity, proration_behavior: o.proration_behavior, payment_behavior: o.payment_behavior });
+      [...items.values()].flat().filter((i) => i.id === id).forEach((i) => (i.quantity = o.quantity));
+    },
     del: async (id: string) => void [...items].forEach(([k, v]) => items.set(k, v.filter((i) => i.id !== id))),
   },
 };
@@ -210,6 +226,30 @@ describe("real numbers (owner 2026-12-02)", () => {
     await w.agent.delete(`${w.ws}/numbers/${first.id}`).expect(200);
     expect(sip.trunks.size).toBe(0);
     expect(sip.rules.size).toBe(0);
+  });
+
+  it("an extra number is charged at once; a refused card gives it straight back to Telnyx", async () => {
+    const w = await subscribed("charge-now@example.com");
+    stock.set("+12125550141", 1).set("+12125550142", 1).set("+12125550143", 1);
+    await w.agent.post(`${w.ws}/numbers/search`).send({ country: "US", kind: "local" }).expect(201);
+    await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550141" }).expect(201); // included
+    const before = stripe.changes.length;
+    await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550142" }).expect(201);
+    expect(stripe.changes.slice(before)).toEqual([{ quantity: 1, proration_behavior: "always_invoice", payment_behavior: "error_if_incomplete" }]);
+
+    stripe.declineNext = true;
+    const res = await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550143" });
+    expect(res.status).toBe(402);
+    expect(res.body.error).toMatchObject({ code: "card_refused" });
+    expect(await numbers.exists({ e164: "+12125550143" })).toBeNull();
+    expect(telnyx.released).toContain("pn_12125550143");
+    expect([...sip.trunks.values()].flatMap((t) => t.numbers)).not.toContain("+12125550143");
+    expect(items.get(w.sub)).toEqual([expect.objectContaining({ quantity: 1 })]); // still just the one extra
+
+    // Giving one back is credited on the next invoice, not charged.
+    const list = (await w.agent.get(`${w.ws}/numbers`)).body as { id: string; e164: string }[];
+    await w.agent.delete(`${w.ws}/numbers/${list.find((n) => n.e164 === "+12125550142")!.id}`).expect(200);
+    await w.agent.delete(`${w.ws}/numbers/${list.find((n) => n.e164 === "+12125550141")!.id}`).expect(200);
   });
 
   it("a number Telnyx refuses isn't saved; an order with no answer says to check before trying again", async () => {

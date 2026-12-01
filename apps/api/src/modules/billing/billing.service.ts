@@ -222,13 +222,17 @@ export class BillingService {
     const sub = await stripe.subscriptions.retrieve(w.billing.subscriptionId);
     if (!(WORKING_STATUSES as readonly string[]).includes(sub.status)) return;
     const item = sub.items.data.find((i) => i.price.lookup_key === PRICE_KEYS.extraNumber);
+    // A new number is paid for at once (owner 2026-12-02: we pay Telnyx the day we buy): the rest of this
+    // month is invoiced and charged now, and a refused card refuses the change (Stripe answers 402, see
+    // isCardRefusal). One given back is credited to the next invoice.
+    const more = { proration_behavior: "always_invoice", payment_behavior: "error_if_incomplete" } as const;
     if (count <= 0) {
       if (item) await stripe.subscriptionItems.del(item.id, { proration_behavior: "create_prorations" });
     } else if (item) {
-      if (item.quantity !== count) await stripe.subscriptionItems.update(item.id, { quantity: count, proration_behavior: "create_prorations" });
+      if (item.quantity !== count) await stripe.subscriptionItems.update(item.id, { quantity: count, ...(count > (item.quantity ?? 0) ? more : { proration_behavior: "create_prorations" }) });
     } else {
       const { extraNumber } = await this.loadPrices();
-      await stripe.subscriptionItems.create({ subscription: sub.id, price: extraNumber.id, quantity: count, proration_behavior: "create_prorations" });
+      await stripe.subscriptionItems.create({ subscription: sub.id, price: extraNumber.id, quantity: count, ...more });
     }
     await this.syncSubscription(sub.id);
   }
@@ -300,4 +304,10 @@ export function subscriptionOfEvent(event: Stripe.Event): string | null {
     default:
       return null;
   }
+}
+
+/** Stripe refused to charge the card for a change (402: declined, or the bank wants the customer to confirm). */
+export function isCardRefusal(err: unknown): boolean {
+  const e = err as { statusCode?: number; type?: string } | null;
+  return Boolean(e && (e.statusCode === 402 || e.type === "StripeCardError"));
 }

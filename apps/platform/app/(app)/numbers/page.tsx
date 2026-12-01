@@ -5,14 +5,15 @@
 // (makes calls, doesn't take them) and any old sample numbers. A number no agent uses can be released;
 // the Lisna line can't.
 
-import { Phone, Plus, Trash2 } from "lucide-react";
+import { Inbox, Phone, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { relativeTime } from "@outreach/core/format";
 import { numberOwner } from "@outreach/core/numbers";
 import { releaseNumber } from "@/lib/actions";
-import { useApp } from "@/lib/store";
+import { me, useApp } from "@/lib/store";
 import { GetNumber, byUse, describeNumber } from "@/components/numbers/number-picker";
+import { WaitingRequests } from "@/components/numbers/number-requests";
 import { Popover } from "@/components/popover";
 import { EmptyState, PageHeader, Sheet } from "@/components/ui";
 
@@ -30,11 +31,17 @@ export default function NumbersPage() {
       <PageHeader
         title="Numbers"
         subtitle={mine ? "Each number belongs to one agent at a time. Your own numbers make and answer calls." : "Your first number comes with your plan. It makes and answers calls for the agent you give it to."}
-        actions={<button type="button" className="btn-primary" onClick={() => setGetting(true)}><Plus size={14} /> Get a number</button>}
+        actions={
+          <>
+            {me()?.team && <Link href="/numbers/requests" className="btn-ghost"><Inbox size={14} /> Requests (team)</Link>}
+            <button type="button" className="btn-primary" onClick={() => setGetting(true)}><Plus size={14} /> Get a number</button>
+          </>
+        }
       />
       <Sheet open={getting} onClose={() => setGetting(false)} title="Get a number">
         <GetNumber onAdded={() => setGetting(false)} />
       </Sheet>
+      <WaitingRequests />
       {released && <p className="mb-3 text-sm text-rose-700 dark:text-rose-400" role="alert">{released}</p>}
       {numbers.length === 0 ? (
         <EmptyState icon={<Phone size={20} />} title="No numbers yet" body="Get your first number: it comes with your plan." action={<button type="button" className="btn-primary" onClick={() => setGetting(true)}><Plus size={14} /> Get a number</button>} />

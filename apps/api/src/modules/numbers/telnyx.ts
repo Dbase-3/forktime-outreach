@@ -71,12 +71,17 @@ export class TelnyxClient {
     return r.data.status;
   }
 
-  /** The account's own record of a number (its id, for releasing it), or null. */
-  async find(e164: string): Promise<{ id: string; connectionId: string | null } | null> {
+  /** The account's own record of a number (its id, for releasing it; `status` "active" once it works), or null. */
+  async find(e164: string): Promise<{ id: string; connectionId: string | null; status?: string } | null> {
     const q = new URLSearchParams({ "filter[phone_number]": e164 });
-    const r = await this.call<{ data?: { id: string; connection_id?: string | null }[] }>("GET", `/phone_numbers?${q}`);
+    const r = await this.call<{ data?: { id: string; connection_id?: string | null; status?: string }[] }>("GET", `/phone_numbers?${q}`);
     const n = r.data?.[0];
-    return n ? { id: n.id, connectionId: n.connection_id ?? null } : null;
+    return n ? { id: n.id, connectionId: n.connection_id ?? null, status: n.status } : null;
+  }
+
+  /** Put a number on a connection (where its calls go). */
+  async setConnection(id: string, connectionId: string): Promise<void> {
+    await this.call("PATCH", `/phone_numbers/${encodeURIComponent(id)}`, { connection_id: connectionId });
   }
 
   /** Give a number back to Telnyx (it stops costing anything). */

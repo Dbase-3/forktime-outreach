@@ -90,3 +90,21 @@ export function inviteEmail(o: { to: string; workspace: string; inviter: string;
     text: `${o.inviter} invited you to ${o.workspace} on Lisna.\n\nSign in with this email address to join: ${url}\n\nLisna · AI phone agents that answer and call for your business.`,
   };
 }
+
+/** A number the team set up by hand (countries that need documents) is in the workspace. */
+export function numberReadyEmail(o: { to: string; workspace: string; display: string; country: string; appUrl: string }): Email {
+  const url = `${o.appUrl.replace(/\/$/, "")}/numbers`;
+  const body = [
+    p(`Your ${esc(o.country)} number for <strong style="color:${C.fg};font-weight:600;">${esc(o.workspace)}</strong> is ready:`),
+    `<p style="margin:0 0 20px;font-family:${MONO};font-size:22px;line-height:30px;font-weight:600;color:${C.fg};">${esc(o.display)}</p>`,
+    p("Give it to an agent and calls to it reach that agent. It also makes that agent&rsquo;s calls."),
+    `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px;"><tr>
+      <td style="background:${C.fg};border-radius:10px;"><a href="${url}" style="display:inline-block;padding:12px 20px;font-family:${SANS};font-size:14px;line-height:20px;font-weight:500;color:#ffffff;text-decoration:none;">Open Numbers</a></td>
+    </tr></table>`,
+  ].join("\n");
+  return {
+    subject: `Your ${o.country} number is ready`,
+    html: layout({ appUrl: o.appUrl, preheader: `${o.display} is in ${o.workspace}.`, label: "Phone number", title: "Your number is ready", body, to: o.to }),
+    text: `Your ${o.country} number for ${o.workspace} is ready: ${o.display}\n\nGive it to an agent and calls to it reach that agent: ${url}\n\nLisna · AI phone agents that answer and call for your business.`,
+  };
+}

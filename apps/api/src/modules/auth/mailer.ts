@@ -5,7 +5,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { Resend } from "resend";
 import { ENV, type Env } from "../../config/env";
 import { ApiError } from "../../common/errors";
-import { codeEmail, inviteEmail, type Email } from "./emails";
+import { codeEmail, inviteEmail, numberReadyEmail, type Email } from "./emails";
 
 @Injectable()
 export class Mailer {
@@ -37,6 +37,21 @@ export class Mailer {
     const m = inviteEmail({ to: email, workspace, inviter, appUrl: this.assets });
     // The button goes to this app's own sign-in, wherever it runs.
     await this.send(email, { ...m, html: m.html.split(`${this.assets.replace(/\/$/, "")}/sign-in`).join(`${this.env.APP_URL.replace(/\/$/, "")}/sign-in`) });
+  }
+
+  /** Tell whoever asked for a number that it's in their workspace. Never throws: the number is given either way. */
+  async sendNumberReady(o: { to: string; workspace: string; display: string; country: string }): Promise<boolean> {
+    if (!this.resend) {
+      this.log.warn(`No RESEND_API_KEY: number ready for ${o.to} (${o.display})`);
+      return false;
+    }
+    const m = numberReadyEmail({ ...o, appUrl: this.assets });
+    // The button goes to this app's own Numbers page, wherever it runs.
+    const html = m.html.split(`${this.assets.replace(/\/$/, "")}/numbers`).join(`${this.env.APP_URL.replace(/\/$/, "")}/numbers`);
+    return this.send(o.to, { ...m, html }).then(
+      () => true,
+      () => false,
+    );
   }
 
   /** A plain note to the Lisna team (LISNA_TEAM_EMAILS). Never throws: a request is saved either way. */

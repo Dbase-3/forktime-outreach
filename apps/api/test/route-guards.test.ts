@@ -4,8 +4,9 @@
 
 import type { INestApplication } from "@nestjs/common";
 import { DiscoveryService, MetadataScanner, Reflector } from "@nestjs/core";
-import { PATH_METADATA } from "@nestjs/common/constants";
+import { GUARDS_METADATA, PATH_METADATA } from "@nestjs/common/constants";
 import { IS_PUBLIC } from "../src/common/decorators";
+import { TeamGuard } from "../src/common/team";
 import { startApp } from "./helpers";
 
 let app: INestApplication;
@@ -14,6 +15,8 @@ beforeAll(async () => ({ app, stop } = await startApp()));
 afterAll(() => stop());
 
 const PERSONAL = new Set(["/me", "/workspaces"]);
+// The Lisna team's routes (every workspace's number requests): signed in AND on LISNA_TEAM_EMAILS (TeamGuard, numbers.test.ts).
+const TEAM = /^\/team\//;
 const PUBLIC = new Set(["/auth/code", "/auth/verify", "/auth/logout", "/healthz"]);
 // A campaign's link for other apps (GHL): no session; the secret in the path is the key, tested in campaigns-engine.test.ts.
 const KEYED = new Set(["/hooks/campaigns/:token"]);
@@ -26,7 +29,7 @@ it("every route is guarded by sign-in and, where it holds data, by workspace mem
   const discovery = app.get(DiscoveryService);
   const scanner = app.get(MetadataScanner);
   const reflector = app.get(Reflector);
-  const routes: { path: string; isPublic: boolean }[] = [];
+  const routes: { path: string; isPublic: boolean; team: boolean }[] = [];
   for (const wrapper of discovery.getControllers()) {
     const instance = wrapper.instance as Record<string, unknown>;
     if (!instance || !wrapper.metatype) continue;
@@ -37,10 +40,11 @@ it("every route is guarded by sign-in and, where it holds data, by workspace mem
       if (sub === undefined) continue;
       const path = "/" + [base, String(sub).replace(/^\/|\/$/g, "")].filter(Boolean).join("/");
       const isPublic = Boolean(reflector.getAllAndOverride(IS_PUBLIC, [handler as never, wrapper.metatype as never]));
-      routes.push({ path, isPublic });
+      const guards = [...(Reflect.getMetadata(GUARDS_METADATA, wrapper.metatype) ?? []), ...(Reflect.getMetadata(GUARDS_METADATA, handler) ?? [])];
+      routes.push({ path, isPublic, team: guards.includes(TeamGuard) });
     }
   }
   expect(routes.length).toBeGreaterThan(10);
-  const loose = routes.filter((r) => (r.isPublic ? !PUBLIC.has(r.path) && !SIGNED.has(r.path) && !KEYED.has(r.path) && !STRIPE.has(r.path) : !(r.path.startsWith("/w/:ws") || PERSONAL.has(r.path))));
+  const loose = routes.filter((r) => (r.isPublic ? !PUBLIC.has(r.path) && !SIGNED.has(r.path) && !KEYED.has(r.path) && !STRIPE.has(r.path) : !(r.path.startsWith("/w/:ws") || PERSONAL.has(r.path) || (TEAM.test(r.path) && r.team))));
   expect(loose).toEqual([]);
 });

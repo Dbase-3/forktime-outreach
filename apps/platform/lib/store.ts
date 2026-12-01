@@ -53,7 +53,7 @@ function notify(): void {
 // ---- Loading ----
 
 const WS_KEY = "forktime.workspace";
-type Me = { user: { id: string; email: string; name: string }; workspaces: { id: string; name: string; role: string }[] };
+type Me = { user: { id: string; email: string; name: string }; team?: boolean; workspaces: { id: string; name: string; role: string }[] };
 let meCache: Me | null = null;
 
 export function me(): Me | null {

@@ -161,6 +161,12 @@ export async function addNumber(offer: Offer): Promise<PhoneNumber> {
   return n;
 }
 
+/** The numbers again (one the Lisna team set up for a request arrives this way). */
+export async function refreshNumbers(): Promise<void> {
+  const list = await ws<PhoneNumber[]>("/numbers");
+  patchState((s) => ({ ...s, numbers: list }));
+}
+
 export async function releaseNumber(id: string): Promise<void> {
   await ws(`/numbers/${id}`, { method: "DELETE" });
   patchState((s) => ({ ...s, numbers: s.numbers.filter((n) => n.id !== id) }));

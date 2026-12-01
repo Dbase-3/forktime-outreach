@@ -12,7 +12,7 @@ import { CampaignRunner } from "../src/modules/campaigns/campaign-runner";
 import { InboundLine } from "../src/modules/numbers/inbound-line.service";
 import { NumberBuying } from "../src/modules/numbers/number-buying.service";
 import { TelnyxError } from "../src/modules/numbers/telnyx";
-import { startApp, withWorkspace } from "./helpers";
+import { signIn, startApp, withWorkspace } from "./helpers";
 
 const KEY = "k".repeat(40);
 let app: INestApplication;
@@ -41,7 +41,14 @@ const telnyx = {
     return { orderId: `ord_${telnyx.orders.length}`, status: "pending" };
   },
   orderStatus: async () => "success",
-  find: async (e164: string) => ({ id: `pn_${e164.slice(1)}`, connectionId: "conn_1" }),
+  // Numbers bought by hand in the Telnyx portal (countries that need documents); anything else bought in the app.
+  account: new Map<string, { id: string; connectionId: string | null; status: string }>(),
+  moved: [] as { id: string; connectionId: string }[],
+  find: async (e164: string) => telnyx.account.get(e164) ?? (e164.startsWith("+61") ? null : { id: `pn_${e164.slice(1)}`, connectionId: "conn_1" }),
+  async setConnection(id: string, connectionId: string) {
+    telnyx.moved.push({ id, connectionId });
+    for (const n of telnyx.account.values()) if (n.id === id) n.connectionId = connectionId;
+  },
   release: async (id: string) => void telnyx.released.push(id),
   requirements: async (country: string) => (country === "AU" ? ["Address (National)", "Proof of Address (Local)"] : []),
 };
@@ -111,6 +118,7 @@ beforeAll(async () => {
     LISNA_LINE: "+14375633151",
     LISNA_OUTBOUND_TRUNK: "ST_out",
     PLATFORM_AGENT_NAME: "platform-agent-test",
+    LISNA_TEAM_EMAILS: "someone@else.com, Team@Example.com",
   });
   ({ app, stop } = await startApp());
   const buying = app.get(NumberBuying);
@@ -123,7 +131,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await stop();
-  for (const k of ["STRIPE_SECRET_KEY", "NUMBER_BUY", "TELNYX_API_KEY", "TELNYX_CONNECTION_ID", "NUMBER_MAX_MONTHLY_USD", "LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "LISNA_LINE", "LISNA_OUTBOUND_TRUNK", "PLATFORM_AGENT_NAME"]) delete process.env[k];
+  for (const k of ["STRIPE_SECRET_KEY", "NUMBER_BUY", "TELNYX_API_KEY", "TELNYX_CONNECTION_ID", "NUMBER_MAX_MONTHLY_USD", "LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "LISNA_LINE", "LISNA_OUTBOUND_TRUNK", "PLATFORM_AGENT_NAME", "LISNA_TEAM_EMAILS"]) delete process.env[k];
 });
 
 /** A sample workspace with a working subscription (as the webhook would leave it). */
@@ -269,5 +277,76 @@ describe("real numbers (owner 2026-12-02)", () => {
     runner.dialer = { place: async (o) => void (o.to === "+15125550161" && placed.push({ to: o.to, from: o.from })) };
     await runner.tick(new Date());
     expect(placed).toEqual([{ to: "+15125550161", from: "+12125550151" }]);
+  });
+});
+
+describe("numbers bought by hand for a request (countries that need documents)", () => {
+  const asked = async (w: { agent: Awaited<ReturnType<typeof signIn>>; ws: string }, body: object) => (await w.agent.post(`${w.ws}/numbers/requests`).send(body).expect(201)).body.id as string;
+
+  it("only the Lisna team sees every workspace's requests", async () => {
+    const someone = await withWorkspace(app, "not-team@example.com");
+    expect((await someone.agent.get("/me")).body.team).toBe(false);
+    expect((await someone.agent.get("/team/number-requests")).status).toBe(403);
+    expect((await someone.agent.post("/team/number-requests/000000000000000000000000/attach").send({ e164: "+61291230000" })).status).toBe(403);
+    expect((await request(app.getHttpServer()).get("/team/number-requests")).status).toBe(401);
+    const team = await signIn(app, "team@example.com");
+    expect((await team.get("/me")).body.team).toBe(true);
+    expect((await team.get("/team/number-requests")).status).toBe(200);
+  });
+
+  it("attaches a number bought in Telnyx: checked, moved onto Lisna's connection, answered, charged as extra after the first, and the request closed", async () => {
+    const w = await subscribed("au-request@example.com");
+    const first = await asked(w, { country: "AU", kind: "local", area: "2", note: "Sydney please" });
+    const second = await asked(w, { country: "AU", kind: "local", area: "3" });
+    expect((await w.agent.get(`${w.ws}/numbers/requests`)).body).toEqual([expect.objectContaining({ id: first, country: "AU", kind: "local", area: "2" }), expect.objectContaining({ id: second, area: "3" })]);
+
+    const team = await signIn(app, "team@example.com");
+    const list = (await team.get("/team/number-requests").expect(200)).body as { id: string }[];
+    expect(list.find((r) => r.id === first)).toMatchObject({ status: "open", workspace: { id: w.id, name: "Northside Motors", numbers: 0, subscribed: true }, countryName: "Australia", note: "Sydney please", email: "au-request@example.com", documents: ["Address (National)", "Proof of Address (Local)"] });
+
+    const attach = (id: string, e164: string) => team.post(`/team/number-requests/${id}/attach`).send({ e164 });
+    // Refused: another country, not on the account, not working yet, on someone else's connection.
+    expect((await attach(first, "+12125550199")).body.error.message).toMatch(/United States number.*Australia/);
+    expect((await attach(first, "+61291230001")).body.error.message).toMatch(/isn't on the Telnyx account/);
+    telnyx.account.set("+61291230002", { id: "pn_pending", connectionId: null, status: "requirement-info-under-review" });
+    expect((await attach(first, "+61291230002")).body.error.message).toMatch(/requirement-info-under-review/);
+    telnyx.account.set("+61291230003", { id: "pn_forktime", connectionId: "conn_forktime_other", status: "active" });
+    expect((await attach(first, "+61291230003")).status).toBe(409);
+    expect(telnyx.moved).toEqual([]);
+
+    telnyx.account.set("+61291230004", { id: "pn_au_1", connectionId: null, status: "active" });
+    const done = (await attach(first, "+61291230004").expect(201)).body;
+    expect(done.number).toMatchObject({ e164: "+61291230004", country: "AU", kind: "local", area: "2", real: true });
+    expect(done.emailed).toBe(false); // no email provider in tests
+    expect(telnyx.moved).toEqual([{ id: "pn_au_1", connectionId: "conn_1" }]);
+    expect([...sip.trunks.values()].find((t) => t.name === "lisna")!.numbers).toContain("+61291230004");
+    expect(items.get(w.sub) ?? []).toEqual([]); // their first number: included
+    expect((await w.agent.get(`${w.ws}/numbers`)).body.map((n: { e164: string }) => n.e164)).toContain("+61291230004");
+    expect((await attach(first, "+61291230005")).status).toBe(409); // closed already
+    expect((await w.agent.get(`${w.ws}/numbers/requests`)).body.map((r: { id: string }) => r.id)).toEqual([second]);
+
+    // The second number is an extra one; one already on Lisna's connection isn't moved.
+    telnyx.account.set("+61391230006", { id: "pn_au_2", connectionId: "conn_1", status: "active" });
+    await attach(second, "+61391230006").expect(201);
+    expect(telnyx.moved).toHaveLength(1);
+    expect(items.get(w.sub)).toEqual([expect.objectContaining({ quantity: 1, price: { lookup_key: "lisna_extra_number" } })]);
+    expect((await team.get("/team/number-requests")).body.find((r: { id: string }) => r.id === first)).toMatchObject({ status: "done", e164: "+61291230004", closedBy: "team@example.com" });
+    // A number another workspace has can't be attached again.
+    const other = await subscribed("au-other@example.com");
+    expect((await team.post(`/team/number-requests/${await asked(other, { country: "AU", kind: "local" })}/attach`).send({ e164: "+61291230004" })).body.error.message).toMatch(/Another workspace/);
+  });
+
+  it("a workspace without a subscription can't be given one; a request can be closed without a number", async () => {
+    const w = await withWorkspace(app, "au-nosub@example.com", { sample: true });
+    const id = await asked(w, { country: "AU", kind: "mobile" });
+    const team = await signIn(app, "team@example.com");
+    expect((await team.get("/team/number-requests")).body.find((r: { id: string }) => r.id === id).workspace.subscribed).toBe(false);
+    telnyx.account.set("+61400111222", { id: "pn_mob", connectionId: null, status: "active" });
+    expect((await team.post(`/team/number-requests/${id}/attach`).send({ e164: "+61400111222" })).status).toBe(402);
+    expect(await numbers.exists({ e164: "+61400111222" })).toBeNull();
+    await team.post(`/team/number-requests/${id}/cancel`).send({ reason: "Documents never came" }).expect(201);
+    expect((await team.get("/team/number-requests")).body.find((r: { id: string }) => r.id === id)).toMatchObject({ status: "cancelled", closedReason: "Documents never came" });
+    expect((await w.agent.get(`${w.ws}/numbers/requests`)).body).toEqual([]);
+    expect((await team.post(`/team/number-requests/${id}/cancel`).send({})).status).toBe(409);
   });
 });

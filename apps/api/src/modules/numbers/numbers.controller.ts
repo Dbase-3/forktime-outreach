@@ -77,6 +77,13 @@ export class NumbersController {
     return numberOut(doc.toObject());
   }
 
+  /** This workspace's requests the team hasn't closed yet (shown on Numbers as "waiting"). */
+  @Get("requests")
+  async waiting(@Ctx() ctx: RequestContext) {
+    const open = await this.requests.find({ workspaceId: ctx.workspaceId, status: "open" }).sort({ createdAt: 1 }).lean();
+    return open.map((r) => ({ id: String(r._id), country: r.country, kind: r.kind, area: r.area ?? null, askedAt: r.createdAt }));
+  }
+
   /**
    * Ask the Lisna team for a number the carrier needs documents for (owner 2026-12-02). Saved, and the
    * team is emailed (LISNA_TEAM_EMAILS); they set it up with the person and give the number to the workspace.

@@ -7,7 +7,7 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Types } from "mongoose";
-import { localNumber } from "@outreach/core/phone";
+import { localNumber, phoneParts } from "@outreach/core/phone";
 import { CARRIER_KIND, KIND_LABEL, extraNumbers, nextNumberIs, type NumberKind } from "@outreach/core/numbers";
 import { ENV, type Env } from "../../config/env";
 import { ApiError, conflict, notFound, unprocessable } from "../../common/errors";
@@ -53,7 +53,7 @@ export class NumberBuying {
   /** What each workspace was shown, so a buy can only be one of those, at the price we checked. */
   private readonly shown = new Map<string, Map<string, Shown>>();
   /** Tests swap in a fake. */
-  telnyxFactory = (): Pick<TelnyxClient, "search" | "order" | "orderStatus" | "find" | "release" | "requirements"> => new TelnyxClient(this.env.TELNYX_API_KEY!);
+  telnyxFactory = (): Pick<TelnyxClient, "search" | "order" | "orderStatus" | "find" | "release" | "requirements" | "setConnection"> => new TelnyxClient(this.env.TELNYX_API_KEY!);
   /** Tests make the wait for an order short. */
   pollMs = ORDER_POLL_MS;
 
@@ -150,8 +150,51 @@ export class NumberBuying {
     const doc = await this.numbers.create({ workspaceId: ws, e164, display: displayOf(e164), country: offer.country, kind: offer.kind, area: offer.area, provider: "telnyx", providerId: found?.id, status: "active", monthlyUsd: offer.monthlyUsd, boughtAt: new Date() });
     this.shown.get(String(ws))?.delete(e164);
     this.log.log(`bought ${e164} for workspace ${String(ws)} ($${offer.monthlyUsd}/month to us)`);
-    await this.inbound.sync().catch((err) => this.log.error(`${e164}: not on the inbound trunk yet (fixed at the next start): ${err instanceof Error ? err.message : err}`));
+    await this.settle(ws, e164);
+    return doc.toObject();
+  }
+
+  /** After a number arrives or goes: Lisna's inbound trunk lists exactly the bought numbers, and the subscription charges the extras. */
+  private async settle(ws: Types.ObjectId, e164: string) {
+    await this.inbound.sync().catch((err) => this.log.error(`${e164}: inbound trunk not updated (fixed at the next start): ${err instanceof Error ? err.message : err}`));
     await this.billing.setExtraNumbers(ws, extraNumbers(await this.owned(ws))).catch((err) => this.log.error(`${e164}: extra-number charge not updated for workspace ${String(ws)}: ${err instanceof Error ? err.message : err}`));
+  }
+
+  /**
+   * Give a workspace a number the team bought by hand in Telnyx (countries that need documents, owner
+   * 2026-12-02). It must be on Forktime's Telnyx account and working; it's moved onto Lisna's connection if
+   * it isn't, then treated exactly like a bought one: calls to it reach the agent, and it's charged as extra
+   * when it isn't the workspace's first.
+   */
+  attach(ws: Types.ObjectId, e164: string, o: { country: string; kind: NumberKind; area?: string }) {
+    const turn = this.chain.then(() => this.doAttach(ws, e164, o));
+    this.chain = turn.catch(() => undefined);
+    return turn;
+  }
+
+  private async doAttach(ws: Types.ObjectId, e164: string, o: { country: string; kind: NumberKind; area?: string }) {
+    if (!this.on) throw unprocessable("Numbers can't be given out on this server (NUMBER_BUY is off, or Telnyx or LiveKit isn't set up).");
+    const country = phoneParts(e164)?.country;
+    if (country !== o.country) throw unprocessable(`That's ${country ? `a ${countryName(country)} number` : "not a number we can read"}; the request is for ${countryName(o.country)}.`);
+    const mine = await this.numbers.findOne({ e164 }, { workspaceId: 1, shared: 1 }).lean();
+    if (mine) throw conflict(mine.shared ? "That's the Lisna line." : String(mine.workspaceId) === String(ws) ? "This workspace has that number already." : "Another workspace has that number.");
+    await this.billing.assertSubscribed(ws);
+    const telnyx = this.telnyxFactory();
+    const found = await telnyx.find(e164).catch(() => {
+      throw new ApiError(502, "carrier", "Telnyx didn't answer. Try again in a moment.");
+    });
+    if (!found) throw unprocessable("That number isn't on the Telnyx account. Buy it there first (with its requirement group), then attach it.");
+    if (found.status && found.status !== "active") throw unprocessable(`Telnyx has it as "${found.status}". Attach it once Telnyx shows it active.`);
+    if (found.connectionId !== this.env.TELNYX_CONNECTION_ID) {
+      // Forktime's own numbers live on this account too: only a number nobody else is using is moved.
+      if (found.connectionId) throw conflict("That number is on another Telnyx connection, so it may be one of Forktime's. Check it in Telnyx; move it to getfork-connection yourself if it's meant for Lisna.");
+      await telnyx.setConnection(found.id, this.env.TELNYX_CONNECTION_ID!).catch((err) => {
+        throw new ApiError(502, "carrier", `Telnyx didn't move it onto the connection: ${err instanceof Error ? err.message : err}`);
+      });
+    }
+    const doc = await this.numbers.create({ workspaceId: ws, e164, display: displayOf(e164), country: o.country, kind: o.kind, area: o.area, provider: "telnyx", providerId: found.id, status: "active", boughtAt: new Date() });
+    this.log.log(`attached ${e164} to workspace ${String(ws)} (bought by hand)`);
+    await this.settle(ws, e164);
     return doc.toObject();
   }
 
@@ -177,8 +220,7 @@ export class NumberBuying {
     await this.numbers.deleteOne({ _id: id, workspaceId: ws });
     if (n.provider === "telnyx") {
       this.log.log(`released ${n.e164} (workspace ${String(ws)})`);
-      await this.inbound.sync().catch((err) => this.log.error(`inbound trunk after releasing ${n.e164}: ${err instanceof Error ? err.message : err}`));
-      await this.billing.setExtraNumbers(ws, extraNumbers(await this.owned(ws))).catch((err) => this.log.error(`extra-number charge not updated for workspace ${String(ws)}: ${err instanceof Error ? err.message : err}`));
+      await this.settle(ws, n.e164);
     }
   }
 }

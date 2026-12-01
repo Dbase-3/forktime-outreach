@@ -3,10 +3,11 @@ import { ENV, type Env } from "../../config/env";
 import { BillingModule } from "../billing/billing.module";
 import { InboundLine } from "./inbound-line.service";
 import { NumberBuying } from "./number-buying.service";
+import { NumberRequestsController } from "./number-requests.controller";
 import { NumbersController } from "./numbers.controller";
 import { SharedLine } from "./shared-line.service";
 
-@Module({ imports: [BillingModule], controllers: [NumbersController], providers: [SharedLine, InboundLine, NumberBuying], exports: [SharedLine, InboundLine] })
+@Module({ imports: [BillingModule], controllers: [NumbersController, NumberRequestsController], providers: [SharedLine, InboundLine, NumberBuying], exports: [SharedLine, InboundLine] })
 export class NumbersModule implements OnApplicationBootstrap {
   constructor(private readonly inbound: InboundLine, @Inject(ENV) private readonly env: Env) {}
 

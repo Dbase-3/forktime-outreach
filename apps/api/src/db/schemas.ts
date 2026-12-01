@@ -152,6 +152,12 @@ export const NumberRequestSchema = new Schema(
     email: String,
     documents: [String],
     status: { type: String, enum: ["open", "done", "cancelled"], default: "open" },
+    /** Closed by the team (`/team/number-requests`): the number given (done) or why not (cancelled). */
+    numberId: ObjectId,
+    e164: String,
+    closedAt: Date,
+    closedBy: String,
+    closedReason: String,
   },
   opts,
 );

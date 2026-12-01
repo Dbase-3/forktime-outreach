@@ -20,6 +20,7 @@ import { ApiError, ws } from "@/lib/api";
 import { addNumber, searchNumbers } from "@/lib/actions";
 import type { Flow, PhoneNumber } from "@outreach/core/types";
 import { Segmented } from "../ui";
+import { waitingKey } from "./number-requests";
 
 const countryName = (code: string) => {
   try {
@@ -231,6 +232,8 @@ function NeedsDocuments({ error, asked }: { error: ApiError; asked: { country: s
   const documents = ((error.details as { documents?: string[] } | undefined)?.documents ?? []).slice(0, 6);
   const [note, setNote] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+  const queries = useQueryClient();
+  const app = useApp();
   const [problem, setProblem] = useState<string | null>(null);
   if (state === "sent") return <li className="px-3 py-3 text-sm">Thanks. We&apos;ll get in touch by email to set it up, then it shows here.</li>;
   return (
@@ -252,6 +255,7 @@ function NeedsDocuments({ error, asked }: { error: ApiError; asked: { country: s
           try {
             await ws("/numbers/requests", { body: { ...asked, note } });
             setState("sent");
+            void queries.invalidateQueries({ queryKey: waitingKey(app.workspace.id) });
           } catch (err) {
             setProblem(err instanceof Error ? err.message : "That didn't send. Try again.");
             setState("idle");

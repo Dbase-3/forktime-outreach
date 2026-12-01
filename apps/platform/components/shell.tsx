@@ -272,7 +272,7 @@ export function crumbsFor(pathname: string, app: Pick<AppState, "flows" | "campa
   if (!section) return [...crumbs, { label: "Overview" }];
   crumbs.push({ label: SECTION_LABELS[section] ?? section, href: id ? `/${section}` : undefined });
   if (!id) return crumbs;
-  const PAGES: Record<string, string> = { "settings/billing": "Billing" };
+  const PAGES: Record<string, string> = { "settings/billing": "Billing", "numbers/requests": "Number requests" };
   const name = section === "agents" ? app.flows.find((f) => f.id === id)?.name : section === "campaigns" ? app.campaigns.find((c) => c.id === id)?.name : PAGES[`${section}/${id}`];
   return [...crumbs, { label: name ?? "Not found" }];
 }

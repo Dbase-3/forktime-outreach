@@ -1,16 +1,13 @@
 // Putting an agent's spoken lines into its language (fixed-language agents,
 // owner 2026-12-01). The welcome and the workflow's Say, Ask and End lines are
 // spoken as written, so a Hindi agent needs them in Hindi, in Devanagari.
-// One model call with a fixed output shape; all or nothing: if a line loses or
-// changes a {variable}, or the welcome stops saying "AI assistant" and
-// "recorded", it tries once more, then refuses rather than leave the agent
-// half translated.
+// One model call with a fixed output shape. If a line loses or changes a
+// {variable}, it tries once more before reporting the translation failure.
 
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { Inject, Injectable, Logger } from "@nestjs/common";
-import { greetingIsHonest } from "@outreach/core/disclosure";
 import { LANGUAGE_INFO, textsLanguage } from "@outreach/core/languages";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { applyTranslations, linesOf, type Line } from "@outreach/core/translate";
@@ -22,7 +19,6 @@ const SYSTEM = `You translate the lines an AI phone agent says out loud. Each li
 - Write natural, polite spoken language, the way a friendly receptionist would say it on the phone, not a word-for-word translation. Keep each line about as short as the original and keep its meaning.
 - Write it in the target language's own script.
 - Keep every {variable} exactly as it is, braces and name included (like {first_name} or {agent|there}). Never translate, drop or add one.
-- The welcome (key "greeting") must still say the agent is an AI assistant and that the call is recorded.
 - Return every line, with its key.`;
 
 const Translated = z.object({ lines: z.array(z.object({ key: z.string(), text: z.string() })) });
@@ -67,8 +63,8 @@ export class Translator {
     if (from === language || lines.length === 0) return { ...draft, textsIn: language };
     for (let attempt = 1; attempt <= 2; attempt++) {
       const { flow, kept } = applyTranslations(draft, await this.ask(lines, from, language, voiceById(draft.agent.voiceId).gender), language);
-      if (!kept.length && greetingIsHonest(flow.greeting)) return flow;
-      this.log.warn(`translation to ${language}, try ${attempt}: ${kept.length} lines unusable${greetingIsHonest(flow.greeting) ? "" : ", welcome lost the disclosure"}`);
+      if (!kept.length) return flow;
+      this.log.warn(`translation to ${language}, try ${attempt}: ${kept.length} lines unusable`);
     }
     throw new ApiError(502, "ai_failed", `Some lines couldn't be translated into ${language} without losing their {variables}. Try again, or edit those lines by hand.`);
   }

@@ -9,7 +9,7 @@ import { CampaignRunner } from "./campaign-runner";
 import { CampaignTriggers } from "./campaign-triggers";
 import { InjectModel } from "@nestjs/mongoose";
 import { campaignIssues, defaultCampaign, dueDate } from "@outreach/core/campaign";
-import { LEGAL_HOURS_COUNTRIES, reachOf } from "@outreach/core/dialing";
+import { zoneOfNumber } from "@outreach/core/dialing";
 import { countryOfZone, dncSet } from "@outreach/core/phone";
 import { CAMPAIGN_LOCKED_WHILE_RUNNING, CampaignInputSchema } from "@outreach/core/schemas";
 import type { Campaign } from "@outreach/core/types";
@@ -174,12 +174,15 @@ export class CampaignsController {
       this.enrollments.find({ campaignId: c._id, state: "waiting" }, { contactId: 1, nextAttemptAt: 1, waitReason: 1 }).sort({ nextAttemptAt: 1 }).limit(5).lean(),
       this.data.settings(ctx.workspaceId!),
     ]);
-    // Who's next and why they're waiting, at their own local time (owner 2026-12-01: "why is it not calling me?").
+    const cfg = campaignOut(c);
+    // Use the scheduling zone for window waits and the contact's local time for other waits.
     const soonPeople = await this.contacts.find({ _id: { $in: soon.map((e) => e.contactId) } }, { name: 1, phoneE164: 1 }).lean();
     const upNext = soon.map((e) => {
       const p = soonPeople.find((x) => String(x._id) === String(e.contactId));
-      const reach = reachOf(p?.phoneE164);
-      return { id: String(e._id), name: p?.name ?? "", at: e.nextAttemptAt.toISOString(), zone: reach.zones[0] ?? settings.timezone, wholeCountry: !reach.exact && reach.zones.length > 1, reason: e.waitReason ?? "", country: reach.country ? (LEGAL_HOURS_COUNTRIES[reach.country] ?? null) : null };
+      const zone = e.waitReason === "campaign_hours" && !cfg.contactTimezone
+        ? settings.timezone
+        : zoneOfNumber(p?.phoneE164, settings.timezone);
+      return { id: String(e._id), name: p?.name ?? "", at: e.nextAttemptAt.toISOString(), zone, reason: e.waitReason ?? "" };
     });
     const count = (k: string) => states.find((s) => s._id === k)?.n ?? 0;
     const people = await this.contacts.find({ _id: { $in: recent.flatMap((r) => (r.contactId ? [r.contactId] : [])) }, workspaceId: ctx.workspaceId }, { name: 1, phone: 1 }).lean();

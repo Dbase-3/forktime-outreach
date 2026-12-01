@@ -4,7 +4,7 @@ import { createRequire } from "module";
 const require = createRequire(import.meta.url);
 const { PlatformCall } = require("../src/call");
 const { callIdFrom } = require("../src/agent");
-const { parseWrapUp } = require("../src/wrapup");
+const { parseWrapUp, callBackOf } = require("../src/wrapup");
 const { dataSchema } = require("@outreach/core/agent-data");
 
 const steps = [
@@ -81,8 +81,17 @@ describe("helpers", () => {
   it("keeps only what fits from the wrap-up", () => {
     const cfg = { outcomes: ["booked", "other"] };
     const out = parseWrapUp('Sure: {"outcome":"made_up","summary":"Sam called.","data":{"mood":"Happy","extra":"x"}}', cfg, [{ key: "mood" }]);
-    expect(out).toEqual({ outcome: null, summary: "Sam called.", data: { mood: "Happy" } });
+    expect(out).toEqual({ outcome: null, callBack: null, summary: "Sam called.", data: { mood: "Happy" } });
     expect(parseWrapUp("no json", cfg, [])).toBeNull();
+  });
+
+  it("reads a call-back time from the wrap-up (Aadeel's call, 2026-12-01)", () => {
+    const cfg = { outcomes: ["call_back_later", "other"] };
+    expect(parseWrapUp('{"outcome":"call_back_later","summary":"Asked for a call back.","data":{},"call_back":{"in_minutes":60}}', cfg, []).callBack).toEqual({ inMinutes: 60 });
+    expect(parseWrapUp('{"outcome":"call_back_later","summary":"x","data":{},"call_back":{"at":"2026-12-02 15:30"}}', cfg, []).callBack).toEqual({ at: "2026-12-02 15:30" });
+    expect(parseWrapUp('{"outcome":"call_back_later","summary":"x","data":{},"call_back":{"at":"tomorrow"}}', cfg, []).callBack).toBeNull();
+    expect(callBackOf({ in_minutes: 0 })).toBeNull();
+    expect(callBackOf(null)).toBeNull();
   });
 });
 

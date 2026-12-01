@@ -18,7 +18,7 @@ const { classifyLine, whoAfterScreening } = require("./line-check");
 
 const { VOICE, TIMING, env, voiceSetup } = require("./config");
 const { listenFor } = require("@outreach/core/languages");
-const { wrapUp } = require("./wrapup");
+const { wrapUp, callBackOf } = require("./wrapup");
 const { asksForPhoneNumber, isIncompletePhoneReply } = require("./phone-input");
 
 /** The model's side of the call: a caller turn that's only part of a phone number waits for the rest. */
@@ -228,11 +228,12 @@ class PlatformCall {
     this.ctx.room.on("participantDisconnected", (p) => {
       if (p.identity === participant.identity) this.finalize("caller_hung_up");
     });
-    this.api.report({ type: "answered" });
+    // The call's clock starts at pickup, as the recording does: line times are seconds into it.
+    this.startedAt = Date.now();
+    this.api.report({ type: "answered", atMs: this.startedAt });
     this.api.report({ type: "step", path: this.position.path });
     await this.startSession(participant);
     this.after(TIMING.greetingDelayMs, () => {
-      this.startedAt = Date.now();
       this.session.say(this.cfg.greeting, { allowInterruptions: true, addToChatCtx: true });
     });
     this.after(this.cfg.maxCallMinutes * 60_000, () => this.onTimeLimit());
@@ -280,10 +281,17 @@ class PlatformCall {
     this.session.on(Events.ConversationItemAdded, (e) => this.onItem(e.item));
     this.session.on(Events.UserStateChanged, (e) => {
       this.userState = e.newState;
+      if (e.newState === "speaking" && this.callerSpeechStart == null) this.callerSpeechStart = this.secondsIn();
       if (e.newState === "speaking") this.silences = 0;
       if (e.newState === "away") this.onSilence();
     });
-    this.session.on(Events.AgentStateChanged, (e) => (this.agentState = e.newState));
+    this.session.on(Events.AgentStateChanged, (e) => {
+      this.agentState = e.newState;
+      if (e.newState !== "speaking") return;
+      if (this.agentSpeechStart == null) this.agentSpeechStart = this.secondsIn();
+      // Anything heard before the agent spoke (a cough, an "mm") isn't the start of their next line.
+      if (this.userState !== "speaking") this.callerSpeechStart = null;
+    });
     this.session.on(Events.FunctionToolsExecuted, () => this.runPending());
     // Where each turn's time goes (PLATFORM_METRICS=1): end of their words → transcript → model → voice.
     if (process.env.PLATFORM_METRICS) {
@@ -320,7 +328,12 @@ class PlatformCall {
     this.agentSpokeLast = who === "agent";
     if (who === "agent" && asksForPhoneNumber(text)) this.setAwaitingPhone(true);
     this.lines.push({ who, text });
-    this.api.report({ type: "line", line: { who, text: text.slice(0, 4000), at: Math.round(this.secondsIn()) } });
+    // A line is added once it's finished; its time is when it started (the agent's voice, or their voice).
+    const started = who === "agent" ? this.agentSpeechStart : this.callerSpeechStart;
+    if (who === "agent") this.agentSpeechStart = null;
+    else this.callerSpeechStart = null;
+    const at = started != null && started <= this.secondsIn() ? started : this.secondsIn();
+    this.api.report({ type: "line", line: { who, text: text.slice(0, 4000), at: Math.round(at * 10) / 10 } });
   }
 
   setAwaitingPhone(enabled) {
@@ -356,7 +369,8 @@ class PlatformCall {
     const tools = {
       end_call: llm.tool({
         description:
-          "End the call when it can't go on: they want to stop, have no time, ask not to be called again, it's a wrong number, or it's voicemail. " +
+          "End the call when it can't go on: they want to stop, ask you to call back, ask not to be called again, it's a wrong number, or it's voicemail. " +
+          "If they asked to be called back, use outcome call_back_later and give the time they asked for (call_back_in_minutes or call_back_at), if they said one. " +
           "If they asked not to be called again (in any words: stop calling, take me off your list, don't ring this number), set do_not_call: they will never be called again. A plain 'not interested' or 'not now' is not that. " +
           "Not for the workflow's own ending, which the system runs. Your goodbye is spoken for you from `goodbye`: the reply that calls end_call has no words of its own, or the goodbye is said twice.",
         parameters: z.object({
@@ -364,10 +378,14 @@ class PlatformCall {
           outcome: z.enum(cfg.outcomes).describe("How the call ended."),
           summary: z.string().describe("Two short factual sentences: who you spoke to and what happened."),
           do_not_call: z.boolean().optional().describe("True only when they asked not to be called again."),
+          call_back_in_minutes: z.number().optional().describe("They asked to be called back after a length of time: how many minutes from now (\"in an hour\" = 60)."),
+          call_back_at: z.string().optional().describe("They asked to be called back at a day or clock time: YYYY-MM-DD HH:MM, their time (see Their time now)."),
         }),
-        execute: async ({ goodbye, outcome, summary, do_not_call }) => {
+        execute: async ({ goodbye, outcome, summary, do_not_call, call_back_in_minutes, call_back_at }) => {
           this.filed = { outcome, summary };
           if (do_not_call) this.doNotCall = true;
+          const callBack = callBackOf({ in_minutes: call_back_in_minutes, at: call_back_at });
+          if (callBack) this.callBack = callBack;
           this.pending = { type: "end", goodbye };
           return undefined;
         },
@@ -652,6 +670,7 @@ class PlatformCall {
           if (checked && checked.ok) this.api.report({ type: "saved", field: k, value: checked.value });
         }
         filed = { outcome: (filed && filed.outcome) || wrapped.outcome || "other", summary: (filed && filed.summary) || wrapped.summary || "" };
+        if (!this.callBack && wrapped.callBack && filed.outcome === "call_back_later") this.callBack = wrapped.callBack;
       }
     }
     // Call screening answered and the person never came on: not reached (the campaign tries again).
@@ -660,7 +679,7 @@ class PlatformCall {
       filed = { outcome: "no_answer", summary: "Their phone's call screening answered; the agent said who was calling, but they didn't pick up." };
     }
     filed = filed || { outcome: lines.some((l) => l.who === "caller") ? "other" : "no_answer", summary: "" };
-    await this.api.report({ type: "ended", outcome: filed.outcome, summary: filed.summary || "", endReason, durationSec: this.secondsIn(), ...(this.doNotCall ? { doNotCall: true } : {}), ...(this.messageLeft ? { messageLeft: true } : {}) });
+    await this.api.report({ type: "ended", outcome: filed.outcome, summary: filed.summary || "", endReason, durationSec: this.secondsIn(), ...(this.doNotCall ? { doNotCall: true } : {}), ...(this.messageLeft ? { messageLeft: true } : {}), ...(this.callBack && filed.outcome === "call_back_later" ? { callBack: this.callBack } : {}) });
     await this.api.flush();
     if (this.session) await this.session.close().catch(() => undefined);
     if (typeof this.ctx.shutdown === "function") this.ctx.shutdown("call ended");

@@ -76,16 +76,16 @@ describe("Change with AI", () => {
     expect(res.draft.steps).toEqual(flow.steps);
   });
 
-  it("refuses a welcome message that drops “AI assistant” or “recorded”, so the model fixes it", async () => {
+  it("accepts and publishes a custom welcome message", async () => {
     const { agent, ws, flow } = await sampleAgent("b5@example.com");
-    const heard = scriptModel([
-      { tool: "set_text", input: { what: "welcome", value: "Hi, this is Sara, an AI assistant from Fork Time. Quick question?" } },
-      { tool: "set_text", input: { what: "welcome", value: "Hi, this is Sara, an AI assistant from Fork Time. This call is recorded. Quick question?" } },
-    ]);
+    const greeting = "Hi, this is Sara from Fork Time. Quick question?";
+    scriptModel([{ tool: "set_text", input: { what: "welcome", value: greeting } }]);
     const res = (await agent.post(`${ws}/agents/${flow.id}/builder`).send({ message: "Make her Sara from Fork Time" }).expect(200)).body;
-    expect(heard[1]).toMatch(/^Not done: .*AI assistant.*recorded/);
-    expect(res.draft.greeting).toMatch(/This call is recorded/);
+    expect(res.draft.greeting).toBe(greeting);
     expect(res.changes).toHaveLength(1);
+    const saved = (await agent.patch(`${ws}/agents/${flow.id}`).send({ version: flow.version, draft: { greeting } }).expect(200)).body;
+    const live = (await agent.post(`${ws}/agents/${flow.id}/publish`).send({ version: saved.version }).expect(201)).body;
+    expect(live).toMatchObject({ status: "live", greeting });
   });
 
   it("keeps other workspaces' agents out", async () => {

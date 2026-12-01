@@ -221,7 +221,7 @@ export interface Campaign {
   voicemail: "hang_up" | "leave_message";
   voicemailText: string;
   maxPerWeek: number; // calls per contact per week, across this campaign
-  /** "Call any time": the campaign's days and hours don't apply (legal hours in the US, Canada and Australia still do). */
+  /** "Call any time": the campaign's days and hours don't apply. */
   anyTime?: boolean;
   followUps: FollowUp[];
   writeBacks: WriteBack[];
@@ -283,6 +283,7 @@ export interface Call {
   attempt?: number; // …on this try for the person
   path?: string[]; // the workflow steps a real call walked, in order
   missing?: string[]; // required answers the call didn't get (labels)
+  callBackAt?: string; // they asked to be called back then (ISO); a campaign call books that call
 }
 
 // ---- Workspace ----

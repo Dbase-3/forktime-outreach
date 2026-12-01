@@ -77,7 +77,20 @@ export function integrationOut(i: Row<"Integration">): Integration {
   return { id: i.providerId, connected: i.connected && isAvailable(i.providerId) && Boolean(i.hasKey), account: i.account ?? undefined, connectedAt: iso(i.createdAt), eventType: (i.eventType as Integration["eventType"]) ?? null };
 }
 
+/**
+ * A call's recording for the screens: where it plays and how long it runs. Line times are seconds from
+ * pickup; the recording starts before the phone rings, so `offsetSec` (ring time) moves each line onto it.
+ */
+function recordingOf(c: Row<"Call">): { recording: Call["recording"]; offset: number } {
+  const r = c.recording as { url?: string; durationSec?: number; offsetSec?: number } | null | undefined;
+  if (!r) return { recording: undefined, offset: 0 };
+  const offset = typeof r.offsetSec === "number" && r.offsetSec > 0 ? r.offsetSec : 0;
+  return { recording: { ...(r.url ? { url: r.url } : {}), durationSec: r.durationSec ?? offset + (c.durationSec ?? 0) }, offset };
+}
+
 export function callOut(c: Row<"Call">): Call {
+  const { recording, offset } = recordingOf(c);
+  const transcript = (c.transcript ?? []) as Call["transcript"];
   return {
     id: String(c._id),
     contactId: s(c.contactId) ?? "",
@@ -88,8 +101,8 @@ export function callOut(c: Row<"Call">): Call {
     outcome: c.outcome,
     summary: c.summary,
     saved: (c.saved ?? {}) as Record<string, string>,
-    transcript: (c.transcript ?? []) as Call["transcript"],
-    recording: c.recording as Call["recording"],
+    transcript: offset ? transcript.map((l) => (typeof l.at === "number" ? { ...l, at: Math.round((l.at + offset) * 10) / 10 } : l)) : transcript,
+    recording,
     endReason: (c.endReason ?? undefined) as Call["endReason"],
     actions: c.actions ?? [],
     mood: c.mood ?? undefined,
@@ -104,5 +117,6 @@ export function callOut(c: Row<"Call">): Call {
     attempt: c.attempt ?? undefined,
     path: c.path?.length ? c.path : undefined,
     missing: c.missing?.length ? c.missing : undefined,
+    callBackAt: c.callBackAt ? iso(c.callBackAt) : undefined,
   };
 }

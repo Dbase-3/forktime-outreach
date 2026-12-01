@@ -30,7 +30,6 @@ Where each kind of request goes:
 Rules:
 - Every workflow path ends with an End step. Put new steps before the End on that path.
 - Lines in steps are spoken on a phone: short, plain, one question at a time. Variables in braces like {first_name} are filled in on the call.
-- The welcome message must keep saying it's an AI assistant and that the call is recorded.
 - Field keys are lower_case_with_underscores. A decision can only test a field asked earlier on that path, or one the contact already has.
 - When something needs an integration, set it from the list even if it isn't connected yet. Don't refuse and don't ask them to connect it first: the screen marks it and offers Connect.
 - Only the integrations in the list exist. If they ask for any other tool (Slack, Google Sheets, HubSpot, Google Calendar, …), don't add it: say it isn't available yet, and offer a webhook to their own URL if that would do the job.

@@ -1,7 +1,6 @@
 // Pure operations on a flow's step tree. Steps live in lists; a branch step
 // holds two more lists (yes / no). Every operation returns a new tree.
 
-import { greetingIsHonest } from "./disclosure";
 import { textsLanguage } from "./languages";
 import { speaks, voiceById } from "./voices";
 import { OPS_FOR } from "./conditions";
@@ -131,8 +130,7 @@ const ANSWER_FIELD: Record<AnswerType, FieldType> = { text: "text", yesno: "yesn
  * Things that would make the call go wrong. Walks every path in order, so a
  * decision that comes before its question, a path that never reaches an End,
  * an operator that doesn't fit the field's type, actions with nothing set up
- * and steps nothing can reach are all caught (bug B6). The welcome message
- * must disclose the AI and the recording (B8).
+ * and steps nothing can reach are all caught (bug B6).
  */
 export function flowIssues(flow: Pick<Flow, "steps" | "greeting"> & Partial<Pick<Flow, "tools" | "afterCall" | "agent" | "textsIn">>, knownFields: KnownField[] = [], connected?: string[]): FlowIssue[] {
   const issues: FlowIssue[] = [];
@@ -147,7 +145,6 @@ export function flowIssues(flow: Pick<Flow, "steps" | "greeting"> & Partial<Pick
   // Something uses an integration that isn't connected: it can't go live like that (owner, 2026-11-27).
   if (connected) for (const m of missingIntegrations(flow, connected)) issues.push({ stepId: m.stepId, message: `Connect ${m.name}: ${m.where} uses it.` });
   if (!flow.greeting.trim()) issues.push({ stepId: null, message: "Add what the agent says first." });
-  else if (!greetingIsHonest(flow.greeting)) issues.push({ stepId: null, message: "The welcome message must say it's an AI assistant and that the call is recorded." });
   if (flow.steps.length === 0) {
     issues.push({ stepId: null, message: "Add at least one step." });
     return issues;

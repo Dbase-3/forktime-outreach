@@ -308,10 +308,10 @@ export const EnrollmentSchema = new Schema(
     lockedUntil: { type: Date, default: null }, // a claim that outlives this is a crashed one
     lastCallId: { type: ObjectId, default: null },
     result: { type: String, default: "" }, // done: the outcome, or no_answer / busy / failed; skipped: why
-    source: { type: String, default: "campaign" }, // campaign (its audience), follow_up, link (another app sent them)
+    source: { type: String, default: "campaign" }, // campaign (its audience), follow_up, link (another app sent them), call_back (they asked)
     purpose: { type: String, default: "" }, // why this call, as the sender said ("1-week check-in"): told to the agent
     consent: { type: Mixed, default: null }, // what the sender said about consent: { given, source }
-    // Why they're waiting (shown in the campaign's progress): campaign_hours, legal_hours, retry, weekly_cap, on_call, start_time, delay, follow_up; "" = due.
+    // Why they're waiting (shown in campaign progress). An empty reason means due.
     waitReason: { type: String, default: "" },
     // "Call now" (owner 2026-12-01): ring at the next tick, skipping the campaign's hours and the weekly limit once (legal hours still apply).
     callNow: { type: Boolean, default: false },
@@ -345,7 +345,9 @@ export const CallSchema = new Schema(
     summary: { type: String, default: "" },
     saved: { type: Mixed, default: {} },
     transcript: { type: [Mixed], default: [] },
-    recording: Mixed,
+    recording: Mixed, // { url, egressId, durationSec, offsetSec }: the call's audio in the bucket (Egress)
+    answeredAt: Date, // when the phone was picked up (the agent's clock): line times count from here
+    callBackAt: Date, // they asked to be called back then; a campaign call books that call
     endReason: String,
     actions: [String],
     bookingRefs: { type: [String], select: false }, // bookings this call found for the caller or made: the only ones it may move or cancel

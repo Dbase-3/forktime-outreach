@@ -24,7 +24,7 @@ export interface Progress {
   skipped: number;
   results: { result: string; n: number }[];
   nextAt: string | null;
-  upNext?: { id: string; name: string; at: string; zone: string; wholeCountry: boolean; reason: string; country: string | null }[];
+  upNext?: { id: string; name: string; at: string; zone: string; reason: string }[];
   called: number;
   answered: number;
   recent: { id: string; contact: string; startedAt: string; live: boolean; outcome: string; endReason: string | null; attempt: number; durationSec: number }[];
@@ -46,16 +46,16 @@ const RESULT: Record<string, string> = {
 const resultLabel = (r: string) => RESULT[r] ?? humanize(r);
 
 /** Why someone is waiting, in words. */
-function waitWords(reason: string, country: string | null): string {
+function waitWords(reason: string): string {
   switch (reason) {
     case "campaign_hours": return "outside this campaign's days and hours";
-    case "legal_hours": return `legal calling hours in ${country ?? "their country"}`;
     case "retry": return "trying again after no answer";
     case "weekly_cap": return "already spoken to this week";
     case "on_call": return "on another call right now";
     case "start_time": return "the campaign's start time";
     case "delay": return "the delay the link asked for";
     case "follow_up": return "follow-up";
+    case "call_back": return "they asked to be called back then";
     default: return "";
   }
 }
@@ -94,7 +94,7 @@ export function CampaignProgress({ p, campaignId }: { p: Progress; campaignId: s
   const queries = useQueryClient();
   const [calling, setCalling] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  /** "Call now": past the campaign's hours and the weekly limit, once (legal hours still apply). */
+  /** "Call now" bypasses the campaign's hours and weekly limit once. */
   const callNow = async (id: string) => {
     setCalling(id);
     setProblem(null);
@@ -148,20 +148,19 @@ export function CampaignProgress({ p, campaignId }: { p: Progress; campaignId: s
             <ul className="space-y-1.5 text-sm">
               {p.upNext!.map((u, i) => {
                 const due = new Date(u.at).getTime() <= Date.now();
-                const why = waitWords(u.reason, u.country);
+                const why = waitWords(u.reason);
                 return (
                   <li key={u.id ?? i} className="flex flex-col">
                     <span className="flex items-center justify-between gap-2">
                       <span className="truncate">{u.name || "Unknown"}</span>
                       {!due && p.status === "running" && u.id && (
-                        <button type="button" className="btn-ghost h-7 shrink-0 px-2 text-xs" disabled={calling === u.id} onClick={() => void callNow(u.id)} title="Ring them at the next chance, past this campaign's hours and the weekly limit. Legal calling hours still apply in the US, Canada and Australia.">
+                        <button type="button" className="btn-ghost h-7 shrink-0 px-2 text-xs" disabled={calling === u.id} onClick={() => void callNow(u.id)} title="Ring them at the next chance, past this campaign's hours and the weekly limit.">
                           {calling === u.id ? "Calling…" : "Call now"}
                         </button>
                       )}
                     </span>
                     <span className="text-xs text-fg-3">
                       {due ? (p.status === "running" ? "Due now" : "Due, but the campaign is paused") : `${theirTime(u.at, u.zone)}${why ? ` · ${why}` : ""}`}
-                      {!due && u.wholeCountry ? " (hours that suit the whole country: their number doesn't say which time zone)" : ""}
                     </span>
                   </li>
                 );

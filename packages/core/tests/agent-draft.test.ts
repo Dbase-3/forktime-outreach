@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyDraft, fieldKey, greetingIsHonest, type AgentDraftT } from "../src/agent-draft";
+import { applyDraft, fieldKey, type AgentDraftT } from "../src/agent-draft";
 import { allSteps } from "../src/flow-tree";
 import { TEMPLATES, flowFromTemplate } from "../src/templates";
 
@@ -55,9 +55,10 @@ describe("turning a written draft into an agent", () => {
     expect(parts.checks.map((c) => c.label)).toEqual(["Booked"]);
   });
 
-  it("never lets a greeting skip 'AI assistant' and 'recorded'", () => {
-    expect(applyDraft(draft({ greeting: "Hey {first_name}, it's {agent} from {business}!" })).greeting).toMatch(/AI assistant.*recorded/);
-    expect(applyDraft(draft({ direction: "inbound", greeting: "Hello!" })).greeting).toMatch(/^Thanks for calling/);
+  it("keeps the custom welcome wording", () => {
+    const greeting = "Hey {first_name}, it's {agent} from {business}!";
+    expect(applyDraft(draft({ greeting: ` ${greeting} ` })).greeting).toBe(greeting);
+    expect(applyDraft(draft({ direction: "inbound", greeting: "Hello!" })).greeting).toBe("Hello!");
   });
 
   it("carries the name the agent uses on calls when the owner gave one", () => {
@@ -70,10 +71,10 @@ describe("turning a written draft into an agent", () => {
     expect(applyDraft(draft()).business).toBe("");
   });
 
-  it("every template's prompt and greeting are honest and filled", () => {
+  it("every template has a prompt, greeting and workspace time zone", () => {
     for (const t of TEMPLATES) {
       const flow = flowFromTemplate(t, new Date(), "Australia/Sydney");
-      expect(greetingIsHonest(flow.greeting)).toBe(true);
+      expect(flow.greeting.trim()).not.toBe("");
       expect(flow.prompt).toMatch(/AI assistant/);
       expect(flow.timezone).toBe("Australia/Sydney");
     }

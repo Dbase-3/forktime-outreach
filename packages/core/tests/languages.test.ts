@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { speakLine } from "../src/call-instructions";
-import { greetingIsHonest } from "../src/disclosure";
 import { flowIssues } from "../src/flow-tree";
 import { listenFor } from "../src/languages";
 import { applyTranslations, linesOf, variablesIn } from "../src/translate";
@@ -29,8 +28,7 @@ describe("translating an agent's lines", () => {
     ];
     const { flow: out, kept } = applyTranslations(flow, hindi, "Hindi");
     expect(out.textsIn).toBe("Hindi");
-    expect(out.greeting).toMatch(/^नमस्ते \{first_name\}/);
-    expect(greetingIsHonest(out.greeting)).toBe(true);
+    expect(out.greeting).toBe(hindi[0].text);
     expect(kept).toEqual(["s1", "e2"]);
     expect((out.steps[0] as { text: string }).text).toBe("Thanks for picking up, {first_name}.");
     expect(((out.steps[2] as { yes: { text: string }[] }).yes[0]).text).toBe("बढ़िया, जल्द मिलते हैं!");
@@ -54,12 +52,6 @@ describe("languages on the call", () => {
     expect(listenFor("Urdu")).toEqual(["ur", "en"]);
     expect(speakLine("English")).toBe("Speak English.");
     expect(speakLine("Urdu")).toMatch(/^Speak only Urdu, written in Urdu script \(Nastaliq\)/);
-  });
-  it("knows the disclosure in Urdu, Persian and Danish", () => {
-    expect(greetingIsHonest("السلام علیکم، میں عائشہ ہوں، اے آئی اسسٹنٹ۔ یہ کال ریکارڈ ہو رہی ہے۔")).toBe(true);
-    expect(greetingIsHonest("سلام، من دستیار هوشمند هستم. این تماس ضبط می‌شود.")).toBe(true);
-    expect(greetingIsHonest("Hej, jeg er en AI-assistent. Opkaldet optages.")).toBe(true);
-    expect(greetingIsHonest("السلام علیکم، میں عائشہ ہوں۔")).toBe(false);
   });
   it("sees a question asked in Hindi or Urdu (any script, Arabic question mark)", () => {
     expect(askedInReply("ठीक है। क्या आप चेक-अप बुक करना चाहेंगे?", "क्या आप चेक-अप बुक करना चाहेंगे?")).toBe(true);

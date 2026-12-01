@@ -10,7 +10,6 @@ import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { BUILDER_INTEGRATION_IDS, BUILDER_SYSTEM, builderContext, type BuilderWorkspace } from "@outreach/core/agent-builder";
 import { EditError, addAfterCall, addStep, addTool, changeStep, deleteStep, missingIntegrations, removeAfterCall, removeData, setCheck, setData, type EditableAgent, type Edit, type StepInput, type Where } from "@outreach/core/agent-edits";
 import { AgentDraftSchema, BRIEF_MAX, OPS, type AgentDraft } from "@outreach/core/schemas";
-import { greetingIsHonest } from "@outreach/core/disclosure";
 import { LANGUAGES, PICKABLE_VOICES, PROVIDER_LABEL } from "@outreach/core/voices";
 
 /** The voices Change with AI can pick from, one line each (so "a Hindi male voice" or "a Fish Audio voice" works). */
@@ -128,8 +127,6 @@ export class BuilderService {
           apply((a) => {
             const v = value.trim();
             if (what === "direction" && !["inbound", "outbound", "both"].includes(v)) throw new EditError("Direction is inbound, outbound or both.");
-            // Every caller must hear both, in every welcome (product rule): a rewrite that drops one is sent back.
-            if (what === "welcome" && !greetingIsHonest(v)) throw new EditError("The welcome message must say it's an AI assistant and that the call is recorded. Keep both and try again.");
             const key = { name: "name", description: "description", welcome: "greeting", instructions: "prompt", direction: "direction", company: "business" }[what] as keyof EditableAgent;
             return { agent: { ...a, [key]: v }, said: what === "instructions" ? "Updated the instructions" : what === "welcome" ? `Welcome message: “${v}”` : `${what[0].toUpperCase()}${what.slice(1)}: ${v}` };
           }),

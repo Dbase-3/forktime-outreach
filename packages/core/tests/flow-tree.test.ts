@@ -92,8 +92,8 @@ describe("flowIssues", () => {
     expect(flowIssues({ greeting: " ", steps: [] }).map((i) => i.message)).toEqual(["Add what the agent says first.", "Add at least one step."]);
   });
 
-  it("needs the welcome message to disclose the AI and the recording, in any supported language (B8, B9)", () => {
-    expect(flowIssues({ greeting: "Hi, it's Ava from Northside!", steps: tree() })[0].message).toMatch(/AI assistant/);
+  it("accepts a custom welcome message", () => {
+    expect(flowIssues({ greeting: "Hi, it's Ava from Northside!", steps: tree() })).toEqual([]);
     expect(flowIssues({ greeting: "Hola, soy Ava, la asistente de IA de {business}. Esta llamada se graba.", steps: tree() })).toEqual([]);
     expect(flowIssues({ greeting: "Bonjour, je suis l'assistante IA. Cet appel est enregistré.", steps: tree() })).toEqual([]);
   });

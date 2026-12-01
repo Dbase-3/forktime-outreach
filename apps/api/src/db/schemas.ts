@@ -311,9 +311,9 @@ export const EnrollmentSchema = new Schema(
     source: { type: String, default: "campaign" }, // campaign (its audience), follow_up, link (another app sent them), call_back (they asked)
     purpose: { type: String, default: "" }, // why this call, as the sender said ("1-week check-in"): told to the agent
     consent: { type: Mixed, default: null }, // what the sender said about consent: { given, source }
-    // Why they're waiting (shown in the campaign's progress): campaign_hours, legal_hours, retry, weekly_cap, on_call, start_time, delay, follow_up; "" = due.
+    // Why they're waiting (shown in campaign progress). An empty reason means due.
     waitReason: { type: String, default: "" },
-    // "Call now" (owner 2026-12-01): ring at the next tick, skipping the campaign's hours and the weekly limit once (legal hours still apply).
+    // "Call now" (owner 2026-12-01): ring at the next tick, skipping the campaign's hours and the weekly limit once.
     callNow: { type: Boolean, default: false },
   },
   opts,

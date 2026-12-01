@@ -6,9 +6,7 @@
 //      looks for new ones every minute (who joined, whose field now matches, whose date is due,
 //      or the schedule's next round);
 //   3. ring whoever is due, up to the campaign's calls-at-once and the line's limit, each only
-//      inside the campaign's days and hours AND the law's, in the person's own time zone
-//      (@outreach/core/dialing), never on the do-not-call list, never more than the weekly
-//      cap of answered calls across all campaigns.
+//      following the campaign's calling window, do-not-call list and weekly cap.
 //
 // When a call ends (the agent's report, a failed dial, or a call that never reported)
 // the person moves on: another try later (not reached, tries left) or done; answers
@@ -28,7 +26,7 @@ import { InjectModel } from "@nestjs/mongoose";
 import { dataSchema } from "@outreach/core/agent-data";
 import { agentProblem, dueDate } from "@outreach/core/campaign";
 import { CRMS } from "@outreach/core/calendar";
-import { ANY_TIME, afterAttempt, localTime, nextCallTime, reachOf, reached, scheduleRound, startInstant, whyNotNow, zonedInstant } from "@outreach/core/dialing";
+import { afterAttempt, localTime, nextCallTime, reached, scheduleRound, startInstant, zoneOfNumber, zonedInstant } from "@outreach/core/dialing";
 import { countryOfZone, dncSet } from "@outreach/core/phone";
 import type { FieldDef, Flow, WorkspaceSettings } from "@outreach/core/types";
 import { Types, type FilterQuery } from "mongoose";
@@ -127,15 +125,20 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * People postponed before waits had reasons (2026-12-01) were held by the old 8am–9pm floor
-   * everywhere: check them again now (first tries of a campaign's own audience, in campaigns with
-   * no start time still ahead). Anyone still outside their hours is postponed again, with a reason.
+   * Recheck existing calling-window waits under the current scheduler. For rows
+   * saved before wait reasons, only first attempts from the campaign audience qualify.
    */
   private async recheckOldWaits(now = new Date()) {
     const startLater = (await this.campaigns.find({ "config.startAt": { $type: "string" } }, { "config.startAt": 1 }).lean()).filter((c) => Date.parse((c.config as { startAt: string }).startAt) > now.getTime()).map((c) => c._id);
     const res = await this.enrollments.updateMany(
-      { state: "waiting", attempt: 0, source: { $in: ["campaign", null] }, waitReason: { $in: ["", null] }, nextAttemptAt: { $gt: now }, campaignId: { $nin: startLater } },
-      { $set: { nextAttemptAt: now } },
+      {
+        state: "waiting", nextAttemptAt: { $gt: now }, campaignId: { $nin: startLater },
+        $or: [
+          { waitReason: { $in: ["campaign_hours", "legal_hours"] } },
+          { attempt: 0, source: { $in: ["campaign", null] }, waitReason: { $in: ["", null] } },
+        ],
+      },
+      { $set: { nextAttemptAt: now, waitReason: "" } },
     );
     if (res.modifiedCount) this.log.log(`checking ${res.modifiedCount} waiting people again under the new hours rules`);
     // People another app sent no longer wait for the weekly limit (2026-12-01).
@@ -143,7 +146,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     if (links.modifiedCount) this.log.log(`${links.modifiedCount} people sent by a link no longer wait for the weekly limit`);
   }
 
-  /** "Call now" for one waiting person: due at the next tick, past the campaign's hours and the weekly limit (not the law). */
+  /** "Call now" for one waiting person: due at the next tick, bypassing the campaign's hours and weekly limit. */
   async callNow(campaignId: Types.ObjectId, enrollmentId: Types.ObjectId, now = this.now()): Promise<boolean> {
     const res = await this.enrollments.updateOne({ _id: enrollmentId, campaignId, state: "waiting" }, { $set: { callNow: true, nextAttemptAt: now, waitReason: "" } });
     return res.modifiedCount > 0;
@@ -259,13 +262,12 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     // Still in the list and still matching the conditions (not for people another app sent: the link chose them).
     if (ctx.audience && e.source !== "link" && !(await this.contacts.exists({ $and: [ctx.audience, { _id: e.contactId }] }))) return skip("no_longer_matches");
 
-    const reach = reachOf(to);
-    // "Call any time": no days or hours of its own; the law still applies where there is one.
-    // "Call now" skips the campaign's own hours too; the law never.
-    const rules = { window: cfg.anyTime || e.callNow ? ANY_TIME : { days: cfg.days, startHour: cfg.startHour, endHour: cfg.endHour }, windowZones: cfg.contactTimezone ? reach.zones : [ctx.settings.timezone], reach, fallbackZone: ctx.settings.timezone };
-    const next = nextCallTime(now, rules);
-    if (!next) return skip("no_calling_time");
-    if (next.getTime() > now.getTime()) return later(next, whyNotNow(now, rules) ?? "campaign_hours");
+    if (!cfg.anyTime && !e.callNow) {
+      const zone = cfg.contactTimezone ? zoneOfNumber(to, ctx.settings.timezone) : ctx.settings.timezone;
+      const next = nextCallTime(now, { window: { days: cfg.days, startHour: cfg.startHour, endHour: cfg.endHour }, zone });
+      if (!next) return skip("no_calling_time");
+      if (next.getTime() > now.getTime()) return later(next, "campaign_hours");
+    }
 
     // The weekly cap: conversations (answered calls) with this person in the last 7 days, from any campaign.
     // The weekly limit, across campaigns: not for people another app sent (its workflow decides the timing, owner 2026-12-01) or "Call now".
@@ -452,7 +454,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     }
 
     // They asked to be called back (owner 2026-12-01): one call at the time they asked for, past the campaign's
-    // own hours and the weekly limit (they asked for it; the law still applies). No time given: the campaign's
+    // own hours and the weekly limit. No time given: the campaign's
     // retry gap, inside its hours. It replaces any follow-up set for "call back later".
     const callBack = call.outcome === "call_back_later";
     if (callBack) {

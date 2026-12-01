@@ -7,7 +7,6 @@ import { LANGUAGE_INFO, LANGUAGES } from "./languages";
 import { z } from "zod";
 import { newId } from "./flow-tree";
 import { OPS } from "./conditions";
-import { greetingIsHonest } from "./disclosure";
 import { AVAILABLE_INTEGRATIONS } from "./integrations";
 import { CRMS, isBookingCalendar } from "./calendar";
 
@@ -110,15 +109,6 @@ export function toSteps(steps: DraftStep[]): Step[] {
   });
 }
 
-export { greetingIsHonest } from "./disclosure";
-
-export function honestGreeting(greeting: string, direction: Direction): string {
-  if (greetingIsHonest(greeting)) return greeting.trim();
-  return direction === "inbound"
-    ? "Thanks for calling {business}, this is {agent}, the AI assistant. This call is recorded. How can I help?"
-    : "Hi {first_name}, this is {agent}, the AI assistant at {business}. This call is recorded. Have you got a minute?";
-}
-
 function askFields(steps: Step[]): Set<string> {
   const keys = new Set<string>();
   const walk = (list: Step[]) =>
@@ -155,7 +145,7 @@ export function applyDraft(draft: AgentDraftT): DraftParts {
     name: draft.name.trim() || "New agent",
     description: draft.summary.trim(),
     direction: draft.direction,
-    greeting: honestGreeting(draft.greeting, draft.direction),
+    greeting: draft.greeting.trim(),
     prompt: draft.prompt.trim(),
     steps,
     dataFields,
@@ -180,7 +170,7 @@ An agent has two parts, and they must not repeat each other:
    - end: the call ends with this line; outcome is a snake_case result such as meeting_booked or not_interested.
    Keep it to the main path: 4 to 12 steps in total, one question at a time, and every path finishes with an end step.
 
-greeting: the first thing said. It MUST say the agent is an AI assistant and that the call is recorded. Use {agent} for the agent's name and {business} for the business. For calls we make, greet the person by {first_name} when it makes sense.
+greeting: the first thing said. Follow the owner's wording when they provide it. Use {agent} for the agent's name and {business} for the business. For calls we make, greet the person by {first_name} when it makes sense.
 
 agentName: if the owner names the agent (like "an agent named Sara"), put that name here; it becomes the name the voice uses, and {agent} says it. Otherwise leave it empty.
 

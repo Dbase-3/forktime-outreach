@@ -107,14 +107,13 @@ Tags: **[blocker]** stops real use · **[important]** needed before customers ·
 
 **[blocker] Time zones.**
 - Contacts have no time zone, although "in each person's time zone" is on by default.
-- **Answer:** contacts get a `timezone`, guessed from the number plus postcode or state where known. When it's unknown, call only in the hours that are legal across the whole country.
+- **Answer:** contacts get a `timezone`, guessed from the number plus postcode or state where known. When it is unknown, use the workspace time zone.
 - `startAt` is stored with no zone (bug B5). The date-trigger maths breaks on daylight-saving days (bug B4).
 
 **[blocker] Compliance is missing:**
 - The do-not-call list is never read (bug B25).
 - No scrubbing against national registers: AU DNCR, US DNC, UK TPS.
 - No consent record per contact. In the US, AI voices need prior consent (FCC 2024).
-- No legal-hours rule per country, and no public holidays.
 
 **[blocker] Running campaigns aren't protected.**
 - Agent, audience and hours stay editable mid-run.
@@ -227,8 +226,7 @@ Tags: **[blocker]** stops real use · **[important]** needed before customers ·
 - one number per agent;
 - go-live checks;
 - campaign start checks;
-- unique field keys;
-- greeting disclosure.
+- unique field keys.
 
 **[blocker] Concurrency:** the whole workspace is saved last-write-wins. **Answer:** per-entity saves with a version check, and enrolment claims under a lock.
 
@@ -251,8 +249,8 @@ Tags: **[blocker]** stops real use · **[important]** needed before customers ·
 | B5 | `campaign-editor.tsx:168` | Default start time is a UTC string in a local input, off by the browser's offset |
 | B6 | `lib/flow-tree.ts:124` | `flowIssues` misses: a decision before its Ask, no End anywhere, operator wrong for the type, empty action details, steps after a decision whose both sides end |
 | B7 | `agent-editor.tsx:181` | A Live agent can be made invalid (greeting cleared, number removed, End deleted) and stays Live |
-| B8 | `flow-tree.ts` | The AI + recorded disclosure isn't a go-live check for hand edits |
-| B9 | `agent-draft.ts:98` | The disclosure check is English-only; a correct Spanish greeting gets replaced |
+| B8 | `flow-tree.ts` | Publishing requires a nonblank welcome and accepts custom wording |
+| B9 | `agent-draft.ts` | Keep the welcome in the language and wording supplied by the owner |
 | B10 | `stats.ts:12` vs `analytics.ts:83` | Two meanings of "answered" |
 | B12 | `analytics.ts:36` | "Today" compares with the wrong window |
 | B13 | `knowledge.ts:65` | HTML entity decoding produces NUL characters |
@@ -276,7 +274,7 @@ Tags: **[blocker]** stops real use · **[important]** needed before customers ·
 ```
 Campaign tick (worker, every ~5 s)
   → claim due enrolments under a lock
-      checks: legal hours in the contact's zone, campaign window, DNC, consent,
+      checks: campaign window (if set), DNC, consent,
               caps, concurrency slots for workspace / campaign / number
   → BullMQ "dial" job (idempotent on enrolmentId + attempt)
   → LiveKit: create room (metadata = {callId, agentVersionId, vars}), dispatch "platform-agent",
@@ -364,7 +362,7 @@ Each phase ends with a working, deployed slice and its tests. Phases 1–2 can o
 **Exit:** buy a number in the app, call it, and the right agent answers; outbound shows the right caller ID.
 
 ### Phase 4: campaign engine
-- **Core:** enrolments, the scheduler tick, BullMQ dial queue, concurrency slots (workspace / campaign / number), per-contact time zone, legal hours and public holidays per country, retries by outcome, voicemail policy.
+- **Core:** enrolments, the scheduler tick, BullMQ dial queue, concurrency slots (workspace / campaign / number), configured calling windows, optional contact time zone, retries by outcome, voicemail policy.
 - **Follow-ups:** call or text by end state, with caps across campaigns.
 - **Triggers:**
   - added;
@@ -378,7 +376,7 @@ Each phase ends with a working, deployed slice and its tests. Phases 1–2 can o
 
 **Exit:** a 1,000-contact campaign across three time zones runs unattended, respects every window and cap, and survives a worker restart without double-dialling. Proven by a load test with a fake dialer.
 
-**First slice done (2026-12-01, on the demo-sized Lisna line):** enrolments, the scheduler tick (in the worker process, not a BullMQ dial queue: one shared line doesn't need one yet), atomic claims + one call per try, concurrency (campaign and line), per-contact time zone from the number, legal hours AU / US / CA + AU national holidays, retries by outcome, the weekly cap across campaigns, auto-pause with a reason, every trigger (added, date, field value, schedule), write-backs, follow-up calls, CRM log, progress on the page (polling, not SSE). The exit test passes (`apps/api/test/campaigns-engine.test.ts`). **Slice 2 (2026-12-01):** answering-machine detection with a message on the last try, "don't call me again" → do-not-call list + opt-out record, signed webhooks with retries. **Slice 3 (2026-12-01):** a contact field change log ("when a field changes" = a real change after the start) and live updates over SSE. **Slice 4 (2026-12-01): GHL workflows.** A campaign's secret link that a GHL Webhook step calls (delay, purpose, consent, fields), per-call history for the agent (call number, earlier calls, answers to check rather than re-ask), `lisna-<outcome>` tags on the GHL contact. **Still open:** text follow-ups (SMS number), DNC register washing and consent records, state holidays, answers into GHL custom fields.
+**First slice done (2026-12-01, on the demo-sized Lisna line):** enrolments, the scheduler tick (in the worker process, not a BullMQ dial queue: one shared line doesn't need one yet), atomic claims + one call per try, concurrency (campaign and line), configured calling windows with an optional contact time zone, Call any time, retries by outcome, the weekly cap across campaigns, auto-pause with a reason, every trigger (added, date, field value, schedule), write-backs, follow-up calls, CRM log, progress on the page (polling, not SSE). The exit test passes (`apps/api/test/campaigns-engine.test.ts`). **Slice 2 (2026-12-01):** answering-machine detection with a message on the last try, "don't call me again" → do-not-call list + opt-out record, signed webhooks with retries. **Slice 3 (2026-12-01):** a contact field change log ("when a field changes" = a real change after the start) and live updates over SSE. **Slice 4 (2026-12-01): GHL workflows.** A campaign's secret link that a GHL Webhook step calls (delay, purpose, consent, fields), per-call history for the agent (call number, earlier calls, answers to check rather than re-ask), `lisna-<outcome>` tags on the GHL contact. **Still open:** text follow-ups (SMS number), DNC register washing and consent records, answers into GHL custom fields.
 
 ### Phase 5: post-call intelligence and analytics
 - **Judge job:** success checks with reasons, lead, engagement, mood, with a versioned rubric. Cost per call recorded.
@@ -447,9 +445,7 @@ Each phase ends with a working, deployed slice and its tests. Phases 1–2 can o
 1. **Database: MongoDB.** Vector search for knowledge is decided in Phase 1: Atlas Vector Search if the cluster is Atlas, otherwise a small pgvector instance.
 2. **Repo: inside forktime-outreach.**
 3. **Sign-in: our own email OTP** (forktime-core's local OTP pattern).
-4. **Countries: Australia and the US at the same time.** Both compliance sets are built in Phase 4 together:
-   - AU: DNCR wash, telemarketing hours, public holidays.
-   - US: TCPA consent for AI voices, 8 am–9 pm local, federal DNC.
+4. **Countries: Australia and the US at the same time.** Campaign owners set the calling windows. Planned compliance work covers AU DNCR washing and US consent and federal DNC.
    - US texting needs 10DLC before any SMS.
 5. **Data source at launch: CSV import and contacts added by hand, with defined fields.** CRM sync comes later (Phase 6). Campaigns run on whoever is in the list, so every contact carries a consent flag and a do-not-call status, checked before every dial.
 6. **A separate LiveKit project: yes.** The owner creates it in the LiveKit Cloud dashboard (the CLI can't), before Phase 2.

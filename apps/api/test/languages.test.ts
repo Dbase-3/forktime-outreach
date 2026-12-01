@@ -18,19 +18,21 @@ beforeAll(async () => {
 afterAll(() => stop());
 
 /** "Hindi" = each line tagged, variables kept (or, for a broken model, dropped). */
-const fakeHindi = (keepVariables = true) => async (lines: Line[]) => lines.map((l) => ({ key: l.key, text: `${keepVariables ? l.text : l.text.replace(/\{[^}]+\}/g, "")} [हिंदी]${l.key === "greeting" ? " एआई असिस्टेंट, कॉल रिकॉर्ड" : ""}` }));
+const fakeHindi = (keepVariables = true) => async (lines: Line[]) => lines.map((l) => ({ key: l.key, text: `${keepVariables ? l.text : l.text.replace(/\{[^}]+\}/g, "")} [हिंदी]` }));
 
 describe("translating an agent into its language", () => {
   it("translates every spoken line and marks the language; refuses a translation that drops {variables}", async () => {
     const w = await withWorkspace(app, "lang1@example.com", { sample: true });
-    const agent = ((await w.agent.get(`${w.ws}/agents`)).body as { id: string }[])[0];
+    const agent = ((await w.agent.get(`${w.ws}/agents`)).body as { id: string; version: number }[])[0];
+    const greeting = "Thanks for calling {business}. How can I help?";
+    await w.agent.patch(`${w.ws}/agents/${agent.id}`).send({ version: agent.version, draft: { greeting } }).expect(200);
     const translator = app.get(Translator);
     const calls: string[] = [];
     translator.ask = async (lines, from, to) => (calls.push(`${from}->${to}`), fakeHindi()(lines));
     const { draft } = (await w.agent.post(`${w.ws}/agents/${agent.id}/translate`).send({ language: "Hindi" }).expect(200)).body;
     expect(calls).toEqual(["English->Hindi"]);
     expect(draft.textsIn).toBe("Hindi");
-    expect(draft.greeting).toMatch(/\[हिंदी\]/);
+    expect(draft.greeting).toBe(`${greeting} [हिंदी]`);
     expect(JSON.stringify(draft.steps)).toMatch(/\[हिंदी\]/);
 
     translator.ask = async (lines) => fakeHindi(false)(lines);

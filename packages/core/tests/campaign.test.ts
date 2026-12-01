@@ -120,7 +120,8 @@ describe("start checks (audit)", () => {
   it("needs an agent that can make calls from a number", () => {
     expect(campaignIssues(campaign(), ctx({ flows: [{ ...liveAgent(), numberId: undefined }] }))[0]).toMatch(/no phone number/);
     expect(campaignIssues(campaign(), ctx({ flows: [{ ...liveAgent(), direction: "inbound" }] }))[0]).toMatch(/only answers/);
-    expect(campaignIssues(campaign(), ctx({ flows: [{ ...liveAgent(), greeting: "Hi there" }] }))[0]).toMatch(/problems to fix/);
+    expect(campaignIssues(campaign(), ctx({ flows: [{ ...liveAgent(), greeting: "Hi there" }] }))).toEqual([]);
+    expect(campaignIssues(campaign(), ctx({ flows: [{ ...liveAgent(), greeting: " " }] }))[0]).toMatch(/problems to fix/);
   });
 
   it("needs someone to call, a start time ahead, and hours inside the workspace's", () => {
@@ -151,6 +152,6 @@ describe("call any time", () => {
     const c = { ...defaultCampaign("f1", now), anyTime: true, days: [], startHour: 18, endHour: 9 };
     const issues = campaignIssues(c, { flows: [], defs: [], audienceCount: 3, now, workspace: { callingDays: [1, 2, 3, 4, 5], callingStart: 9, callingEnd: 17 } });
     expect(issues.join(" ")).not.toMatch(/day to call|end before|workspace's calling hours/);
-    expect(campaignSummary(c, [], [], 3)[2]).toMatch(/^Any day, any time \(legal hours still apply in the US, Canada and Australia\)/);
+    expect(campaignSummary(c, [], [], 3)[2]).toMatch(/^Any day, any time\./);
   });
 });

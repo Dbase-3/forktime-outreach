@@ -60,7 +60,7 @@ export function ConfigTab({
         <VoicePanel agent={flow.agent} onChange={(patch) => onEdit((f) => ({ ...f, agent: { ...f.agent, ...patch } }))} />
       </div>
 
-      <Field label="Welcome message" hint="Keep “AI assistant” and “recorded” in it: callers must be told.">
+      <Field label="Welcome message" hint="The first thing the agent says when the call connects.">
         <div className="relative">
           <VarText className="field min-h-20 leading-relaxed" value={flow.greeting} onChange={(greeting) => onEdit((f) => ({ ...f, greeting }))} groups={vars.filter((g) => g.title !== "Answers on this call")} disabled={busy === "agent"} aria-label="Welcome message" />
           {busy === "agent" && <Shimmer />}

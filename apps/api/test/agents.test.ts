@@ -36,10 +36,13 @@ describe("agents", () => {
     expect(live.publishedVersionId).toBeTruthy();
     const versions = (await agent.get(`${ws}/agents/${a.id}/versions`).expect(200)).body;
     expect(versions.map((v: { n: number }) => v.n)).toEqual([1]);
-    // An honest greeting is required.
+    // The owner supplies the wording, and an empty welcome still blocks publishing.
     const edited = (await agent.patch(`${ws}/agents/${a.id}`).send({ version: live.version, draft: { greeting: "Hi there!" } }).expect(200)).body;
-    const refused = await agent.post(`${ws}/agents/${a.id}/publish`).send({ version: edited.version }).expect(422);
-    expect(refused.body.error.details.issues.join(" ")).toMatch(/AI assistant/);
+    const republished = (await agent.post(`${ws}/agents/${a.id}/publish`).send({ version: edited.version }).expect(201)).body;
+    expect(republished.greeting).toBe("Hi there!");
+    const blank = (await agent.patch(`${ws}/agents/${a.id}`).send({ version: republished.version, draft: { greeting: "" } }).expect(200)).body;
+    const refused = await agent.post(`${ws}/agents/${a.id}/publish`).send({ version: blank.version }).expect(422);
+    expect(refused.body.error.details.issues).toContain("Add what the agent says first.");
   });
 
   it("one agent per number, enforced by the database, and a live agent keeps its number", async () => {

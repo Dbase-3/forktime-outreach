@@ -59,6 +59,7 @@ export function NumberPicker({
 }) {
   // The parent holds the choice; a taken number can be chosen (to see who has it) but not saved.
   const blockedBy = numberOwner(flows, value, exceptFlowId);
+  const hasLine = numbers.some((n) => n.shared); // only workspaces that don't pay have it (since 2026-12-02)
   const real = numbers.filter((n) => !n.sample).sort(byUse);
   const samples = numbers.filter((n) => n.sample);
   const free = real.filter((n) => !numberOwner(flows, n.id, exceptFlowId));
@@ -109,8 +110,8 @@ export function NumberPicker({
             : current?.shared
               ? "It calls from the Lisna line. Calls to the Lisna line aren't answered: get your own number on Numbers for that."
               : current?.sample
-                ? "A sample number can't call. Pick your own number or the Lisna line."
-                : "It needs a number before it goes live. Get your own on Numbers, or use the Lisna line to make calls."}
+                ? `A sample number can't call. Pick your own number${hasLine ? " or the Lisna line" : ""}.`
+                : `It needs a number before it goes live. Get your own on Numbers${hasLine ? ", or use the Lisna line to make calls" : ""}.`}
         </p>
       )}
     </div>

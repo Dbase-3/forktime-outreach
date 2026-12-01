@@ -62,7 +62,8 @@ export class BillingService {
     return this.prices;
   }
 
-  private exempt(w: Pick<WorkspaceRow, "billing" | "createdAt">): boolean {
+  /** Doesn't pay: marked exempt, or made before subscriptions started (BILLING_EXEMPT_BEFORE). */
+  exempt(w: Pick<WorkspaceRow, "billing" | "createdAt">): boolean {
     if (w.billing?.exempt) return true;
     const before = this.env.BILLING_EXEMPT_BEFORE;
     return Boolean(before && w.createdAt && w.createdAt < new Date(before));

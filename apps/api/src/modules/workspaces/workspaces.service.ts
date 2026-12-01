@@ -64,7 +64,7 @@ export class WorkspacesService {
   /** Everything the screens need up front. Contacts and calls are paged separately. */
   async bootstrap(ws: Types.ObjectId, role: Role) {
     const live = { workspaceId: ws, deletedAt: null };
-    await this.line.ensure(ws); // every workspace has the Lisna line
+    await this.line.ensure(ws); // the Lisna line: workspaces that don't pay have it (SharedLine)
     const [workspace, agents, numbers, knowledge, fields, sources, campaigns, integrations, contactCount, callCount] = await Promise.all([
       this.get(ws, role),
       this.agents.find(live).sort({ updatedAt: -1 }).lean(),

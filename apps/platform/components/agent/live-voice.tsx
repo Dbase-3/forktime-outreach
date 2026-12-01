@@ -130,7 +130,7 @@ export function LiveVoice({ flow, contactId, onActiveStep, onSaved }: { flow: Fl
                 </button>
               </form>
             ) : (
-              <p className="text-xs text-fg-3">To ring a real phone, give {flow.agent.name} a real number (yours, or the Lisna line) in Config → Number.</p>
+              <p className="text-xs text-fg-3">To ring a real phone, give {flow.agent.name} {app.numbers.some((n) => n.shared) ? "a real number (yours, or the Lisna line)" : "your own number (get one on Numbers)"} in Config → Number.</p>
             )}
             {line && <p className="mt-1.5 text-xs text-fg-3">{flow.agent.name} calls from {line.display}. The conversation happens on that phone only; this page shows its progress and captions. Include the country code.</p>}
           </div>

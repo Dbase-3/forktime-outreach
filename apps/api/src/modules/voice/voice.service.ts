@@ -121,7 +121,7 @@ export class VoiceService {
     const agent = await this.agents.findOne({ _id: agentId, workspaceId: ws, deletedAt: null }).lean();
     if (!agent) throw notFound("That agent");
     const from = agent.numberId ? await this.numbers.findOne({ _id: agent.numberId, workspaceId: ws, status: "active" }).lean() : null;
-    if (!from?.shared && from?.provider !== "telnyx") throw unprocessable("Give this agent a real number first (yours, or the Lisna line): Config → Number.");
+    if (!from?.shared && from?.provider !== "telnyx") throw unprocessable("Give this agent a real number first: Config → Number (get one on Numbers).");
     const settings = await this.data.settings(ws);
     const to = toE164(o.to, countryOfZone(settings.timezone));
     if (!to) throw unprocessable("That isn't a phone number we can call. Include the country code, like +1 or +61.");
@@ -130,7 +130,7 @@ export class VoiceService {
     const recent = { live: true, toNumber: { $exists: true }, startedAt: { $gte: new Date(Date.now() - 15 * 60_000) } };
     // One test phone call per workspace (a running campaign's calls don't block it); the line's limit counts every call.
     if (await this.calls.exists({ ...recent, workspaceId: ws, test: true })) throw conflict("A phone call is going already. End it first.");
-    if ((await this.calls.countDocuments(recent)) >= this.env.PHONE_CALLS_MAX) throw conflict("The Lisna line is busy. Try again in a minute.");
+    if ((await this.calls.countDocuments(recent)) >= this.env.PHONE_CALLS_MAX) throw conflict("Lisna is placing a lot of calls right now. Try again in a minute.");
     // The contact picked in Preview, else whoever in Contacts has this number (their details fill the variables).
     const contact =
       (o.contactId && Types.ObjectId.isValid(o.contactId) ? await this.contacts.findOne({ _id: new Types.ObjectId(o.contactId), workspaceId: ws, deletedAt: null }, { _id: 1 }).lean() : null) ??

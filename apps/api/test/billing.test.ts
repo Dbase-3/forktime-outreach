@@ -166,4 +166,29 @@ describe("subscriptions (owner 2026-12-02: one plan, 200 a month, 250 minutes)",
     expect((await agent.get(`${ws}/billing`)).body).toMatchObject({ required: false, exempt: true, active: true });
     expect((await agent.post(`${ws}/billing/checkout`)).status).toBe(409);
   });
+
+  it("the shared Lisna line is only for workspaces that don't pay; a paying one loses an unused copy, never one an agent uses", async () => {
+    const numbers = app.get(getModelToken("PhoneNumber")) as typeof workspaces;
+    const agents = app.get(getModelToken("Agent")) as typeof workspaces;
+    const lineOf = async (a: Awaited<ReturnType<typeof withWorkspace>>) => ((await a.agent.get(`${a.ws}/numbers`).expect(200)).body as { e164: string; shared?: boolean }[]).filter((n) => n.shared);
+
+    const paying = await withWorkspace(app, "no-line@example.com");
+    expect(await lineOf(paying)).toEqual([]);
+    expect(((await paying.agent.get(`${paying.ws}/bootstrap`).expect(200)).body.numbers as unknown[]).length).toBe(0);
+
+    const old = await withWorkspace(app, "old-line@example.com");
+    await workspaces.updateOne({ _id: new Types.ObjectId(old.id) }, { $set: { "billing.exempt": true } });
+    expect(await lineOf(old)).toEqual([expect.objectContaining({ e164: "+14375633151", shared: true })]);
+
+    // Copies handed out before this change: an unused one goes, one an agent uses stays.
+    const line = { e164: "+14375633151", display: "+1 437 563 3151", country: "US", kind: "local", provider: "telnyx", shared: true, status: "active" };
+    const unused = await withWorkspace(app, "had-line@example.com");
+    await numbers.create({ ...line, workspaceId: new Types.ObjectId(unused.id) });
+    expect(await lineOf(unused)).toEqual([]);
+    const used = await withWorkspace(app, "uses-line@example.com");
+    const copy = await numbers.create({ ...line, workspaceId: new Types.ObjectId(used.id) });
+    await agents.collection.insertOne({ workspaceId: new Types.ObjectId(used.id), numberId: copy._id, deletedAt: null, draft: { name: "Caller" } });
+    expect(await lineOf(used)).toHaveLength(1);
+  });
 });
+

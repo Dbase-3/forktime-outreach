@@ -1,7 +1,9 @@
-// The Lisna line (owner 2026-11-28): one real Telnyx number, LISNA_LINE, that
-// every workspace has a copy of. Outbound only for now (it's on no inbound
-// trunk, so calls to it reach no agent); within a workspace one agent at a time
-// uses it, like any number. Buying numbers comes later.
+// The Lisna line (owner 2026-11-28): one real Telnyx number, LISNA_LINE, shared: each workspace that has it
+// has its own copy. Outbound only (it's on no inbound trunk, so calls to it reach no agent); within a
+// workspace one agent at a time uses it, like any number. Since subscriptions (owner 2026-12-02: "stop giving
+// it to new workspaces"), only workspaces that don't pay keep it (made before subscriptions, or exempt): a
+// paying one gets its own number with the plan. Where billing is off (no Stripe: local, tests) every
+// workspace has it, as before.
 
 import { Inject, Injectable, Logger, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
@@ -9,6 +11,7 @@ import { displayNumber, phoneParts } from "@outreach/core/phone";
 import type { Types } from "mongoose";
 import { ENV, type Env } from "../../config/env";
 import type { M } from "../../db/models";
+import { BillingService } from "../billing/billing.service";
 
 @Injectable()
 export class SharedLine implements OnModuleInit {
@@ -17,6 +20,9 @@ export class SharedLine implements OnModuleInit {
   constructor(
     @Inject(ENV) private readonly env: Env,
     @InjectModel("PhoneNumber") private readonly numbers: M<"PhoneNumber">,
+    @InjectModel("Workspace") private readonly workspaces: M<"Workspace">,
+    @InjectModel("Agent") private readonly agents: M<"Agent">,
+    private readonly billing: BillingService,
   ) {}
 
   /** Numbers were unique everywhere (index e164_1); the shared line needs a copy per workspace. */
@@ -42,10 +48,25 @@ export class SharedLine implements OnModuleInit {
     return Boolean(this.env.LISNA_LINE && this.env.LISNA_OUTBOUND_TRUNK && this.env.LIVEKIT_URL);
   }
 
-  /** Give the workspace its copy of the line (once; safe to call on every load). */
+  /** Whether this workspace has the line: billing off, or a workspace that doesn't pay. */
+  private async keeps(ws: Types.ObjectId): Promise<boolean> {
+    if (!this.billing.on) return true;
+    const w = await this.workspaces.findById(ws, { billing: 1, createdAt: 1 }).lean();
+    return Boolean(w && this.billing.exempt(w));
+  }
+
+  /**
+   * Give the workspace its copy of the line, or take an unused copy away from one that shouldn't have it
+   * (a copy an agent uses stays, so nothing stops working). Once per load; safe to call every time.
+   */
   async ensure(ws: Types.ObjectId): Promise<void> {
     const e164 = this.env.LISNA_LINE;
     if (!e164) return;
+    if (!(await this.keeps(ws))) {
+      const copy = await this.numbers.findOne({ workspaceId: ws, e164, shared: true }, { _id: 1 }).lean();
+      if (copy && !(await this.agents.exists({ workspaceId: ws, numberId: copy._id, deletedAt: null }))) await this.numbers.deleteOne({ _id: copy._id });
+      return;
+    }
     const parts = phoneParts(e164);
     try {
       await this.numbers.updateOne(

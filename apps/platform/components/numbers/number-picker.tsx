@@ -11,7 +11,7 @@ import { AlertTriangle, Check, Loader2, Phone, Search } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { KIND_LABEL, allCountries, numberOwner, type NumberKind, type Offer } from "@outreach/core/numbers";
+import { KIND_LABEL, allCountries, nextNumberIs, numberOwner, type NumberKind, type Offer } from "@outreach/core/numbers";
 import { PLAN, money } from "@outreach/core/billing";
 import { countryOfZone } from "@outreach/core/phone";
 import { useApp } from "@/lib/store";
@@ -139,6 +139,9 @@ export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
   const [buying, setBuying] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const extraPrice = billing ? `${money(PLAN.extraNumberMonthly, billing.currency)} a month` : "an extra charge";
+  // Included or extra from the numbers you have NOW, not from when the list was loaded (a list saved from
+  // before the first purchase still said "included", owner 2026-12-02). The server checks it again on buying.
+  const nextIs = nextNumberIs(app.numbers.filter((n) => n.real).length);
 
   const buy = async (o: Offer) => {
     setBuying(true);
@@ -146,6 +149,7 @@ export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
     try {
       const n = await addNumber(o);
       void queries.invalidateQueries({ queryKey: ["billing", app.workspace.id] });
+      queries.removeQueries({ queryKey: ["number-offers"] }); // their prices changed
       onAdded(n);
     } catch (err) {
       setProblem(err instanceof Error ? err.message : "Couldn't get that number.");
@@ -201,7 +205,7 @@ export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
                   <Phone size={14} className="shrink-0 text-fg-4" />
                   <div className="min-w-0 flex-1">
                     <div className="font-mono text-sm">{o.display}</div>
-                    <div className="truncate text-xs text-fg-3">{[o.locality, o.price === "included" ? "Included with your plan, no extra charge" : extraPrice].filter(Boolean).join(" · ")}</div>
+                    <div className="truncate text-xs text-fg-3">{[o.locality, nextIs === "included" ? "Included with your plan, no extra charge" : extraPrice].filter(Boolean).join(" · ")}</div>
                   </div>
                   <button type="button" className="btn-secondary h-8 px-3 text-sm" disabled={buying} onClick={() => setConfirm(o)}>
                     Get it
@@ -209,7 +213,7 @@ export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
                 </div>
                 {confirm?.e164 === o.e164 && (
                   <div className="mt-2.5 rounded-lg border border-line bg-subtle/60 p-3 text-sm">
-                    <p>{o.price === "included" ? `${o.display} comes with your plan: no extra charge.` : `${o.display} adds ${extraPrice} to your subscription. The rest of this month is charged to your card now.`} It makes and answers calls for the agent you give it to.</p>
+                    <p>{nextIs === "included" ? `${o.display} comes with your plan: no extra charge.` : `${o.display} adds ${extraPrice} to your subscription. The rest of this month is charged to your card now.`} It makes and answers calls for the agent you give it to.</p>
                     <div className="mt-2.5 flex gap-2">
                       <button type="button" className="btn-primary h-8 px-3 text-sm" disabled={buying} onClick={() => void buy(o)}>
                         {buying ? <><Loader2 size={14} className="animate-spin" /> Getting it…</> : <><Check size={14} /> Get {o.display}</>}

@@ -230,26 +230,42 @@ describe("real numbers (owner 2026-12-02)", () => {
 
   it("an extra number is charged at once; a refused card gives it straight back to Telnyx", async () => {
     const w = await subscribed("charge-now@example.com");
-    stock.set("+12125550141", 1).set("+12125550142", 1).set("+12125550143", 1);
+    stock.set("+12125550171", 1).set("+12125550172", 1).set("+12125550173", 1);
     await w.agent.post(`${w.ws}/numbers/search`).send({ country: "US", kind: "local" }).expect(201);
-    await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550141" }).expect(201); // included
+    await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550171" }).expect(201); // included
+    await w.agent.post(`${w.ws}/numbers/search`).send({ country: "US", kind: "local" }).expect(201); // now priced as extra
     const before = stripe.changes.length;
-    await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550142" }).expect(201);
+    await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550172" }).expect(201);
     expect(stripe.changes.slice(before)).toEqual([{ quantity: 1, proration_behavior: "always_invoice", payment_behavior: "error_if_incomplete" }]);
 
     stripe.declineNext = true;
-    const res = await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550143" });
+    const res = await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550173" });
     expect(res.status).toBe(402);
     expect(res.body.error).toMatchObject({ code: "card_refused" });
-    expect(await numbers.exists({ e164: "+12125550143" })).toBeNull();
-    expect(telnyx.released).toContain("pn_12125550143");
-    expect([...sip.trunks.values()].flatMap((t) => t.numbers)).not.toContain("+12125550143");
+    expect(await numbers.exists({ e164: "+12125550173" })).toBeNull();
+    expect(telnyx.released).toContain("pn_12125550173");
+    expect([...sip.trunks.values()].flatMap((t) => t.numbers)).not.toContain("+12125550173");
     expect(items.get(w.sub)).toEqual([expect.objectContaining({ quantity: 1 })]); // still just the one extra
 
     // Giving one back is credited on the next invoice, not charged.
     const list = (await w.agent.get(`${w.ws}/numbers`)).body as { id: string; e164: string }[];
-    await w.agent.delete(`${w.ws}/numbers/${list.find((n) => n.e164 === "+12125550142")!.id}`).expect(200);
-    await w.agent.delete(`${w.ws}/numbers/${list.find((n) => n.e164 === "+12125550141")!.id}`).expect(200);
+    await w.agent.delete(`${w.ws}/numbers/${list.find((n) => n.e164 === "+12125550172")!.id}`).expect(200);
+    await w.agent.delete(`${w.ws}/numbers/${list.find((n) => n.e164 === "+12125550171")!.id}`).expect(200);
+  });
+
+  it("a number shown as included isn't bought as included once the included one is taken", async () => {
+    const w = await subscribed("stale-price@example.com");
+    stock.set("+12125550161", 1).set("+12125550162", 1);
+    const shown = (await w.agent.post(`${w.ws}/numbers/search`).send({ country: "US", kind: "local" }).expect(201)).body as { e164: string; price: string }[];
+    expect(shown.filter((o) => o.e164.startsWith("+1212555016")).map((o) => o.price)).toEqual(["included", "included"]);
+    await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550161" }).expect(201);
+    const res = await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550162" });
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/^Search again: your included number is in use now/);
+    expect(await numbers.exists({ e164: "+12125550162" })).toBeNull();
+    // Searching again shows the real price, and that one can be bought.
+    expect((await w.agent.post(`${w.ws}/numbers/search`).send({ country: "US", kind: "local" }).expect(201)).body.find((o: { e164: string }) => o.e164 === "+12125550162").price).toBe("extra");
+    await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550162" }).expect(201);
   });
 
   it("a number Telnyx refuses isn't saved; an order with no answer says to check before trying again", async () => {

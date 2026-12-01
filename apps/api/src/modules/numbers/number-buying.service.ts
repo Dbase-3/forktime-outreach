@@ -9,6 +9,7 @@ import { InjectModel } from "@nestjs/mongoose";
 import { Types } from "mongoose";
 import { localNumber, phoneParts } from "@outreach/core/phone";
 import { CARRIER_KIND, KIND_LABEL, extraNumbers, nextNumberIs, type NumberKind } from "@outreach/core/numbers";
+import { PLAN } from "@outreach/core/billing";
 import { ENV, type Env } from "../../config/env";
 import { ApiError, conflict, notFound, unprocessable } from "../../common/errors";
 import type { M } from "../../db/models";
@@ -33,7 +34,7 @@ export interface NumberOffer {
   price: "included" | "extra";
 }
 
-type Shown = { country: string; kind: NumberKind; area?: string; monthlyUsd: number; until: number };
+type Shown = { country: string; kind: NumberKind; area?: string; monthlyUsd: number; until: number; price: "included" | "extra" };
 
 const countryName = (code: string) => {
   try {
@@ -106,7 +107,7 @@ export class NumberBuying {
     const mine = this.shown.get(String(ws)) ?? new Map<string, Shown>();
     const until = Date.now() + OFFER_TTL_MS;
     for (const [k, v] of mine) if (v.until < Date.now()) mine.delete(k);
-    for (const o of offers) mine.set(o.e164, { country: q.country, kind: q.kind, ...(q.area ? { area: q.area } : {}), monthlyUsd: o.monthlyUsd, until });
+    for (const o of offers) mine.set(o.e164, { country: q.country, kind: q.kind, ...(q.area ? { area: q.area } : {}), monthlyUsd: o.monthlyUsd, until, price });
     this.shown.set(String(ws), mine);
     if (this.shown.size > 2_000) this.shown.clear();
     return offers.map((o) => ({ e164: o.e164, display: displayOf(o.e164), country: q.country, kind: q.kind, ...(q.area ? { area: q.area } : {}), locality: townCase(o.locality), price }));
@@ -124,6 +125,8 @@ export class NumberBuying {
     const offer = this.shown.get(String(ws))?.get(e164);
     if (!offer || offer.until < Date.now()) throw unprocessable("Search again: that list is out of date.");
     if (await this.numbers.exists({ e164 })) throw conflict("That number has just been taken. Pick another.");
+    // Shown as included, but the included number has been taken since: never charge for what was called free.
+    if (offer.price === "included" && nextNumberIs(await this.owned(ws)) === "extra") throw conflict(`Search again: your included number is in use now, so another one is ${PLAN.extraNumberMonthly} a month.`);
     const today = await this.numbers.countDocuments({ provider: "telnyx", shared: { $ne: true }, boughtAt: { $gte: new Date(Date.now() - DAY_MS) } });
     if (today >= this.env.NUMBER_BUY_DAILY_CAP) throw new ApiError(429, "slow_down", "Lisna has bought a lot of numbers today. Try again tomorrow, or contact us.");
 

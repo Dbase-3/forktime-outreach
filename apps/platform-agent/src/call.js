@@ -220,7 +220,9 @@ class PlatformCall {
   async start(participant, opts = {}) {
     this.participant = participant;
     this.isPhone = Boolean(opts.phone);
-    if (opts.phone) {
+    // A call TO us is already answered: the caller is waiting. Waiting for "active" here deadlocked (2026-12-02:
+    // LiveKit only picks an inbound call up once the agent is in it), as forktime-core's agent notes too.
+    if (opts.phone && !opts.answered) {
       const pickup = await waitForPickup(this.ctx.room, participant.identity, TIMING.ringMs);
       this.log.log(`[Call] phone ${pickup}`);
       if (pickup !== "answered") return this.finalize("no_answer");

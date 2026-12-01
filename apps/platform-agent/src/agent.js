@@ -95,7 +95,7 @@ const agent = defineAgent({
       await call.finalize("failed").catch(() => undefined);
     });
     try {
-      await call.start(participant, { phone: Boolean(phone) });
+      await call.start(participant, { phone: Boolean(phone), answered: Boolean(caller) });
     } catch (err) {
       console.error("[Platform] call failed:", (err && err.stack) || err);
       await call.finalize("failed").catch(() => undefined);

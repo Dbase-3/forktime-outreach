@@ -232,7 +232,8 @@ describe("real numbers (owner 2026-12-02)", () => {
     const fresh = (await w.agent.get(`${w.ws}/agents`)).body.find((f: { id: string }) => f.id === flow.id);
     await w.agent.post(`${w.ws}/agents/${flow.id}/publish`).send({ version: fresh.version }).expect(201);
     const contact = await contacts.create({ workspaceId: new Types.ObjectId(w.id), name: "Dana Caller", phone: "+15125550000", phoneE164: "+15125550000", groups: [], fields: {} });
-    const res = (await signedPost("/runtime/inbound", { to: "+12125550141", from: "+15125550000", room }).expect(200)).body;
+    // LiveKit sends the caller's number without its "+".
+    const res = (await signedPost("/runtime/inbound", { to: "+12125550141", from: "15125550000", room }).expect(200)).body;
     expect(res.callId).toMatch(/^[a-f0-9]{24}$/);
     const call = await calls.findById(res.callId).lean();
     expect(call).toMatchObject({ direction: "inbound", fromNumber: "+15125550000", toNumber: "+12125550141", room, test: false, live: true, contactId: contact._id });

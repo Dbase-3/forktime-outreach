@@ -8,7 +8,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Types } from "mongoose";
 import { localNumber } from "@outreach/core/phone";
-import { CARRIER_KIND, extraNumbers, nextNumberIs, type NumberKind } from "@outreach/core/numbers";
+import { CARRIER_KIND, KIND_LABEL, extraNumbers, nextNumberIs, type NumberKind } from "@outreach/core/numbers";
 import { ENV, type Env } from "../../config/env";
 import { ApiError, conflict, notFound, unprocessable } from "../../common/errors";
 import type { M } from "../../db/models";
@@ -34,6 +34,14 @@ export interface NumberOffer {
 
 type Shown = { country: string; kind: NumberKind; area?: string; monthlyUsd: number; until: number };
 
+const countryName = (code: string) => {
+  try {
+    return new Intl.DisplayNames(["en"], { type: "region" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+};
+
 export const displayOf = (e164: string) => localNumber(e164);
 /** Telnyx lists towns in capitals: "CANBERRA" → "Canberra". */
 const townCase = (s: string | null) => (s ? s.toLowerCase().replace(/(^|[\s-])\p{L}/gu, (m) => m.toUpperCase()) : null);
@@ -45,7 +53,7 @@ export class NumberBuying {
   /** What each workspace was shown, so a buy can only be one of those, at the price we checked. */
   private readonly shown = new Map<string, Map<string, Shown>>();
   /** Tests swap in a fake. */
-  telnyxFactory = (): Pick<TelnyxClient, "search" | "order" | "orderStatus" | "find" | "release"> => new TelnyxClient(this.env.TELNYX_API_KEY!);
+  telnyxFactory = (): Pick<TelnyxClient, "search" | "order" | "orderStatus" | "find" | "release" | "requirements"> => new TelnyxClient(this.env.TELNYX_API_KEY!);
   /** Tests make the wait for an order short. */
   pollMs = ORDER_POLL_MS;
 
@@ -67,7 +75,22 @@ export class NumberBuying {
     return this.numbers.countDocuments({ workspaceId: ws, provider: "telnyx", status: "active", shared: { $ne: true } });
   }
 
+  /** What the carrier needs before selling here, cached a day per country and type. */
+  private readonly paperwork = new Map<string, { names: string[]; until: number }>();
+  async documentsFor(country: string, kind: NumberKind): Promise<string[]> {
+    const k = `${country}:${kind}`;
+    const hit = this.paperwork.get(k);
+    if (hit && hit.until > Date.now()) return hit.names;
+    const names = await this.telnyxFactory().requirements(country, CARRIER_KIND[kind]).catch(() => [] as string[]);
+    this.paperwork.set(k, { names, until: Date.now() + DAY_MS });
+    return names;
+  }
+
   async search(ws: Types.ObjectId, q: { country: string; kind: NumberKind; area: string }): Promise<NumberOffer[]> {
+    const documents = await this.documentsFor(q.country, q.kind);
+    if (documents.length) {
+      throw new ApiError(409, "needs_documents", `${countryName(q.country)} ${KIND_LABEL[q.kind].toLowerCase()} numbers need documents before the phone company will sell one. We can set one up with you.`, { documents });
+    }
     const found = await this.telnyxFactory()
       .search({ country: q.country, type: CARRIER_KIND[q.kind], area: q.area || undefined, limit: 30 })
       .catch((err) => {

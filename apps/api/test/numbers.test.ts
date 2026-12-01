@@ -43,6 +43,7 @@ const telnyx = {
   orderStatus: async () => "success",
   find: async (e164: string) => ({ id: `pn_${e164.slice(1)}`, connectionId: "conn_1" }),
   release: async (id: string) => void telnyx.released.push(id),
+  requirements: async (country: string) => (country === "AU" ? ["Address (National)", "Proof of Address (Local)"] : []),
 };
 
 // ---- LiveKit SIP ----
@@ -147,6 +148,17 @@ describe("real numbers (owner 2026-12-02)", () => {
     expect(offers[0]).toMatchObject({ country: "US", kind: "local", price: "included", display: expect.any(String) });
     // A country Telnyx doesn't sell in: no numbers, not an error.
     expect((await w.agent.post(`${w.ws}/numbers/search`).send({ country: "ZZ", kind: "local" }).expect(201)).body).toEqual([]);
+  });
+
+  it("says when a country needs documents, and takes a request for the team instead", async () => {
+    const w = await subscribed("documents@example.com");
+    const res = await w.agent.post(`${w.ws}/numbers/search`).send({ country: "AU", kind: "local", area: "2" });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatchObject({ code: "needs_documents", details: { documents: ["Address (National)", "Proof of Address (Local)"] } });
+    expect(res.body.error.message).toMatch(/^Australia local numbers need documents/);
+    expect((await w.agent.post(`${w.ws}/numbers/requests`).send({ country: "AU", kind: "local", area: "2", note: "Sydney please" }).expect(201)).body).toMatchObject({ requested: true });
+    const saved = await (app.get(getModelToken("NumberRequest")) as AnyModel).findOne({ workspaceId: new Types.ObjectId(w.id) }).lean();
+    expect(saved).toMatchObject({ country: "AU", kind: "local", area: "2", note: "Sydney please", email: "documents@example.com", status: "open", documents: ["Address (National)", "Proof of Address (Local)"] });
   });
 
   it("can't buy without a subscription, or a number it wasn't shown", async () => {

@@ -52,6 +52,8 @@ const EnvSchema = z.object({
    * NUMBER_BUY=on to spend money; otherwise production refuses and elsewhere sample numbers are handed out.
    */
   TELNYX_API_KEY: z.string().optional(),
+  /** Who hears about requests for numbers that need documents (comma-separated emails). Unset: only logged. */
+  LISNA_TEAM_EMAILS: z.string().optional(),
   TELNYX_CONNECTION_ID: z.string().optional(),
   NUMBER_BUY: z.enum(["on", "off"]).default("off"),
   /** The most a number may cost us a month (USD), so an expensive country can't slip through. */

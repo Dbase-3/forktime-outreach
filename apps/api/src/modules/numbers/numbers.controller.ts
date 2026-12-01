@@ -7,6 +7,8 @@ import { Body, Controller, Delete, Get, Inject, Param, Post } from "@nestjs/comm
 import { ENV, type Env } from "../../config/env";
 import { SharedLine } from "./shared-line.service";
 import { NumberBuying } from "./number-buying.service";
+import { Mailer } from "../auth/mailer";
+import { tooMany } from "../../common/errors";
 import { InjectModel } from "@nestjs/mongoose";
 import { COUNTRIES, availableNumbers } from "@outreach/core/numbers";
 import { z } from "zod";
@@ -26,6 +28,9 @@ export class NumbersController {
   constructor(
     @InjectModel("PhoneNumber") private readonly numbers: M<"PhoneNumber">,
     @InjectModel("Agent") private readonly agents: M<"Agent">,
+    @InjectModel("NumberRequest") private readonly requests: M<"NumberRequest">,
+    @InjectModel("Workspace") private readonly workspaces: M<"Workspace">,
+    private readonly mailer: Mailer,
     @Inject(ENV) private readonly env: Env,
     private readonly line: SharedLine,
     private readonly buying: NumberBuying,
@@ -70,6 +75,28 @@ export class NumbersController {
     if (!offer) throw unprocessable("That number isn't available any more. Search again.");
     const doc = await this.numbers.create({ workspaceId: ctx.workspaceId, e164: offer.e164, display: offer.display, country: offer.country, kind: offer.kind, area: offer.area, provider: "fake" });
     return numberOut(doc.toObject());
+  }
+
+  /**
+   * Ask the Lisna team for a number the carrier needs documents for (owner 2026-12-02). Saved, and the
+   * team is emailed (LISNA_TEAM_EMAILS); they set it up with the person and give the number to the workspace.
+   */
+  @Post("requests")
+  @Roles("owner", "admin")
+  async request(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const q = parse(Search.extend({ note: z.string().trim().max(1000).default("") }), body);
+    if ((await this.requests.countDocuments({ workspaceId: ctx.workspaceId, status: "open" })) >= 5) throw tooMany("You have five requests waiting already. We'll be in touch about those first.");
+    const documents = this.buying.on ? await this.buying.documentsFor(q.country, q.kind) : [];
+    const doc = await this.requests.create({ workspaceId: ctx.workspaceId, country: q.country, kind: q.kind, area: q.area || undefined, note: q.note || undefined, email: ctx.email, documents });
+    const ws = await this.workspaces.findById(ctx.workspaceId, { name: 1 }).lean();
+    const lines = [
+      `${ctx.email} asked for a ${q.kind} number in ${q.country}${q.area ? ` (area ${q.area})` : ""} for the workspace "${ws?.name ?? ""}" (${String(ctx.workspaceId)}).`,
+      q.note ? `Their note: ${q.note}` : "",
+      documents.length ? `The phone company needs: ${documents.join("; ")}.` : "",
+      `Request ${String(doc._id)}.`,
+    ].filter(Boolean);
+    void this.mailer.sendTeamNote(`Lisna: number request (${q.country} ${q.kind})`, lines.join("\n\n"));
+    return { requested: true, id: String(doc._id) };
   }
 
   @Delete(":id")

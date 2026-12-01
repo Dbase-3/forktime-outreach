@@ -138,6 +138,24 @@ export const NumberSchema = new Schema(
 NumberSchema.index({ e164: 1 }, { unique: true, partialFilterExpression: { shared: false }, name: "e164_unique_unless_shared" });
 NumberSchema.index({ workspaceId: 1, e164: 1 }, { unique: true });
 
+/**
+ * A number someone asked for where the carrier needs documents first (owner 2026-12-02: Australia,
+ * the UK, New Zealand, most of Europe). The Lisna team sets it up with them by hand for now.
+ */
+export const NumberRequestSchema = new Schema(
+  {
+    workspaceId: { type: ObjectId, required: true, index: true },
+    country: { type: String, required: true },
+    kind: { type: String, required: true },
+    area: String,
+    note: String,
+    email: String,
+    documents: [String],
+    status: { type: String, enum: ["open", "done", "cancelled"], default: "open" },
+  },
+  opts,
+);
+
 /** Small platform-wide records the API keeps for itself, by key (e.g. Lisna's LiveKit inbound trunk and rule ids). */
 export const PlatformStateSchema = new Schema({ key: { type: String, required: true, unique: true }, value: { type: Schema.Types.Mixed, default: {} } }, opts);
 
@@ -428,6 +446,7 @@ export const MODELS = {
   AgentVersion: AgentVersionSchema,
   PhoneNumber: NumberSchema,
   PlatformState: PlatformStateSchema,
+  NumberRequest: NumberRequestSchema,
   FieldDef: FieldDefSchema,
   Contact: ContactSchema,
   Source: SourceSchema,

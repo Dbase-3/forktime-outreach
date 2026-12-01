@@ -66,7 +66,7 @@ const agent = defineAgent({
         console.error(`[Platform] call to ${to}: ${err.message}`);
       }
       if (!callId) {
-        await ctx.deleteRoom().catch(() => undefined); // hang up: nobody answers this number
+        await require("./not-active").sayAndHangUp(ctx); // one sentence, then hang up
         ctx.shutdown("inbound refused");
         return;
       }

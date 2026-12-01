@@ -16,6 +16,7 @@ import { PLAN, money } from "@outreach/core/billing";
 import { countryOfZone } from "@outreach/core/phone";
 import { useApp } from "@/lib/store";
 import { useBilling } from "../billing";
+import { ApiError, ws } from "@/lib/api";
 import { addNumber, searchNumbers } from "@/lib/actions";
 import type { Flow, PhoneNumber } from "@outreach/core/types";
 import { Segmented } from "../ui";
@@ -129,8 +130,9 @@ export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
   const [kind, setKind] = useState<NumberKind>("local");
   const [area, setArea] = useState("");
   const [asked, setAsked] = useState<{ country: string; kind: NumberKind; area: string } | null>(null);
-  const offersQuery = useQuery({ queryKey: ["number-offers", asked], queryFn: () => searchNumbers(asked!.country, asked!.kind, asked!.area), enabled: asked !== null, staleTime: 60_000 });
+  const offersQuery = useQuery({ queryKey: ["number-offers", asked], queryFn: () => searchNumbers(asked!.country, asked!.kind, asked!.area), enabled: asked !== null, staleTime: 60_000, retry: false });
   const offers = offersQuery.data ?? [];
+  const needsDocs = offersQuery.error instanceof ApiError && offersQuery.error.code === "needs_documents";
   const [confirm, setConfirm] = useState<Offer | null>(null);
   const [buying, setBuying] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -189,7 +191,8 @@ export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
           <span className="label">Available now</span>
           <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
             {offersQuery.isLoading && Array.from({ length: 3 }, (_, i) => <li key={i} className="px-3 py-3"><span className="skeleton block h-4 w-36 rounded" /></li>)}
-            {!offersQuery.isLoading && !offers.length && <li className="px-3 py-3 text-sm text-fg-3">{offersQuery.error ? (offersQuery.error as Error).message : "None for sale there right now. Try another area code or type."}</li>}
+            {!offersQuery.isLoading && !offers.length && !needsDocs && <li className="px-3 py-3 text-sm text-fg-3">{offersQuery.error ? (offersQuery.error as Error).message : "None for sale there right now. Try another area code or type."}</li>}
+            {needsDocs && asked && <NeedsDocuments error={offersQuery.error as ApiError} asked={asked} />}
             {offers.map((o) => (
               <li key={o.e164} className="px-3 py-2.5">
                 <div className="flex items-center gap-3">
@@ -220,5 +223,44 @@ export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** The carrier needs documents for numbers here: say what, and ask the Lisna team to set one up. */
+function NeedsDocuments({ error, asked }: { error: ApiError; asked: { country: string; kind: NumberKind; area: string } }) {
+  const documents = ((error.details as { documents?: string[] } | undefined)?.documents ?? []).slice(0, 6);
+  const [note, setNote] = useState("");
+  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+  const [problem, setProblem] = useState<string | null>(null);
+  if (state === "sent") return <li className="px-3 py-3 text-sm">Thanks. We&apos;ll get in touch by email to set it up, then it shows here.</li>;
+  return (
+    <li className="space-y-2.5 px-3 py-3 text-sm">
+      <p>{error.message}</p>
+      {documents.length > 0 && (
+        <ul className="list-disc space-y-0.5 pl-5 text-fg-2">
+          {documents.map((d) => <li key={d}>{d}</li>)}
+        </ul>
+      )}
+      <textarea className="field min-h-16 text-sm" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Anything we should know (the area you want, your business address)" aria-label="Note for the Lisna team" />
+      <button
+        type="button"
+        className="btn-primary h-8 px-3 text-sm"
+        disabled={state === "sending"}
+        onClick={async () => {
+          setState("sending");
+          setProblem(null);
+          try {
+            await ws("/numbers/requests", { body: { ...asked, note } });
+            setState("sent");
+          } catch (err) {
+            setProblem(err instanceof Error ? err.message : "That didn't send. Try again.");
+            setState("idle");
+          }
+        }}
+      >
+        {state === "sending" && <Loader2 size={14} className="animate-spin" />} Ask us to set one up
+      </button>
+      {problem && <p className="text-rose-700 dark:text-rose-400">{problem}</p>}
+    </li>
   );
 }

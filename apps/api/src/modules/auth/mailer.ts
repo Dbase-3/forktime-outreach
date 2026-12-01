@@ -39,6 +39,18 @@ export class Mailer {
     await this.send(email, { ...m, html: m.html.split(`${this.assets.replace(/\/$/, "")}/sign-in`).join(`${this.env.APP_URL.replace(/\/$/, "")}/sign-in`) });
   }
 
+  /** A plain note to the Lisna team (LISNA_TEAM_EMAILS). Never throws: a request is saved either way. */
+  async sendTeamNote(subject: string, text: string): Promise<void> {
+    const to = (this.env.LISNA_TEAM_EMAILS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    if (!this.resend || !to.length) {
+      this.log.warn(`Team note (not emailed): ${subject}`);
+      return;
+    }
+    const html = `<pre style="font:14px/1.5 -apple-system,Segoe UI,sans-serif;white-space:pre-wrap">${text.replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" })[c]!)}</pre>`;
+    const { error } = await this.resend.emails.send({ from: this.env.EMAIL_FROM, to, subject, html, text });
+    if (error) this.log.warn(`Team note refused: ${error.message}`);
+  }
+
   /** The email provider refused it (often a mistyped or unreachable address): say so plainly, log why. */
   private async send(to: string, m: Email): Promise<void> {
     const { error } = await this.resend!.emails.send({ from: this.env.EMAIL_FROM, to, subject: m.subject, html: m.html, text: m.text });

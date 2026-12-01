@@ -53,6 +53,13 @@ export class TelnyxClient {
     }));
   }
 
+  /** What the carrier asks for before it sells a number of this type here (empty = nothing). */
+  async requirements(country: string, type: string): Promise<string[]> {
+    const q = new URLSearchParams({ "filter[country_code]": country, "filter[phone_number_type]": type, "filter[action]": "ordering" });
+    const r = await this.call<{ data?: { requirement_types?: { name: string }[] }[] }>("GET", `/requirements?${q}`);
+    return [...new Set((r.data ?? []).flatMap((x) => (x.requirement_types ?? []).map((t) => t.name)))];
+  }
+
   /** Order one number onto a connection. Returns the order and its status (pending / success / failure). */
   async order(o: { e164: string; connectionId: string; reference: string }): Promise<{ orderId: string; status: string }> {
     const r = await this.call<{ data: { id: string; status: string } }>("POST", "/number_orders", { phone_numbers: [{ phone_number: o.e164 }], connection_id: o.connectionId, customer_reference: o.reference });

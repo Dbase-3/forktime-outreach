@@ -51,6 +51,21 @@ export const WorkspaceSchema = new Schema(
     version: { type: Number, default: 1 },
     createdBy: ObjectId,
     webhookSecret: { type: String, select: false }, // signs campaign webhooks (made on first use); shown to admins only
+    /**
+     * The Lisna subscription, copied from Stripe by webhooks and after checkout (Stripe is the truth).
+     * `exempt`: never pays (set by hand, or by BILLING_EXEMPT_BEFORE for workspaces made before billing).
+     */
+    billing: {
+      exempt: { type: Boolean, default: false },
+      customerId: String,
+      subscriptionId: String,
+      status: { type: String, default: "none" },
+      currency: String,
+      periodStart: Date,
+      periodEnd: Date,
+      cancelAtPeriodEnd: { type: Boolean, default: false },
+      extraNumbers: { type: Number, default: 0 },
+    },
   },
   opts,
 );
@@ -64,6 +79,8 @@ export const OptOutSchema = new Schema(
   opts,
 );
 OptOutSchema.index({ workspaceId: 1, e164: 1, createdAt: -1 });
+
+WorkspaceSchema.index({ "billing.customerId": 1 }, { sparse: true });
 
 export const MembershipSchema = new Schema({ workspaceId: { type: ObjectId, required: true }, userId: { type: ObjectId, required: true, index: true }, role: { type: String, enum: ROLES, required: true } }, opts);
 MembershipSchema.index({ workspaceId: 1, userId: 1 }, { unique: true });

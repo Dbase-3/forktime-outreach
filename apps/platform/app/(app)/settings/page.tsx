@@ -12,6 +12,8 @@ import { WEEKDAYS, hourLabel } from "@outreach/core/format";
 import { update, useApp } from "@/lib/store";
 import type { WorkspaceSettings } from "@outreach/core/types";
 import { Field, PageHeader } from "@/components/ui";
+import { useBilling } from "@/components/billing";
+import { PLAN, minutesOf, money } from "@outreach/core/billing";
 
 const TIMEZONES = ["Australia/Sydney", "Australia/Melbourne", "Australia/Brisbane", "Australia/Perth", "Pacific/Auckland", "America/New_York", "America/Chicago", "America/Los_Angeles", "America/Toronto", "Europe/London", "Asia/Karachi", "Asia/Dubai"];
 
@@ -25,6 +27,10 @@ export default function SettingsPage() {
     <div className="max-w-4xl">
       <PageHeader title="Settings" subtitle="Numbers, business details and calling rules." />
       <div>
+        <Section title="Subscription" body="Your plan, this month's minutes and your card.">
+          <BillingSummary />
+        </Section>
+
         <Section title="Phone numbers" body="Each agent has its own number: it calls from it and answers calls to it.">
           <div className="divide-y divide-line overflow-hidden rounded-lg border border-line">
             {app.numbers.map((n) => {
@@ -94,6 +100,19 @@ export default function SettingsPage() {
         </Section>
       </div>
     </div>
+  );
+}
+
+function BillingSummary() {
+  const { data } = useBilling();
+  if (!data) return <span className="skeleton block h-4 w-56 rounded" />;
+  return (
+    <>
+      <p className="text-sm text-fg-2">
+        {data.required ? `Lisna · ${money(PLAN.monthly, data.currency)} a month` : data.exempt ? "Included: this workspace doesn't pay." : "Not charged on this server."} · {minutesOf(data.usedSeconds)} of {data.includedSeconds / 60} minutes used this month
+      </p>
+      <Link href="/settings/billing" className="btn-secondary w-fit">Billing</Link>
+    </>
   );
 }
 

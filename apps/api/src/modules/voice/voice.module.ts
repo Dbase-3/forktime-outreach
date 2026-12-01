@@ -4,6 +4,7 @@ import { IntegrationsModule } from "../integrations/integrations.module";
 import { LiveKitService } from "./livekit.service";
 import { RuntimeController, RuntimeGuard, TestCallsController } from "./voice.controller";
 import { VoiceService } from "./voice.service";
+import { BillingModule } from "../billing/billing.module";
 
-@Module({ imports: [IntegrationsModule, NumbersModule], controllers: [TestCallsController, RuntimeController], providers: [VoiceService, LiveKitService, RuntimeGuard], exports: [VoiceService] })
+@Module({ imports: [IntegrationsModule, NumbersModule, BillingModule], controllers: [TestCallsController, RuntimeController], providers: [VoiceService, LiveKitService, RuntimeGuard], exports: [VoiceService] })
 export class VoiceModule {}

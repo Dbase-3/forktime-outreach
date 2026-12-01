@@ -29,6 +29,7 @@ import { contactOut } from "../contacts/contacts.service";
 import { ConnectionsService } from "../integrations/connections.service";
 import { ProviderError } from "../integrations/providers";
 import { LiveKitService } from "./livekit.service";
+import { BillingService } from "../billing/billing.service";
 
 /** What the agent gets for a call: everything to run it, nothing else of the workspace. */
 export interface RuntimeConfig extends CallSetup {
@@ -104,6 +105,7 @@ export class VoiceService {
     private readonly connections: ConnectionsService,
     private readonly line: SharedLine,
     private readonly live: LiveEvents,
+    private readonly billing: BillingService,
     @Inject(ENV) private readonly env: Env,
   ) {}
 
@@ -115,6 +117,7 @@ export class VoiceService {
   async startPhone(ws: Types.ObjectId, agentId: Types.ObjectId, user: { id: Types.ObjectId; email: string }, o: { to: string; contactId: string | null }) {
     this.livekit.ready();
     if (!this.line.ready) throw new ApiError(503, "phone_off", "Phone calls aren't set up on this server yet.");
+    await this.billing.assertCanCall(ws); // a subscription with minutes left
     const agent = await this.agents.findOne({ _id: agentId, workspaceId: ws, deletedAt: null }).lean();
     if (!agent) throw notFound("That agent");
     const from = agent.numberId ? await this.numbers.findOne({ _id: agent.numberId, workspaceId: ws }).lean() : null;
@@ -217,6 +220,7 @@ export class VoiceService {
   /** The owner talks to the agent's current draft from the browser. */
   async startTest(ws: Types.ObjectId, agentId: Types.ObjectId, user: { id: Types.ObjectId; email: string }, contactId: string | null) {
     this.livekit.ready();
+    await this.billing.assertSubscribed(ws); // browser calls use no minutes, but they cost us (voice, AI)
     const agent = await this.agents.findOne({ _id: agentId, workspaceId: ws, deletedAt: null }).lean();
     if (!agent) throw notFound("That agent");
     const busy = await this.calls.countDocuments({ workspaceId: ws, test: true, live: true, startedAt: { $gte: new Date(Date.now() - 15 * 60_000) } });

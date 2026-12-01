@@ -57,6 +57,16 @@ const EnvSchema = z.object({
   /** The bucket's public address: a recording plays from here. */
   EGRESS_S3_PUBLIC_URL: z.string().optional(),
   /**
+   * Subscriptions (owner 2026-12-02: one plan, 200 a month in USD/AUD/CAD, 250 minutes, one number included).
+   * Unset STRIPE_SECRET_KEY = this server doesn't charge and nothing is limited (local development).
+   * Prices are found by lookup key (scripts/stripe-setup.mjs makes them).
+   */
+  STRIPE_SECRET_KEY: z.string().optional(),
+  /** Signs Stripe's webhook calls to /billing/stripe/webhook. */
+  STRIPE_WEBHOOK_SECRET: z.string().optional(),
+  /** Workspaces created before this (ISO date) don't pay: the ones made before billing started (owner's and the CEO's). */
+  BILLING_EXEMPT_BEFORE: z.string().datetime({ offset: true }).optional().or(z.literal("")),
+  /**
    * The campaign engine (Phase 4). auto = it runs in the process that runs jobs (the worker, or the
    * API with WORKER_IN_PROCESS); on / off force it. Tests call its tick themselves.
    */

@@ -40,6 +40,7 @@ import type { M, Row } from "../../db/models";
 import { ContactsService, contactOut } from "../contacts/contacts.service";
 import { storeValue } from "../contacts/typed-fields";
 import { JobsService } from "../jobs/jobs.service";
+import { BillingService } from "../billing/billing.service";
 import { SharedLine } from "../numbers/shared-line.service";
 import { VoiceService } from "../voice/voice.service";
 
@@ -97,6 +98,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     private readonly voice: VoiceService,
     private readonly line: SharedLine,
     private readonly jobs: JobsService,
+    private readonly billing: BillingService,
     private readonly changes: ContactChanges,
     private readonly live: LiveEvents,
     @InjectModel("ContactChange") private readonly changeLog: M<"ContactChange">,
@@ -239,6 +241,11 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
       this.log.log(`campaign ${String(c._id)} is done: everyone has been called`);
       return;
     }
+
+    // Not subscribed: paused with the reason. This month's minutes used up: nothing dialled, and it
+    // carries on by itself when the subscription renews (people still join and wait).
+    const billingBlock = await this.billing.dialBlock(c.workspaceId);
+    if (billingBlock) return billingBlock.pause ? this.pause(c, billingBlock.reason) : undefined;
 
     const recent = { live: true, toNumber: { $exists: true }, startedAt: { $gte: new Date(now.getTime() - STALE_CALL_MS) } };
     const [mine, all] = await Promise.all([this.calls.countDocuments({ ...recent, campaignId: c._id }), this.calls.countDocuments(recent)]);

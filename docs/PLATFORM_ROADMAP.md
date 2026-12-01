@@ -393,6 +393,7 @@ Each phase ends with a working, deployed slice and its tests. Phases 1–2 can o
 - **Agent tools:** MCP servers and API requests with auth, schemas, timeouts and a per-call budget.
 
 ### Phase 7: billing, usage and governance
+*(first slice built 2026-12-02, LOCAL: one Stripe subscription, 250 minutes, gates; see CLAUDE.md "Subscriptions". Extra numbers are priced but wait for real numbers.)*
 - **Billing:** Stripe plans, credits and minutes (forktime-core's ledger and `CallMinutesService` pattern), number rental, spending caps that pause campaigns.
 - **Governance:** audit log, data retention (recordings, transcripts), GDPR delete, recording-consent rules per region, public API keys and signed webhooks.
 

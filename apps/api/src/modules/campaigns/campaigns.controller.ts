@@ -25,6 +25,7 @@ import { WorkspaceData } from "../../common/workspace-data";
 import { parse } from "../../common/zod";
 import type { M, Row } from "../../db/models";
 import { ContactsService, contactOut } from "../contacts/contacts.service";
+import { BillingService } from "../billing/billing.service";
 
 const V = z.object({ version: z.number().int() });
 
@@ -37,6 +38,7 @@ export class CampaignsController {
     @InjectModel("Call") private readonly calls: M<"Call">,
     @InjectModel("PhoneNumber") private readonly numbers: M<"PhoneNumber">,
     private readonly people: ContactsService,
+    private readonly billing: BillingService,
     private readonly data: WorkspaceData,
     private readonly runner: CampaignRunner,
     private readonly triggers: CampaignTriggers,
@@ -127,6 +129,7 @@ export class CampaignsController {
     if (current.status === "done") throw unprocessable("This campaign has called everyone it was going to. Make a new one to call them again.");
     const issues = await this.issues(ctx.workspaceId!, campaignOut(current));
     if (issues.length) throw unprocessable("Fix these before starting.", { issues });
+    await this.billing.assertSubscribed(ctx.workspaceId!); // minutes used up is fine: it waits for the renewal
     // The runner places the calls from here on (within a few seconds). Hours may have changed while it was paused.
     await this.runner.recheckHours(current._id);
     return campaignOut(await saveVersioned(this.campaigns, { _id: current._id, workspaceId: ctx.workspaceId! }, version, { $set: { status: "running", pausedReason: null, startedAt: current.startedAt ?? new Date() } }, campaignOut, "That campaign"));

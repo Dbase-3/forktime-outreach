@@ -9,7 +9,8 @@ import { BarChart3, BookOpen, Home, Megaphone, Monitor, Moon, MoreHorizontal, Ph
 import { LisnaLogo } from "./brand";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { BillingGate } from "./billing";
 import { boot, dismissSaveProblem, flush, loadWorkspace, me, useApp, useSaveProblem, useSaving, useStatus } from "@/lib/store";
 import { request, ws } from "@/lib/api";
 import { useRouter } from "next/navigation";
@@ -92,7 +93,7 @@ export function Shell({ children }: { children: ReactNode }) {
       {ready && <LiveUpdates />}
       <SaveProblem />
       <main className={fullBleed ? "w-full" : "mx-auto w-full max-w-[1180px] px-4 pb-28 pt-5 sm:px-6 lg:px-10 lg:pb-14 lg:pt-8"}>
-        {ready ? children : status.phase === "error" ? <LoadProblem message={status.message} /> : <SkeletonFor pathname={pathname} />}
+        {ready ? <Suspense fallback={null}><BillingGate>{children}</BillingGate></Suspense> : status.phase === "error" ? <LoadProblem message={status.message} /> : <SkeletonFor pathname={pathname} />}
       </main>
       <BottomTabs />
       {ready && <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} pages={NAV} />}
@@ -271,7 +272,8 @@ export function crumbsFor(pathname: string, app: Pick<AppState, "flows" | "campa
   if (!section) return [...crumbs, { label: "Overview" }];
   crumbs.push({ label: SECTION_LABELS[section] ?? section, href: id ? `/${section}` : undefined });
   if (!id) return crumbs;
-  const name = section === "agents" ? app.flows.find((f) => f.id === id)?.name : section === "campaigns" ? app.campaigns.find((c) => c.id === id)?.name : undefined;
+  const PAGES: Record<string, string> = { "settings/billing": "Billing" };
+  const name = section === "agents" ? app.flows.find((f) => f.id === id)?.name : section === "campaigns" ? app.campaigns.find((c) => c.id === id)?.name : PAGES[`${section}/${id}`];
   return [...crumbs, { label: name ?? "Not found" }];
 }
 

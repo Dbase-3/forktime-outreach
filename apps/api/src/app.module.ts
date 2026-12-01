@@ -22,8 +22,9 @@ import { WorkspacesModule } from "./modules/workspaces/workspaces.module";
 import { VoiceModule } from "./modules/voice/voice.module";
 import { BuilderModule } from "./modules/builder/builder.module";
 import { LiveModule } from "./modules/live/live.module";
+import { BillingModule } from "./modules/billing/billing.module";
 
-export const FEATURE_MODULES = [AuthModule, JobsModule, WorkspacesModule, AgentsModule, NumbersModule, FieldsModule, ContactsModule, KnowledgeModule, ImportsModule, CampaignsModule, CallsModule, AnalyticsModule, IntegrationsModule, SourcesModule, VoiceModule, BuilderModule, LiveModule];
+export const FEATURE_MODULES = [AuthModule, JobsModule, WorkspacesModule, AgentsModule, NumbersModule, FieldsModule, ContactsModule, KnowledgeModule, ImportsModule, CampaignsModule, CallsModule, AnalyticsModule, IntegrationsModule, SourcesModule, VoiceModule, BuilderModule, LiveModule, BillingModule];
 
 @Module({
   imports: [

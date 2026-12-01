@@ -10,14 +10,16 @@ import { parse } from "../../common/zod";
 import { z } from "zod";
 import { LANGUAGES } from "@outreach/core/languages";
 import { BuilderBody, BuilderService } from "./builder.service";
+import { BillingService } from "../billing/billing.service";
 
 @Controller("w/:ws/agents/:id/builder")
 export class BuilderController {
-  constructor(private readonly builder: BuilderService) {}
+  constructor(private readonly builder: BuilderService, private readonly billing: BillingService) {}
 
   @Post()
   @HttpCode(200)
-  change(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
+  async change(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
+    await this.billing.assertSubscribed(ctx.workspaceId!);
     return this.builder.change(ctx.workspaceId!, oid(id, "That agent"), parse(BuilderBody, body));
   }
 }
@@ -25,11 +27,12 @@ export class BuilderController {
 /** POST /w/:ws/agents/:id/translate {language}: the agent's spoken lines in that language (fixed-language agents). Not saved. */
 @Controller("w/:ws/agents/:id/translate")
 export class TranslateController {
-  constructor(private readonly builder: BuilderService) {}
+  constructor(private readonly builder: BuilderService, private readonly billing: BillingService) {}
 
   @Post()
   @HttpCode(200)
-  translate(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
+  async translate(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
+    await this.billing.assertSubscribed(ctx.workspaceId!);
     const { language } = parse(z.object({ language: z.enum(LANGUAGES as [string, ...string[]]) }), body);
     return this.builder.translate(ctx.workspaceId!, oid(id, "That agent"), language);
   }

@@ -28,10 +28,15 @@ type Waiting = { id: string; country: string; kind: string; area: string | null;
 
 export const waitingKey = (wsId: string) => ["number-requests", wsId];
 
+/** This workspace's open requests to the team. */
+export function useWaitingRequests() {
+  const app = useApp();
+  return useQuery({ queryKey: waitingKey(app.workspace.id), queryFn: () => ws<Waiting[]>("/numbers/requests"), refetchInterval: 60_000, refetchOnWindowFocus: true });
+}
+
 /** On Numbers: what this workspace asked the team for. When one is done, the numbers are loaded again. */
 export function WaitingRequests() {
-  const app = useApp();
-  const { data } = useQuery({ queryKey: waitingKey(app.workspace.id), queryFn: () => ws<Waiting[]>("/numbers/requests"), refetchInterval: 60_000, refetchOnWindowFocus: true });
+  const { data } = useWaitingRequests();
   const seen = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!data) return;

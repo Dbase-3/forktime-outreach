@@ -7,10 +7,11 @@
 
 import { Inbox, Phone, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { relativeTime } from "@outreach/core/format";
 import { numberOwner } from "@outreach/core/numbers";
 import { releaseNumber } from "@/lib/actions";
+import { takePickRequest } from "@/lib/pick-number";
 import { me, useApp } from "@/lib/store";
 import { PLAN, money } from "@outreach/core/billing";
 import { useBilling } from "@/components/billing";
@@ -24,13 +25,21 @@ export default function NumbersPage() {
   const [releasing, setReleasing] = useState<string | null>(null);
   const [getting, setGetting] = useState(false);
   const [released, setReleased] = useState<string | null>(null);
+  const [added, setAdded] = useState<string | null>(null);
   const mine = app.numbers.filter((n) => n.real).length;
+
+  // After Checkout, and from Home's "Pick your phone number": open Get a number.
+  useEffect(() => {
+    if (takePickRequest()) setGetting(true);
+  }, []);
   const numbers = [...app.numbers].sort(byUse);
   const free = numbers.filter((n) => !numberOwner(app.flows, n.id)).length;
   // What each of your own numbers costs: the oldest comes with the plan, the rest are extra (none for workspaces that don't pay).
   const { data: billing } = useBilling();
   const included = [...app.numbers].filter((n) => n.real).sort((a, b) => a.addedAt.localeCompare(b.addedAt))[0]?.id;
   const priceOf = (n: (typeof numbers)[number]) => (!n.real || !billing?.required ? null : n.id === included ? "Included in your plan" : `${money(PLAN.extraNumberMonthly, billing.currency)} a month`);
+  // The plan's number is still to be picked: the panel says so (it's the same Get a number).
+  const picking = mine === 0 && Boolean(billing?.required);
 
   return (
     <div className="max-w-4xl">
@@ -44,11 +53,30 @@ export default function NumbersPage() {
           </>
         }
       />
-      <Sheet open={getting} onClose={() => setGetting(false)} title="Get a number">
-        <GetNumber onAdded={() => setGetting(false)} />
+      <Sheet open={getting} onClose={() => setGetting(false)} title={picking ? "Pick your phone number" : "Get a number"}>
+        {picking && (
+          <p className="mb-4 rounded-lg bg-accent/10 px-3 py-2.5 text-sm text-fg-2">
+            {billing?.active ? "You're subscribed. " : ""}Your plan comes with one phone number, at no extra charge. Pick where it&apos;s from; it makes and answers calls for the agent you give it to.
+          </p>
+        )}
+        <GetNumber
+          onAdded={(n) => {
+            setGetting(false);
+            setAdded(`${n.display} is yours.`);
+          }}
+        />
       </Sheet>
       <WaitingRequests />
-      {released && <p className="mb-3 text-sm text-rose-700 dark:text-rose-400" role="alert">{released}</p>}
+      {added && (
+        <p className="mb-3 flex flex-wrap items-center gap-x-2 text-sm text-emerald-700 dark:text-emerald-400" role="status">
+          <span>{added}</span>
+          <span className="text-fg-2">
+            Give it to an agent in the agent&apos;s Config → Number.{" "}
+            <Link href="/agents" className="font-medium text-accent hover:underline">Your agents</Link>
+          </span>
+        </p>
+      )}
+      {released &&<p className="mb-3 text-sm text-rose-700 dark:text-rose-400" role="alert">{released}</p>}
       {numbers.length === 0 ? (
         <EmptyState icon={<Phone size={20} />} title="No numbers yet" body="Get your first number: it comes with your plan." action={<button type="button" className="btn-primary" onClick={() => setGetting(true)}><Plus size={14} /> Get a number</button>} />
       ) : (

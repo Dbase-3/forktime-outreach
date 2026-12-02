@@ -11,7 +11,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PLAN, callBlock, minutesLeft, minutesOf, minutesState, money, type BillingInfo, type MinutesState } from "@outreach/core/billing";
 import { ApiError, ws } from "@/lib/api";
-import { useApp } from "@/lib/store";
+import { askToPickNumber } from "@/lib/pick-number";
+import { getState, useApp } from "@/lib/store";
 import { LisnaLogo } from "./brand";
 import { Badge, type Tone } from "./ui";
 import Link from "next/link";
@@ -43,7 +44,9 @@ function useGoToStripe() {
 
 /**
  * Back from Stripe Checkout (`?checkout=cs_…`): copy the subscription now rather than waiting for
- * the webhook, then drop the parameter from the address.
+ * the webhook, then drop the parameter from the address. A workspace that has no number of its own yet goes
+ * to Numbers with "Pick your phone number" open (owner 2026-12-02: a new account didn't know the plan's
+ * number had to be picked); otherwise it stays here.
  */
 function useCheckoutReturn() {
   const params = useSearchParams();
@@ -58,12 +61,19 @@ function useCheckoutReturn() {
     if (!session || done.current) return;
     done.current = true;
     setWaiting(true);
+    let next = pathname;
     ws<BillingInfo>("/billing/after-checkout", { body: { sessionId: session } })
-      .then((info) => queries.setQueryData(["billing", app.workspace.id], info))
+      .then((info) => {
+        queries.setQueryData(["billing", app.workspace.id], info);
+        if (info.required && info.active && info.canManage && !getState()?.numbers.some((n) => n.real)) {
+          askToPickNumber();
+          next = "/numbers";
+        }
+      })
       .catch(() => void queries.invalidateQueries({ queryKey: ["billing", app.workspace.id] }))
       .finally(() => {
         setWaiting(false);
-        router.replace(pathname);
+        router.replace(next);
       });
   }, [session, queries, app.workspace.id, router, pathname]);
   return waiting;

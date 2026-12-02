@@ -16,7 +16,7 @@ import type { Flow } from "@outreach/core/types";
 import { AreaChart, Legend, Sparkline, type Series } from "@/components/charts";
 import { CallSheet, outcomeTone } from "@/components/call-sheet";
 import { IncludedNumberCard } from "@/components/numbers/included-number";
-import { FreePlanCard } from "@/components/billing";
+import { FreePlanCard, useLiveHeld } from "@/components/billing";
 import { Avatar, Badge, EmptyState, Segmented } from "@/components/ui";
 
 const SERIES: Series[] = [
@@ -47,8 +47,9 @@ export default function HomePage() {
 
 function StatusStrip({ app, data }: { app: Loaded; data?: HomeData }) {
   const live = data?.liveNow ?? 0;
+  const held = useLiveHeld();
   const items: { label: string; value: ReactNode }[] = [
-    { label: "Agents live", value: app.flows.filter((f) => f.status === "live").length },
+    { label: "Agents live", value: held ? <span className="text-fg-3">0 · paused, plan ended</span> : app.flows.filter((f) => f.status === "live").length },
     { label: "On a call now", value: data ? <span className={clsx(live > 0 && "text-emerald-700 dark:text-emerald-400")}>{live}</span> : "…" },
     { label: "Calls today", value: data ? data.today : "…" },
     {
@@ -126,7 +127,8 @@ function AgentCard({ flow, app, info, now, onOpen }: { flow: Flow; app: Loaded; 
   const trend = info?.trend ?? [];
   const liveCallId = info?.liveCallId ?? null;
   const voice = voiceById(flow.agent.voiceId);
-  const isLive = flow.status === "live";
+  const held = useLiveHeld();
+  const isLive = flow.status === "live" && !held;
   const number = app.numbers.find((n) => n.id === flow.numberId);
   return (
     <div className="card flex w-full flex-col overflow-hidden transition-colors hover:border-line-strong">
@@ -157,7 +159,7 @@ function AgentCard({ flow, app, info, now, onOpen }: { flow: Flow; app: Loaded; 
       <div className="mt-auto flex h-10 items-center justify-between gap-2 border-t border-line bg-subtle/60 px-4">
         <span className={clsx("flex items-center gap-1.5 font-mono text-2xs font-medium uppercase tracking-[0.08em]", isLive ? "text-emerald-700 dark:text-emerald-400" : "text-fg-4")}>
           <span className={clsx("h-1.5 w-1.5 rounded-[1px]", isLive ? "bg-emerald-500" : "bg-fg-4")} />
-          {isLive ? "Live" : "Draft"}
+          {isLive ? "Live" : flow.status === "live" ? "Paused · plan ended" : "Draft"}
         </span>
         {liveCallId ? (
           <button type="button" onClick={() => onOpen(liveCallId)} className="flex items-center gap-1.5 text-xs text-fg-2 hover:text-fg">

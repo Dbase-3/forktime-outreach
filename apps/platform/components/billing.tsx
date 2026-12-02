@@ -27,6 +27,15 @@ export function useBilling() {
 
 const day = (iso: string) => new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long", year: "numeric" }).format(new Date(iso));
 
+/**
+ * Live agents aren't taking calls (owner 2026-12-03: the plan ended, so grey every "Live" to "Paused"): their
+ * status stays live (they're back the moment the plan is renewed), only what's shown changes.
+ */
+export function useLiveHeld(): boolean {
+  const { data } = useBilling();
+  return Boolean(data && stageOf(data) === "ended");
+}
+
 /** Send the browser to Stripe (Checkout to subscribe, the portal to manage). */
 function useGoToStripe() {
   const [busy, setBusy] = useState<"checkout" | "portal" | null>(null);
@@ -113,7 +122,8 @@ export function BillingGate({ children }: { children: ReactNode }) {
 /** The plan ended (cancelled, or the card failed for good): the app still opens; nothing is live until they renew. */
 function PlanEndedBanner({ info }: { info: BillingInfo }) {
   const pathname = usePathname();
-  if (stageOf(info) !== "ended" || info.status === "past_due" || pathname === "/settings/billing") return null;
+  // Not on Billing (it says so) or an agent's editor (full height; its "Paused · plan ended" button says so).
+  if (stageOf(info) !== "ended" || info.status === "past_due" || pathname === "/settings/billing" || /^\/agents\/[^/]+$/.test(pathname)) return null;
   const failed = info.status === "unpaid";
   return (
     <div role="status" className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-900 dark:text-amber-300">

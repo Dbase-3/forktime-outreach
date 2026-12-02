@@ -2,6 +2,7 @@
 
 // One document: where it came from, who uses it, its text.
 
+import { useLiveHeld } from "../billing";
 import { RefreshCw, Trash2 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -16,6 +17,7 @@ import { DocStatus } from "./doc-status";
 
 export function DocSheet({ docId, onClose }: { docId: string | null; onClose: () => void }) {
   const app = useApp();
+  const held = useLiveHeld();
   const doc = useLastPresent(app.knowledge.find((d) => d.id === docId) ?? null);
   const blocked = doc ? deleteBlockedReason(doc, app.flows) : null;
   const web = doc && (doc.kind === "url" || doc.kind === "sitemap" || doc.kind === "site");
@@ -128,7 +130,7 @@ export function DocSheet({ docId, onClose }: { docId: string | null; onClose: ()
               </Row>
               {!doc.availableToAll &&
                 app.flows.map((flow) => (
-                  <Row key={flow.id} title={flow.name} hint={flow.status === "live" ? "Live" : "Draft"}>
+                  <Row key={flow.id} title={flow.name} hint={flow.status === "live" ? (held ? "Paused" : "Live") : "Draft"}>
                     <Toggle checked={users.includes(flow.id)} onChange={(v) => toggleAttached(doc.id, flow.id, v)} label={`Use in ${flow.name}`} />
                   </Row>
                 ))}

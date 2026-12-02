@@ -1,5 +1,6 @@
 "use client";
 
+import { useLiveHeld } from "./billing";
 import { useQuery } from "@tanstack/react-query";
 import { queryContacts } from "@/lib/contacts-api";
 // ⌘K / Ctrl+K: jump to any page, agent, automation or contact.
@@ -37,6 +38,7 @@ export function useCommandPalette(): [boolean, (open: boolean) => void] {
 
 export function CommandPalette({ open, onClose, pages }: { open: boolean; onClose: () => void; pages: { href: string; label: string; icon: LucideIcon }[] }) {
   const app = useApp();
+  const held = useLiveHeld();
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -46,10 +48,10 @@ export function CommandPalette({ open, onClose, pages }: { open: boolean; onClos
   const items = useMemo<Item[]>(
     () => [
       ...pages.map((p) => ({ id: `page-${p.href}`, label: p.label, hint: "Page", href: p.href, icon: p.icon, group: "Go to" })),
-      ...app.flows.map((f) => ({ id: f.id, label: f.name, hint: `${f.agent.name} · ${f.status === "live" ? "Live" : "Draft"}`, href: `/agents/${f.id}`, icon: Workflow, group: "Agents" })),
+      ...app.flows.map((f) => ({ id: f.id, label: f.name, hint: `${f.agent.name} · ${f.status === "live" ? (held ? "Paused" : "Live") : "Draft"}`, href: `/agents/${f.id}`, icon: Workflow, group: "Agents" })),
       ...app.campaigns.map((c) => ({ id: c.id, label: c.name, hint: c.status === "running" ? "Running" : c.status === "paused" ? "Paused" : "Draft", href: `/campaigns/${c.id}`, icon: CalendarClock, group: "Campaigns" })),
     ],
-    [app, pages],
+    [app, pages, held],
   );
   const q = query.trim().toLowerCase();
   // Contacts are searched on the server (there can be 100k), a moment after typing stops.

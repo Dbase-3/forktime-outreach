@@ -9,7 +9,7 @@
 
 import { voiceById, voiceFor } from "@outreach/core/voices";
 import clsx from "clsx";
-import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, CheckCircle2, Loader2, MessageSquareText, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, CheckCircle2, Loader2, MessageSquareText, PauseCircle, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -40,6 +40,8 @@ import { AgentMenu } from "./agent-menu";
 import { PreviewPanel } from "./preview-panel";
 import { ToolsTab } from "./tools-tab";
 import { GoLiveButton } from "./go-live";
+import { useLiveHeld } from "../billing";
+import { openUpgrade } from "@/lib/upgrade";
 import { ChangeWithAi } from "./change-with-ai";
 import { SplitDivider, useSplit } from "./split-divider";
 
@@ -70,6 +72,7 @@ export function AgentEditor({ id }: { id: string }) {
   const [startWith, setStartWith] = useState<string | null>(null); // a description to write the agent from on open
   const [focusBrief, setFocusBrief] = useState(false); // "Start from scratch": the cursor waits in "Change with AI"
   const writer = useAgentWriter();
+  const held = useLiveHeld(); // the plan ended: live agents show as Paused
   // Contacts to try the preview as (a few from the server).
   const sampleContacts = useQuery({ queryKey: ["contacts-sample", app.workspace.id], queryFn: () => ws<Contact[]>("/contacts/sample?limit=30") });
   // Go live / back to draft run on the server (same checks) and say why if refused.
@@ -257,7 +260,18 @@ export function AgentEditor({ id }: { id: string }) {
                 {going ? "Publishing…" : "Publish changes"}
               </button>
             )}
-            {/* One tap used to take it offline: ask first (calls to its number stop being answered). The API refuses while a campaign is calling with it. */}
+            {/* The plan ended: it isn't taking calls, so not "Live" but Paused, and the way back is renewing (owner 2026-12-03). */}
+            {held ? (
+              <button
+                type="button"
+                className="btn-secondary h-8 text-fg-2"
+                title="Your plan has ended, so it isn't taking calls"
+                onClick={() => openUpgrade({ title: "Renew Lisna", reason: `Your plan has ended, so ${flow.name.trim() || "this agent"} isn't taking calls. Renew and it's live again straight away.`, what: `put ${flow.name.trim() || "this agent"} back live` })}
+              >
+                <PauseCircle size={15} /> Paused · plan ended
+              </button>
+            ) : (
+            /* One tap used to take it offline: ask first (calls to its number stop being answered). The API refuses while a campaign is calling with it. */
             <Confirm
               trigger={<button type="button" className="btn-secondary h-8 border-emerald-500/40 text-emerald-700 dark:text-emerald-400" disabled={going} title="Switch back to draft"><CheckCircle2 size={15} /> Live</button>}
               title={`Take ${flow.name.trim() || "this agent"} offline?`}
@@ -267,6 +281,7 @@ export function AgentEditor({ id }: { id: string }) {
               danger
               onConfirm={() => void go(() => unpublishAgent(flow.id))}
             />
+            )}
           </>
         ) : (
           <GoLiveButton flow={flow} blocked={issues[0]?.message ?? null} busy={going} publish={() => go(() => publishAgent(flow.id))} />

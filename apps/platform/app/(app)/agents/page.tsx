@@ -16,7 +16,7 @@ import { CreateAgentModal } from "@/components/agent/create-agent-modal";
 import { createAgent } from "@/lib/actions";
 import { ApiError } from "@/lib/api";
 import { openUpgrade } from "@/lib/upgrade";
-import { useBilling } from "@/components/billing";
+import { useBilling, useLiveHeld } from "@/components/billing";
 import { freeLimitBlock } from "@outreach/core/billing";
 import { randomAgentName } from "@outreach/core/numbers";
 import { AgentMenu } from "@/components/agent/agent-menu";
@@ -37,6 +37,7 @@ export default function AgentsPage() {
 
   // The free plan has one agent (owner 2026-12-03): past it, "New agent" (and templates) open the upgrade sheet.
   const { data: billing } = useBilling();
+  const held = useLiveHeld();
   const agentLimit = billing ? freeLimitBlock(billing, "agent") : null;
   const startNew = () => (agentLimit ? openUpgrade({ title: "Make another agent", reason: agentLimit, what: "make another agent" }) : setPicking(true));
 
@@ -135,7 +136,7 @@ export default function AgentsPage() {
                       <td className="hidden px-4 py-3 text-fg-2 lg:table-cell"><span className="flex items-center gap-1.5"><DirIcon size={13} className="text-fg-4" /> {dir.label}</span></td>
                       <td className="hidden px-4 py-3 text-right font-mono text-xs sm:table-cell">{home.data?.agents[flow.id]?.stats.week ?? "…"}</td>
                       <td className="hidden px-4 py-3 text-fg-3 lg:table-cell">{relativeTime(flow.updatedAt)}</td>
-                      <td className="px-4 py-3 text-right"><Badge tone={flow.status === "live" ? "green" : "gray"} dot>{flow.status === "live" ? "Live" : "Draft"}</Badge></td>
+                      <td className="px-4 py-3 text-right"><Badge tone={flow.status === "live" && !held ? "green" : "gray"} dot>{flow.status === "live" ? (held ? "Paused" : "Live") : "Draft"}</Badge></td>
                       <td className="px-2 py-3 text-right" onClick={(e) => e.stopPropagation()}><AgentMenu flow={flow} /></td>
                     </tr>
                   );

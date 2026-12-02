@@ -83,7 +83,7 @@ export function FromDocumentSheet({ open, onClose, startText }: { open: boolean;
       footer={
         <div className="flex items-center justify-between gap-3">
           <span className="min-w-0 text-xs text-fg-3">
-            {free === null ? "About 3 to 5 minutes." : free >= DOCUMENT_BUILD_AI_USES ? `Counts as ${DOCUMENT_BUILD_AI_USES} of the ${free} free AI builds you have left.` : `Counts as ${DOCUMENT_BUILD_AI_USES} AI builds; the free plan has ${free} left.`}
+            {free === null ? "About 5 to 8 minutes." : free >= DOCUMENT_BUILD_AI_USES ? `Counts as ${DOCUMENT_BUILD_AI_USES} of the ${free} free AI builds you have left.` : `Counts as ${DOCUMENT_BUILD_AI_USES} AI builds; the free plan has ${free} left.`}
           </span>
           <button type="button" className="btn-primary shrink-0" disabled={!ready || busy} onClick={() => void start()}>
             {busy ? <Loader2 size={15} className="animate-spin" aria-hidden /> : <Sparkles size={15} aria-hidden />}
@@ -94,7 +94,7 @@ export function FromDocumentSheet({ open, onClose, startText }: { open: boolean;
     >
       <div className="space-y-5">
         <p className="text-sm leading-relaxed text-fg-2">
-          Your call script, sales playbook or brief. Lisna reads it, builds the agent, then runs practice calls and fixes what they find: about 3 to 5 minutes. You can leave the page while it works.
+          Your call script, sales playbook or brief. Lisna reads it, builds the agent, then runs practice calls and fixes what they find: about 5 to 8 minutes. You can leave the page while it works.
         </p>
 
         <Segmented<Mode> value={mode} onChange={setMode} options={[{ value: "file", label: "Upload a file" }, { value: "text", label: "Paste text" }]} />

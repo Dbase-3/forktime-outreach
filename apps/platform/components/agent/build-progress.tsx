@@ -140,7 +140,7 @@ export function BuildPage({ id }: { id: string }) {
         <div className="card p-4 sm:p-5">
           <BuildStages build={data} lastRunning={build.lastRunning} />
           <p className="mt-4 border-t border-line pt-3 text-xs text-fg-3">
-            Usually 3 to 5 minutes. You can leave this page: the build carries on, and this page&apos;s link brings you back to it.
+            Usually 5 to 8 minutes. You can leave this page: the build carries on, and this page&apos;s link brings you back to it.
           </p>
         </div>
       )}

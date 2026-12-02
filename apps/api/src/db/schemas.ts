@@ -474,6 +474,30 @@ NumberOrderSchema.index({ createdAt: -1 });
 NumberOrderSchema.index({ workspaceId: 1, createdAt: -1 });
 NumberOrderSchema.index({ status: 1 });
 
+/**
+ * An agent built from a client's document, or an existing agent checked with practice calls (owner 2026-12-03).
+ * The job (DocumentBuilder) walks the stages and leaves the readiness report; the screen polls it.
+ */
+export const AgentBuildSchema = new Schema(
+  {
+    workspaceId: { type: ObjectId, required: true },
+    createdBy: ObjectId,
+    kind: { type: String, enum: ["document", "practice"], required: true },
+    agentId: { type: ObjectId, default: null },
+    fileName: { type: String, default: null },
+    text: { type: String, select: false }, // the document's text (kept for the build only)
+    spec: { type: Mixed, default: null }, // AgentSpec read from it
+    status: { type: String, default: "reading" },
+    progress: { type: String, default: null },
+    report: { type: Mixed, default: null },
+    error: { type: String, default: null },
+    startedAt: { type: Date, default: null },
+  },
+  opts,
+);
+AgentBuildSchema.index({ workspaceId: 1, createdAt: -1 });
+AgentBuildSchema.index({ agentId: 1, createdAt: -1 });
+
 export const MODELS = {
   User: UserSchema,
   Session: SessionSchema,
@@ -487,6 +511,7 @@ export const MODELS = {
   PlatformState: PlatformStateSchema,
   NumberRequest: NumberRequestSchema,
   NumberOrder: NumberOrderSchema,
+  AgentBuild: AgentBuildSchema,
   FieldDef: FieldDefSchema,
   Contact: ContactSchema,
   Source: SourceSchema,

@@ -5,8 +5,8 @@
 import clsx from "clsx";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { fitOp } from "@outreach/core/conditions";
-import { allSteps, toFieldKey } from "@outreach/core/flow-tree";
-import type { ActionKind, FieldDef, Step, StepKind } from "@outreach/core/types";
+import { BOOKED_FIELD, BOOKED_TIME, allSteps, toFieldKey } from "@outreach/core/flow-tree";
+import type { ActionKind, AgentFact, FieldDef, Step, StepKind } from "@outreach/core/types";
 import { variableGroups, type VarGroup } from "@outreach/core/variables";
 import { RuleRow } from "../rules-editor";
 import { VarText } from "../var-text";
@@ -95,37 +95,46 @@ export function StepSheet({ step: current, fields, onChange, onMove, onDelete, o
   );
 }
 
-/** What a step's lines can use: the contact's fields and this call's answers (from decisionFields). */
-function stepVars(fields: FieldDef[], ownField?: string): VarGroup[] {
+/** What a step's lines can use: the contact's fields, this call's answers (from decisionFields) and the agent's business facts. */
+function stepVars(fields: FieldDef[], ownField?: string, facts: AgentFact[] = []): VarGroup[] {
   const isAnswer = (f: FieldDef) => f.label.startsWith("Answer: ");
   const answers = fields.filter((f) => isAnswer(f) && f.key !== ownField).map((f) => ({ key: f.key, label: f.label.replace(/^Answer: /, "").replace(/^./, (c) => c.toUpperCase()) }));
-  return variableGroups(fields.filter((f) => !isAnswer(f)), answers);
+  return withFacts(variableGroups(fields.filter((f) => !isAnswer(f)), answers), facts);
+}
+
+/** The agent's business facts as a variable group ({abn}…), after the others. */
+export function withFacts(groups: VarGroup[], facts: AgentFact[] | undefined): VarGroup[] {
+  return facts?.length ? [...groups, { title: "Business facts", vars: facts.map((f) => ({ key: f.key, label: f.label.trim() || f.key })) }] : groups;
 }
 
 /** The fields a decision can check: this call's answers (typed by their question) and the contact's own fields. */
 export function decisionFields(steps: Step[], defs: FieldDef[]): FieldDef[] {
   const asked = allSteps(steps).flatMap((s) => (s.kind === "ask" && s.field ? [{ key: s.field, label: `Answer: ${s.field.replace(/_/g, " ")}`, type: ANSWER_FIELD[s.answerType], choices: s.choices }] : []));
+  // A Book step saves whether it booked (for a decision after it) and the time it booked (for the confirmation line).
+  if (allSteps(steps).some((s) => s.kind === "action" && s.action === "book")) {
+    asked.push({ key: BOOKED_FIELD, label: "Answer: booked", type: "yesno", choices: undefined }, { key: BOOKED_TIME, label: "Answer: booked time", type: "text", choices: undefined });
+  }
   const unique = asked.filter((f, i) => asked.findIndex((x) => x.key === f.key) === i);
   return [...unique, ...defs.filter((d) => !unique.some((u) => u.key === d.key))];
 }
 
 const ANSWER_FIELD = { text: "text", yesno: "yesno", number: "number", date: "date", choice: "choice" } as const;
 
-export function StepForm({ step, fields, onChange }: { step: Step; fields: FieldDef[]; onChange: (patch: Partial<Step>) => void }) {
+export function StepForm({ step, fields, facts, onChange }: { step: Step; fields: FieldDef[]; facts?: AgentFact[]; onChange: (patch: Partial<Step>) => void }) {
   if (step.kind === "say") {
     return (
       <Field label="The agent says">
-        <VarText className="field min-h-28" value={step.text} autoFocus onChange={(text) => onChange({ text })} groups={stepVars(fields)} />
+        <VarText className="field min-h-28" value={step.text} autoFocus onChange={(text) => onChange({ text })} groups={stepVars(fields, undefined, facts)} />
       </Field>
     );
   }
-  if (step.kind === "ask") return <AskForm step={step} vars={stepVars(fields, step.field)} onChange={onChange} />;
+  if (step.kind === "ask") return <AskForm step={step} vars={stepVars(fields, step.field, facts)} onChange={onChange} />;
   if (step.kind === "branch") return <BranchForm step={step} fields={fields} onChange={onChange} />;
   if (step.kind === "action") return <ActionForm step={step} onChange={onChange} />;
   return (
     <div className="space-y-4">
       <Field label="Goodbye line">
-        <VarText value={step.text} onChange={(text) => onChange({ text })} groups={stepVars(fields)} />
+        <VarText value={step.text} onChange={(text) => onChange({ text })} groups={stepVars(fields, undefined, facts)} />
       </Field>
       <Field label="Outcome" hint="How this call is filed. Campaigns can act on it, e.g. call again in 3 months.">
         <input className="field" value={step.outcome} onChange={(e) => onChange({ outcome: toFieldKey(e.target.value) || "" })} placeholder="e.g. service_booked" />

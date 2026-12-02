@@ -71,7 +71,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [searchOpen, setSearchOpen] = useCommandPalette();
   // The agent editor is a full-screen workspace (split screen), not a page.
-  const fullBleed = /^\/agents\/[^/]+/.test(pathname);
+  const fullBleed = /^\/agents\/[^/]+/.test(pathname) && !pathname.startsWith("/agents/build/");
   // Redirect only on what this visit's own load found: the status left over from an
   // earlier load ("no workspace" just before one was created) sent people back to
   // /welcome in a loop.
@@ -280,8 +280,8 @@ export function crumbsFor(pathname: string, app: Pick<AppState, "flows" | "campa
   if (!section) return [...crumbs, { label: "Overview" }];
   crumbs.push({ label: SECTION_LABELS[section] ?? section, href: id ? `/${section}` : undefined });
   if (!id) return crumbs;
-  const PAGES: Record<string, string> = { "settings/billing": "Billing", "numbers/requests": "Number requests" };
-  const name = section === "agents" ? app.flows.find((f) => f.id === id)?.name : section === "campaigns" ? app.campaigns.find((c) => c.id === id)?.name : PAGES[`${section}/${id}`];
+  const PAGES: Record<string, string> = { "settings/billing": "Billing", "numbers/requests": "Number requests", "agents/build": "Building an agent" };
+  const name = PAGES[`${section}/${id}`] ?? (section === "agents" ? app.flows.find((f) => f.id === id)?.name : section === "campaigns" ? app.campaigns.find((c) => c.id === id)?.name : undefined);
   return [...crumbs, { label: name ?? "Not found" }];
 }
 

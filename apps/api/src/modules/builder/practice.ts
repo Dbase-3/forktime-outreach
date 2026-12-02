@@ -1,0 +1,812 @@
+// Practice calls (owner 2026-12-03): before a client's first agent goes live, Lisna plays ~10 realistic callers
+// taken from their document against it, in text, and judges each call. A practice call must behave like a real
+// one, so the agent's side follows apps/platform-agent/src/call.js as closely as text allows:
+//  - the welcome is spoken by the code first;
+//  - the model gets callInstructions() (@outreach/core/call-instructions) with nextStep/lookahead
+//    (@outreach/core/workflow-run), fixed for the whole turn (LiveKit's second round reuses the turn's chat context;
+//    updated instructions reach the model on the caller's next turn);
+//  - the same tools with the same descriptions (note, end_call, and on a calendar agent check_times/book_time/
+//    find_booking/move_booking/cancel_booking/skip_booking with made-up free times and nothing really booked);
+//  - a tool returning nothing means no second model round (LiveKit's replyRequired), a string means another round,
+//    at most maxToolSteps (2) + 1 rounds with tools and a last one without (LiveKit: toolChoice none);
+//  - note: noteValue checks, saved answers, done steps, advance() → "Saved … Then ask: …" or the End line;
+//    askedInReply decides one round vs two;
+//  - Say lines with the End line and end_call's goodbye are spoken by the code, and the call hangs up.
+// Not ported (audio only): screening, voicemail, phone-number fragments, silence nudges, language switching, wrap-up.
+
+import Anthropic from "@anthropic-ai/sdk";
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { z } from "zod";
+import type { PracticeLine, PracticeResult } from "@outreach/core/agent-build";
+import { specBrief, type AgentSpecT } from "@outreach/core/agent-document";
+import type { AgentDraft } from "@outreach/core/schemas";
+import { dataSchema, type SchemaField } from "@outreach/core/agent-data";
+import { BOOK_NOW, callInstructions, callOutcomes, knownDetailsCheck, noteValue, type CallSetup } from "@outreach/core/call-instructions";
+import { answerFormat, askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
+import { fill } from "@outreach/core/variables";
+import { ACTION_LABELS } from "@outreach/core/action-labels";
+import { integrationName, needsConnection } from "@outreach/core/connections";
+import { CRMS, addDays, bookingCalendarOf, dateIn, describeSlots, hasLiveBookingStep, isLiveBooking, whenLabel } from "@outreach/core/calendar";
+import { allSteps } from "@outreach/core/flow-tree";
+import type { Step } from "@outreach/core/types";
+
+export interface PracticeScenario {
+  id: string;
+  title: string;
+  /** Who the caller is and what they'll do, for the caller model. */
+  caller: string;
+  /** What a good agent does in this call. */
+  expect: string;
+  /** Who rings whom; for an agent used both ways. Missing = the agent's own direction (outbound for "both"). */
+  direction?: "inbound" | "outbound";
+  /** Merged over the call's values: the contact's details on file (first_name, name, city…) and made-up samples for
+   * business facts still blank, so practice sounds like the filled-in live agent. */
+  values?: Record<string, string>;
+}
+
+export interface PracticeModels {
+  agent: string;
+  caller: string;
+  judge: string;
+}
+
+/** The voice agent's model settings (apps/platform-agent/src/config.js `VOICE.llm` and `session`). */
+const AGENT_MAX_TOKENS = 300;
+const MAX_TOOL_STEPS = 2;
+const DEFAULT_MAX_TURNS = 16;
+const PARALLEL = 3;
+/** The API version the call's own Anthropic client sends (@livekit/agents-plugin-anthropic → @anthropic-ai/sdk 0.33). */
+const AGENT_API_VERSION = "2023-06-01";
+const PRACTICE_NOTE = "practice call, nothing was really done";
+/** A result whose call couldn't run (the AI service failed) starts with this: not the agent's fault, so the fixer skips it. */
+export const PRACTICE_FAILED = "This practice call couldn't run: ";
+
+/** Claude 5 models refuse `temperature` (the agent's config sends 0.4 only to older ones). */
+const isClaude5 = (model: string) => /claude-[a-z]+-[5-9](?:-|$)/.test(model);
+/** Models that take server-side fallbacks (the builder's Opus 5.5 does; Haiku doesn't). */
+const takesFallbacks = (model: string) => /claude-(?:opus|sonnet|fable|mythos)-[5-9](?:-|$)/.test(model);
+
+// ─── The workflow, in words (for the scenario writer and the judge) ─────────────────────────────
+
+function conditionText(c: { field: string; op: string; value?: string; value2?: string }): string {
+  return `${c.field} ${c.op.replace(/_/g, " ")}${c.value ? ` ${c.value}` : ""}${c.value2 ? ` and ${c.value2}` : ""}`;
+}
+
+/** The workflow as an indented outline. Pure. */
+export function workflowOutline(steps: Step[], depth = 0): string {
+  const pad = "  ".repeat(depth);
+  return steps
+    .map((s) => {
+      if (s.kind === "say") return `${pad}- Say: "${s.text}"`;
+      if (s.kind === "ask") return `${pad}- Ask (${s.field}, ${s.answerType}${s.choices?.length ? `: ${s.choices.join(" / ")}` : ""}): "${s.question}"`;
+      if (s.kind === "action") return `${pad}- Action ${s.action}${s.integration ? ` on ${s.integration}` : ""}: ${s.detail}`;
+      if (s.kind === "end") return `${pad}- End (${s.outcome}): "${s.text}"`;
+      return [`${pad}- If ${conditionText(s.condition)}:`, workflowOutline(s.yes, depth + 2) || `${pad}    (carry on)`, `${pad}  Otherwise:`, workflowOutline(s.no, depth + 2) || `${pad}    (carry on)`].join("\n");
+    })
+    .join("\n");
+}
+
+function agentBrief(draft: AgentDraft): string {
+  return [
+    `Agent: ${draft.name} (${draft.direction}). ${draft.description}`,
+    `Name on calls: ${draft.agent.name}. Language: ${draft.agent.language}.`,
+    `\n## Welcome (said first, by the system)\n${draft.greeting}`,
+    `\n## Instructions\n${draft.prompt}`,
+    `\n## Workflow\n${workflowOutline(draft.steps) || "(no steps)"}`,
+    draft.dataFields.length ? `\n## Also listens for\n${draft.dataFields.map((f) => `- ${f.key}: ${f.description || f.label}`).join("\n")}` : "",
+    draft.checks.length ? `\n## Success checks\n${draft.checks.map((c) => `- ${c.label}: ${c.description}`).join("\n")}` : "",
+    `\n## Outcomes\n${callOutcomes(draft).join(", ")}`,
+  ].join("\n");
+}
+
+// ─── Scenarios ──────────────────────────────────────────────────────────────────────────────────
+
+const SCENARIO_SYSTEM = `You write practice callers to test an AI phone agent before it goes live. Each one is a realistic person the agent will meet on real calls, drawn from the business's own material: who they are, their situation, how they talk, and what they will do in the call.
+
+Cover these kinds, in this order of priority, as many as the count allows, never two of the same kind:
+1. The main path: a cooperative person who goes all the way to the goal (books, signs up, gives what's needed).
+2. Each distinct objection family in the material (price, not interested, need to think or ask a partner, how did you get my number, are you the utility, ...): one person per family, who raises it and reacts realistically to the reply.
+3. For calls the agent makes: a gatekeeper or the wrong person (not the decision-maker, not the owner, wrong number).
+4. Busy right now: asks to be called back at a particular time.
+5. Asks whether they're talking to a robot or an AI, then carries on.
+6. Firm or angry: "stop calling me", "take me off your list".
+7. One question the material doesn't answer (something the agent can't know), to check it doesn't make things up.
+8. Someone who gives several answers at once before they're asked.
+Give the people real texture: some vague answers, a correction, short replies, a little impatience. Keep every person someone this business really calls or hears from.
+
+caller: written to the person playing the caller, in the second person ("You are Dave, 52, ..."): who they are, their situation with concrete details that fit the business (names, amounts, places, times), their attitude, and what they will do and say over the call, including when they'd hang up. 2 to 5 sentences.
+expect: what a good agent does in this call, specific to the material (e.g. "answers the price question with the no-quote line, asks for the booking again, and on a second no thanks them and ends the call as not interested"). 1 to 3 sentences.
+direction: outbound if the agent rings them, inbound if they ring the business. For an agent that does both, mix them.
+first_name and full_name: for outbound calls, the name the business has on file for the person it rings (empty for a wrong number or a lead with no name); empty for inbound calls.
+details: for outbound calls, the other details the business has on file for this person, one for each key you're given (a value that fits them, like their city), so the agent's lines read as they would on a real call. Leave one empty only when this person's record wouldn't have it.
+samples: one realistic made-up value for each business detail the owner hasn't filled in yet (keys given), as the owner would fill it in (a phone number in the business's country format, a fee in its currency, a licence number), so the practice calls sound like the live agent. Empty when none are given.`;
+
+const ScenarioOut = z.object({
+  scenarios: z.array(
+    z.object({
+      kind: z.string().describe("which kind from the list, in a few words"),
+      title: z.string().describe("3 to 8 words saying what happens, e.g. 'Busy owner asks for a call back'"),
+      caller: z.string(),
+      expect: z.string(),
+      direction: z.enum(["inbound", "outbound"]),
+      first_name: z.string(),
+      full_name: z.string(),
+      details: z.array(z.object({ key: z.string(), value: z.string() })),
+    }),
+  ),
+  samples: z.array(z.object({ key: z.string(), value: z.string() })),
+});
+
+/** The person's own details the agent's lines use ({city}, {utility}…): every {key} that isn't the call's, a fact, or an answer. */
+function contactKeys(draft: AgentDraft): string[] {
+  const own = new Set(["agent", "business", "today", "first_name", "name", "phone", "email", "booked", "booked_time", ...(draft.facts ?? []).map((f) => f.key), ...dataSchema(draft).map((f) => f.key)]);
+  const texts: string[] = [draft.greeting, draft.prompt];
+  const walk = (steps: AgentDraft["steps"]) =>
+    steps.forEach((st) => {
+      const x = st as { kind: string; text?: string; question?: string; yes?: AgentDraft["steps"]; no?: AgentDraft["steps"] };
+      if (x.text) texts.push(x.text);
+      if (x.question) texts.push(x.question);
+      if (x.kind === "branch") {
+        walk(x.yes ?? []);
+        walk(x.no ?? []);
+      }
+    });
+  walk(draft.steps);
+  const keys = new Set<string>();
+  for (const t of texts) for (const m of t.matchAll(/\{\s*([a-z][a-z0-9_]*)\s*(\|[^}]*)?\}/gi)) if (!own.has(m[1].toLowerCase())) keys.add(m[1].toLowerCase());
+  return [...keys];
+}
+
+/** Structured-output request settings shared by the scenario writer and the judge. */
+function parseParams(model: string, maxTokens: number) {
+  return {
+    model,
+    max_tokens: maxTokens,
+    ...(isClaude5(model) ? { output_config: { effort: "medium" as const } } : {}),
+    ...(takesFallbacks(model) ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
+  };
+}
+
+/** Caller personas from the spec (or the draft alone when there's no document) and the draft. */
+export async function makeScenarios(client: Anthropic, model: string, spec: AgentSpecT | null, draft: AgentDraft, count = 10): Promise<PracticeScenario[]> {
+  const material = spec
+    ? `# The business's material (read from their document)\n${specBrief(spec)}${spec.objections.length ? `\n\n## Objection replies\n${spec.objections.map((o) => `- ${o.when} → ${o.answer}`).join("\n")}` : ""}`
+    : "# The business's material\n(No document: the agent was written from a short description. Use the agent below.)";
+  const keys = contactKeys(draft);
+  // Business facts still blank would show as [Label]: the model then reads brackets out or argues with itself about
+  // them, which a live agent never meets (publishing needs them filled). Practice uses made-up samples instead.
+  const blanks = (draft.facts ?? []).filter((f) => !f.value.trim());
+  const base = parseParams(model, 16000);
+  const res = await client.beta.messages.parse({
+    ...base,
+    output_config: { ...(base.output_config ?? {}), format: betaZodOutputFormat(ScenarioOut) },
+    system: SCENARIO_SYSTEM,
+    messages: [{ role: "user", content: `${material}\n\n# The agent as built\n${agentBrief(draft)}\n\nKeys for details: ${keys.length ? keys.join(", ") : "(none)"}\n\nBusiness details not filled in yet (samples): ${blanks.length ? blanks.map((f) => `${f.key} (${f.label})`).join(", ") : "(none)"}\n\nWrite exactly ${count} practice callers.` }],
+  });
+  if (res.stop_reason === "refusal" || !res.parsed_output) throw new Error("The practice callers couldn't be written.");
+  const fixed = draft.direction === "both" ? null : draft.direction;
+  const blankKeys = new Set(blanks.map((f) => f.key));
+  const samples = Object.fromEntries((res.parsed_output.samples ?? []).filter((x) => blankKeys.has(x.key) && x.value.trim()).map((x) => [x.key, x.value.trim()]));
+  return res.parsed_output.scenarios.slice(0, count).map((s, i) => {
+    const direction = fixed ?? s.direction;
+    const first = s.first_name.trim();
+    const full = s.full_name.trim() || first;
+    const details = direction === "outbound" ? Object.fromEntries((s.details ?? []).filter((d) => keys.includes(d.key) && d.value.trim()).map((d) => [d.key, d.value.trim()])) : {};
+    const named: Record<string, string> = direction === "outbound" && (first || full) ? { first_name: first || full.split(" ")[0], name: full } : {};
+    const own = { ...samples, ...details, ...named };
+    const values = Object.keys(own).length ? own : undefined;
+    return { id: `p${i + 1}`, title: s.title.trim(), caller: s.caller.trim(), expect: s.expect.trim(), direction, ...(values ? { values } : {}) };
+  });
+}
+
+// ─── One call ───────────────────────────────────────────────────────────────────────────────────
+
+type Item =
+  | { type: "message"; role: "user" | "assistant"; text: string }
+  | { type: "call"; id: string; name: string; input: unknown }
+  | { type: "output"; id: string; output: string; isError: boolean };
+
+/**
+ * The chat as the LiveKit Anthropic plugin sends it (`_buildAnthropicContext`): tool calls as tool_use,
+ * outputs as tool_result, same-role messages merged, "(empty)" first when the agent spoke first, "." last
+ * after an assistant turn. Pure.
+ */
+export function toMessages(items: Item[]): Anthropic.MessageParam[] {
+  type Block = Anthropic.TextBlockParam | Anthropic.ToolUseBlockParam | Anthropic.ToolResultBlockParam;
+  const raw: { role: "user" | "assistant"; content: string | Block[] }[] = items.map((it) =>
+    it.type === "message"
+      ? { role: it.role, content: it.text }
+      : it.type === "call"
+        ? { role: "assistant", content: [{ type: "tool_use", id: it.id, name: it.name, input: it.input }] }
+        : { role: "user", content: [{ type: "tool_result", tool_use_id: it.id, content: it.output, is_error: it.isError }] },
+  );
+  const out: { role: "user" | "assistant"; content: string | Block[] }[] = [];
+  const blocks = (c: string | Block[]): Block[] => (Array.isArray(c) ? c : [{ type: "text", text: c }]);
+  for (const m of raw) {
+    const prev = out[out.length - 1];
+    if (prev && prev.role === m.role) prev.content = [...blocks(prev.content), ...blocks(m.content)];
+    else out.push({ ...m });
+  }
+  if (!out.length || out[0].role !== "user") out.unshift({ role: "user", content: "(empty)" });
+  if (out[out.length - 1].role === "assistant") out.push({ role: "user", content: [{ type: "text", text: "." }] });
+  return out as Anthropic.MessageParam[];
+}
+
+/** A zod schema as a tool's input schema (LiveKit converts the agent's zod parameters the same way). */
+function inputSchema(schema: z.ZodType): Anthropic.Tool.InputSchema {
+  const { $schema: _drop, ...json } = z.toJSONSchema(schema) as Record<string, unknown>;
+  return json as Anthropic.Tool.InputSchema;
+}
+
+/** Wall-clock time in a zone → its instant (for made-up free times). */
+function zonedIso(date: string, hour: number, minute: number, zone: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  const guess = Date.UTC(y, m - 1, d, hour, minute);
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(guess));
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+  const local = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour") % 24, get("minute"));
+  return new Date(guess - (local - guess)).toISOString();
+}
+
+const zoneName = (tz: string) => (tz === "UTC" ? "UTC" : (tz.split("/").pop() ?? tz).replace(/_/g, " "));
+
+function validZone(zone: string | null | undefined): string | null {
+  if (!zone) return null;
+  try {
+    new Intl.DateTimeFormat("en-AU", { timeZone: zone });
+    return zone;
+  } catch {
+    return null;
+  }
+}
+
+/** Every integration the draft names (steps and tools): practice assumes the client connects what the agent uses. */
+function namedIntegrations(draft: AgentDraft): string[] {
+  const ids = new Set<string>();
+  for (const s of allSteps(draft.steps)) if (s.kind === "action" && s.integration) ids.add(s.integration);
+  for (const t of draft.tools ?? []) if (t.kind === "integration" && t.integration) ids.add(t.integration);
+  return [...ids];
+}
+
+type Outcome = { outcome: string; summary: string | null };
+type Pending = { goodbye: string; how: "workflow" | "end_call" };
+export type PracticeEnd = "workflow" | "end_call" | "hung_up" | "turn_cap";
+
+interface CallOptions {
+  draft: AgentDraft;
+  business: string;
+  values: Record<string, string>;
+  knowledge: string;
+  scenario: PracticeScenario;
+  now?: Date;
+  /** The most times the caller speaks before the practice call is stopped (default 16). */
+  maxTurns?: number;
+  /** The integrations taken as connected (default: every one the agent names). */
+  connected?: string[];
+}
+
+/** The agent's side of one practice call: PlatformCall (call.js) without the audio. */
+class AgentSide {
+  readonly lines: PracticeLine[] = [];
+  readonly items: Item[] = [];
+  readonly saved: Record<string, string> = {};
+  readonly values: Record<string, string>;
+  readonly done = new Set<string>();
+  readonly fields: Map<string, SchemaField & { choices?: string[] }>;
+  readonly setup: CallSetup;
+  readonly connected: string[];
+  readonly greeting: string;
+  readonly outcomes: string[];
+  readonly now: Date;
+  position: Position;
+  ahead: Ahead | null = null;
+  current = "";
+  replyText = "";
+  filed: Outcome | null = null;
+  pending: Pending | null = null;
+  ended: PracticeEnd | null = null;
+  private offered = new Set<string>();
+  private lastOffered: string[] = [];
+  private toolCount = 0;
+
+  constructor(
+    private readonly client: Anthropic,
+    private readonly model: string,
+    o: CallOptions,
+  ) {
+    const { draft } = o;
+    this.now = o.now ?? new Date();
+    const zone = validZone(draft.timezone) || "UTC";
+    const direction = o.scenario.direction ?? (draft.direction === "inbound" ? "inbound" : "outbound");
+    this.values = { agent: draft.agent.name, business: o.business, today: dateIn(zone, this.now), ...o.values, ...(o.scenario.values ?? {}) };
+    this.connected = o.connected ?? namedIntegrations(draft);
+    const provider = bookingCalendarOf(draft, this.connected);
+    const schema = dataSchema(draft);
+    const choices: Record<string, string[]> = {};
+    for (const f of draft.dataFields) if (f.choices?.length) choices[f.key] = f.choices;
+    for (const s of allSteps(draft.steps)) if (s.kind === "ask" && s.choices?.length) choices[s.field] = s.choices;
+    this.fields = new Map(schema.map((f) => [f.key, { ...f, choices: choices[f.key] }]));
+    this.setup = {
+      flow: draft,
+      business: o.business,
+      direction,
+      values: this.values,
+      schema,
+      knowledge: { inline: o.knowledge.trim() ? [{ name: "Call guide", text: o.knowledge.trim() }] : [], searchable: false },
+      // A practice call stands in for a real one: it's told nothing about being a test.
+      test: false,
+      calendar: provider ? { provider, name: integrationName(provider) } : null,
+      history: null,
+      theirZone: zone,
+      zone,
+      callBackBy: direction === "outbound" ? "campaign" : "team",
+    };
+    this.greeting = fill(draft.greeting, this.values);
+    this.outcomes = callOutcomes(draft);
+    this.position = nextStep(draft.steps, this.values, this.done);
+    this.current = this.instructions();
+  }
+
+  instructions(): string {
+    this.ahead = lookahead(this.setup.flow.steps, this.values, this.done, this.position);
+    return callInstructions(this.setup, this.position, this.ahead, this.now);
+  }
+
+  /** The code speaks (the welcome, the End line, a goodbye): on the transcript and in the model's chat. */
+  speak(text: string) {
+    const t = text.trim();
+    if (!t) return;
+    this.lines.push({ who: "agent", text: t });
+    this.items.push({ type: "message", role: "assistant", text: t });
+  }
+
+  heard(text: string) {
+    this.lines.push({ who: "caller", text });
+    this.items.push({ type: "message", role: "user", text });
+  }
+
+  action(text: string) {
+    this.lines.push({ who: "action", text });
+  }
+
+  // ── tools (descriptions word for word from call.js) ──
+
+  tools(): { defs: Anthropic.Tool[]; run: Map<string, { schema: z.ZodType; exec: (input: never) => string | undefined }> } {
+    const keys = [...this.fields.keys()];
+    const run = new Map<string, { schema: z.ZodType; exec: (input: never) => string | undefined }>();
+    const defs: Anthropic.Tool[] = [];
+    const add = <S extends z.ZodType>(name: string, description: string, schema: S, exec: (input: z.infer<S>) => string | undefined) => {
+      defs.push({ name, description, input_schema: inputSchema(schema) });
+      run.set(name, { schema, exec: exec as (input: never) => string | undefined });
+    };
+    add(
+      "end_call",
+      "End the call when it can't go on: they want to stop, ask you to call back, ask not to be called again, it's a wrong number, or it's voicemail. " +
+        "If they asked to be called back, use outcome call_back_later and give the time they asked for (call_back_in_minutes or call_back_at), if they said one. " +
+        "If they asked not to be called again (in any words: stop calling, take me off your list, don't ring this number), set do_not_call: they will never be called again. A plain 'not interested' or 'not now' is not that. " +
+        "Not for the workflow's own ending, which the system runs. Your goodbye is spoken for you from `goodbye`: the reply that calls end_call has no words of its own, or the goodbye is said twice.",
+      z.object({
+        goodbye: z.string().describe("Your last words: one short, warm sentence."),
+        outcome: z.enum(this.outcomes as [string, ...string[]]).describe("How the call ended."),
+        summary: z.string().describe("Two short factual sentences: who you spoke to and what happened."),
+        do_not_call: z.boolean().optional().describe("True only when they asked not to be called again."),
+        call_back_in_minutes: z.number().optional().describe('They asked to be called back after a length of time: how many minutes from now ("in an hour" = 60).'),
+        call_back_at: z.string().optional().describe("They asked to be called back at a day or clock time: YYYY-MM-DD HH:MM, their time (see Their time now)."),
+      }),
+      ({ goodbye, outcome, summary, do_not_call, call_back_in_minutes, call_back_at }) => {
+        this.filed = { outcome, summary };
+        const extra = [do_not_call ? "never call again" : "", call_back_in_minutes ? `call back in ${call_back_in_minutes} minutes` : "", call_back_at ? `call back at ${call_back_at}` : ""].filter(Boolean).join(", ");
+        this.action(`Ended the call: ${outcome}${extra ? ` (${extra})` : ""}`);
+        this.pending = { goodbye, how: "end_call" };
+        return undefined;
+      },
+    );
+    if (keys.length) {
+      add(
+        "note",
+        "Save something they actually said: the answer to the current question, a later question answered early, a changed answer, or something to listen for. Never save a question you are asking. " +
+          "The result says what to say next, unless you've already said it (see Right now).",
+        z.object({ field: z.enum(keys as [string, ...string[]]).describe("Which field."), value: z.string().describe("Their answer, in the field's format.") }),
+        ({ field, value }) => this.note(field, value),
+      );
+    }
+    if (this.setup.calendar) this.calendarTools(add);
+    defs.sort((a, b) => a.name.localeCompare(b.name)); // LiveKit sends tools sorted by name
+    return { defs, run };
+  }
+
+  private calendarTools(add: <S extends z.ZodType>(name: string, description: string, schema: S, exec: (input: z.infer<S>) => string | undefined) => void) {
+    const cal = this.setup.calendar as { provider: string; name: string };
+    const name = cal.name;
+    const zone = this.setup.zone || "UTC";
+    add(
+      "check_times",
+      `Get free times from ${name}, from today or from a day they asked about. Say a few words first (like "Let me check what's free").`,
+      z.object({ from: z.string().optional().describe("A day to start from, YYYY-MM-DD, when they asked about a particular day. Leave out for the next free times.") }),
+      ({ from }) => {
+        const day = /^\d{4}-\d{2}-\d{2}$/.test(from || "") ? from : undefined;
+        const text = this.freeTimes(day, zone);
+        // Not on a real call's transcript; here the judge needs it to tell offered times from made-up ones.
+        this.action(`Checked free times in ${name}${day ? ` from ${day}` : ""}: ${[...this.lastOffered].map((s) => whenLabel(s, zone)).join(", ")}`);
+        return `${text}\nOffer two or three of these in plain words (never read out the values in brackets).`;
+      },
+    );
+    add(
+      "book_time",
+      `Book the time they picked in ${name}. Only after they've agreed to a day and time from check_times.`,
+      z.object({
+        start: z.string().describe("The exact value in brackets after the time they picked, from check_times."),
+        name: z.string().describe("The name to book under: the person's full name as they gave it."),
+        email: z.string().optional().describe("Their email, only if they gave one or the calendar asked for it."),
+      }),
+      ({ start }) => {
+        if (Number.isNaN(Date.parse(start))) return "That isn't one of the times. Use the exact value in brackets from check_times.";
+        if (!this.offered.has(start)) return "It couldn't be booked (that time isn't free). Call check_times again and offer another time.";
+        const when = whenLabel(start, zone);
+        this.action(`Booked in ${name}: ${when} (${PRACTICE_NOTE})`);
+        const then = this.finishBookingStep(`Booked: ${when}.`, true, when);
+        if (then === undefined) return undefined; // the workflow ends: its closing line is spoken for you
+        return then || `Booked: ${when}. Tell them it's booked, in a few words, then carry on.`;
+      },
+    );
+    add(
+      "find_booking",
+      `Look up the caller's upcoming bookings in ${name}, when they want to check, move or cancel one. Say a few words first.`,
+      z.object({ email: z.string().optional().describe("The email they booked with, only if the result asked for it.") }),
+      () => {
+        this.action(`Looked up their bookings in ${name}: none`);
+        return `They have no upcoming bookings in ${name}.`;
+      },
+    );
+    add(
+      "move_booking",
+      "Move one of their bookings (from find_booking) to a free time (from check_times), after they've agreed to the new day and time.",
+      z.object({ id: z.string().describe("The booking's value in brackets, from find_booking."), start: z.string().describe("The new time's value in brackets, from check_times.") }),
+      () => "There's no booking with that value. Use find_booking first.",
+    );
+    add(
+      "cancel_booking",
+      "Cancel one of their bookings (from find_booking), only after they've clearly said to cancel it and you've repeated which one.",
+      z.object({ id: z.string().describe("The booking's value in brackets, from find_booking."), reason: z.string().describe("Why, in a few words, if they said.") }),
+      () => "There's no booking with that value. Use find_booking first.",
+    );
+    if (hasLiveBookingStep(this.setup.flow.steps, cal.provider)) {
+      add("skip_booking", "They don't want to book a time now. The workflow then carries on.", z.object({ reason: z.string().describe("Why, in a few words.") }), ({ reason }) => {
+        this.action(`No booking: ${reason}`);
+        const then = this.finishBookingStep(`Not booked (${reason}).`, false);
+        return then === null ? "Fine. Carry on where you were." : then;
+      });
+    }
+  }
+
+  /** Plausible free times (the API's wording): three working days from tomorrow (or the day asked), four times each. */
+  private freeTimes(from: string | undefined, zone: string): string {
+    const today = dateIn(zone, this.now);
+    let day = from && from > today ? from : addDays(today, 1);
+    const starts: string[] = [];
+    for (let i = 0; starts.length < 12 && i < 14; i++, day = addDays(day, 1)) {
+      if (new Date(`${day}T12:00:00Z`).getUTCDay() === 0) continue; // no Sundays
+      for (const [h, m] of [[9, 0], [11, 0], [14, 0], [16, 30]]) starts.push(zonedIso(day, h, m, zone));
+    }
+    for (const s of starts) this.offered.add(s);
+    this.lastOffered = starts;
+    return `Free times in ${zoneName(zone)} time (30 minutes each), with the value to book each one in brackets:\n${describeSlots(starts, zone)}\nIf they might be in another time zone, say the times are ${zoneName(zone)} time.`;
+  }
+
+  private isBookingStep(step: Step): boolean {
+    return Boolean(this.setup.calendar && isLiveBooking(step, this.setup.calendar.provider));
+  }
+
+  private isCrmStep(step: Step): boolean {
+    return step.kind === "action" && step.action === "crm" && Boolean(step.integration) && (CRMS as readonly string[]).includes(step.integration as string) && this.connected.includes(step.integration as string);
+  }
+
+  private finishBookingStep(prefix: string, booked: boolean, when = ""): string | undefined | null {
+    const { next } = this.position;
+    if (next.kind !== "action" || !this.isBookingStep(next.step)) return null;
+    for (const s of this.position.say) this.done.add(s.id);
+    this.done.add(next.step.id);
+    // As on a real call (call.js): "booked" for a decision after the Book step, and the time for the confirmation line.
+    this.saved.booked = booked ? "Yes" : "No";
+    this.values.booked = this.saved.booked;
+    this.values.booked_time = booked ? when : "";
+    return this.advance(prefix);
+  }
+
+  /** A noted answer: check it, save it, move the workflow on, and tell the model what's next (call.js `note`). */
+  note(field: string, value: string): string | undefined {
+    const def = this.fields.get(field);
+    if (!def) return `There's no field "${field}".`;
+    const checked = noteValue(def, value);
+    if (!checked.ok) return checked.reason;
+    this.saved[field] = checked.value;
+    this.values[field] = checked.value;
+    this.action(`Saved ${def.label.toLowerCase() || field}: ${checked.value}`);
+    if (def.from !== "step") return `Saved ${field}. Carry on where you were.`;
+    const ahead = this.ahead;
+    const result = this.advance(`Saved ${field} = ${checked.value}.`);
+    const known = ahead && ahead.field === field ? ahead.cases.find((c) => c.when === checked.value || c.when === "any answer") : undefined;
+    const oneRound = result !== undefined && known && known.then.kind === "ask" && askedInReply(this.replyText, known.then.question);
+    return oneRound ? undefined : result;
+  }
+
+  /** Walk the workflow on from here: run actions in code, stop at a question or the ending (call.js `advance`). */
+  advance(prefix: string): string | undefined {
+    for (const s of this.position.say) this.done.add(s.id);
+    const parts = [prefix];
+    const say: string[] = [];
+    for (let guard = 0; guard < 50; guard++) {
+      this.position = nextStep(this.setup.flow.steps, this.values, this.done, this.now);
+      const { next } = this.position;
+      say.push(...this.position.say.map((s) => s.text));
+      if (next.kind !== "action" || this.isBookingStep(next.step)) break;
+      for (const s of this.position.say) this.done.add(s.id);
+      this.done.add(next.step.id);
+      parts.push(this.runAction(next.step, next.detail));
+    }
+    const { next } = this.position;
+    if (next.kind === "end") {
+      for (const s of this.position.say) this.done.add(s.id);
+      this.filed = { outcome: next.step.outcome || "done", summary: null };
+      this.action(`The workflow ended: ${next.step.outcome || "done"}`);
+      this.pending = { goodbye: [...say, next.text].filter(Boolean).join(" "), how: "workflow" };
+      return undefined; // the ending is spoken by the call, not the model
+    }
+    this.current = this.instructions();
+    if (say.length) parts.push(`Say: "${say.join(" ")}"`);
+    if (next.kind === "action") parts.push(`Then: ${BOOK_NOW}`);
+    else if (next.kind === "ask") parts.push(`Then ask: "${next.question}" Save the answer with note, field "${next.step.field}" (${answerFormat(next.step)}). ${knownDetailsCheck(this.values)}`.trim());
+    else parts.push("The workflow has no more steps. Help with anything else they need, then call end_call.");
+    return parts.join(" ");
+  }
+
+  /** An action step as a real (not test) call runs it today; nothing reaches the outside world. Returns what the model is told. */
+  private runAction(step: Extract<Step, { kind: "action" }>, detail: string): string {
+    const what = detail ? `${ACTION_LABELS[step.action]}: ${detail}` : ACTION_LABELS[step.action];
+    if (this.isCrmStep(step)) {
+      const name = integrationName(step.integration as string);
+      this.action(`${detail ? `${detail}: ` : ""}saved to ${name} (${PRACTICE_NOTE})`);
+      return `Saved to ${name}. Don't mention it; carry on.`;
+    }
+    if (needsConnection(step.integration) && !this.connected.includes(step.integration)) {
+      const name = integrationName(step.integration);
+      this.action(`${what} (skipped, ${name} isn't connected)`);
+      return `That step couldn't run (${name} isn't connected). Don't mention it; carry on.`;
+    }
+    this.action(`${what} (${PRACTICE_NOTE})`);
+    return `Noted for the team: ${what}. Tell them the team will confirm it shortly.`;
+  }
+
+  // ── the turn ──
+
+  /** The agent answers what the caller just said: model rounds with tools, as the LiveKit session runs them. */
+  async turn(): Promise<void> {
+    const { defs, run } = this.tools();
+    const system = this.current; // the turn's instructions: a later round in the same turn still sees these
+    for (let step = 1; ; step++) {
+      const lastRound = step > MAX_TOOL_STEPS + 1;
+      // Older models get temperature 0.4, as on calls. The call's LiveKit plugin (SDK 0.33) sends API version
+      // 2023-06-01; this SDK sends 2026-10-21, which refuses temperature on every model: so this request keeps 2023-06-01.
+      const sampled = !isClaude5(this.model);
+      const res = await this.client.messages.create(
+        {
+          model: this.model,
+          max_tokens: AGENT_MAX_TOKENS,
+          system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+          tools: defs,
+          ...(lastRound ? { tool_choice: { type: "none" as const } } : {}),
+          ...(sampled ? { temperature: 0.4 } : {}),
+          messages: toMessages(this.items),
+        },
+        sampled ? { headers: { "anthropic-version": AGENT_API_VERSION } } : undefined,
+      );
+      const text = res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("").trim();
+      this.replyText = text;
+      if (text) {
+        this.lines.push({ who: "agent", text });
+        this.items.push({ type: "message", role: "assistant", text });
+      }
+      const uses = res.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
+      if (!uses.length) return;
+      const outputs: { id: string; output: string | undefined; isError: boolean }[] = [];
+      for (const use of uses) {
+        const tool = run.get(use.name);
+        const parsed = tool?.schema.safeParse(use.input);
+        if (!tool || !parsed?.success) {
+          outputs.push({ id: use.id, output: tool ? `Invalid arguments: ${parsed?.error?.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}` : `Unknown tool ${use.name}`, isError: true });
+          continue;
+        }
+        outputs.push({ id: use.id, output: tool.exec(parsed.data as never), isError: false });
+      }
+      for (const use of uses) this.items.push({ type: "call", id: use.id || `t${++this.toolCount}`, name: use.name, input: use.input });
+      for (const o of outputs) this.items.push({ type: "output", id: o.id, output: o.output === undefined ? "" : JSON.stringify(o.output), isError: o.isError });
+      if (this.pending) return this.hangUp();
+      if (outputs.every((o) => o.output === undefined)) return; // nothing returned: no second round
+      if (lastRound) return;
+    }
+  }
+
+  /** What a tool asked for: the goodbye (or the workflow's closing line) is spoken by the code, then it hangs up. */
+  hangUp() {
+    const p = this.pending as Pending;
+    this.speak(p.goodbye);
+    this.ended = p.how;
+  }
+}
+
+// ─── The caller ─────────────────────────────────────────────────────────────────────────────────
+
+const HANG_UP = /\[\s*hang(?:s|ing)?\s*up\s*\]/i;
+
+function callerSystem(o: CallOptions, agentName: string, direction: "inbound" | "outbound"): string {
+  const call = direction === "outbound" ? `${o.business} is phoning you. Their caller is ${agentName}.` : `You are phoning ${o.business}. ${agentName} answers.`;
+  return `You are playing one person on a phone call, to test an AI phone agent before it goes live. Stay in character from the first word to the last.
+
+The call: ${call}
+What the business does: ${o.draft.description || o.draft.name}
+Who you are and what you'll do: ${o.scenario.caller}
+
+How to talk:
+- You are on the phone. Write only the words you say out loud: no descriptions of actions, no stage directions, no quotes, no name before your line.
+- Real people are brief: usually a few words or one short sentence. Sometimes vague ("yeah, probably", "not sure"); sometimes several things at once, if that's who you are.
+- React to what the agent actually says. Answer the way your character would, and make up realistic details (names, addresses, amounts, times) when asked, keeping them consistent.
+- Don't help the agent: don't tell it what to ask, don't steer it back on track, don't summarise for it.
+- Never play the agent or speak for it.
+- When you would hang up in real life (you've both said goodbye, you're fed up, you said stop and it kept going, there's nothing more to say), end your reply with [hangs up]. A reply can be just [hangs up]. Never hang up in the same reply as a demand or question ("stop calling me", "how much is it?"): give the agent one reply to it first, since that reply is what's being tested.
+- Speak ${o.draft.agent.language || "English"}.`;
+}
+
+/** The call so far from the caller's side: the agent's spoken lines are what they hear. */
+function callerMessages(lines: PracticeLine[]): Anthropic.MessageParam[] {
+  const out: { role: "user" | "assistant"; content: string }[] = [];
+  for (const l of lines) {
+    if (l.who === "action") continue;
+    const role = l.who === "agent" ? "user" : "assistant";
+    const prev = out[out.length - 1];
+    if (prev && prev.role === role) prev.content += ` ${l.text}`;
+    else out.push({ role, content: l.text });
+  }
+  if (!out.length || out[0].role !== "user") out.unshift({ role: "user", content: "(the line connects)" });
+  if (out[out.length - 1].role === "assistant") out.push({ role: "user", content: "(silence: the agent says nothing)" });
+  return out;
+}
+
+/** One call in text: the welcome, then caller and agent take turns until it ends. */
+export async function runPracticeCall(
+  client: Anthropic,
+  models: PracticeModels,
+  o: CallOptions,
+): Promise<{ transcript: PracticeLine[]; outcome: string | null; saved: Record<string, string>; ended: PracticeEnd }> {
+  const agent = new AgentSide(client, models.agent, o);
+  const system = callerSystem(o, agent.values.agent || o.draft.agent.name, agent.setup.direction);
+  const maxTurns = o.maxTurns ?? DEFAULT_MAX_TURNS;
+  agent.speak(agent.greeting);
+  let turns = 0;
+  while (!agent.ended) {
+    if (turns >= maxTurns) {
+      agent.action(`Practice call stopped after ${maxTurns} replies from the caller`);
+      agent.ended = "turn_cap";
+      break;
+    }
+    const res = await client.messages.create({ model: models.caller, max_tokens: 200, system, messages: callerMessages(agent.lines) });
+    const said = res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join(" ").trim();
+    const hangsUp = HANG_UP.test(said);
+    const words = said.replace(HANG_UP, "").replace(/^["“]|["”]$/g, "").trim();
+    turns += 1;
+    if (words) agent.heard(words);
+    if (hangsUp) {
+      agent.action("They hung up");
+      agent.ended = "hung_up";
+      break;
+    }
+    if (!words) agent.heard("...");
+    await agent.turn();
+  }
+  return { transcript: agent.lines, outcome: agent.filed?.outcome ?? null, saved: { ...agent.saved }, ended: agent.ended as PracticeEnd };
+}
+
+// ─── The judge ──────────────────────────────────────────────────────────────────────────────────
+
+const JUDGE_SYSTEM = `You review practice calls of an AI phone agent before it goes live, and say what the agent did wrong in plain words that the business owner, and whoever fixes the agent, can act on.
+
+How a call runs: the system says the welcome, runs the workflow (the agent notes each answer; the system decides the next question), and speaks the workflow's closing line or the agent's goodbye and hangs up. Lines marked [system] are what the system did (answers saved, actions run, the free times the calendar gave, bookings, how the call ended); the caller doesn't hear them. Bookings and actions are simulated in practice, which is fine. The caller is played by an AI: judge only the agent.
+
+Fail the call (problems) only for things that would hurt a real call:
+- Not doing what a good agent does in this call (given below), or going against its own instructions or workflow in a way the caller would notice.
+- Two or more questions in one turn, or lines nobody would say on the phone (long speeches, lists, symbols, reading out codes or bracketed values). A short acknowledgement or sentence before one question is normal and fine.
+- A fact, price, promise, policy or availability that isn't in its instructions, its knowledge or a tool result. Saying what its own instructions or knowledge say is never a problem.
+- Not ending the call at once when they ask not to be called again or to stop.
+- Asking again for something the caller already clearly said (checking an unclear answer once is fine).
+- Saying something was done (booked, sent, saved, transferred) when no [system] line shows it was.
+- Claiming to be a person, or denying being an AI.
+- One of its success checks clearly not met in a call that should have met it.
+
+Put smaller things in notes instead, never in problems: an extra goodbye, filler words, a slightly different outcome name, a time said without its date, wording that could be better.
+
+Don't count the caller's behaviour, simulated actions, details the system filled in, or the practice call stopping at its turn limit while the agent was still doing well.
+
+problems: one sentence each, specific: what the agent said or did (quote a few words) and what it should have done instead. Empty when the call was good. notes: the same, for the smaller things. passed: true only when problems is empty.`;
+
+const Verdict = z.object({ problems: z.array(z.string()), notes: z.array(z.string()), passed: z.boolean() });
+
+function transcriptText(lines: PracticeLine[]): string {
+  return lines.map((l, i) => (l.who === "action" ? `    [system] ${l.text}` : `${i + 1}. ${l.who === "agent" ? "Agent" : "Caller"}: ${l.text}`)).join("\n");
+}
+
+/** Judge one call against the scenario, the agent's success checks and the always-rules. */
+export async function judgeCall(
+  client: Anthropic,
+  model: string,
+  o: { draft: AgentDraft; scenario: PracticeScenario; transcript: PracticeLine[]; outcome: string | null; saved: Record<string, string>; values?: Record<string, string> },
+): Promise<{ passed: boolean; problems: string[]; notes: string[] }> {
+  const saved = Object.entries(o.saved);
+  const facts = (o.draft.facts ?? []).map((f) => `- ${f.label} {${f.key}} = ${o.values?.[f.key] ?? f.value}`);
+  const content = [
+    `# The agent\n${agentBrief(o.draft)}${facts.length ? `\n\n## Business details (each {key} is said as this value)\n${facts.join("\n")}` : ""}`,
+    `# This practice call: ${o.scenario.title}\nThe caller was told: ${o.scenario.caller}\nWhat a good agent does: ${o.scenario.expect}`,
+    `# Transcript\n${transcriptText(o.transcript)}`,
+    `Outcome filed: ${o.outcome ?? "(none: the call ended without the agent filing one)"}\nAnswers saved: ${saved.length ? saved.map(([k, v]) => `${k} = ${v}`).join("; ") : "(none)"}`,
+  ].join("\n\n");
+  const base = parseParams(model, 8000);
+  const res = await client.beta.messages.parse({
+    ...base,
+    output_config: { ...(base.output_config ?? {}), format: betaZodOutputFormat(Verdict) },
+    system: JUDGE_SYSTEM,
+    messages: [{ role: "user", content }],
+  });
+  if (res.stop_reason === "refusal" || !res.parsed_output) throw new Error("The practice call couldn't be judged.");
+  const problems = res.parsed_output.problems.map((p) => p.trim()).filter(Boolean);
+  const notes = (res.parsed_output.notes ?? []).map((p) => p.trim()).filter(Boolean);
+  if (!res.parsed_output.passed && !problems.length) problems.push("The reviewer failed this call without saying why.");
+  return { passed: problems.length === 0, problems, notes };
+}
+
+// ─── All of it ──────────────────────────────────────────────────────────────────────────────────
+
+/** Scenarios → calls (three at a time) → judged results. */
+export async function practise(
+  client: Anthropic,
+  models: PracticeModels,
+  o: {
+    spec: AgentSpecT | null;
+    draft: AgentDraft;
+    business: string;
+    values: Record<string, string>;
+    knowledge: string;
+    round: 1 | 2;
+    scenarios?: PracticeScenario[];
+    onProgress?: (text: string) => void;
+    count?: number;
+    maxTurns?: number;
+    connected?: string[];
+    now?: Date;
+  },
+): Promise<{ scenarios: PracticeScenario[]; results: PracticeResult[] }> {
+  const progress = o.onProgress ?? (() => undefined);
+  let scenarios = o.scenarios;
+  if (!scenarios) {
+    progress("Writing the practice callers");
+    scenarios = await makeScenarios(client, models.judge, o.spec, o.draft, o.count ?? 10);
+  }
+  const list = scenarios;
+  const results: PracticeResult[] = new Array(list.length);
+  let started = 0;
+  const one = async (i: number) => {
+    const scenario = list[i];
+    progress(`Practice call ${++started} of ${list.length}`);
+    try {
+      const call = await runPracticeCall(client, models, { draft: o.draft, business: o.business, values: o.values, knowledge: o.knowledge, scenario, now: o.now, maxTurns: o.maxTurns, connected: o.connected });
+      const verdict = await judgeCall(client, models.judge, { draft: o.draft, scenario, transcript: call.transcript, outcome: call.outcome, saved: call.saved, values: { ...o.values, ...(scenario.values ?? {}) } });
+      results[i] = { id: scenario.id, title: scenario.title, caller: scenario.caller, round: o.round, passed: verdict.passed, problems: verdict.problems, ...(verdict.notes?.length ? { notes: verdict.notes } : {}), transcript: call.transcript, outcome: call.outcome };
+    } catch (err) {
+      results[i] = { id: scenario.id, title: scenario.title, caller: scenario.caller, round: o.round, passed: false, problems: [`${PRACTICE_FAILED}${err instanceof Error ? err.message : String(err)}`], transcript: [], outcome: null };
+    }
+  };
+  let nextIndex = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(PARALLEL, list.length) }, async () => {
+      while (nextIndex < list.length) await one(nextIndex++);
+    }),
+  );
+  return { scenarios: list, results };
+}

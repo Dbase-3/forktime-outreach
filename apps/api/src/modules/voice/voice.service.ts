@@ -325,6 +325,8 @@ export class VoiceService {
     const unverified = call.direction === "inbound" && !call.test;
     const values: Record<string, string> = {
       ...(unverified ? {} : (person?.fields ?? {})),
+      // The business facts it says ({abn}, {callback_number}…): the owner's, never the caller's (owner 2026-12-03).
+      ...Object.fromEntries((draft.facts ?? []).filter((f) => f.value.trim()).map((f) => [f.key, f.value.trim()])),
       agent: draft.agent.name,
       business,
       today: todayIn(zone),
@@ -686,7 +688,7 @@ function agoWords(then: Date, now: Date): string {
 /** "Sydney" for Australia/Sydney: how people name a time zone. */
 const zoneName = (tz: string) => (tz === "UTC" ? "UTC" : (tz.split("/").pop() ?? tz).replace(/_/g, " "));
 
-const validZone = (tz: string | undefined) => {
+export const validZone = (tz: string | undefined) => {
   if (!tz) return "";
   try {
     new Intl.DateTimeFormat("en", { timeZone: tz });

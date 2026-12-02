@@ -9,12 +9,13 @@
 
 import { voiceById, voiceFor } from "@outreach/core/voices";
 import clsx from "clsx";
-import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, CheckCircle2, Loader2, MessageSquareText, PauseCircle, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, CheckCircle2, ClipboardCheck, Lightbulb, Loader2, MessageSquareText, PauseCircle, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { docsForAgent } from "@outreach/core/knowledge";
 import { dataSchema } from "@outreach/core/agent-data";
+import { agentAdvice } from "@outreach/core/agent-advice";
 import { BRIEF_MAX } from "@outreach/core/schemas";
 import { TOP, allSteps, findStep, flowIssues, insertStep, makeStep, moveStep, removeStep, updateStep, type Container } from "@outreach/core/flow-tree";
 import { useQuery } from "@tanstack/react-query";
@@ -28,7 +29,7 @@ import type { Flow, Step } from "@outreach/core/types";
 import { FlowCanvas } from "../flow/flow-canvas";
 import { metaOf } from "../flow/meta";
 import { StepList, type StepListContext } from "../flow/step-list";
-import { AddStepSheet, StepForm, decisionFields, type NewStepChoice } from "../flow/step-sheet";
+import { AddStepSheet, StepForm, decisionFields, withFacts, type NewStepChoice } from "../flow/step-sheet";
 import { Confirm } from "../confirm";
 import { Popover } from "../popover";
 import { EmptyState, Segmented } from "../ui";
@@ -43,6 +44,7 @@ import { GoLiveButton } from "./go-live";
 import { useLiveHeld } from "../billing";
 import { openUpgrade } from "@/lib/upgrade";
 import { ChangeWithAi } from "./change-with-ai";
+import { ReadinessSheet } from "./readiness";
 import { SplitDivider, useSplit } from "./split-divider";
 
 type SetupTab = "config" | "knowledge" | "data" | "tools" | "step";
@@ -71,6 +73,7 @@ export function AgentEditor({ id }: { id: string }) {
   const [drawn, setDrawn] = useState(0); // bumps when AI (or undo) replaces the workflow, so the canvas refits
   const [startWith, setStartWith] = useState<string | null>(null); // a description to write the agent from on open
   const [focusBrief, setFocusBrief] = useState(false); // "Start from scratch": the cursor waits in "Change with AI"
+  const [readiness, setReadiness] = useState(false); // the readiness report and practice calls (readiness.tsx)
   const writer = useAgentWriter();
   const held = useLiveHeld(); // the plan ended: live agents show as Paused
   // Contacts to try the preview as (a few from the server).
@@ -110,6 +113,13 @@ export function AgentEditor({ id }: { id: string }) {
     }
   }, []);
 
+  /** Config, scrolled to one of its parts (the number, the welcome, business facts). */
+  const showConfig = (anchor: string) => {
+    setSelectedId(null);
+    setSetupTab("config");
+    setPhoneSetup(true);
+    setTimeout(() => document.getElementById(anchor)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
   const showMain = (tab: MainTab) => {
     setMainTab(tab);
     setPhoneSetup(false);
@@ -125,14 +135,25 @@ export function AgentEditor({ id }: { id: string }) {
   }, []);
 
   const steps = useMemo(() => flow?.steps ?? [], [flow?.steps]);
+  // Beyond "will it run": what makes a first call go badly (owner 2026-12-03). "block" joins the problems and keeps it
+  // from going live; "suggest" is advice under its own heading, never counted or blocking.
+  const advice = useMemo(
+    () => (flow ? agentAdvice(flow, { connected: app.integrations.filter((i) => i.connected).map((i) => i.id), contactFields: app.fieldDefs.map((d) => d.key) }) : []),
+    [flow, app.fieldDefs, app.integrations],
+  );
+  const suggestions = useMemo(() => advice.filter((a) => a.level === "suggest"), [advice]);
   const issues = useMemo(
     // A draft without a number isn't a problem: Go live gives it one (owner 2026-12-03). A live one without is.
-    () => (flow ? [...(flow.numberId || flow.status !== "live" ? [] : [{ message: "Pick a phone number for it to call from and answer on", stepId: undefined as string | undefined, number: true }]), ...flowIssues(flow, [...app.fieldDefs.map((d) => ({ key: d.key, type: d.type })), "name", "phone"], app.integrations.filter((i) => i.connected).map((i) => i.id))] : []),
-    [flow, app.fieldDefs, app.integrations],
+    () => (flow ? [
+      ...(flow.numberId || flow.status !== "live" ? [] : [{ message: "Pick a phone number for it to call from and answer on", stepId: undefined as string | undefined, number: true }]),
+      ...flowIssues(flow, [...app.fieldDefs.map((d) => ({ key: d.key, type: d.type })), "name", "phone"], app.integrations.filter((i) => i.connected).map((i) => i.id)),
+      ...advice.filter((a) => a.level === "block").map((a) => (a.stepId ? { message: a.message, stepId: a.stepId } : { message: a.message, stepId: undefined, facts: true })),
+    ] : []),
+    [flow, app.fieldDefs, app.integrations, advice],
   );
   const questions = useMemo(() => Object.fromEntries(allSteps(steps).flatMap((s) => (s.kind === "ask" && s.field ? [[s.field, s.question]] : []))), [steps]);
   // Everything the instructions can use: the contact's fields and every answer the workflow saves.
-  const vars = useMemo(() => variableGroups(app.fieldDefs, Object.keys(questions).map((key) => ({ key, label: humanize(key) }))), [app.fieldDefs, questions]);
+  const vars = useMemo(() => withFacts(variableGroups(app.fieldDefs, Object.keys(questions).map((key) => ({ key, label: humanize(key) }))), flow?.facts), [app.fieldDefs, questions, flow?.facts]);
   const ctx: StepListContext = useMemo(
     () => ({
       defs: app.fieldDefs,
@@ -221,36 +242,59 @@ export function AgentEditor({ id }: { id: string }) {
           onChange={(e) => edit((f) => ({ ...f, name: e.target.value }))}
           aria-label="Agent name"
         />
-        {issues.length > 0 && (
+        {(issues.length > 0 || suggestions.length > 0) && (
           <Popover
             align="end"
             className="w-80"
             trigger={
-              <button type="button" className={clsx("h-8 px-2", flow.status === "live" ? "btn-secondary border-amber-500/50 text-amber-800 dark:text-amber-300" : "btn-ghost text-amber-700 dark:text-amber-400")}>
-                <AlertTriangle size={15} /> {flow.status === "live" ? `Live with ${issues.length} ${issues.length === 1 ? "problem" : "problems"}` : issues.length}
-              </button>
+              issues.length > 0 ? (
+                <button type="button" className={clsx("h-8 px-2", flow.status === "live" ? "btn-secondary border-amber-500/50 text-amber-800 dark:text-amber-300" : "btn-ghost text-amber-700 dark:text-amber-400")}>
+                  <AlertTriangle size={15} /> {flow.status === "live" ? `Live with ${issues.length} ${issues.length === 1 ? "problem" : "problems"}` : issues.length}
+                </button>
+              ) : (
+                <button type="button" className="btn-ghost h-8 px-2" aria-label={`${suggestions.length} ${suggestions.length === 1 ? "suggestion" : "suggestions"}`}>
+                  <Lightbulb size={15} /> <span className="max-sm:hidden">Suggestions</span>
+                </button>
+              )
             }
           >
-            <div className="mb-1.5 text-sm font-medium">{flow.status === "live" ? "This live agent has problems. Calls may go wrong until they're fixed." : "Fix before going live"}</div>
-            <ul className="space-y-1">
-              {issues.map((issue, i) => (
-                <li key={i}>
-                  <button
-                    type="button"
-                    disabled={!issue.stepId && !("number" in issue)}
-                    onClick={() => {
-                      if (issue.stepId) select(issue.stepId);
-                      else if ("number" in issue) {
-                        setSetupTab("config");
-                        setPhoneSetup(true);
-                        setTimeout(() => document.getElementById("agent-number")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
-                      }
-                    }} className="w-full rounded-md px-2 py-1.5 text-left text-sm text-fg-2 hover:bg-muted disabled:hover:bg-transparent">{issue.message}</button>
-                </li>
-              ))}
-            </ul>
+            {issues.length > 0 && (
+              <>
+                <div className="mb-1.5 text-sm font-medium">{flow.status === "live" ? "This live agent has problems. Calls may go wrong until they're fixed." : "Fix before going live"}</div>
+                <ul className="space-y-1">
+                  {issues.map((issue, i) => (
+                    <li key={i}>
+                      <button
+                        type="button"
+                        disabled={!issue.stepId && !("number" in issue) && !("facts" in issue)}
+                        onClick={() => {
+                          if (issue.stepId) select(issue.stepId);
+                          else if ("number" in issue) showConfig("agent-number");
+                          else if ("facts" in issue) showConfig("agent-facts");
+                        }} className="w-full rounded-md px-2 py-1.5 text-left text-sm text-fg-2 hover:bg-muted disabled:hover:bg-transparent">{issue.message}</button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {suggestions.length > 0 && (
+              <div className={clsx(issues.length > 0 && "mt-3 border-t border-line pt-3")}>
+                <div className="flex items-center gap-1.5 text-sm font-medium"><Lightbulb size={14} className="text-fg-3" aria-hidden /> Suggestions</div>
+                <p className="mb-1.5 mt-0.5 text-xs text-fg-3">Worth a look. They don&apos;t stop it going live.</p>
+                <ul className="space-y-1">
+                  {suggestions.map((s, i) => (
+                    <li key={i}>
+                      <button type="button" onClick={() => (s.stepId ? select(s.stepId) : showConfig("agent-welcome"))} className="w-full rounded-md px-2 py-1.5 text-left text-sm text-fg-2 hover:bg-muted">{s.message}</button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </Popover>
         )}
+        <button type="button" className="btn-ghost h-8 px-2" onClick={() => setReadiness(true)} title="Practice calls and the readiness report" aria-label="Readiness">
+          <ClipboardCheck size={15} /> <span className="max-md:hidden">Readiness</span>
+        </button>
         <AgentMenu flow={flow} afterDelete={() => router.push("/agents")} />
         {flow.status === "live" ? (
           <>
@@ -341,6 +385,7 @@ export function AgentEditor({ id }: { id: string }) {
               <StepPanel
                 step={selected}
                 fields={decisionFields(flow.steps, app.fieldDefs)}
+                facts={flow.facts}
                 onChange={(patch) => setSteps((s) => updateStep(s, selected.id, patch))}
                 onMove={(d) => setSteps((s) => moveStep(s, selected.id, d))}
                 onDelete={() => {
@@ -406,6 +451,7 @@ export function AgentEditor({ id }: { id: string }) {
       </div>
 
       <AddStepSheet open={adding !== null} onClose={() => setAdding(null)} onPick={pick} />
+      <ReadinessSheet flow={flow} open={readiness} onClose={() => setReadiness(false)} />
     </div>
   );
 }
@@ -430,7 +476,7 @@ function TabBar<T extends string>({ tabs, value, onChange, bare }: { tabs: { id:
   );
 }
 
-function StepPanel({ step, fields, onChange, onMove, onDelete, onClose }: { step: Step; fields: ReturnType<typeof decisionFields>; onChange: (p: Partial<Step>) => void; onMove: (d: -1 | 1) => void; onDelete: () => void; onClose: () => void }) {
+function StepPanel({ step, fields, facts, onChange, onMove, onDelete, onClose }: { step: Step; fields: ReturnType<typeof decisionFields>; facts?: Flow["facts"]; onChange: (p: Partial<Step>) => void; onMove: (d: -1 | 1) => void; onDelete: () => void; onClose: () => void }) {
   const meta = metaOf(step);
   const Icon = meta.icon;
   return (
@@ -444,7 +490,7 @@ function StepPanel({ step, fields, onChange, onMove, onDelete, onClose }: { step
         <button type="button" className="btn-icon h-7 w-7" onClick={onClose} aria-label="Close step"><X size={14} /></button>
       </div>
       <div className="flex-1 overflow-y-auto p-4">
-        <StepForm key={step.id} step={step} fields={fields} onChange={onChange} />
+        <StepForm key={step.id} step={step} fields={fields} facts={facts} onChange={onChange} />
       </div>
     </div>
   );

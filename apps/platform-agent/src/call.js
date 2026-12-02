@@ -610,11 +610,17 @@ class PlatformCall {
   }
 
   /** The workflow is waiting at a Book step: it's done (booked or declined), so carry on. */
-  finishBookingStep(prefix) {
+  finishBookingStep(prefix, booked, when = "") {
     const { next } = this.position;
     if (next.kind !== "action" || !this.isBookingStep(next.step)) return null;
     for (const s of this.position.say) this.done.add(s.id);
     this.done.add(next.step.id);
+    // "booked" (Yes / No) for a decision after the Book step (core BOOKED_FIELD): a skipped booking never reaches "you're all set".
+    this.saved.booked = booked ? "Yes" : "No";
+    this.values.booked = this.saved.booked;
+    // And the time it booked, in words, for the confirmation line ({booked_time}, core BOOKED_TIME).
+    this.values.booked_time = booked ? when : "";
+    this.api.report({ type: "saved", field: "booked", value: this.saved.booked });
     return this.advance(prefix);
   }
 
@@ -656,7 +662,7 @@ class PlatformCall {
               if (!res.ok) return res.text;
               this.api.report({ type: "line", line: { who: "action", text: `Booked in ${name}: ${res.when}${cfg.test ? " (test call, really booked)" : ""}`, at: Math.round(this.secondsIn()) } });
               this.api.report({ type: "action", action: "booked" });
-              const then = this.finishBookingStep(`Booked: ${res.when}.`);
+              const then = this.finishBookingStep(`Booked: ${res.when}.`, true, res.when);
               if (then === undefined) return undefined; // the workflow ends: its closing line is spoken for you
               return then || `Booked: ${res.when}. Tell them it's booked, in a few words, then carry on.`;
             })(),
@@ -705,7 +711,7 @@ class PlatformCall {
         parameters: z.object({ reason: z.string().describe("Why, in a few words.") }),
         execute: async ({ reason }) => {
           this.api.report({ type: "line", line: { who: "action", text: `No booking: ${reason}`, at: Math.round(this.secondsIn()) } });
-          const then = this.finishBookingStep(`Not booked (${reason}).`);
+          const then = this.finishBookingStep(`Not booked (${reason}).`, false);
           return then === null ? "Fine. Carry on where you were." : then;
         },
       });

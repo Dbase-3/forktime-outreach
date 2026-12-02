@@ -125,7 +125,8 @@ describe("booking into a connected calendar", () => {
     expect(out).toBeUndefined();
     expect(call.pending).toEqual({ type: "end", goodbye: "All set, bye!" });
     expect(reports).toContainEqual({ type: "action", action: "booked" });
-    expect(reports.find((r) => r.type === "line" && r.line.who === "action").line.text).toBe("Booked in Cal.com: Wednesday 2 December at 9 am (test call, really booked)");
+    expect(reports.find((r) => r.type === "line" && r.line.who === "action").line.text).toBe("Booked in Cal.com: Wednesday 2 December at 9 am (test call, really booked)");    // {booked_time} for the confirmation line (2026-12-03: "you're all set for {appointment_time}" was said as "for.").
+    expect(call.values.booked_time).toBe("Wednesday 2 December at 9 am");
   });
 
   it("a refused booking keeps the step waiting and tells the model why", async () => {
@@ -140,6 +141,16 @@ describe("booking into a connected calendar", () => {
     call.note("wants", "yes");
     expect(await call.calendarTools().skip_booking.execute({ reason: "will call back" }, {})).toBeUndefined();
     expect(call.done.has("a1")).toBe(true);
+    // booked = No for a decision after the Book step (owner 2026-12-03: a skipped booking reached "you're all set").
+    expect([call.saved.booked, call.values.booked, call.values.booked_time]).toEqual(["No", "No", ""]);
+  });
+
+  it("booking saves booked = Yes and reports it", async () => {
+    const { call, reports } = calendarCall(async () => ({ ok: true, when: "Wednesday 2 December at 9 am" }));
+    call.note("wants", "yes");
+    await call.calendarTools().book_time.execute({ start: "x", name: "Ann" }, {});
+    expect(call.saved.booked).toBe("Yes");
+    expect(reports).toContainEqual({ type: "saved", field: "booked", value: "Yes" });
   });
 });
 

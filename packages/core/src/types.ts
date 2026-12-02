@@ -49,6 +49,13 @@ export interface AgentVoice {
   alsoSpeaks?: string[];
 }
 
+/** A fact the agent can say, as {key}: "ABN" = "12 345 678 901". */
+export interface AgentFact {
+  key: string;
+  label: string;
+  value: string;
+}
+
 /** Something the agent pulls out of the call, beyond what its Ask steps save. */
 export interface DataField {
   key: string;
@@ -98,6 +105,12 @@ export interface Flow {
   unpublishedChanges?: boolean;
   /** The language the welcome and the workflow's lines are written in (unset: English). Must match agent.language to go live. */
   textsIn?: string;
+  /**
+   * Facts about the business the agent says on calls (owner 2026-12-03: the blanks a client's document leaves, like
+   * the ABN or the call-back number). Each is a variable, {key}, in any line or the instructions; an empty one used
+   * in a line keeps the agent from going live (agentAdvice).
+   */
+  facts?: AgentFact[];
   /** Its lines prepared in each "also speaks" language, and the fingerprint of the lines they were made from. */
   translations?: Record<string, { lines: { key: string; text: string }[]; from: string }>;
   greeting: string;

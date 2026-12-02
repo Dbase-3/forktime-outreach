@@ -49,6 +49,52 @@ export const publishAgent = (id: string) => agentCall(id, "/publish");
 export const unpublishAgent = (id: string) => agentCall(id, "/unpublish");
 export const setAgentNumber = (id: string, numberId: string | null) => agentCall(id, "/number", { numberId }, "PUT");
 
+// ---- Building from a document, practice calls (owner 2026-12-03) ----
+
+export type DocumentInput = { file: File } | { text: string; fileName?: string };
+
+/** What each build was started from, so "Try again" can send it again (this tab only, never stored). */
+const sentDocuments = new Map<string, DocumentInput>();
+
+/** Starts a build from a document (a file, or pasted text). Answers the build's id; the build page follows it. */
+export async function buildFromDocument(input: DocumentInput): Promise<string> {
+  let body: FormData | { text: string; fileName?: string };
+  if ("file" in input) {
+    body = new FormData();
+    body.append("file", input.file);
+  } else body = { text: input.text, ...(input.fileName ? { fileName: input.fileName } : {}) };
+  const { buildId } = await ws<{ buildId: string }>("/agents/from-document", { body });
+  sentDocuments.set(buildId, input);
+  return buildId;
+}
+
+export function documentOf(buildId: string): DocumentInput | null {
+  return sentDocuments.get(buildId) ?? null;
+}
+
+/** Practice calls on an existing agent (checking → practising → fixing). Sends draft edits first, so they're practised. */
+export async function practiseAgent(id: string): Promise<string> {
+  await flush();
+  const { buildId } = await ws<{ buildId: string }>(`/agents/${id}/practice`, { method: "POST", body: {} });
+  return buildId;
+}
+
+/** The agent as the server has it now (a build made it, or its fixes changed the draft). */
+export async function refreshAgent(id: string): Promise<Flow> {
+  const a = await ws<V<Flow>>(`/agents/${id}`);
+  patchState((s) => ({ ...s, flows: replaceById(s.flows, a) }));
+  return a;
+}
+
+/** A finished build's agent, campaign and knowledge into the workspace, so the editor and links find them. */
+export async function takeBuild(report: { agentId: string | null; campaignId: string | null; knowledgeId: string | null }): Promise<void> {
+  await Promise.all([
+    report.agentId ? refreshAgent(report.agentId) : null,
+    report.campaignId ? ws<V<Campaign>>(`/campaigns/${report.campaignId}`).then((c) => syncCampaign(c)) : null,
+    report.knowledgeId ? refreshReading() : null,
+  ]);
+}
+
 // ---- Campaigns ----
 
 export async function createCampaign(agentId: string, name?: string): Promise<Campaign> {

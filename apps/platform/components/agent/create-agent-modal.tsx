@@ -6,8 +6,10 @@
 // it at once (the editor picks the description up); Skip = a blank agent. No
 // name or number here: it gets a random starter name and no number, both set
 // later in Config. Nothing here is required.
+// A call script or long brief (owner 2026-12-03: real scripts run 24,000+ characters, the box holds 8,000) goes to
+// "Start from a document" instead: the link under the box, or by itself when a paste wouldn't fit.
 
-import { Sparkles } from "lucide-react";
+import { FileText, Sparkles } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { randomAgentName } from "@outreach/core/numbers";
@@ -30,7 +32,7 @@ const EXAMPLE_TEXTS = EXAMPLE_BRIEFS.map((e) => e.text); // stable, so the typin
 /** The minimum Write with AI accepts. */
 const MIN_BRIEF = 8;
 
-export function CreateAgentModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function CreateAgentModal({ open, onClose, onDocument }: { open: boolean; onClose: () => void; onDocument?: (text?: string) => void }) {
   const app = useApp();
   const router = useRouter();
   const [brief, setBrief] = useState("");
@@ -104,6 +106,16 @@ export function CreateAgentModal({ open, onClose }: { open: boolean; onClose: ()
                   void start("build");
                 }
               }}
+              onPaste={(e) => {
+                // A paste that wouldn't fit is a document: carry it over rather than cut it off at the limit.
+                const pasted = e.clipboardData.getData("text");
+                const el = e.currentTarget;
+                const next = `${brief.slice(0, el.selectionStart)}${pasted}${brief.slice(el.selectionEnd)}`;
+                if (onDocument && next.length > BRIEF_MAX) {
+                  e.preventDefault();
+                  onDocument(next);
+                }
+              }}
               maxLength={BRIEF_MAX}
               autoFocus
               aria-label="What this agent should do"
@@ -129,6 +141,12 @@ export function CreateAgentModal({ open, onClose }: { open: boolean; onClose: ()
             ))}
           </div>
         </div>
+        {onDocument && (
+          <button type="button" className="flex w-full items-center gap-2.5 rounded-lg border border-line px-3 py-2.5 text-left text-sm text-fg-2 transition-colors hover:border-line-strong hover:bg-subtle hover:text-fg" onClick={() => onDocument()}>
+            <FileText size={15} className="shrink-0 text-fg-3" aria-hidden />
+            <span className="min-w-0 flex-1">Have a call script or playbook? <span className="font-medium text-fg">Start from a document</span></span>
+          </button>
+        )}
         {error && <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{error}</p>}
       </form>
     </Modal>

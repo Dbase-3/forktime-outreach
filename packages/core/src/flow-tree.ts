@@ -122,6 +122,11 @@ export interface FlowIssue {
   message: string;
 }
 
+/** What a Book step saves when it finishes: "Yes" (a time was booked) or "No" (they didn't want one). */
+export const BOOKED_FIELD = "booked";
+/** And, once booked, the time it booked in words ("Thursday 3 December at 9 am"), for a confirmation line: {booked_time}. */
+export const BOOKED_TIME = "booked_time";
+
 /** A field a decision may test without the call asking: the contact's own, with its type when known. */
 export type KnownField = string | { key: string; type: FieldType };
 
@@ -161,6 +166,12 @@ export function flowIssues(flow: Pick<Flow, "steps" | "greeting"> & Partial<Pick
       const step = list[i];
       issues.push(...stepIssues(step));
       if (step.kind === "ask" && step.field) here.set(step.field, ANSWER_FIELD[step.answerType]);
+      // A Book step leaves "booked" (Yes / No) for a decision after it (owner 2026-12-03: a skipped booking went on
+      // to "you're all set").
+      if (step.kind === "action" && step.action === "book") {
+        here.set(BOOKED_FIELD, "yesno");
+        here.set(BOOKED_TIME, "text");
+      }
       if (step.kind === "branch" && step.condition.field) {
         const field = step.condition.field;
         const type = here.get(field) ?? (known.has(field) ? known.get(field) ?? null : undefined);

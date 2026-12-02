@@ -4,6 +4,7 @@
 // is a database rule; a live agent can't drop its number; an agent a running
 // campaign uses can't be unpublished or deleted.
 
+import { agentAdvice } from "@outreach/core/agent-advice";
 import { BillingService } from "../billing/billing.service";
 import { draftHash } from "../../common/draft-hash";
 import { Injectable, type OnModuleInit } from "@nestjs/common";
@@ -94,6 +95,8 @@ export class AgentsService implements OnModuleInit {
     const flow = agentOut(current);
     const issues = flowIssues(flow, await this.data.knownFields(ws), await this.data.connected(ws)).map((i) => i.message);
     if (!current.numberId) issues.unshift("Pick a phone number for it to call from and answer on.");
+    // Business facts the agent says but nobody filled in (agentAdvice's one blocker; the rest is advice).
+    issues.push(...agentAdvice(flow, { connected: [], contactFields: [] }).filter((a) => a.level === "block").map((a) => a.message));
     if (issues.length) throw unprocessable("Fix these before going live.", { issues });
     const last = await this.versions.findOne({ agentId: id }).sort({ n: -1 }).lean();
     const v = await this.versions.create({ workspaceId: ws, agentId: id, n: (last?.n ?? 0) + 1, config: current.draft, publishedBy: userId });

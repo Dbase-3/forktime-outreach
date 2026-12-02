@@ -76,6 +76,7 @@ export const AgentDraftSchema = z.object({
   agent: AgentVoiceSchema,
   greeting: text(1000),
   textsIn: short(40).optional(), // the language the welcome and lines are written in
+  facts: z.array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_]{0,59}$/), label: short(120), value: text(2000) })).max(40).optional(), // business facts said as {key}
   // Its lines prepared in each "also speaks" language: { [language]: { lines: [{key, text}], from: linesHash when prepared } }.
   translations: z.record(z.string().max(40), z.object({ lines: z.array(z.object({ key: z.string().max(80), text: z.string().max(2000) })).max(400), from: z.string().max(40) })).optional(),
   business: short(120).optional(),

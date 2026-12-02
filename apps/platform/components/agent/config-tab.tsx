@@ -2,7 +2,7 @@
 
 // The agent's setup, first tab on the left, top to bottom: description, voice
 // (name, voice, speed, language), the welcome line, its instructions (persona,
-// tone, rules), direction, time zone and number. The steps
+// tone, rules), business facts ({key} values it says), direction, time zone and number. The steps
 // live in the workflow. Writing or changing it with AI is the "Change with AI"
 // box under the setup (change-with-ai.tsx).
 
@@ -19,6 +19,7 @@ import { OtherLanguages } from "./other-languages";
 import { NumberPicker } from "../numbers/number-picker";
 import { setAgentNumber } from "@/lib/actions";
 import { VarText } from "../var-text";
+import { BusinessFacts } from "./business-facts";
 import { Popover } from "../popover";
 import { Confirm } from "../confirm";
 import { Field, Segmented } from "../ui";
@@ -64,12 +65,14 @@ export function ConfigTab({
         </div>
       </div>
 
-      <Field label="Welcome message" hint="The first thing the agent says when the call connects.">
-        <div className="relative">
-          <VarText className="field min-h-20 leading-relaxed" value={flow.greeting} onChange={(greeting) => onEdit((f) => ({ ...f, greeting }))} groups={vars.filter((g) => g.title !== "Answers on this call")} disabled={busy === "agent"} aria-label="Welcome message" />
-          {busy === "agent" && <Shimmer />}
-        </div>
-      </Field>
+      <div id="agent-welcome" className="scroll-mt-4">
+        <Field label="Welcome message" hint="The first thing the agent says when the call connects.">
+          <div className="relative">
+            <VarText className="field min-h-20 leading-relaxed" value={flow.greeting} onChange={(greeting) => onEdit((f) => ({ ...f, greeting }))} groups={vars.filter((g) => g.title !== "Answers on this call")} disabled={busy === "agent"} aria-label="Welcome message" />
+            {busy === "agent" && <Shimmer />}
+          </div>
+        </Field>
+      </div>
 
       {/* Instructions */}
       <div>
@@ -111,6 +114,8 @@ export function ConfigTab({
           </div>
         )}
       </div>
+
+      <BusinessFacts flow={flow} onEdit={onEdit} />
 
       <div className="grid gap-4 xl:grid-cols-2">
         <div>

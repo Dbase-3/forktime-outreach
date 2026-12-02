@@ -1,0 +1,385 @@
+// "Start from a document" (owner 2026-12-03: "give them the best agent on their first attempt; I won't always be
+// there to help"). One job walks the stages (core agent-build.ts) and leaves a readiness report:
+//   reading → understanding (the document → AgentSpec) → building (the agent, its call guide, a draft campaign) →
+//   checking (agentAdvice + a review of the document against the agent, fixed with Change with AI) →
+//   practising (practice calls with callers from the document, judged) → fixing (Change with AI on what failed,
+//   then those calls again) → done.
+// "Run practice calls again" on an existing agent runs the last three stages only. Nothing here goes live: the
+// agent stays a draft and the campaign isn't started.
+
+import { Inject, Injectable, Logger, type OnModuleInit } from "@nestjs/common";
+import { InjectModel } from "@nestjs/mongoose";
+import Anthropic from "@anthropic-ai/sdk";
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { Types } from "mongoose";
+import { z } from "zod";
+import { agentAdvice } from "@outreach/core/agent-advice";
+import { builderContext } from "@outreach/core/agent-builder";
+import { DOCUMENT_BUILD_AI_USES, type AgentBuildOut, type BuildReport, type BuildStage, type FillIn, type PracticeResult } from "@outreach/core/agent-build";
+import { AgentDraft as DraftShape, DRAFT_SYSTEM, applyDraft, draftUserMessage, fieldKey } from "@outreach/core/agent-draft";
+import { DOCUMENT_BUILD_RULES, SpecData, SpecTalk, UNDERSTAND_PART, cleanSpec, UNDERSTAND_SYSTEM, guideText, notSupportedOf, specBrief, type AgentSpecT } from "@outreach/core/agent-document";
+import { defaultCampaign } from "@outreach/core/campaign";
+import { flowIssues } from "@outreach/core/flow-tree";
+import { businessOf } from "@outreach/core/variables";
+import { AgentDraftSchema, type AgentDraft } from "@outreach/core/schemas";
+import { flowFromTemplate } from "@outreach/core/templates";
+import { PICKABLE_VOICES, voiceById, voiceFor, speaks } from "@outreach/core/voices";
+import { ApiError, notFound, unprocessable } from "../../common/errors";
+import { KnowledgeIndex } from "../../common/knowledge-index";
+import { WorkspaceData } from "../../common/workspace-data";
+import { ENV, type Env } from "../../config/env";
+import type { M, Row } from "../../db/models";
+import { BillingService } from "../billing/billing.service";
+import { JobsService } from "../jobs/jobs.service";
+import { BuilderService } from "./builder.service";
+import { PRACTICE_FAILED, practise, type PracticeModels, type PracticeScenario } from "./practice";
+import { todayIn, validZone } from "../voice/voice.service";
+
+/** A fact's {key}: snake_case, starting with a letter, at most 60 characters (the draft schema's rule). */
+const factKey = (raw: string) => fieldKey(raw).slice(0, 60).replace(/_+$/, "") || "fact";
+
+const PRACTICE_CALLS = 10;
+
+// The review of the document against the built agent (checking): what the agent won't do, or says differently.
+const Review = z.object({ gaps: z.array(z.object({ what: z.string().describe("what in the document the agent misses or gets wrong"), fix: z.string().describe("the change to make, in plain words") })) });
+
+export function buildOut(b: Row<"AgentBuild">): AgentBuildOut {
+  return {
+    id: String(b._id),
+    status: b.status as BuildStage,
+    progress: b.progress ?? null,
+    fileName: b.fileName ?? null,
+    report: (b.report as BuildReport | null) ?? null,
+    error: b.error ?? null,
+    createdAt: b.createdAt.toISOString(),
+    updatedAt: b.updatedAt.toISOString(),
+  };
+}
+
+@Injectable()
+export class DocumentBuilder implements OnModuleInit {
+  private readonly log = new Logger("DocumentBuilder");
+
+  constructor(
+    @Inject(ENV) private readonly env: Env,
+    @InjectModel("AgentBuild") private readonly builds: M<"AgentBuild">,
+    @InjectModel("Agent") private readonly agents: M<"Agent">,
+    @InjectModel("Knowledge") private readonly knowledge: M<"Knowledge">,
+    @InjectModel("Campaign") private readonly campaigns: M<"Campaign">,
+    @InjectModel("FieldDef") private readonly fields: M<"FieldDef">,
+    private readonly index: KnowledgeIndex,
+    private readonly data: WorkspaceData,
+    private readonly billing: BillingService,
+    private readonly jobs: JobsService,
+    private readonly builder: BuilderService,
+  ) {}
+
+  onModuleInit() {
+    this.jobs.register("build-agent", (d) => this.run(new Types.ObjectId(d.buildId)));
+  }
+
+  /** Seam for tests: the model client (the builder's). */
+  client(): Anthropic {
+    return this.builder.client();
+  }
+
+  private get models(): PracticeModels {
+    return { agent: this.env.PRACTICE_AGENT_MODEL, caller: this.env.PRACTICE_AGENT_MODEL, judge: this.env.BUILDER_MODEL };
+  }
+
+  /** A document's text → a build (the job does the rest). Counts as several AI builds on the free plan. */
+  async fromDocument(ws: Types.ObjectId, userId: Types.ObjectId, o: { text: string; fileName: string | null }): Promise<{ buildId: string }> {
+    const text = o.text.replace(/\r\n/g, "\n").trim();
+    if (text.length < 200) throw unprocessable("That document is too short to build an agent from. Paste the whole call script, or upload the file.");
+    this.client(); // AI not set up here: say so now, not after the upload
+    await this.billing.assertFree(ws, "agent");
+    await this.billing.useAi(ws, DOCUMENT_BUILD_AI_USES);
+    const b = await this.builds.create({ workspaceId: ws, createdBy: userId, kind: "document", fileName: o.fileName, text, status: "reading" });
+    await this.start(b._id);
+    return { buildId: String(b._id) };
+  }
+
+  /** "Run practice calls again" on an agent that exists: checks, practice calls, fixes. */
+  async practiceAgain(ws: Types.ObjectId, userId: Types.ObjectId, agentId: Types.ObjectId): Promise<{ buildId: string }> {
+    const agent = await this.agents.exists({ _id: agentId, workspaceId: ws, deletedAt: null });
+    if (!agent) throw notFound("That agent");
+    this.client();
+    await this.billing.useAi(ws, DOCUMENT_BUILD_AI_USES);
+    const last = await this.builds.findOne({ workspaceId: ws, agentId, spec: { $ne: null } }, { spec: 1 }).sort({ createdAt: -1 }).lean();
+    const b = await this.builds.create({ workspaceId: ws, createdBy: userId, kind: "practice", agentId, spec: last?.spec ?? null, status: "checking" });
+    await this.start(b._id);
+    return { buildId: String(b._id) };
+  }
+
+  /**
+   * Hand the build to the jobs queue. Where jobs run inline (local, tests) it runs in the background instead of
+   * inside this request: a build takes minutes and the screen follows it by polling either way.
+   */
+  private async start(id: Types.ObjectId): Promise<void> {
+    const queued = this.jobs.enqueue("build-agent", { buildId: String(id) });
+    if (process.env.JOBS_INLINE === "true") void queued.catch((err) => this.log.warn(`build ${String(id)}: ${err instanceof Error ? err.message : err}`));
+    else await queued;
+  }
+
+  async get(ws: Types.ObjectId, id: Types.ObjectId): Promise<AgentBuildOut> {
+    const b = await this.builds.findOne({ _id: id, workspaceId: ws }).lean();
+    if (!b) throw notFound("That build");
+    return buildOut(b);
+  }
+
+  async forAgent(ws: Types.ObjectId, agentId: Types.ObjectId): Promise<AgentBuildOut[]> {
+    return (await this.builds.find({ workspaceId: ws, agentId }).sort({ createdAt: -1 }).limit(5).lean()).map(buildOut);
+  }
+
+  // ---- the job ----
+
+  private async stage(id: Types.ObjectId, status: BuildStage, progress: string | null = null, extra: Record<string, unknown> = {}) {
+    await this.builds.updateOne({ _id: id }, { $set: { status, progress, ...extra } });
+  }
+
+  /** One build, start to end. A build that was already started (the job ran again after a restart) is closed, never run twice. */
+  async run(id: Types.ObjectId): Promise<void> {
+    const claimed = await this.builds.findOneAndUpdate({ _id: id, startedAt: null }, { $set: { startedAt: new Date() } }, { new: true }).select("+text").lean();
+    if (!claimed) {
+      await this.builds.updateOne({ _id: id, status: { $nin: ["done", "failed"] } }, { $set: { status: "failed", error: "The build was interrupted (the server restarted). Start it again." } });
+      return;
+    }
+    try {
+      await this.walk(claimed);
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : err instanceof Anthropic.APIError ? "The AI had a problem. Try again in a minute." : "Something went wrong building the agent. Try again.";
+      this.log.warn(`build ${String(id)} failed: ${err instanceof Error ? err.message : err}`);
+      await this.builds.updateOne({ _id: id }, { $set: { status: "failed", error: message } });
+    }
+  }
+
+  private async walk(b: Row<"AgentBuild">) {
+    const ws = b.workspaceId;
+    const report: BuildReport = { agentId: b.agentId ? String(b.agentId) : null, campaignId: null, knowledgeId: null, summary: "", fixed: [], fillIn: [], toConfirm: [], notSupported: [], practice: null };
+    let spec = (b.spec as AgentSpecT | null) ?? null;
+    let agentId = b.agentId as Types.ObjectId | null;
+
+    if (b.kind === "document") {
+      await this.stage(b._id, "understanding");
+      spec = await this.understand((b as { text?: string | null }).text ?? "");
+      await this.builds.updateOne({ _id: b._id }, { $set: { spec }, $unset: { text: 1 } });
+
+      await this.stage(b._id, "building");
+      const made = await this.build(ws, spec);
+      agentId = made.agentId;
+      Object.assign(report, { agentId: String(made.agentId), campaignId: made.campaignId, knowledgeId: made.knowledgeId, summary: made.summary });
+      await this.builds.updateOne({ _id: b._id }, { $set: { agentId } });
+    }
+    if (!agentId) throw notFound("That agent");
+    if (spec) {
+      report.fillIn = this.fillIns(spec);
+      report.contactColumns = spec.contactFields.map((f) => ({ key: fieldKey(f.key).slice(0, 60), label: f.label, example: f.example }));
+      report.toConfirm = spec.toConfirm;
+      report.notSupported = notSupportedOf(spec);
+    }
+
+    // Checking: the deterministic advice, and the document read against the agent; one round of fixes for both.
+    await this.stage(b._id, "checking", null, { report });
+    const gaps = await this.review(ws, agentId, spec);
+    if (gaps.length) report.fixed.push(...(await this.fix(ws, agentId, gaps.map((g) => `${g.what} → ${g.fix}`), "checking")));
+    if (!report.summary) report.summary = `Checked ${(await this.draftOf(ws, agentId)).name} with practice calls.`;
+
+    // Practice calls, then fixes for what failed, then those calls again.
+    await this.stage(b._id, "practising", `Practice call 1 of ${PRACTICE_CALLS}`, { report });
+    const first = await this.practice(b._id, ws, agentId, spec, 1);
+    let results: PracticeResult[] = first.results;
+    // A call the AI service couldn't run isn't the agent's fault: not "fixed", just reported.
+    const failed = first.results.filter((r) => !r.passed && !r.problems.some((p) => p.startsWith(PRACTICE_FAILED)));
+    if (failed.length) {
+      await this.stage(b._id, "fixing", `Fixing what ${failed.length} practice ${failed.length === 1 ? "call" : "calls"} found`, { report });
+      const problems = failed.flatMap((r) => r.problems.map((p) => `In "${r.title}": ${p}`));
+      report.fixed.push(...(await this.fix(ws, agentId, problems, "practice")));
+      const again = await this.practice(b._id, ws, agentId, spec, 2, first.scenarios.filter((s) => failed.some((f) => f.id === s.id)));
+      results = [...first.results.filter((r) => !failed.includes(r)), ...again.results];
+    }
+    report.practice = { passed: results.filter((r) => r.passed).length, total: results.length, results };
+    await this.stage(b._id, "done", null, { report });
+    this.log.log(`build ${String(b._id)} done: ${report.practice.passed}/${report.practice.total} practice calls passed, ${report.fixed.length} fixes`);
+  }
+
+  // ---- stages ----
+
+  /** The document → AgentSpec. */
+  async understand(text: string): Promise<AgentSpecT> {
+    // Two calls at once on the same document: one schema with everything is over the structured-output grammar limit.
+    const read = async <T extends z.ZodTypeAny>(schema: T, part: string): Promise<z.infer<T>> => {
+      const res = await this.client().beta.messages.parse({
+        model: this.env.DOCUMENT_MODEL,
+        max_tokens: 16000,
+        thinking: { type: "adaptive" },
+        system: [{ type: "text", text: UNDERSTAND_SYSTEM, cache_control: { type: "ephemeral" } }],
+        messages: [{ role: "user", content: `The document:\n\n${text}\n\n${part}` }],
+        output_config: { effort: "medium", format: betaZodOutputFormat(schema) },
+      });
+      if (res.stop_reason === "refusal" || !res.parsed_output) throw unprocessable("That document couldn't be read as a call script. Check it describes the calls, then try again.");
+      return res.parsed_output as z.infer<T>;
+    };
+    const [talk, data] = await Promise.all([read(SpecTalk, UNDERSTAND_PART.talk), read(SpecData, UNDERSTAND_PART.data)]);
+    return cleanSpec({ ...talk, ...data });
+  }
+
+  /** The agent, its call guide (knowledge) and, for calls it makes, a draft campaign. */
+  async build(ws: Types.ObjectId, spec: AgentSpecT): Promise<{ agentId: Types.ObjectId; campaignId: string | null; knowledgeId: string | null; summary: string }> {
+    const [settings, existing, connected] = await Promise.all([this.data.settings(ws), this.data.defs(ws), this.data.connected(ws)]);
+    // The person's details the agent uses (their city, their utility…) are contact fields: made in the workspace so the
+    // agent can say them ({city|your area}) and the list import can fill them.
+    const have = new Set(existing.map((d) => d.key));
+    for (const f of spec.contactFields) {
+      const key = fieldKey(f.key).slice(0, 60);
+      if (have.has(key) || ["first_name", "last_name", "name", "phone", "email"].includes(key)) continue;
+      have.add(key);
+      await this.fields.updateOne({ workspaceId: ws, key }, { $setOnInsert: { workspaceId: ws, key, label: f.label.trim().slice(0, 80) || key, type: "text", source: "document" } }, { upsert: true });
+    }
+    const defs = await this.data.defs(ws);
+    const facts = spec.facts.map((f) => ({ key: factKey(f.key), label: f.label.trim() || f.key, value: f.value.trim() })).filter((f, i, all) => all.findIndex((x) => x.key === f.key) === i).slice(0, 40);
+    const brief = `${specBrief({ ...spec, facts: spec.facts.map((f, i) => ({ ...f, key: facts[i]?.key ?? factKey(f.key) })) })}`;
+    const res = await this.client().beta.messages.parse({
+      model: this.env.DOCUMENT_MODEL,
+      max_tokens: 16000,
+      thinking: { type: "adaptive" },
+      system: [
+        { type: "text", text: DRAFT_SYSTEM, cache_control: { type: "ephemeral" } },
+        { type: "text", text: DOCUMENT_BUILD_RULES },
+      ],
+      messages: [{ role: "user", content: draftUserMessage({ mode: "agent", brief, business: settings.businessName, fields: defs.map((d) => ({ key: d.key, label: d.label, type: d.type })), connected, language: spec.language }) }],
+      output_config: { effort: "medium", format: betaZodOutputFormat(DraftShape) },
+    });
+    if (res.stop_reason === "refusal" || !res.parsed_output) throw unprocessable("The agent couldn't be built from that document. Try again.");
+    const parts = applyDraft(res.parsed_output);
+    const zone = validZone(spec.timezone) || validZone(settings.timezone) || "UTC";
+    const base = flowFromTemplate(null, new Date(), zone);
+    const { id: _id, status: _s, numberId: _n, updatedAt: _u, ...blank } = base;
+    const language = parts.language || spec.language || "English";
+    const voice = this.pickVoice(spec, language, blank.agent.voiceId);
+    const draft = AgentDraftSchema.parse({
+      ...blank,
+      name: parts.name || spec.name,
+      description: parts.description,
+      direction: parts.direction,
+      greeting: parts.greeting,
+      prompt: parts.prompt,
+      steps: parts.steps,
+      dataFields: parts.dataFields,
+      checks: parts.checks.length ? parts.checks : spec.qaChecks.map((c, i) => ({ id: `c_doc${i}`, label: c.label, description: c.description })),
+      afterCall: parts.afterCall,
+      business: (parts.business || spec.company || "").slice(0, 120),
+      timezone: zone,
+      textsIn: language,
+      facts,
+      brief: specBrief(spec).slice(0, 8000),
+      agent: { ...blank.agent, name: (parts.agentName || spec.agentName || blank.agent.name).slice(0, 60), language, voiceId: voice },
+    });
+    const agent = await this.agents.create({ workspaceId: ws, draft });
+
+    // The call guide: objection answers, rules and details the agent reads mid-call.
+    const guide = guideText(spec);
+    const doc = await this.knowledge.create({ workspaceId: ws, name: `${draft.name}: call guide`.slice(0, 120), kind: "text", content: guide, sizeBytes: Buffer.byteLength(guide), status: "ready", availableToAll: false });
+    await this.index.reindex(doc._id);
+    await this.agents.updateOne({ _id: agent._id }, { $set: { "draft.knowledgeIds": [String(doc._id)] }, $inc: { version: 1 } });
+
+    // Calls it makes: a draft campaign with the document's calling settings (never started here).
+    let campaignId: string | null = null;
+    if (draft.direction !== "inbound") {
+      const { id: _i, status: _st, called: _c, answered: _a, createdAt: _t, ...config } = defaultCampaign(String(agent._id));
+      const c = spec.calling;
+      const days = [...new Set(c.days)].sort();
+      const camp = await this.campaigns.create({
+        workspaceId: ws,
+        config: { ...config, name: `${draft.name} calls`.slice(0, 120), days: days.length ? days : config.days, startHour: c.startHour, endHour: Math.max(c.endHour, c.startHour + 1), contactTimezone: c.theirTime, attempts: c.attempts, retryHours: c.retryHours, voicemail: c.voicemail, voicemailText: c.voicemail === "leave_message" ? spec.voicemail.slice(0, 1000) : "" },
+      });
+      campaignId = String(camp._id);
+    }
+    const businessName = businessOf(draft as never, settings.businessName) || "the business";
+    return { agentId: agent._id, campaignId, knowledgeId: String(doc._id), summary: `${draft.name}: ${draft.description || spec.summary} Speaks for ${businessName}, as ${draft.agent.name}; ${draft.steps.length} steps, a call guide with ${spec.objections.length} objection answers${campaignId ? ", and a draft campaign with the document's calling settings" : ""}.` };
+  }
+
+  /** A voice that speaks the language, matching the document's accent and gender when it names them. */
+  private pickVoice(spec: AgentSpecT, language: string, fallback: string): string {
+    const accent = spec.voice.accent.trim().toLowerCase();
+    const fits = PICKABLE_VOICES.filter((v) => speaks(v, language) && (spec.voice.gender === "any" || v.gender === spec.voice.gender));
+    const byAccent = accent ? fits.find((v) => v.accent.toLowerCase().includes(accent)) : undefined;
+    return (byAccent ?? fits[0] ?? voiceFor(language, voiceById(fallback))).id;
+  }
+
+  /** The blanks the client fills in: facts the document left empty. */
+  private fillIns(spec: AgentSpecT): FillIn[] {
+    return spec.facts.filter((f) => !f.value.trim()).map((f) => ({ key: factKey(f.key), label: f.label, why: f.why }));
+  }
+
+  private async draftOf(ws: Types.ObjectId, agentId: Types.ObjectId): Promise<AgentDraft> {
+    const row = await this.agents.findOne({ _id: agentId, workspaceId: ws, deletedAt: null }).lean();
+    if (!row) throw notFound("That agent");
+    return row.draft as AgentDraft;
+  }
+
+  /** What to fix before practice: the advice, flowIssues, and (with a document) what of it the agent misses. */
+  private async review(ws: Types.ObjectId, agentId: Types.ObjectId, spec: AgentSpecT | null): Promise<{ what: string; fix: string }[]> {
+    const draft = await this.draftOf(ws, agentId);
+    const [defs, connected] = await Promise.all([this.data.defs(ws), this.data.connected(ws)]);
+    const gaps: { what: string; fix: string }[] = [];
+    // Advice the AI can act on (not filling in facts: that's the owner's).
+    for (const a of agentAdvice(draft, { connected, contactFields: defs.map((d) => d.key) })) if (!/^Fill in /.test(a.message) && !/welcome doesn't say/.test(a.message)) gaps.push({ what: a.message, fix: "Change it as the message says." });
+    for (const i of flowIssues(draft, [...defs.map((d) => ({ key: d.key, type: d.type })), "name", "phone"], connected)) if (!/^Connect /.test(i.message)) gaps.push({ what: i.message, fix: "Fix the workflow." });
+    if (spec) {
+      const res = await this.client().beta.messages.parse({
+        model: this.env.BUILDER_MODEL,
+        max_tokens: 6000,
+        system: "You compare a business's specification for a phone agent with the agent that was built from it. List only real gaps in the conversation itself: something the specification requires the agent to say or do on the call that it will not do, does in the wrong order, or says differently in a way that matters (a missed branch, a wrong claim, a rule missing, an objection answer contradicted). Not style. Not anything outside the conversation (sending texts or emails later, checking lists or registers, calling hours, retries, CRMs): the platform handles or reports those separately, so never ask for tools, integrations or webhooks. Objection answers live in the agent's call guide (knowledge), so their absence from the instructions isn't a gap. At most 8, most important first. None is a fine answer.",
+        messages: [{ role: "user", content: `# Specification\n${JSON.stringify(spec)}\n\n# The agent\n${builderContext({ ...draft, afterCall: draft.afterCall ?? [] }, { business: "", contactFields: defs.map((d) => ({ key: d.key, label: d.label, type: d.type })), connected, knowledge: [] })}` }],
+        output_config: { format: betaZodOutputFormat(Review) },
+      });
+      gaps.push(...(res.parsed_output?.gaps ?? []).slice(0, 8));
+    }
+    return gaps.slice(0, 12);
+  }
+
+  /** Change with AI on a list of problems; the new draft is saved. Returns what changed, in plain words. */
+  private async fix(ws: Types.ObjectId, agentId: Types.ObjectId, problems: string[], from: "checking" | "practice"): Promise<string[]> {
+    if (!problems.length) return [];
+    const message = `${from === "practice" ? "Practice calls with this agent went wrong in these ways." : "A check of this agent against its specification found these gaps."} Fix each one in the agent's workflow, instructions, welcome or data fields, keeping everything that works. Don't add tools, integrations, webhooks or after-call actions, and don't remove the business facts or contact details ({variables}). Calls can't be put through to a person or send texts yet: where a problem is about a transfer, take the details, say it's flagged as urgent and they'll call back, and never say \"I'll put you through\".\n${problems.map((p) => `- ${p}`).join("\n")}`;
+    try {
+      const out = await this.builder.change(ws, agentId, { message: message.slice(0, 7900), history: [] });
+      if (!out.changes.length) return [];
+      const row = await this.agents.findOne({ _id: agentId, workspaceId: ws }).lean();
+      await this.agents.updateOne({ _id: agentId, workspaceId: ws }, { $set: { draft: { ...(row!.draft as AgentDraft), ...out.draft } }, $inc: { version: 1 } });
+      return tidyChanges(out.changes);
+    } catch (err) {
+      this.log.warn(`fixing agent ${String(agentId)} after ${from}: ${err instanceof Error ? err.message : err}`);
+      return [];
+    }
+  }
+
+  /** Practice calls on the agent as it is now (its draft), with its call guide inline. */
+  private async practice(buildId: Types.ObjectId, ws: Types.ObjectId, agentId: Types.ObjectId, spec: AgentSpecT | null, round: 1 | 2, scenarios?: PracticeScenario[]) {
+    const draft = await this.draftOf(ws, agentId);
+    const settings = await this.data.settings(ws);
+    const business = businessOf(draft as never, settings.businessName) || "the business";
+    const docs = draft.knowledgeIds.length ? await this.knowledge.find({ _id: { $in: draft.knowledgeIds.filter((x) => Types.ObjectId.isValid(x)).map((x) => new Types.ObjectId(x)) }, workspaceId: ws, deletedAt: null }, { name: 1, content: 1 }).lean() : [];
+    const knowledge = docs.map((d) => `# ${d.name}\n${d.content ?? ""}`).join("\n\n").slice(0, 24000);
+    const values: Record<string, string> = { agent: draft.agent.name, business, today: todayIn(validZone(draft.timezone) || settings.timezone), ...Object.fromEntries((draft.facts ?? []).map((f) => [f.key, f.value || `[${f.label}]`])) };
+    return practise(this.client(), this.models, {
+      spec,
+      draft,
+      business,
+      values,
+      knowledge,
+      round,
+      scenarios,
+      onProgress: (text) => void this.builds.updateOne({ _id: buildId }, { $set: { progress: text } }).catch(() => undefined),
+    });
+  }
+}
+
+/** Change with AI lists every step it touched; a rebuilt branch is dozens of "Removed a step / Added a step" lines.
+ * The report keeps the other changes and says how much of the workflow was reworked. Pure. */
+export function tidyChanges(changes: string[]): string[] {
+  const steps = changes.filter((c) => /^(Removed|Added|Changed|Moved) a step\b/.test(c));
+  const rest = [...new Set(changes.filter((c) => !steps.includes(c)))];
+  if (steps.length <= 4) return [...new Set(changes)];
+  return [`Reworked the workflow (${steps.length} step changes)`, ...rest];
+}

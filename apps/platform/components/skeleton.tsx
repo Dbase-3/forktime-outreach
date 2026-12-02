@@ -156,9 +156,27 @@ export function FormSkeleton() {
   );
 }
 
+/** A build from a document (/agents/build/<id>): the title, then the stage list. */
+export function BuildSkeleton() {
+  return (
+    <div className="mx-auto max-w-2xl" aria-busy>
+      <Header action={false} />
+      <div className="card space-y-4 p-4 sm:p-5">
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <div key={i} className="flex items-center gap-3">
+            <Skeleton className="h-6 w-6 rounded-full" />
+            <Skeleton className={clsx("h-3.5", ["w-44", "w-64", "w-56", "w-60", "w-48", "w-52"][i])} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** Which skeleton fits a path: used by the shell before the workspace is ready. */
 export function SkeletonFor({ pathname }: { pathname: string }) {
   if (pathname === "/" || pathname.startsWith("/analytics")) return <HomeSkeleton />;
+  if (pathname.startsWith("/agents/build/")) return <BuildSkeleton />;
   if (/^\/agents\/[^/]+/.test(pathname)) return <EditorSkeleton />;
   if (/^\/(agents|campaigns|integrations)/.test(pathname)) return <CardsSkeleton />;
   if (pathname.startsWith("/knowledge")) return <ListSkeleton />;

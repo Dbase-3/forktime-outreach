@@ -195,11 +195,12 @@ export class BillingService {
   }
 
   /** One AI build (Write with AI, Change with AI, translating): counted on the free plan, refused past its allowance. */
-  async useAi(ws: Types.ObjectId): Promise<void> {
+  async useAi(ws: Types.ObjectId, uses = 1): Promise<void> {
     if (!this.on) return;
     const info = await this.info(ws);
     if (!onFreePlan(info)) return;
-    const res = await this.workspaces.updateOne({ _id: ws, $or: [{ "billing.freeAi": { $lt: FREE_PLAN.aiUses } }, { "billing.freeAi": { $exists: false } }] }, { $inc: { "billing.freeAi": 1 } });
+    // `uses` at once (a document build counts as several): only if they all fit.
+    const res = await this.workspaces.updateOne({ _id: ws, $or: [{ "billing.freeAi": { $lte: FREE_PLAN.aiUses - uses } }, ...(uses <= FREE_PLAN.aiUses ? [{ "billing.freeAi": { $exists: false } }] : [])] }, { $inc: { "billing.freeAi": uses } });
     if (!res.modifiedCount) throw payment(freeLimitBlock({ ...info, free: { ...info.free!, aiUsed: FREE_PLAN.aiUses } }, "ai")!);
   }
 

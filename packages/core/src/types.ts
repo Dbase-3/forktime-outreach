@@ -45,6 +45,8 @@ export interface AgentVoice {
   personality: Personality;
   speed: number; // 0.9 to 1.2
   language: string;
+  /** Other languages it switches to when the caller speaks one (auto language switching, owner 2026-12-01). */
+  alsoSpeaks?: string[];
 }
 
 /** Something the agent pulls out of the call, beyond what its Ask steps save. */
@@ -96,6 +98,8 @@ export interface Flow {
   unpublishedChanges?: boolean;
   /** The language the welcome and the workflow's lines are written in (unset: English). Must match agent.language to go live. */
   textsIn?: string;
+  /** Its lines prepared in each "also speaks" language, and the fingerprint of the lines they were made from. */
+  translations?: Record<string, { lines: { key: string; text: string }[]; from: string }>;
   greeting: string;
   /** The company the agent says it's from, when it isn't the workspace's own (an agency building for a client). Blank = the workspace's business name. Fills {business}. */
   business?: string;

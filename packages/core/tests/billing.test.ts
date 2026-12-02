@@ -59,7 +59,7 @@ describe("the Lisna plan", () => {
     // A new period starts afresh; nothing for workspaces that don't pay or aren't active.
     expect(minutesAlertDue(at(210), { periodStart: "2026-11-02T00:00:00.000Z", level: "out" })).toBe("low");
     expect(minutesAlertDue({ ...at(260), required: false }, null)).toBeNull();
-    expect(minutesAlertDue({ ...at(260), active: false, status: "canceled" }, null)).toBeNull();
+    expect(minutesAlertDue({ ...at(260), active: false }, null)).toBeNull();
   });
 
   it("uses the calendar month when there's no subscription period", () => {

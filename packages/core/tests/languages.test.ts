@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { speakLine } from "../src/call-instructions";
 import { flowIssues } from "../src/flow-tree";
 import { listenFor } from "../src/languages";
-import { applyTranslations, linesOf, variablesIn } from "../src/translate";
+import { applyTranslations, flowIn, languagesOf, linesHash, linesOf, variablesIn } from "../src/translate";
 import { askedInReply } from "../src/workflow-run";
 import type { Step } from "../src/types";
 
@@ -57,5 +57,52 @@ describe("languages on the call", () => {
     expect(askedInReply("ठीक है। क्या आप चेक-अप बुक करना चाहेंगे?", "क्या आप चेक-अप बुक करना चाहेंगे?")).toBe(true);
     expect(askedInReply("ٹھیک ہے۔ کیا آپ اپوائنٹمنٹ بک کرنا چاہیں گے؟", "کیا آپ اپوائنٹمنٹ بک کرنا چاہیں گے؟")).toBe(true);
     expect(askedInReply("ठीक है। आपका नाम क्या है?", "क्या आप चेक-अप बुक करना चाहेंगे?")).toBe(false);
+  });
+});
+
+describe("switching language mid-call (owner 2026-12-01: carry on in the caller's language)", () => {
+  const hindiLines = [
+    { key: "greeting", text: "नमस्ते {first_name}, मैं {agent} हूँ, {business} की एआई असिस्टेंट। यह कॉल रिकॉर्ड की जा रही है।" },
+    { key: "s1", text: "फ़ोन उठाने के लिए धन्यवाद, {first_name}।" },
+    { key: "q1", text: "क्या आप चेक-अप बुक करना चाहेंगे?" },
+    { key: "e1", text: "बढ़िया, जल्द मिलते हैं!" },
+    { key: "e2", text: "कोई बात नहीं, अलविदा।" },
+  ];
+  const base = { ...flow, agent: { name: "Ava", voiceId: "el_eryn", personality: "friendly" as const, speed: 1, language: "English", alsoSpeaks: ["Hindi"] } };
+  const ready = { ...base, translations: { Hindi: { lines: hindiLines, from: linesHash(base) } } };
+
+  it("speaks its own language first, then the others (never its own twice)", () => {
+    expect(languagesOf(base)).toEqual(["English", "Hindi"]);
+    expect(languagesOf({ agent: { ...base.agent, alsoSpeaks: ["English", "Hindi", ""] } })).toEqual(["English", "Hindi"]);
+    expect(languagesOf({ agent: { ...base.agent, alsoSpeaks: undefined } })).toEqual(["English"]);
+  });
+
+  it("in Hindi: the prepared lines, Hindi as its language, English kept so it can switch back", () => {
+    const hi = flowIn(ready, "Hindi");
+    expect(hi.agent.language).toBe("Hindi");
+    expect(hi.agent.alsoSpeaks).toEqual(["English"]);
+    expect(hi.textsIn).toBe("Hindi");
+    expect((hi.steps[1] as { question: string }).question).toBe("क्या आप चेक-अप बुक करना चाहेंगे?");
+    expect(hi.steps.map((s) => s.id)).toEqual(flow.steps.map((s) => s.id)); // same workflow, same place
+    expect(flowIn(ready, "English")).toBe(ready);
+    expect(flowIn(base, "Hindi")).toBe(base); // nothing prepared: as it is
+  });
+
+  it("can't go live with a language whose lines aren't prepared, are out of date, or a voice that can't speak it", () => {
+    const messages = (f: Parameters<typeof flowIssues>[0]) => flowIssues(f).map((i) => i.message).join(" ");
+    expect(messages(base)).toMatch(/lines aren't ready in Hindi/);
+    expect(messages(ready)).not.toMatch(/Hindi/);
+    const edited = { ...ready, greeting: `${ready.greeting} Hello!` };
+    expect(messages(edited)).toMatch(/changed since they were prepared in Hindi/);
+    expect(messages({ ...ready, agent: { ...ready.agent, voiceId: "fish_sarah" } })).toMatch(/Sarah doesn't speak Hindi/);
+  });
+
+  it("tells the model when to switch, and that answering in English after a switch from English is a switch back", () => {
+    expect(speakLine("English")).toBe("Speak English.");
+    expect(speakLine("English", undefined, ["Hindi"])).toMatch(/^Speak English\. You also speak Hindi\. If they speak one of those .* call switch_language/);
+    const hindi = speakLine("Hindi", "female", ["English"]);
+    expect(hindi).toMatch(/even if they mix in English words:/);
+    expect(hindi).not.toMatch(/or answer in English/);
+    expect(speakLine("Hindi", "female")).toMatch(/or answer in English/); // a fixed Hindi agent stays in Hindi
   });
 });

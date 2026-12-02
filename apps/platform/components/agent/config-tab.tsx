@@ -15,6 +15,7 @@ import { numberOwner } from "@outreach/core/numbers";
 import { useApp } from "@/lib/store";
 import { VoicePanel } from "../flow/voice-panel";
 import { LanguageNotice } from "./language-notice";
+import { OtherLanguages } from "./other-languages";
 import { NumberPicker } from "../numbers/number-picker";
 import { setAgentNumber } from "@/lib/actions";
 import { VarText } from "../var-text";
@@ -58,6 +59,9 @@ export function ConfigTab({
         <h3 className="eyebrow mb-3">Voice</h3>
         <LanguageNotice flow={flow} onEdit={onEdit} />
         <VoicePanel agent={flow.agent} onChange={(patch) => onEdit((f) => ({ ...f, agent: { ...f.agent, ...patch } }))} />
+        <div className="mt-4">
+          <OtherLanguages flow={flow} onEdit={onEdit} />
+        </div>
       </div>
 
       <Field label="Welcome message" hint="The first thing the agent says when the call connects.">

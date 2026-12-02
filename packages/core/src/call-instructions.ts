@@ -95,11 +95,16 @@ const humanizeOutcome = (o: string) => (o ? o.replace(/_/g, " ") : "no outcome")
  * language and its script (the voice reads exactly what it's given), even when the caller mixes in
  * English. Saved answers keep their formats (dates YYYY-MM-DD, numbers as digits).
  */
-export function speakLine(language: string | undefined, gender?: "female" | "male"): string {
+export function speakLine(language: string | undefined, gender?: "female" | "male", others: string[] = []): string {
   const lang = language || "English";
-  if (lang === "English") return "Speak English.";
+  // Auto language switching (owner 2026-12-01): the model decides, with switch_language, from what the caller says.
+  const switching = others.length
+    ? ` You also speak ${others.join(" and ")}. If they speak one of those (a whole reply in it, not one borrowed word) or ask for it, call switch_language with that language first, then carry on in it. Otherwise keep to ${lang}.`
+    : "";
+  if (lang === "English") return `Speak English.${switching}`;
   const script = LANGUAGE_INFO[lang]?.script;
-  return `Speak only ${lang}${script ? `, written in ${script}` : ""}, in every reply, even if they mix in English words or answer in English: what you write is read aloud by a ${lang} voice. Say numbers, times and dates the way ${lang} speakers say them. Saved answers keep their usual formats (dates as YYYY-MM-DD, numbers as digits, names and emails as spelled).${gender ? ` Your voice is ${gender}: where ${lang} marks the speaker's gender, use the ${gender} forms.` : ""}`;
+  const sticky = others.includes("English") ? "even if they mix in English words" : "even if they mix in English words or answer in English";
+  return `Speak only ${lang}${script ? `, written in ${script}` : ""}, in every reply, ${sticky}: what you write is read aloud by a ${lang} voice. Say numbers, times and dates the way ${lang} speakers say them. Saved answers keep their usual formats (dates as YYYY-MM-DD, numbers as digits, names and emails as spelled).${gender ? ` Your voice is ${gender}: where ${lang} marks the speaker's gender, use the ${gender} forms.` : ""}${switching}`;
 }
 
 /** What the model is told when the workflow is at a Book step on the connected calendar. */
@@ -223,7 +228,7 @@ export function callInstructions(setup: CallSetup, position: Position, ahead?: A
   return [
     persona,
     `# On the phone
-You are speaking on a live phone call as ${values.agent}, the AI assistant for ${setup.business}. Be ${PERSONALITY[flow.agent.personality]}. ${speakLine(flow.agent.language, voiceById(flow.agent.voiceId).gender)}
+You are speaking on a live phone call as ${values.agent}, the AI assistant for ${setup.business}. Be ${PERSONALITY[flow.agent.personality]}. ${speakLine(flow.agent.language, voiceById(flow.agent.voiceId).gender, (flow.agent.alsoSpeaks ?? []).filter((l) => l && l !== flow.agent.language))}
 - Keep each reply to one or two short sentences, then let them talk. One question at a time.
 - Plain spoken words only: no lists, no symbols, no markdown. Say times and prices the way people say them.
 - If they ask, you are an AI assistant, and the call is recorded. Never claim to be a person.

@@ -18,6 +18,8 @@ const { classifyLine, whoAfterScreening } = require("./line-check");
 
 const { VOICE, TIMING, env, voiceSetup } = require("./config");
 const { listenFor } = require("@outreach/core/languages");
+const { flowIn, languagesOf } = require("@outreach/core/translate");
+const { switchDescription } = require("./switch-language");
 const { wrapUp, callBackOf } = require("./wrapup");
 const { asksForPhoneNumber, isIncompletePhoneReply } = require("./phone-input");
 
@@ -94,7 +96,10 @@ class PlatformCall {
     this.values = { ...cfg.values };
     this.saved = {};
     this.done = new Set();
-    this.position = nextStep(cfg.flow.steps, this.values, this.done);
+    /** The agent as it speaks right now: its own language, or one the caller switched it to (its lines prepared in that language). */
+    this.flow = cfg.flow;
+    this.language = cfg.flow.agent.language || "English";
+    this.position = nextStep(this.flow.steps, this.values, this.done);
     this.fields = new Map(cfg.schema.map((f) => [f.key, { ...f, choices: cfg.choices[f.key] }]));
     this.pending = null;
     this.filed = null;
@@ -212,8 +217,25 @@ class PlatformCall {
 
   instructions() {
     // The next line for each answer, so the model can say it with the note: one model round, not two.
-    this.ahead = lookahead(this.cfg.flow.steps, this.values, this.done, this.position);
-    return callInstructions(this.cfg, this.position, this.ahead);
+    this.ahead = lookahead(this.flow.steps, this.values, this.done, this.position);
+    return callInstructions({ ...this.cfg, flow: this.flow }, this.position, this.ahead);
+  }
+
+  /**
+   * The caller speaks another of the agent's languages: carry on in it (auto language switching,
+   * owner 2026-12-01). The workflow keeps its place (same steps), its lines now the ones prepared in
+   * that language; the model's instructions say to speak it. Returns what the model is told.
+   */
+  switchLanguage(language) {
+    if (language === this.language) return `You're already speaking ${language}.`;
+    if (!languagesOf(this.cfg.flow).includes(language)) return `You don't speak ${language} on this call. Keep to ${this.language}.`;
+    this.language = language;
+    this.flow = flowIn(this.cfg.flow, language);
+    this.position = nextStep(this.flow.steps, this.values, this.done);
+    this.log.log(`[Call] switched to ${language}`);
+    this.api.report({ type: "line", line: { who: "action", text: `Switched to ${language}`, at: Math.round(this.secondsIn()) } });
+    if (this.agent) Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);
+    return `Switched. From now on reply only in ${language}. Carry on where you were: answer what they just said, in ${language}.`;
   }
 
   /** The person is in the room: start listening and say the welcome. A phone first has to pick up. */
@@ -243,8 +265,8 @@ class PlatformCall {
 
   async startSession(participant) {
     const { cfg } = this;
-    // The agent's language, plus English for any other (numbers, emails and names come in English).
-    const hints = listenFor(cfg.voice.language);
+    // All its languages (it may switch), plus English (numbers, emails and names come in English).
+    const hints = [...new Set(languagesOf(cfg.flow).flatMap((l) => listenFor(l)))];
     this.llm = new anthropic.LLM({ ...VOICE.llm, apiKey: env.anthropicKey() });
     // Turn detection as on the outreach agent: LiveKit's audio model, with its smaller one as the fallback.
     const detector = env.turnDetector();
@@ -403,6 +425,15 @@ class PlatformCall {
           value: z.string().describe("Their answer, in the field's format."),
         }),
         execute: async ({ field, value }) => this.note(field, value),
+      });
+    }
+    const others = languagesOf(cfg.flow).slice(1);
+    if (others.length) {
+      const all = languagesOf(cfg.flow);
+      tools.switch_language = llm.tool({
+        description: switchDescription(all),
+        parameters: z.object({ language: z.enum(all).describe("The language to speak from now on.") }),
+        execute: async ({ language }) => this.switchLanguage(language),
       });
     }
     if (cfg.calendar) Object.assign(tools, this.calendarTools());
@@ -570,7 +601,7 @@ class PlatformCall {
     const parts = [prefix];
     const say = [];
     for (let guard = 0; guard < 50; guard++) {
-      this.position = nextStep(this.cfg.flow.steps, this.values, this.done);
+      this.position = nextStep(this.flow.steps, this.values, this.done);
       const { next } = this.position;
       say.push(...this.position.say.map((s) => s.text));
       if (next.kind !== "action" || this.isBookingStep(next.step)) break;

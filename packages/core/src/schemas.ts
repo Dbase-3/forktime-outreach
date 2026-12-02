@@ -51,6 +51,7 @@ export const AgentVoiceSchema = z.object({
   personality: z.enum(["friendly", "professional", "upbeat", "calm"]),
   speed: z.number().min(0.9).max(1.2),
   language: short(40),
+  alsoSpeaks: z.array(short(40)).max(5).optional(), // switches to these when the caller speaks one (auto language switching)
 });
 
 export const DataFieldSchema = z.object({
@@ -75,6 +76,8 @@ export const AgentDraftSchema = z.object({
   agent: AgentVoiceSchema,
   greeting: text(1000),
   textsIn: short(40).optional(), // the language the welcome and lines are written in
+  // Its lines prepared in each "also speaks" language: { [language]: { lines: [{key, text}], from: linesHash when prepared } }.
+  translations: z.record(z.string().max(40), z.object({ lines: z.array(z.object({ key: z.string().max(80), text: z.string().max(2000) })).max(400), from: z.string().max(40) })).optional(),
   business: short(120).optional(),
   prompt: text(12000),
   brief: text(BRIEF_MAX).optional(),

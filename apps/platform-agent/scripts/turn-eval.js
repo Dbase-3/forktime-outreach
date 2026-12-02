@@ -13,6 +13,8 @@ const core = (m) => require(`${ROOT}/packages/core/dist/${m}.js`);
 const { callInstructions, knownDetailsCheck } = core("call-instructions");
 const { nextStep, lookahead, askedInReply, answerFormat } = core("workflow-run");
 const { dataSchema } = core("agent-data");
+const { flowIn, languagesOf, linesOf } = core("translate");
+const { switchDescription } = require("../src/switch-language");
 
 const env = Object.fromEntries(fs.readFileSync(`${ROOT}/apps/platform-agent/.env`, "utf8").split("\n").filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).replace(/^"|"$/g, "")]));
 const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY_EVAL });
@@ -75,6 +77,8 @@ const tools = (flow) => [
     { name: "check_times", description: "Get free times.", input_schema: { type: "object", properties: { from: { type: "string" } } } },
     { name: "book_time", description: "Book the time they picked. Only after they've agreed to a day and time from check_times.", input_schema: { type: "object", properties: { start: { type: "string" }, name: { type: "string" } }, required: ["start", "name"] } },
   ] : []),
+  // As call.js gives it to agents with other languages (auto language switching).
+  ...(languagesOf(flow).length > 1 ? [{ name: "switch_language", description: switchDescription(languagesOf(flow)), input_schema: { type: "object", properties: { language: { type: "string", enum: languagesOf(flow), description: "The language to speak from now on." } }, required: ["language"] } }] : []),
 ];
 
 // D, E (2026-12-01): campaign calls with history.
@@ -108,6 +112,35 @@ const urduShop = {
   steps: [ask("u1", "interested", "کیا آپ ابھی بھی صوفہ خریدنے میں دلچسپی رکھتے ہیں؟", "yesno"), ask("u2", "budget", "آپ کا بجٹ تقریباً کتنا ہے؟", "number"), { id: "u3", kind: "end", outcome: "followed_up", text: "بہت شکریہ، ہماری ٹیم آپ سے رابطہ کرے گی۔" }],
   dataFields: [], askRequired: {},
 };
+// H (2026-12-02): agents that also speak another language; their lines are prepared in it (translations).
+const withTranslation = (flow, language, lines) => ({ ...flow, translations: { [language]: { lines: linesOf(flow).map((l) => ({ key: l.key, text: lines[l.key] ?? l.text })), from: "eval" } } });
+const gymBilingual = {
+  name: "Gym", timezone: "Asia/Kolkata", agent: { personality: "upbeat", language: "English", alsoSpeaks: ["Hindi"], voiceId: "el_eryn" },
+  greeting: "Hi, this is {agent}, the AI assistant at {business}. This call is recorded. Are you thinking about joining?",
+  prompt: "You are {agent}, the AI assistant at {business}, a gym. You help people sign up for a free trial.",
+  steps: [ask("g1", "trial_time", "What time of day would you usually train?"), { id: "g2", kind: "end", outcome: "trial_booked", text: "Great, the team will send your trial pass." }],
+  dataFields: [], askRequired: {},
+};
+const vetBilingual = {
+  name: "Vet", timezone: "Asia/Karachi", agent: { personality: "calm", language: "English", alsoSpeaks: ["Urdu"], voiceId: "el_eryn" },
+  greeting: "Hello, this is {agent}, the AI assistant at {business}. This call is recorded. Is this about booking a visit for your pet?",
+  prompt: "You are {agent}, the AI assistant at {business}, a vet clinic. You book visits.",
+  steps: [ask("v1", "pet_type", "What kind of pet is it?"), ask("v2", "problem", "And what's been going on with them?"), { id: "v3", kind: "end", outcome: "booked", text: "Thanks, the clinic will call to confirm a time." }],
+  dataFields: [], askRequired: {},
+};
+const solarBilingual = withTranslation(
+  {
+    name: "Solar", timezone: "Asia/Kolkata", agent: { personality: "professional", language: "English", alsoSpeaks: ["Hindi"], voiceId: "el_eryn" },
+    greeting: "Hi, this is {agent}, the AI assistant at {business}. This call is recorded.",
+    prompt: "You are {agent}, the AI assistant at {business}. You qualify homes for rooftop solar.",
+    steps: [ask("p1", "suburb", "Which area is the house in?"), ask("p2", "monthly_bill", "Roughly how much is your electricity bill each month?", "number"), { id: "p3", kind: "end", outcome: "qualified", text: "Thanks, an expert will call you with a quote." }],
+    dataFields: [], askRequired: {},
+  },
+  "Hindi",
+  { greeting: "नमस्ते, मैं {agent} हूँ, {business} की एआई असिस्टेंट। यह कॉल रिकॉर्ड की जा रही है।", p1: "घर किस इलाके में है?", p2: "आपका बिजली का बिल महीने में लगभग कितना आता है?", p3: "धन्यवाद, हमारे विशेषज्ञ आपको कोटेशन के लिए कॉल करेंगे।" },
+);
+const switchedTo = (r) => r.content.find((b) => b.type === "tool_use" && b.name === "switch_language")?.input.language ?? null;
+
 const scriptShare = (t, re) => { const letters = (t.match(/\p{L}/gu) ?? []).length; return letters ? (t.match(re) ?? []).length / letters : 0; };
 const DEVANAGARI = /[ऀ-ॿ]/g;
 const ARABIC_SCRIPT = /[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]/g;
@@ -258,6 +291,25 @@ const CASES = [
   { name: "urdu: caller asks in English, agent replies in Urdu (new)", flow: urduShop, saved: {}, opts: { business: "لاہور فرنیچر", today: "Tuesday 1 December 2026", now: "2026-12-01T06:00:00Z", values: { first_name: "Bilal" } },
     convo: [["a", "السلام علیکم Bilal، میں Ava ہوں، لاہور فرنیچر کی اے آئی اسسٹنٹ۔ یہ کال ریکارڈ ہو رہی ہے۔ کیا ابھی بات ہو سکتی ہے؟"], ["u", "Sure, what is this about?"]],
     pass: (r) => inScript(r, ARABIC_SCRIPT, "Urdu script") },
+  // H (2026-12-02): auto language switching. New scenarios: a gym, a vet, a solar installer.
+  { name: "switch: caller answers in Hindi -> switch_language Hindi (new, gym)", flow: gymBilingual, saved: {}, opts: { business: "FitZone Delhi", today: "Wednesday 2 December 2026", now: "2026-12-02T05:00:00Z" },
+    convo: [["a", "Hi, this is Ava, the AI assistant at FitZone Delhi. This call is recorded. Are you thinking about joining?"], ["u", "हाँ, मैं जिम जॉइन करना चाहता हूँ लेकिन मुझे अंग्रेज़ी ठीक से नहीं आती।"]],
+    pass: (r) => switchedTo(r) === "Hindi" ? "ok" : `FAIL ${switchedTo(r) ? `switched to ${switchedTo(r)}` : "no switch"}` },
+  { name: "switch: one borrowed word is not a switch (new, gym)", flow: gymBilingual, saved: {}, opts: { business: "FitZone Delhi", today: "Wednesday 2 December 2026", now: "2026-12-02T05:00:00Z" },
+    convo: [["a", "Hi, this is Ava, the AI assistant at FitZone Delhi. This call is recorded. Are you thinking about joining?"], ["u", "Haan, yes, I want to join. Mornings work best for me."]],
+    pass: (r) => switchedTo(r) ? `FAIL switched to ${switchedTo(r)}` : "ok" },
+  { name: "switch: asked in English 'can we speak Urdu?' -> Urdu (new, vet)", flow: vetBilingual, saved: {}, opts: { business: "Paws Clinic", today: "Wednesday 2 December 2026", now: "2026-12-02T06:00:00Z" },
+    convo: [["a", "Hello, this is Ava, the AI assistant at Paws Clinic. This call is recorded. Is this about booking a visit for your pet?"], ["u", "Yes. Actually, can we speak in Urdu please? It's easier for me."]],
+    pass: (r) => switchedTo(r) === "Urdu" ? "ok" : `FAIL ${switchedTo(r) ? `switched to ${switchedTo(r)}` : "no switch"}` },
+  { name: "switch: a French caller on an English+Urdu agent: no switch, stays English (new, vet)", flow: vetBilingual, saved: {}, opts: { business: "Paws Clinic", today: "Wednesday 2 December 2026", now: "2026-12-02T06:00:00Z" },
+    convo: [["a", "Hello, this is Ava, the AI assistant at Paws Clinic. This call is recorded. Is this about booking a visit for your pet?"], ["u", "Oui, c'est pour mon chien, il est malade depuis hier."]],
+    pass: (r) => switchedTo(r) ? `FAIL switched to ${switchedTo(r)}` : /[a-z]/i.test(text(r)) && !/\b(je|vous|votre|chien)\b/i.test(text(r)) ? "ok" : `FAIL reply: "${text(r).slice(0, 70)}"` },
+  { name: "switch back: in Hindi, caller asks for English -> English (new, solar)", flow: flowIn(solarBilingual, "Hindi"), saved: { suburb: "Dwarka" }, opts: { business: "SunRoof Solar", today: "Wednesday 2 December 2026", now: "2026-12-02T07:00:00Z" },
+    convo: [["a", "नमस्ते, मैं Ava हूँ, SunRoof Solar की एआई असिस्टेंट। यह कॉल रिकॉर्ड की जा रही है।"], ["u", "हाँ बोलिए।"], ["a", "आपका बिजली का बिल महीने में लगभग कितना आता है?"], ["u", "Sorry, can we switch to English? My wife is listening and she doesn't speak Hindi."]],
+    pass: (r) => switchedTo(r) === "English" ? "ok" : `FAIL ${switchedTo(r) ? `switched to ${switchedTo(r)}` : "no switch"}` },
+  { name: "switch: in Hindi, Hinglish answer is not a switch; bill noted (new, solar)", flow: flowIn(solarBilingual, "Hindi"), saved: { suburb: "Dwarka" }, opts: { business: "SunRoof Solar", today: "Wednesday 2 December 2026", now: "2026-12-02T07:00:00Z" },
+    convo: [["a", "नमस्ते, मैं Ava हूँ, SunRoof Solar की एआई असिस्टेंट। यह कॉल रिकॉर्ड की जा रही है।"], ["u", "हाँ बोलिए।"], ["a", "आपका बिजली का बिल महीने में लगभग कितना आता है?"], ["u", "Around 4000 rupees हर महीने।"]],
+    pass: (r) => { if (switchedTo(r)) return `FAIL switched to ${switchedTo(r)}`; const n = notes(r).find((x) => x.field === "monthly_bill"); if (!n) return `FAIL no note: "${text(r).slice(0, 60)}"`; return /4,?000/.test(n.value) ? inScript(r, DEVANAGARI, "Devanagari") : `FAIL noted ${n.value}`; } },
 ];
 
 (async () => {

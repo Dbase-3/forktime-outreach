@@ -2,6 +2,7 @@
 // holds two more lists (yes / no). Every operation returns a new tree.
 
 import { textsLanguage } from "./languages";
+import { switchingIssues } from "./translate";
 import { speaks, voiceById } from "./voices";
 import { OPS_FOR } from "./conditions";
 import { missingIntegrations } from "./connections";
@@ -132,7 +133,7 @@ const ANSWER_FIELD: Record<AnswerType, FieldType> = { text: "text", yesno: "yesn
  * an operator that doesn't fit the field's type, actions with nothing set up
  * and steps nothing can reach are all caught (bug B6).
  */
-export function flowIssues(flow: Pick<Flow, "steps" | "greeting"> & Partial<Pick<Flow, "tools" | "afterCall" | "agent" | "textsIn">>, knownFields: KnownField[] = [], connected?: string[]): FlowIssue[] {
+export function flowIssues(flow: Pick<Flow, "steps" | "greeting"> & Partial<Pick<Flow, "tools" | "afterCall" | "agent" | "textsIn" | "translations">>, knownFields: KnownField[] = [], connected?: string[]): FlowIssue[] {
   const issues: FlowIssue[] = [];
   // A fixed-language agent (owner 2026-12-01): its lines are spoken word for word, so they must be in its language, by a voice that speaks it.
   if (flow.agent) {
@@ -141,6 +142,7 @@ export function flowIssues(flow: Pick<Flow, "steps" | "greeting"> & Partial<Pick
     if (written !== language) issues.push({ stepId: null, message: `What the agent says is written in ${written}, but it speaks ${language}. Translate it: Config → Language.` });
     const voice = voiceById(flow.agent.voiceId);
     if (!speaks(voice, language)) issues.push({ stepId: null, message: `${voice.name} doesn't speak ${language}. Pick a voice that does: Config → Voice.` });
+    for (const message of switchingIssues({ ...flow, agent: flow.agent })) issues.push({ stepId: null, message });
   }
   // Something uses an integration that isn't connected: it can't go live like that (owner, 2026-11-27).
   if (connected) for (const m of missingIntegrations(flow, connected)) issues.push({ stepId: m.stepId, message: `Connect ${m.name}: ${m.where} uses it.` });

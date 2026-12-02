@@ -5,6 +5,7 @@
 // and apply what comes back, keeping every {variable} exactly as it was.
 
 import type { Flow, Step } from "./types";
+import { speaks, voiceById } from "./voices";
 
 export interface Line {
   /** "greeting", or "<stepId>" for a Say / Ask / End step. */
@@ -57,4 +58,37 @@ export function applyTranslations<F extends Pick<Flow, "greeting" | "steps">>(fl
       return s;
     });
   return { flow: { ...flow, greeting: use.get("greeting") ?? flow.greeting, steps: map(flow.steps), textsIn: language }, kept };
+}
+
+/** A fingerprint of the lines (key and text), to tell when prepared translations are out of date. Pure. */
+export function linesHash(flow: Pick<Flow, "greeting" | "steps">): string {
+  let h = 5381;
+  for (const ch of JSON.stringify(linesOf(flow))) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;
+  return h.toString(36);
+}
+
+/** The languages an agent speaks: its own first, then the ones it switches to. */
+export const languagesOf = (flow: Pick<Flow, "agent">) => [flow.agent.language || "English", ...(flow.agent.alsoSpeaks ?? []).filter((l) => l && l !== flow.agent.language)];
+
+/** The agent as it speaks in `language`: its lines from the prepared translation, its language set. Its own language (or none prepared): as it is. */
+export function flowIn<F extends Pick<Flow, "greeting" | "steps" | "agent" | "translations">>(flow: F, language: string): F & { textsIn?: string } {
+  const t = flow.translations?.[language];
+  if (language === flow.agent.language || !t) return flow;
+  const { flow: out } = applyTranslations(flow, t.lines, language);
+  // It still speaks the others, its own language included, so it can switch back.
+  return { ...out, agent: { ...flow.agent, language, alsoSpeaks: languagesOf(flow).filter((l) => l !== language) } };
+}
+
+/** What stops "also speaks" languages working: a voice that can't speak one, lines not prepared, or prepared before the lines changed. */
+export function switchingIssues(flow: Pick<Flow, "greeting" | "steps" | "agent" | "translations">): string[] {
+  const issues: string[] = [];
+  const voice = voiceById(flow.agent.voiceId);
+  const now = linesHash(flow);
+  for (const lang of languagesOf(flow).slice(1)) {
+    if (!speaks(voice, lang)) issues.push(`${voice.name} doesn't speak ${lang}, one of its other languages. Pick a voice that speaks them all (ElevenLabs voices do): Config → Voice.`);
+    const t = flow.translations?.[lang];
+    if (!t) issues.push(`Its lines aren't ready in ${lang} yet. Prepare them: Config → Also speaks.`);
+    else if (t.from !== now) issues.push(`Its lines changed since they were prepared in ${lang}. Prepare them again: Config → Also speaks.`);
+  }
+  return issues;
 }

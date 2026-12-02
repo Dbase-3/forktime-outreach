@@ -91,6 +91,40 @@ export function inviteEmail(o: { to: string; workspace: string; inviter: string;
   };
 }
 
+/**
+ * The month's call minutes (owner 2026-12-02): "low" at 80% used, "out" when used up (phone calls and campaigns
+ * wait for the renewal; there are no top-ups). `renews` is already written for people ("Saturday 2 January").
+ */
+export function minutesEmail(o: { to: string; workspace: string; level: "low" | "out"; usedMin: number; includedMin: number; renews: string; appUrl: string }): Email {
+  const url = `${o.appUrl.replace(/\/$/, "")}/settings/billing`;
+  const left = Math.max(0, o.includedMin - o.usedMin);
+  const low = o.level === "low";
+  // The words once; `ws` and `x` dress them for HTML (bold, escaped) or leave them plain for the text version.
+  const say = (ws: string, x: (s: string) => string) =>
+    low
+      ? [
+          `${ws} has used ${o.usedMin} of its ${o.includedMin} call minutes this month: ${left} left.`,
+          `When they're used up, phone calls and campaigns wait until ${x(o.renews)}, when your plan renews with ${o.includedMin} new minutes. A call already going always finishes.`,
+        ]
+      : [
+          `${ws} has used all ${o.includedMin} call minutes for this month.`,
+          `Phone calls and campaigns are waiting until ${x(o.renews)}, when your plan renews. Campaigns carry on by themselves then. Trying agents in the browser still works.`,
+        ];
+  const lines = say(`<strong style="color:${C.fg};font-weight:600;">${esc(o.workspace)}</strong>`, esc);
+  const body = [
+    ...lines.map((l) => p(l.replace("they're", "they&rsquo;re"))),
+    `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px;"><tr>
+      <td style="background:${C.fg};border-radius:10px;"><a href="${url}" style="display:inline-block;padding:12px 20px;font-family:${SANS};font-size:14px;line-height:20px;font-weight:500;color:#ffffff;text-decoration:none;">Open Billing</a></td>
+    </tr></table>`,
+    small("Minutes count phone-call talk time, from when they pick up."),
+  ].join("\n");
+  return {
+    subject: low ? `${o.workspace}: ${left} call minutes left this month` : `${o.workspace}: this month's call minutes are used up`,
+    html: layout({ appUrl: o.appUrl, preheader: low ? `${o.usedMin} of ${o.includedMin} minutes used. They renew on ${o.renews}.` : `Calls wait until ${o.renews}.`, label: "Call minutes", title: low ? "Your minutes are running low" : "Your minutes are used up", body, to: o.to }),
+    text: `${say(o.workspace, (s) => s).join("\n\n")}\n\nBilling: ${url}\n\nLisna · AI phone agents that answer and call for your business.`,
+  };
+}
+
 /** A number the team set up by hand (countries that need documents) is in the workspace. */
 export function numberReadyEmail(o: { to: string; workspace: string; display: string; country: string; appUrl: string }): Email {
   const url = `${o.appUrl.replace(/\/$/, "")}/numbers`;

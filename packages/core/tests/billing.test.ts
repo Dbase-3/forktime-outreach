@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callBlock, calendarMonth, currencyOf, minutesLeft, minutesOf, minutesState, money, subscribeBlock, type BillingInfo } from "../src/billing";
+import { callBlock, calendarMonth, currencyOf, minutesAlertDue, minutesLeft, minutesOf, minutesState, money, subscribeBlock, type BillingInfo } from "../src/billing";
 
 const base: BillingInfo = {
   required: true,
@@ -45,6 +45,21 @@ describe("the Lisna plan", () => {
     expect(callBlock({ ...base, usedSeconds: 250 * 60 - 1 })).toBeNull();
     expect(callBlock({ ...base, usedSeconds: 250 * 60 })).toBe("This month's 250 minutes are used up. Calls start again on 2 January, when your subscription renews.");
     expect(subscribeBlock({ ...base, usedSeconds: 250 * 60 })).toBeNull(); // the rest of Lisna still works
+  });
+
+  it("emails about minutes once at 80% used and once when used up, each period (owner 2026-12-02)", () => {
+    const at = (min: number) => ({ ...base, usedSeconds: min * 60 });
+    expect(minutesAlertDue(at(199), null)).toBeNull();
+    expect(minutesAlertDue(at(200), null)).toBe("low");
+    expect(minutesAlertDue(at(250), null)).toBe("out"); // a long call went past both: only the used-up one
+    const sentLow = { periodStart: base.periodStart, level: "low" as const };
+    expect(minutesAlertDue(at(230), sentLow)).toBeNull();
+    expect(minutesAlertDue(at(250), sentLow)).toBe("out");
+    expect(minutesAlertDue(at(260), { periodStart: base.periodStart, level: "out" })).toBeNull();
+    // A new period starts afresh; nothing for workspaces that don't pay or aren't active.
+    expect(minutesAlertDue(at(210), { periodStart: "2026-11-02T00:00:00.000Z", level: "out" })).toBe("low");
+    expect(minutesAlertDue({ ...at(260), required: false }, null)).toBeNull();
+    expect(minutesAlertDue({ ...at(260), active: false, status: "canceled" }, null)).toBeNull();
   });
 
   it("uses the calendar month when there's no subscription period", () => {

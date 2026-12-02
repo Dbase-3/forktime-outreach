@@ -6,7 +6,9 @@ import { getModelToken } from "@nestjs/mongoose";
 import { Types, type Model } from "mongoose";
 import Stripe from "stripe";
 import request from "supertest";
+import { Mailer } from "../src/modules/auth/mailer";
 import { BillingService } from "../src/modules/billing/billing.service";
+import { MinutesAlerts } from "../src/modules/billing/minutes-alerts";
 import { startApp, withWorkspace } from "./helpers";
 
 const WHSEC = "whsec_lisna_test_secret";
@@ -143,6 +145,39 @@ describe("subscriptions (owner 2026-12-02: one plan, 200 a month, 250 minutes)",
     expect((await agent.post(`${ws}/agents/${String(new Types.ObjectId())}/test-call`).send({})).status).toBe(404);
     (billing as unknown as { cache: Map<string, unknown> }).cache.clear();
     expect(await billing.dialBlock(wsId)).toMatchObject({ pause: false, reason: expect.stringMatching(/used up/) });
+  });
+
+  it("emails owners and admins once at 80% of the minutes and once when used up (owner 2026-12-02)", async () => {
+    const { id } = await withWorkspace(app, "alerts@example.com");
+    const wsId = new Types.ObjectId(id);
+    subs.set("sub_a", subscription("sub_a", id, "active"));
+    await workspaces.updateOne({ _id: wsId }, { $set: { "billing.customerId": `cus_${id}` } });
+    await billing.syncSubscription("sub_a");
+    const alerts = app.get(MinutesAlerts);
+    const mailer = app.get(Mailer);
+    const sent: { to: string[]; level: string; usedMin: number; renews: string }[] = [];
+    const spy = jest.spyOn(mailer, "sendMinutes").mockImplementation(async (to, o) => (sent.push({ to, level: o.level, usedMin: o.usedMin, renews: o.renews }), to.length));
+    const base = { workspaceId: wsId, agentId: new Types.ObjectId(), direction: "outbound", live: false, startedAt: new Date(), toNumber: "+61400000001", fromNumber: "+14375633151" };
+    const call = async (min: number) => (await calls.create({ ...base, durationSec: min * 60 }))._id as Types.ObjectId;
+    try {
+      expect(await alerts.afterCall(await call(150))).toBeNull();
+      const browser = (await calls.create({ ...base, toNumber: undefined, fromNumber: undefined, test: true, durationSec: 100 * 60 }))._id as Types.ObjectId;
+      expect(await alerts.afterCall(browser)).toBeNull(); // browser test calls use no minutes
+      // Two calls ending together past 80%: one email.
+      const [a, b] = [await call(30), await call(25)];
+      expect((await Promise.all([alerts.afterCall(a), alerts.afterCall(b)])).filter(Boolean)).toEqual(["low"]);
+      expect(await alerts.afterCall(await call(10))).toBeNull();
+      expect(await alerts.afterCall(await call(40))).toBe("out");
+      expect(await alerts.afterCall(await call(5))).toBeNull();
+      expect(sent.map((s) => [s.level, s.usedMin])).toEqual([["low", 205], ["out", 250]]);
+      expect(sent[0].to).toEqual(["alerts@example.com"]);
+      expect(sent[0].renews).toMatch(/^[A-Z][a-z]+day \d{1,2} [A-Z][a-z]+$/);
+      // A new period starts afresh.
+      await workspaces.updateOne({ _id: wsId }, { $set: { "billing.minutesAlert.periodStart": new Date("2026-01-01") } });
+      expect(await alerts.afterCall(await call(1))).toBe("out");
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("a cancelled or failed subscription pauses campaigns; an old ended subscription never overwrites the one in use", async () => {

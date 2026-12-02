@@ -65,6 +65,8 @@ export const WorkspaceSchema = new Schema(
       periodEnd: Date,
       cancelAtPeriodEnd: { type: Boolean, default: false },
       extraNumbers: { type: Number, default: 0 },
+      /** The minutes email this period already got ("low" at 80%, "out" used up), so each goes once (MinutesAlerts). */
+      minutesAlert: { periodStart: Date, level: String },
     },
   },
   opts,

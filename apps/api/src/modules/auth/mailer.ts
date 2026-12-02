@@ -5,7 +5,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { Resend } from "resend";
 import { ENV, type Env } from "../../config/env";
 import { ApiError } from "../../common/errors";
-import { codeEmail, inviteEmail, numberReadyEmail, type Email } from "./emails";
+import { codeEmail, inviteEmail, minutesEmail, numberReadyEmail, type Email } from "./emails";
 
 @Injectable()
 export class Mailer {
@@ -52,6 +52,26 @@ export class Mailer {
       () => true,
       () => false,
     );
+  }
+
+  /** The minutes email to each owner and admin. Never throws; returns how many went out. */
+  async sendMinutes(to: string[], o: Omit<Parameters<typeof minutesEmail>[0], "to" | "appUrl">): Promise<number> {
+    if (!this.resend) {
+      this.log.warn(`No RESEND_API_KEY: minutes ${o.level} for ${o.workspace} (${o.usedMin}/${o.includedMin}) to ${to.length} people`);
+      return 0;
+    }
+    const app = this.env.APP_URL.replace(/\/$/, "");
+    const sent = await Promise.all(
+      to.map((email) => {
+        const m = minutesEmail({ ...o, to: email, appUrl: this.assets });
+        const html = m.html.split(`${this.assets.replace(/\/$/, "")}/settings/billing`).join(`${app}/settings/billing`);
+        return this.send(email, { ...m, html }).then(
+          () => 1,
+          () => 0,
+        );
+      }),
+    );
+    return sent.reduce<number>((a, b) => a + b, 0);
   }
 
   /** A plain note to the Lisna team (LISNA_TEAM_EMAILS). Never throws: a request is saved either way. */

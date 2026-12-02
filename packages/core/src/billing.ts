@@ -58,6 +58,21 @@ export const minutesOf = (seconds: number) => Math.ceil(Math.max(0, seconds) / 6
 /** Whole minutes left this period (0 once used up). */
 export const minutesLeft = (b: Pick<BillingInfo, "usedSeconds" | "includedSeconds">) => Math.max(0, Math.floor((b.includedSeconds - b.usedSeconds) / 60));
 
+export type MinutesAlert = "low" | "out";
+/** Share of the month's minutes used when the "running low" email goes. */
+export const MINUTES_ALERT_AT = 0.8;
+
+/**
+ * Which minutes email is due now (owner 2026-12-02): "low" from 80% used, "out" once used up (when calls stop,
+ * as `callBlock`), each at most once a period, and never "low" after "out". `sent` = what this period already got.
+ */
+export function minutesAlertDue(b: Pick<BillingInfo, "required" | "active" | "usedSeconds" | "includedSeconds" | "periodStart">, sent: { periodStart: string; level: MinutesAlert } | null): MinutesAlert | null {
+  if (!b.required || !b.active) return null;
+  const level: MinutesAlert | null = b.usedSeconds >= b.includedSeconds ? "out" : b.usedSeconds >= b.includedSeconds * MINUTES_ALERT_AT ? "low" : null;
+  if (!level || !sent || sent.periodStart !== b.periodStart) return level;
+  return sent.level === "low" && level === "out" ? "out" : null;
+}
+
 /**
  * How the minutes stand, for the colour wherever they're shown (the top bar, Billing): plenty, low (a quarter
  * or less left: time to watch), or used up (phone calls wait for the renewal).

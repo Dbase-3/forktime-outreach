@@ -29,6 +29,7 @@ import { FlowCanvas } from "../flow/flow-canvas";
 import { metaOf } from "../flow/meta";
 import { StepList, type StepListContext } from "../flow/step-list";
 import { AddStepSheet, StepForm, decisionFields, type NewStepChoice } from "../flow/step-sheet";
+import { Confirm } from "../confirm";
 import { Popover } from "../popover";
 import { EmptyState, Segmented } from "../ui";
 import { draftFields, useAgentWriter } from "./agent-writer";
@@ -141,6 +142,7 @@ export function AgentEditor({ id }: { id: string }) {
   }
 
   const edit = (fn: (f: Flow) => Flow) => saveFlow(flow.id, fn);
+  const callingIn = app.campaigns.filter((c) => c.agentId === flow.id && c.status === "running");
   const setSteps = (fn: (s: Step[]) => Step[]) => edit((f) => ({ ...f, steps: fn(f.steps) }));
   const selected = selectedId ? findStep(flow.steps, selectedId) : null;
   const pick = (choice: NewStepChoice) => {
@@ -249,7 +251,16 @@ export function AgentEditor({ id }: { id: string }) {
                 {going ? "Publishing…" : "Publish changes"}
               </button>
             )}
-            <button type="button" className="btn-secondary h-8 border-emerald-500/40 text-emerald-700 dark:text-emerald-400" disabled={going} onClick={() => void go(() => unpublishAgent(flow.id))} title="Switch back to draft"><CheckCircle2 size={15} /> Live</button>
+            {/* One tap used to take it offline: ask first (calls to its number stop being answered). The API refuses while a campaign is calling with it. */}
+            <Confirm
+              trigger={<button type="button" className="btn-secondary h-8 border-emerald-500/40 text-emerald-700 dark:text-emerald-400" disabled={going} title="Switch back to draft"><CheckCircle2 size={15} /> Live</button>}
+              title={`Take ${flow.name.trim() || "this agent"} offline?`}
+              body="Calls to its number will hear that it isn't taking calls, and its campaigns can't run until it's live again."
+              blocked={callingIn.length ? `It's calling in ${callingIn.map((c) => `“${c.name}”`).join(", ")}. Pause that first, then take it offline.` : undefined}
+              action="Take offline"
+              danger
+              onConfirm={() => void go(() => unpublishAgent(flow.id))}
+            />
           </>
         ) : (
           <button type="button" className="btn-primary h-8" disabled={issues.length > 0 || going} onClick={() => void go(() => publishAgent(flow.id))}>{going ? "Going live…" : "Go live"}</button>

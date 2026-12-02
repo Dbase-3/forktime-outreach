@@ -24,7 +24,7 @@ import { newId, outcomesOf } from "@outreach/core/flow-tree";
 import { WEEKDAYS, dayLabel, hourLabel, humanize } from "@outreach/core/format";
 import { integrationInfo } from "@outreach/core/integrations";
 import { contactLists } from "@/lib/contacts-api";
-import { update, useApp, type Loaded } from "@/lib/store";
+import { update, useApp, useCanManage, type Loaded } from "@/lib/store";
 import type { AppState, Campaign, FollowUp, Trigger, WriteBack } from "@outreach/core/types";
 import { IntegrationLogo } from "../integrations";
 import { RulesEditor } from "../rules-editor";
@@ -453,6 +453,7 @@ function AfterCallSection({ c, app, edit }: { c: Campaign; app: AppState; edit: 
 
 /** "From GHL or another app": the campaign's secret link, how to use it in a GHL workflow, and a way to replace it. */
 function CampaignLink({ c }: { c: Campaign }) {
+  const canManage = useCanManage(); // the link and a new one are owners/admins only (anyone with it can queue calls)
   const [url, setUrl] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -473,7 +474,9 @@ function CampaignLink({ c }: { c: Campaign }) {
   return (
     <div className="space-y-3 text-sm">
       <p className="text-fg-3">Another app sends people to this campaign&apos;s link, and they&apos;re called. Your calling hours, retries, weekly limit and do-not-call list still apply, and someone already waiting isn&apos;t called twice.</p>
-      {url ? (
+      {!canManage ? (
+        <p className="text-fg-3">Only owners and admins can see or replace the link.</p>
+      ) : url ? (
         <div className="flex flex-wrap items-center gap-2">
           <code className="min-w-0 flex-1 truncate rounded-md bg-subtle px-2 py-1.5 font-mono text-xs text-fg-2">{url}</code>
           <button type="button" className="btn-secondary h-8 px-3 text-sm" onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</button>
@@ -499,6 +502,7 @@ function CampaignLink({ c }: { c: Campaign }) {
 
 /** How the receiver checks a webhook came from us: the workspace's signing secret, shown on request. */
 function WebhookSecret() {
+  const canManage = useCanManage(); // owners/admins only on the API
   const [secret, setSecret] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const show = async () => {
@@ -513,7 +517,9 @@ function WebhookSecret() {
       <p>
         Each finished call is sent as JSON (<span className="font-mono">call.ended</span>), signed in the <span className="font-mono">X-Lisna-Signature</span> header: <span className="font-mono">t=…,v1=…</span>, where v1 is the HMAC-SHA256 of <span className="font-mono">t.body</span> with your signing secret. A send that fails is tried again.
       </p>
-      {secret ? (
+      {!canManage ? (
+        <p>Only owners and admins can see the signing secret.</p>
+      ) : secret ? (
         <div className="flex items-center gap-2">
           <code className="min-w-0 flex-1 truncate rounded-md bg-subtle px-2 py-1 font-mono text-fg-2">{secret}</code>
           <button type="button" className="btn-ghost h-7 px-2 text-xs" onClick={() => void navigator.clipboard?.writeText(secret)}>Copy</button>

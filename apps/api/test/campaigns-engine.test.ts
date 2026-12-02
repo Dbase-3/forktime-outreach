@@ -184,6 +184,19 @@ describe("the runner's rules", () => {
     expect(doc!.pausedReason).toMatch(/no phone number/);
   });
 
+  it("keeps running while the live agent's draft is mid-edit: calls use the published version (review 2026-12-02)", async () => {
+    const { flow, campaign, start, people } = await setup("draft-edit@example.com");
+    await people("DE", ["+12125550102"]);
+    const c = await campaign({ audience: { list: "DE", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [] });
+    await start(c);
+    // The owner clears the welcome to retype it (autosaved): the draft has a problem, the published version doesn't.
+    await agents.updateOne({ _id: new Types.ObjectId(flow.id) }, { $set: { "draft.greeting": "" } });
+    runner.dialer = { place: async () => undefined };
+    await runner.tick(new Date("2026-12-08T15:00:00Z"));
+    expect(await campaigns.findById(c.id).lean()).toMatchObject({ status: "running" });
+    await campaigns.updateOne({ _id: new Types.ObjectId(c.id) }, { $set: { status: "paused" } }); // don't ring in later tests
+  });
+
   it("won't start on an agent with a sample number; sample campaigns never start by themselves", async () => {
     const { w, flow, campaign } = await setup("sample-number@example.com");
     const sample = await app.get(getModelToken("PhoneNumber")).create({ workspaceId: new Types.ObjectId(w.id), e164: "+61491570999", display: "+61 491 570 999", country: "AU", kind: "mobile" });
@@ -280,8 +293,14 @@ describe("after the call: opt-outs, webhooks, voicemail", () => {
     runner.dialer = { place: async () => undefined };
     await runner.tick(now);
     const call = await calls.findOne({ contactId: p._id }).lean();
+    const before = (await workspaces.findById(w.id).lean())!.version as number; // a Settings tab opened now
     await voice.applyEvents(call!._id as Types.ObjectId, { events: [{ type: "ended", outcome: "other", summary: "Asked us to stop calling.", endReason: "caller_hung_up", durationSec: 20, doNotCall: true }] });
 
+    expect((await workspaces.findById(w.id).lean())!.settings).toMatchObject({ doNotCall: expect.arrayContaining(["+12125550401"]) });
+    // That tab saving its older copy is refused (and handed the list with the opt-out), never saved over it.
+    const old = (await workspaces.findById(w.id).lean())!.settings as Record<string, unknown>;
+    const saved = await w.agent.patch(`${w.ws}/settings`).send({ version: before, settings: { ...old, doNotCall: [] } });
+    expect(saved.status).toBe(409);
     expect((await workspaces.findById(w.id).lean())!.settings).toMatchObject({ doNotCall: expect.arrayContaining(["+12125550401"]) });
     expect(await app.get(getModelToken("OptOut")).findOne({ e164: "+12125550401" }).lean()).toMatchObject({ source: "call", callId: call!._id });
     expect(await enrollments.findOne({ campaignId: new Types.ObjectId(second.id), contactId: p._id }).lean()).toMatchObject({ state: "skipped", result: "do_not_call" });
@@ -762,6 +781,12 @@ describe("call me back (owner 2026-12-01: Aadeel asked for a call back in an hou
     const back = await enrollments.findOne({ campaignId: new Types.ObjectId(c.id), round: /^callback:/ }).lean();
     expect(back).toMatchObject({ state: "waiting", waitReason: "campaign_hours" });
     expect(back!.nextAttemptAt).toEqual(zonedInstant(`${day(1)}T09:00`, zone));
+    // The API restarts at 11:30 pm (waits are re-checked at start-up): still no call at night (review 2026-12-02).
+    const monday1130pm = zonedInstant(`${day(0)}T23:30`, zone)!;
+    await (runner as unknown as { recheckOldWaits(now: Date): Promise<void> }).recheckOldWaits(monday1130pm);
+    runner.now = () => monday1130pm;
+    await runner.tick(monday1130pm);
+    expect(rang).toEqual([]);
     const tuesday9am = zonedInstant(`${day(1)}T09:00`, zone)!;
     runner.now = () => tuesday9am;
     await runner.tick(tuesday9am);

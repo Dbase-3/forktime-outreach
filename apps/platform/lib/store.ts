@@ -123,7 +123,11 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 export function update(fn: (current: Loaded) => Loaded): void {
   if (!state) return;
   const prev = state;
-  const next = fn(prev);
+  let next = fn(prev);
+  // Workspace settings are saved by owners and admins only (the API answers 403): a member's
+  // change is dropped here, so no save that can only fail is ever queued.
+  const settingsChanged = !same(prev.settings, next.settings);
+  if (settingsChanged && next.workspace.role === "member") next = { ...next, settings: prev.settings };
   state = next;
   notify();
   for (const f of next.flows) {
@@ -134,7 +138,7 @@ export function update(fn: (current: Loaded) => Loaded): void {
     const was = prev.campaigns.find((x) => x.id === c.id);
     if (was && !same(pick(was, CONFIG_KEYS), pick(c, CONFIG_KEYS))) schedule(`campaign:${c.id}`);
   }
-  if (!same(prev.settings, next.settings)) schedule("settings");
+  if (settingsChanged && next.workspace.role !== "member") schedule("settings");
   for (const k of next.knowledge) {
     const was = prev.knowledge.find((x) => x.id === k.id);
     if (was && (was.name !== k.name || was.availableToAll !== k.availableToAll || was.autoRefresh !== k.autoRefresh)) schedule(`knowledge:${k.id}`);
@@ -260,6 +264,14 @@ export function useStatus(): Status {
 /** Why the last save failed (or was reloaded), or null. */
 export function useSaveProblem(): string | null {
   return useSyncExternalStore(subscribe, () => saveProblem, () => null);
+}
+
+/**
+ * Owners and admins can change workspace settings, numbers, integrations and campaign links
+ * (the API's @Roles("owner", "admin")); members see those read-only.
+ */
+export function useCanManage(): boolean {
+  return useApp().workspace.role !== "member";
 }
 
 export function useSaving(): boolean {

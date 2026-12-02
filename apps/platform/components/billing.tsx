@@ -94,9 +94,32 @@ export function BillingGate({ children }: { children: ReactNode }) {
   if (data && data.required && !data.active) return <SubscribeScreen info={data} />;
   return (
     <>
+      {data && <PaymentFailingBanner info={data} />}
       {data && <CallsHeldBanner info={data} />}
       {children}
     </>
+  );
+}
+
+/**
+ * Stripe is still retrying the card (past_due): everything works, but say so on every page before it stops
+ * (review 2026-12-02: the first sign was the whole app locking).
+ */
+function PaymentFailingBanner({ info }: { info: BillingInfo }) {
+  const app = useApp();
+  const { go, busy } = useGoToStripe();
+  if (!info.required || info.status !== "past_due") return null;
+  return (
+    <div role="alert" className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-900 dark:text-amber-300">
+      <span className="flex-1">Your last payment didn&apos;t go through. Stripe will try your card again; update it to keep {app.workspace.name} calling.</span>
+      {info.canManage ? (
+        <button type="button" className="font-medium underline underline-offset-2" disabled={busy !== null} onClick={() => void go("portal")}>
+          {busy ? "Opening…" : "Update card"}
+        </button>
+      ) : (
+        <span>Ask an owner or admin to update it.</span>
+      )}
+    </div>
   );
 }
 
@@ -192,8 +215,19 @@ export function SubscribeScreen({ info }: { info: BillingInfo }) {
         ) : (
           <p className="mt-5 text-sm text-fg-2">Ask an owner or admin of {app.workspace.name} to subscribe.</p>
         )}
+        {/* An ended subscription can still see its invoices (review 2026-12-02: it was locked out of everything). */}
+        {info.canManage && info.hasBillingAccount && !failed && (
+          <button type="button" className="btn-ghost mt-2 w-full justify-center" disabled={busy !== null} onClick={() => void go("portal")}>
+            Invoices and billing
+          </button>
+        )}
         {error && <p className="mt-3 text-sm text-rose-700 dark:text-rose-400">{error}</p>}
       </div>
+      {info.numbersKeptUntil && (
+        <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-900 dark:text-amber-300">
+          Your phone numbers are kept until {day(info.numbersKeptUntil)}. Subscribe again before then to keep them; after that they go back to the phone company.
+        </p>
+      )}
       <p className="mt-3 text-xs text-fg-3">Payments are handled by Stripe. Minutes count phone-call talk time; trying an agent in the browser is free.</p>
     </div>
   );

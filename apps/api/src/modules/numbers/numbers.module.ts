@@ -7,7 +7,7 @@ import { NumberRequestsController } from "./number-requests.controller";
 import { NumbersController } from "./numbers.controller";
 import { SharedLine } from "./shared-line.service";
 
-@Module({ imports: [BillingModule], controllers: [NumbersController, NumberRequestsController], providers: [SharedLine, InboundLine, NumberBuying], exports: [SharedLine, InboundLine] })
+@Module({ imports: [BillingModule], controllers: [NumbersController, NumberRequestsController], providers: [SharedLine, InboundLine, NumberBuying], exports: [SharedLine, InboundLine, NumberBuying] })
 export class NumbersModule implements OnApplicationBootstrap {
   constructor(private readonly inbound: InboundLine, @Inject(ENV) private readonly env: Env) {}
 

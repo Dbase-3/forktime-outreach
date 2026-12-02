@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRequire } from "module";
 
 const require = createRequire(import.meta.url);
@@ -81,7 +81,7 @@ describe("helpers", () => {
   it("keeps only what fits from the wrap-up", () => {
     const cfg = { outcomes: ["booked", "other"] };
     const out = parseWrapUp('Sure: {"outcome":"made_up","summary":"Sam called.","data":{"mood":"Happy","extra":"x"}}', cfg, [{ key: "mood" }]);
-    expect(out).toEqual({ outcome: null, callBack: null, summary: "Sam called.", data: { mood: "Happy" } });
+    expect(out).toEqual({ outcome: null, callBack: null, doNotCall: false, summary: "Sam called.", data: { mood: "Happy" } });
     expect(parseWrapUp("no json", cfg, [])).toBeNull();
   });
 
@@ -424,5 +424,159 @@ describe("calls to a bought number (owner 2026-12-02)", () => {
     expect(isInbound("not json")).toBe(false);
     expect(sipNumbers({ attributes: { "sip.trunkPhoneNumber": "+12125550141", "sip.phoneNumber": "+15125550000" } })).toEqual({ to: "+12125550141", from: "+15125550000" });
     expect(sipNumbers({})).toEqual({ to: "", from: "" });
+  });
+});
+
+describe("silence after the 'still there?' nudge (the SDK says 'away' only once)", () => {
+  const { VOICE } = require("../src/config");
+  const QUIET = VOICE.session.userAwayTimeoutSec * 1000;
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const liveCall = (opts = {}) => {
+    const { call, reports } = makeCall();
+    call.log = { log() {}, warn() {} };
+    call.session = { interrupt() {}, said: [], replies: [], say(text) { this.said.push(text); return { waitForPlayout: async () => undefined }; }, generateReply(o) { this.replies.push(o); return { waitForPlayout: async () => undefined }; }, close: async () => undefined };
+    call.ctx.shutdown = () => {};
+    call.api.flush = async () => {};
+    if (opts.voicemail) call.cfg.voicemail = opts.voicemail;
+    call.onAgentState("listening");
+    return { call, reports };
+  };
+  /** The agent says the nudge: thinking, speaking, then listening again. */
+  const agentSpeaks = (call) => ["thinking", "speaking", "listening"].forEach((s) => call.onAgentState(s));
+  const ended = (reports) => reports.find((e) => e.type === "ended");
+
+  it("silence → one nudge → silence again → the call ends (no second 'away' from the SDK)", async () => {
+    const { call, reports } = liveCall();
+    call.onUserState("away"); // the SDK's one and only "away"
+    expect(call.session.replies.map((r) => r.instructions)).toEqual([expect.stringMatching(/still there/)]);
+    agentSpeaks(call);
+    await vi.advanceTimersByTimeAsync(QUIET - 100);
+    expect(call.ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    await call.finalizing;
+    expect(call.session.replies).toHaveLength(1); // one nudge only
+    expect(ended(reports)).toMatchObject({ endReason: "agent_ended" });
+    expect(call.quietTimer).toBeNull();
+  });
+
+  it("no check while the nudge is being said; the clock starts again once the agent listens", async () => {
+    const { call } = liveCall();
+    call.onUserState("away");
+    call.onAgentState("speaking");
+    await vi.advanceTimersByTimeAsync(QUIET * 3); // a long nudge: still one silence
+    expect(call.silences).toBe(1);
+    expect(call.ended).toBe(false);
+    call.onAgentState("listening");
+    await vi.advanceTimersByTimeAsync(QUIET);
+    expect(call.ended).toBe(true);
+  });
+
+  it("the caller speaking in between starts the count again", async () => {
+    const { call, reports } = liveCall();
+    call.onUserState("away");
+    agentSpeaks(call);
+    await vi.advanceTimersByTimeAsync(QUIET / 2);
+    call.onUserState("speaking"); // "yes, sorry, I'm here"
+    call.onUserState("listening");
+    agentSpeaks(call);
+    await vi.advanceTimersByTimeAsync(QUIET * 3); // ours is off: they're not "away" (the SDK's own timer would say so)
+    expect(call.silences).toBe(0);
+    expect(call.ended).toBe(false);
+    call.onUserState("away"); // a fresh "away" from the SDK: a nudge again, not the end
+    expect(call.session.replies).toHaveLength(2);
+    expect(call.ended).toBe(false);
+    agentSpeaks(call);
+    await vi.advanceTimersByTimeAsync(QUIET);
+    await call.finalizing;
+    expect(ended(reports)).toMatchObject({ endReason: "agent_ended" });
+  });
+
+  it("waiting behind call screening: no nudge, ends as not reached after three quiet spells", async () => {
+    const { call, reports } = liveCall({ voicemail: { action: "leave_message", text: "" } });
+    call.classify = async () => "screening";
+    await call.screenFirstTurn({ textContent: "Hi, if you record your name and reason for calling, I'll see if this person is available." });
+    agentSpeaks(call); // the introduction
+    call.onUserState("away");
+    await vi.advanceTimersByTimeAsync(QUIET);
+    expect(call.silences).toBe(2);
+    expect(call.ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(QUIET);
+    await call.finalizing;
+    expect(call.session.replies.filter((r) => /still there/i.test(r.instructions || ""))).toEqual([]);
+    expect(ended(reports)).toMatchObject({ endReason: "no_answer", outcome: "no_answer" });
+  });
+});
+
+describe("the call's setup doesn't come (the API mid-restart)", () => {
+  const { setupWithRetry, giveUpOnSetup } = require("../src/agent.js");
+  const quiet = { warn() {}, log() {} };
+
+  it("tries three times, waiting 1 s then 2 s, and takes the first that works", async () => {
+    let tries = 0;
+    const waited = [];
+    const api = { setup: async () => { if (++tries < 3) throw new Error("ECONNREFUSED"); return { flow: { name: "x" } }; } };
+    await expect(setupWithRetry(api, { wait: async (ms) => waited.push(ms), log: quiet })).resolves.toEqual({ flow: { name: "x" } });
+    expect(tries).toBe(3);
+    expect(waited).toEqual([1000, 2000]);
+  });
+
+  it("gives up after three tries with the last error", async () => {
+    let tries = 0;
+    const api = { setup: async () => { tries++; throw new Error("502"); } };
+    await expect(setupWithRetry(api, { wait: async () => undefined, log: quiet })).rejects.toThrow("502");
+    expect(tries).toBe(3);
+  });
+
+  const fakes = () => {
+    const done = [];
+    const ctx = { deleteRoom: async () => done.push("room deleted") };
+    const api = { report: async (e) => done.push(e), flush: async () => done.push("flushed") };
+    const sayAndHangUp = async (c) => { done.push("not taking calls"); await c.deleteRoom(); };
+    return { done, ctx, api, sayAndHangUp };
+  };
+  const failed = { type: "ended", outcome: "failed", endReason: "failed", durationSec: 0 };
+
+  it("a caller to our number hears 'not taking calls', is hung up on, and the call is filed as failed", async () => {
+    const { done, ctx, api, sayAndHangUp } = fakes();
+    await giveUpOnSetup({ ctx, api, inbound: true, phone: true, sayAndHangUp, log: quiet });
+    expect(done).toEqual(["not taking calls", "room deleted", expect.objectContaining(failed), "flushed"]);
+  });
+
+  it("a phone we rang is hung up on; a browser call is only filed as failed", async () => {
+    const phone = fakes();
+    await giveUpOnSetup({ ctx: phone.ctx, api: phone.api, inbound: false, phone: true, sayAndHangUp: phone.sayAndHangUp, log: quiet });
+    expect(phone.done).toEqual(["room deleted", expect.objectContaining(failed), "flushed"]);
+    const browser = fakes();
+    await giveUpOnSetup({ ctx: browser.ctx, api: browser.api, inbound: false, phone: false, sayAndHangUp: browser.sayAndHangUp, log: quiet });
+    expect(browser.done).toEqual([expect.objectContaining(failed), "flushed"]);
+  });
+
+  it("never throws, even when hanging up and filing both fail", async () => {
+    const ctx = { deleteRoom: async () => { throw new Error("gone"); } };
+    const api = { report: async () => { throw new Error("down"); }, flush: async () => undefined };
+    await expect(giveUpOnSetup({ ctx, api, inbound: true, phone: true, sayAndHangUp: async () => { throw new Error("tts"); }, log: quiet })).resolves.toBeUndefined();
+  });
+});
+
+describe("they asked not to be called again, then hung up (wrap-up)", () => {
+  it("reads do_not_call from the wrap-up, true only when it says true", () => {
+    const cfg = { outcomes: ["other"] };
+    expect(parseWrapUp('{"outcome":"other","summary":"x","data":{},"call_back":null,"do_not_call":true}', cfg, []).doNotCall).toBe(true);
+    expect(parseWrapUp('{"outcome":"other","summary":"x","data":{},"do_not_call":"yes"}', cfg, []).doNotCall).toBe(false);
+    expect(parseWrapUp('{"outcome":"other","summary":"x","data":{}}', cfg, []).doNotCall).toBe(false);
+  });
+
+  it("the wrap-up's do_not_call goes into the ended event, as end_call's does", async () => {
+    const { call, reports } = makeCall();
+    call.log = { log() {}, warn() {} };
+    call.ctx.shutdown = () => {};
+    call.api.flush = async () => {};
+    call.llm = { chat: async function* () { yield { delta: { content: '{"outcome":"other","summary":"They asked to be taken off the list and hung up.","data":{},"call_back":null,"do_not_call":true}' } }; } };
+    call.onItem({ role: "assistant", textContent: "Hi, it's Mia from Northside." });
+    call.onItem({ role: "user", textContent: "Take me off your list." });
+    await call.closeCall("caller_hung_up");
+    expect(reports.find((e) => e.type === "ended")).toMatchObject({ doNotCall: true, endReason: "caller_hung_up" });
   });
 });

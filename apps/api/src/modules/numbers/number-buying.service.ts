@@ -9,7 +9,7 @@ import { InjectModel } from "@nestjs/mongoose";
 import { Types } from "mongoose";
 import { localNumber, phoneParts } from "@outreach/core/phone";
 import { CARRIER_KIND, KIND_LABEL, extraNumbers, nextNumberIs, type NumberKind } from "@outreach/core/numbers";
-import { PLAN } from "@outreach/core/billing";
+import { NUMBERS_GRACE_DAYS, PLAN, WORKING_STATUSES } from "@outreach/core/billing";
 import { ENV, type Env } from "../../config/env";
 import { ApiError, conflict, notFound, unprocessable } from "../../common/errors";
 import type { M } from "../../db/models";
@@ -63,6 +63,7 @@ export class NumberBuying {
     @Inject(ENV) private readonly env: Env,
     @InjectModel("PhoneNumber") private readonly numbers: M<"PhoneNumber">,
     @InjectModel("Agent") private readonly agents: M<"Agent">,
+    @InjectModel("Workspace") private readonly workspaces: M<"Workspace">,
     private readonly billing: BillingService,
     private readonly inbound: InboundLine,
   ) {}
@@ -224,6 +225,33 @@ export class NumberBuying {
       throw cardRefused("Their card was refused for the extra number, so it wasn't given. It's still on the Telnyx account; try again once they've updated their card.");
     }
     return doc.toObject();
+  }
+
+  /**
+   * Numbers of workspaces whose subscription stopped working NUMBERS_GRACE_DAYS ago go back to the phone company
+   * (review 2026-12-02: they were never released, and Forktime kept paying Telnyx for them). Their agents lose the
+   * number first (release refuses a number in use). Exempt workspaces never lose theirs. Run by the worker's clock.
+   */
+  async releaseLapsed(now = new Date()): Promise<number> {
+    if (!this.on) return 0;
+    const before = new Date(now.getTime() - NUMBERS_GRACE_DAYS * 86_400_000);
+    const lapsed = await this.workspaces.find({ "billing.endedAt": { $lte: before }, "billing.status": { $nin: [...WORKING_STATUSES] }, "billing.exempt": { $ne: true } }, { billing: 1, createdAt: 1 }).lean();
+    let released = 0;
+    for (const w of lapsed) {
+      if (this.billing.exempt(w)) continue;
+      const mine = await this.numbers.find({ workspaceId: w._id, provider: "telnyx", shared: { $ne: true } }, { _id: 1, e164: 1 }).lean();
+      for (const n of mine) {
+        try {
+          await this.agents.updateMany({ workspaceId: w._id, numberId: n._id }, { $set: { numberId: null } });
+          await this.release(w._id, n._id);
+          released++;
+        } catch (err) {
+          this.log.warn(`releasing ${n.e164} of lapsed workspace ${String(w._id)}: ${err instanceof Error ? err.message : err}`);
+        }
+      }
+    }
+    if (released) this.log.log(`released ${released} number(s) of workspaces whose subscription ended over ${NUMBERS_GRACE_DAYS} days ago`);
+    return released;
   }
 
   /** Give a bought number back: Telnyx stops charging, calls to it stop, and the subscription drops an extra number. */

@@ -52,7 +52,14 @@ export interface BillingInfo {
   numbers: { included: number; extra: number };
   /** Owners and admins can subscribe and manage billing. */
   canManage: boolean;
+  /** There's a Stripe customer: invoices can be seen (the portal) even with no subscription now. */
+  hasBillingAccount?: boolean;
+  /** The subscription ended: its own phone numbers are kept until then (ISO), then given back to the phone company. */
+  numbersKeptUntil?: string | null;
 }
+
+/** Days a workspace keeps its own phone numbers after its subscription ends (review 2026-12-02: they were never given back). */
+export const NUMBERS_GRACE_DAYS = 7;
 
 export const minutesOf = (seconds: number) => Math.ceil(Math.max(0, seconds) / 60);
 /** Whole minutes left this period (0 once used up). */

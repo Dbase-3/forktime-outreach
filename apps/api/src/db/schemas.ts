@@ -65,6 +65,8 @@ export const WorkspaceSchema = new Schema(
       periodEnd: Date,
       cancelAtPeriodEnd: { type: Boolean, default: false },
       extraNumbers: { type: Number, default: 0 },
+      /** When the subscription stopped working (canceled, expired, unpaid); cleared when one works again. Bought numbers are released NUMBERS_GRACE_DAYS later. */
+      endedAt: Date,
       /** The minutes email this period already got ("low" at 80%, "out" used up), so each goes once (MinutesAlerts). */
       minutesAlert: { periodStart: Date, level: String },
     },
@@ -364,6 +366,8 @@ export const EnrollmentSchema = new Schema(
     waitReason: { type: String, default: "" },
     // "Call now" (owner 2026-12-01): ring at the next tick, skipping the campaign's hours and the weekly limit once.
     callNow: { type: Boolean, default: false },
+    /** A call-back missed by more than an hour: held for the campaign's hours, and kept to them even when a restart or Resume re-checks waits (review 2026-12-02: it rang at night). */
+    respectHours: { type: Boolean, default: false },
   },
   opts,
 );

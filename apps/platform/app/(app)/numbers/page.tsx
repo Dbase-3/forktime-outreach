@@ -12,7 +12,7 @@ import { relativeTime } from "@outreach/core/format";
 import { numberOwner } from "@outreach/core/numbers";
 import { releaseNumber } from "@/lib/actions";
 import { takePickRequest } from "@/lib/pick-number";
-import { me, useApp } from "@/lib/store";
+import { me, useApp, useCanManage } from "@/lib/store";
 import { PLAN, money } from "@outreach/core/billing";
 import { useBilling } from "@/components/billing";
 import { GetNumber, byUse, describeNumber } from "@/components/numbers/number-picker";
@@ -27,11 +27,13 @@ export default function NumbersPage() {
   const [released, setReleased] = useState<string | null>(null);
   const [added, setAdded] = useState<string | null>(null);
   const mine = app.numbers.filter((n) => n.real).length;
+  // Getting and releasing numbers is for owners and admins (the API answers 403 to members).
+  const canManage = useCanManage();
 
   // After Checkout, and from Home's "Pick your phone number": open Get a number.
   useEffect(() => {
-    if (takePickRequest()) setGetting(true);
-  }, []);
+    if (takePickRequest() && canManage) setGetting(true);
+  }, [canManage]);
   const numbers = [...app.numbers].sort(byUse);
   const free = numbers.filter((n) => !numberOwner(app.flows, n.id)).length;
   // What each of your own numbers costs: the oldest comes with the plan, the rest are extra (none for workspaces that don't pay).
@@ -49,11 +51,11 @@ export default function NumbersPage() {
         actions={
           <>
             {me()?.team && <Link href="/numbers/requests" className="btn-ghost"><Inbox size={14} /> Requests (team)</Link>}
-            <button type="button" className="btn-primary" onClick={() => setGetting(true)}><Plus size={14} /> Get a number</button>
+            {canManage && <button type="button" className="btn-primary" onClick={() => setGetting(true)}><Plus size={14} /> Get a number</button>}
           </>
         }
       />
-      <Sheet open={getting} onClose={() => setGetting(false)} title={picking ? "Pick your phone number" : "Get a number"}>
+      <Sheet open={getting && canManage} onClose={() => setGetting(false)} title={picking ? "Pick your phone number" : "Get a number"}>
         {picking && (
           <p className="mb-4 rounded-lg bg-accent/10 px-3 py-2.5 text-sm text-fg-2">
             {billing?.active ? "You're subscribed. " : ""}Your plan comes with one phone number, at no extra charge. Pick where it&apos;s from; it makes and answers calls for the agent you give it to.
@@ -78,7 +80,12 @@ export default function NumbersPage() {
       )}
       {released &&<p className="mb-3 text-sm text-rose-700 dark:text-rose-400" role="alert">{released}</p>}
       {numbers.length === 0 ? (
-        <EmptyState icon={<Phone size={20} />} title="No numbers yet" body="Get your first number: it comes with your plan." action={<button type="button" className="btn-primary" onClick={() => setGetting(true)}><Plus size={14} /> Get a number</button>} />
+        <EmptyState
+          icon={<Phone size={20} />}
+          title="No numbers yet"
+          body={canManage ? "Get your first number: it comes with your plan." : "An owner or admin of this workspace can get one."}
+          action={canManage ? <button type="button" className="btn-primary" onClick={() => setGetting(true)}><Plus size={14} /> Get a number</button> : undefined}
+        />
       ) : (
         <>
           <p className="mb-2 text-xs text-fg-3">{numbers.length} {numbers.length === 1 ? "number" : "numbers"} · {free} not in use</p>
@@ -106,7 +113,7 @@ export default function NumbersPage() {
                       </td>
                       <td className="hidden px-4 py-3 text-fg-3 sm:table-cell">{relativeTime(n.addedAt)}</td>
                       <td className="px-2 py-3 text-right">
-                        {!owner && !n.shared && (
+                        {canManage && !owner && !n.shared && (
                           <Popover
                             align="end"
                             className="w-64"

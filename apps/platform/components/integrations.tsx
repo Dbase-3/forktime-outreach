@@ -10,7 +10,8 @@ import { CATEGORIES, integrationInfo, logoUrl, type IntegrationInfo } from "@out
 import { BOOKING_CALENDARS } from "@outreach/core/calendar";
 import { connectIntegration, connectWithKey, disconnectIntegration, eventTypesOf, setEventType, type EventTypeOption } from "@/lib/actions";
 import { ApiError } from "@/lib/api";
-import { useApp } from "@/lib/store";
+import { useApp, useCanManage } from "@/lib/store";
+import { Confirm } from "./confirm";
 import { Sheet } from "./ui";
 
 export function IntegrationLogo({ info, size = "md" }: { info: IntegrationInfo; size?: "sm" | "md" | "lg" }) {
@@ -32,6 +33,8 @@ export function IntegrationLogo({ info, size = "md" }: { info: IntegrationInfo; 
 
 export function ConnectSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
   const { integrations } = useApp();
+  // Connecting, disconnecting and picking the calendar are for owners and admins (the API answers 403 to members).
+  const canManage = useCanManage();
   const info = id ? integrationInfo(id) : undefined;
   const conn = info ? integrations.find((i) => i.id === info.id && i.connected) : undefined;
   const [account, setAccount] = useState("");
@@ -43,24 +46,35 @@ export function ConnectSheet({ id, onClose }: { id: string | null; onClose: () =
   const ready = Boolean(info?.apiKey) && apiKey.trim().length >= 8 && (!info?.apiKey?.account || info.apiKey.account.optional || accountId.trim().length > 0);
   const connect = async () => {
     if (!info) return;
-    if (!info.apiKey) {
-      void connectIntegration(info.id, account.trim() || `${info.name} account`);
-      setAccount("");
-      return;
-    }
     setBusy(true);
     setError("");
     try {
-      await connectWithKey(info.id, apiKey.trim(), accountId.trim() || undefined);
-      setApiKey("");
-      setAccountId("");
+      if (info.apiKey) {
+        await connectWithKey(info.id, apiKey.trim(), accountId.trim() || undefined);
+        setApiKey("");
+        setAccountId("");
+      } else {
+        await connectIntegration(info.id, account.trim() || `${info.name} account`);
+        setAccount("");
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : `Couldn't reach ${info.name}. Try again.`);
     } finally {
       setBusy(false);
     }
   };
-  const disconnect = () => info && void disconnectIntegration(info.id);
+  const disconnect = async () => {
+    if (!info) return;
+    setBusy(true);
+    setError("");
+    try {
+      await disconnectIntegration(info.id);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : `Couldn't disconnect ${info.name}. Try again.`);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <Sheet
@@ -69,8 +83,17 @@ export function ConnectSheet({ id, onClose }: { id: string | null; onClose: () =
       title={info?.name ?? ""}
       footer={
         info &&
-        (conn ? (
-          <button type="button" className="btn-ghost w-full text-rose-600 hover:bg-rose-500/10" onClick={disconnect}>Disconnect</button>
+        (!canManage ? (
+          <p className="text-center text-sm text-fg-3">Only owners and admins can connect or disconnect tools.</p>
+        ) : conn ? (
+          <Confirm
+            trigger={<button type="button" className="btn-ghost w-full text-rose-700 hover:bg-rose-500/10 dark:text-rose-400" disabled={busy}>{busy ? <Loader2 size={15} className="animate-spin" /> : null} Disconnect</button>}
+            title={`Disconnect ${info.name}?`}
+            body={`Agents' steps that use ${info.name} (booking, looking up or saving to it) stop working on calls until it's connected again.`}
+            action="Disconnect"
+            danger
+            onConfirm={() => void disconnect()}
+          />
         ) : (
           <button type="button" className="btn-primary w-full" onClick={() => void connect()} disabled={busy || (Boolean(info.apiKey) && !ready)}>
             {busy ? (
@@ -108,8 +131,8 @@ export function ConnectSheet({ id, onClose }: { id: string | null; onClose: () =
               ))}
             </ul>
           </div>
-          {conn && info.apiKey && (BOOKING_CALENDARS as readonly string[]).includes(info.id) && <EventTypePicker provider={info.id} current={conn.eventType ?? null} />}
-          {!conn && info.apiKey && (
+          {conn && info.apiKey && (BOOKING_CALENDARS as readonly string[]).includes(info.id) && <EventTypePicker provider={info.id} current={conn.eventType ?? null} readOnly={!canManage} />}
+          {canManage && !conn && info.apiKey && (
             <label className="block">
               <span className="label">{info.apiKey.label}</span>
               <input
@@ -125,7 +148,7 @@ export function ConnectSheet({ id, onClose }: { id: string | null; onClose: () =
               <span className="hint block">{info.apiKey.help} It&rsquo;s checked with {info.name} and stored encrypted.</span>
             </label>
           )}
-          {!conn && info.apiKey?.account && (
+          {canManage && !conn && info.apiKey?.account && (
             <label className="block">
               <span className="label">{info.apiKey.account.label}</span>
               <input
@@ -140,8 +163,8 @@ export function ConnectSheet({ id, onClose }: { id: string | null; onClose: () =
               <span className="hint block">{info.apiKey.account.help}</span>
             </label>
           )}
-          {!conn && error && <p className="text-sm text-rose-700 dark:text-rose-300">{error}</p>}
-          {!conn && !info.apiKey && (
+          {error && <p className="text-sm text-rose-700 dark:text-rose-300" role="alert">{error}</p>}
+          {canManage && !conn && !info.apiKey && (
             <label className="block">
               <span className="label">{info.id === "webhook" ? "Send each call to" : "Account"}</span>
               <input className={clsx("field", info.id === "webhook" && "font-mono")} value={account} onChange={(e) => setAccount(e.target.value)} placeholder={info.id === "webhook" ? "https://your-server.com/calls" : `Your ${info.name} account`} />
@@ -155,7 +178,7 @@ export function ConnectSheet({ id, onClose }: { id: string | null; onClose: () =
 }
 
 /** Which event type calls book into (a connected calendar). */
-function EventTypePicker({ provider, current }: { provider: string; current: { id: string | number; name: string; minutes: number } | null }) {
+function EventTypePicker({ provider, current, readOnly }: { provider: string; current: { id: string | number; name: string; minutes: number } | null; readOnly: boolean }) {
   const [types, setTypes] = useState<EventTypeOption[] | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -179,7 +202,7 @@ function EventTypePicker({ provider, current }: { provider: string; current: { i
           <Loader2 size={14} className="animate-spin" /> {current ? current.name : "Loading your event types…"}
         </div>
       ) : (
-        <select className="field" value={String(current?.id ?? "")} onChange={(e) => pick((types ?? []).find((t) => String(t.id) === e.target.value)?.id ?? e.target.value)} disabled={!types?.length}>
+        <select className="field" value={String(current?.id ?? "")} onChange={(e) => pick((types ?? []).find((t) => String(t.id) === e.target.value)?.id ?? e.target.value)} disabled={readOnly || !types?.length}>
           {!current && <option value="">Pick a calendar</option>}
           {(types ?? []).map((t) => (
             <option key={t.id} value={t.id}>

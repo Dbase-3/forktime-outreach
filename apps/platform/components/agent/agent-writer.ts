@@ -4,6 +4,7 @@
 // rebuild just its workflow from its instructions.
 
 import { useRef, useState } from "react";
+import { currentWorkspace } from "@/lib/api";
 import type { DraftParts, DraftRequest } from "@outreach/core/agent-draft";
 import type { AppState, Step } from "@outreach/core/types";
 
@@ -23,7 +24,8 @@ export function useAgentWriter() {
     setError(null);
     last.current = null;
     try {
-      const res = await fetch("/api/agents/generate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(req) });
+      // The route checks the session and this workspace's subscription with the API (lib/server/payer.ts).
+      const res = await fetch("/api/agents/generate", { method: "POST", headers: { "content-type": "application/json", "x-workspace": currentWorkspace() ?? "" }, body: JSON.stringify(req) });
       const body = (await res.json().catch(() => ({}))) as T & { error?: string };
       if (!res.ok) {
         last.current = body.error ?? "Something went wrong. Try again.";

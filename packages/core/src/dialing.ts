@@ -35,6 +35,13 @@ area("America/Phoenix", "480 520 602 623 928");
 // US Pacific
 area("America/Los_Angeles", "206 209 213 253 279 310 323 341 350 360 408 415 424 425 442 503 509 510 530 559 562 564 619 626 628 650 657 661 669 702 707 714 725 747 760 775 805 818 820 831 840 858 909 916 925 935 949 951 971");
 area("Pacific/Honolulu", "808");
+// Single-zone codes the lists above missed (review 2026-12-02: an Oklahoma City lead fell back to the workspace's
+// zone and could be called at night). Split codes (ID 208/986, FL 850/448, NE 308, TN 423's edges) stay out on purpose:
+// a number there falls back to the workspace's zone, as before.
+area("America/New_York", "220 231 252 260 269 317 336 419 463 502 517 574 616 743 765 859 865");
+area("America/Chicago", "228 270 274 316 364 402 405 531 534 539 557 620 629 659 785 806 931 938 985");
+area("America/Los_Angeles", "458 541");
+
 area("America/Anchorage", "907");
 // Canada
 area("America/Toronto", "226 249 263 289 343 354 365 367 382 416 418 437 438 450 468 514 519 548 579 581 613 647 683 705 742 753 819 873 905");

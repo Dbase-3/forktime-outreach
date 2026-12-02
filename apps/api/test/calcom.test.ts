@@ -187,4 +187,13 @@ describe("changing a booking the caller already has", () => {
     expect((await signedPost(`/runtime/calls/${callId}/calendar/change`, { change: "cancel", id: "bk_moved", reason: "can't make it" }).expect(200)).body).toMatchObject({ ok: true, text: "Cancelled." });
     expect(changes.at(-1)).toEqual({ path: "/v2/bookings/bk_moved/cancel", body: { cancellationReason: "can't make it" } });
   });
+
+  it("won't look up bookings by an email the caller just says (someone else's bookings stay private, review 2026-12-02)", async () => {
+    const { callId } = await bookingCall(true);
+    const res = (await signedPost(`/runtime/calls/${callId}/calendar/mine`, { email: "someone.else@example.com" }).expect(200)).body.text;
+    expect(res).toMatch(/only be found by the number they're calling from or the email already on file/);
+    expect(res).not.toContain("bk_");
+    // Nothing found that way can be changed either.
+    expect((await signedPost(`/runtime/calls/${callId}/calendar/change`, { change: "cancel", id: "bk_other" }).expect(200)).body).toMatchObject({ ok: false });
+  });
 });

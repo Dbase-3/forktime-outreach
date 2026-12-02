@@ -115,6 +115,9 @@ export class NumbersController {
       return { released: true };
     }
     if (await this.numbers.exists({ _id, workspaceId: ctx.workspaceId, shared: true })) throw unprocessable("The Lisna line can't be removed.");
+    // A real number can only go back through the phone company and Stripe (review 2026-12-02: deleting it here left it
+    // on Telnyx, still paid for, and the extra-number charge unchanged).
+    if (await this.numbers.exists({ _id, workspaceId: ctx.workspaceId, provider: "telnyx" })) throw unprocessable("Phone numbers can't be released right now. Try again later, or ask us to release it.");
     const user = await this.agents.findOne({ workspaceId: ctx.workspaceId, numberId: _id, deletedAt: null }).lean();
     if (user) throw conflict(`${(user.draft as { name: string }).name} uses this number. Give it another number first.`);
     const res = await this.numbers.deleteOne({ _id, workspaceId: ctx.workspaceId });

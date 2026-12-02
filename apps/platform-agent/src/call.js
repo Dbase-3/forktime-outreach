@@ -110,6 +110,7 @@ class PlatformCall {
     this.agentSpokeLast = false;
     this.startedAt = null;
     this.timers = new Set();
+    this.quietTimer = null;
     this.lines = [];
     this.awaitingPhone = false;
     this.phoneFragments = [];
@@ -303,19 +304,8 @@ class PlatformCall {
     });
 
     this.session.on(Events.ConversationItemAdded, (e) => this.onItem(e.item));
-    this.session.on(Events.UserStateChanged, (e) => {
-      this.userState = e.newState;
-      if (e.newState === "speaking" && this.callerSpeechStart == null) this.callerSpeechStart = this.secondsIn();
-      if (e.newState === "speaking") this.silences = 0;
-      if (e.newState === "away") this.onSilence();
-    });
-    this.session.on(Events.AgentStateChanged, (e) => {
-      this.agentState = e.newState;
-      if (e.newState !== "speaking") return;
-      if (this.agentSpeechStart == null) this.agentSpeechStart = this.secondsIn();
-      // Anything heard before the agent spoke (a cough, an "mm") isn't the start of their next line.
-      if (this.userState !== "speaking") this.callerSpeechStart = null;
-    });
+    this.session.on(Events.UserStateChanged, (e) => this.onUserState(e.newState));
+    this.session.on(Events.AgentStateChanged, (e) => this.onAgentState(e.newState));
     this.session.on(Events.FunctionToolsExecuted, () => this.runPending());
     // Where each turn's time goes (PLATFORM_METRICS=1): end of their words → transcript → model → voice.
     if (process.env.PLATFORM_METRICS) {
@@ -339,6 +329,49 @@ class PlatformCall {
       // ElevenLabs' timings left playout unfinished (the outreach agent does the same).
       outputOptions: { audioSampleRate: 16000, audioNumChannels: 1, syncTranscription: false },
     });
+  }
+
+  onUserState(state) {
+    this.userState = state;
+    if (state === "speaking" && this.callerSpeechStart == null) this.callerSpeechStart = this.secondsIn();
+    if (state === "speaking") this.silences = 0;
+    if (state === "away") {
+      this.onSilence();
+      this.armQuietTimer();
+    } else this.clearQuietTimer();
+  }
+
+  onAgentState(state) {
+    this.agentState = state;
+    // Our quiet timer only runs while the agent listens: a nudge being said isn't silence.
+    if (state === "listening") this.armQuietTimer();
+    else this.clearQuietTimer();
+    if (state !== "speaking") return;
+    if (this.agentSpeechStart == null) this.agentSpeechStart = this.secondsIn();
+    // Anything heard before the agent spoke (a cough, an "mm") isn't the start of their next line.
+    if (this.userState !== "speaking") this.callerSpeechStart = null;
+  }
+
+  /**
+   * The SDK says "away" only once: it arms its timer only when both sides are "listening", and the user
+   * stays "away" after the first one, so after the "still there?" nudge nothing more came and a silent
+   * call stayed open to the time limit (~15 min, billed). While they're away and the agent listens, this
+   * checks again every userAwayTimeoutSec: the next quiet spell ends the call (three while screening).
+   */
+  armQuietTimer() {
+    this.clearQuietTimer();
+    if (this.ended || this.userState !== "away" || this.agentState !== "listening") return;
+    this.quietTimer = setTimeout(() => {
+      this.quietTimer = null;
+      if (this.ended || this.userState !== "away" || this.agentState !== "listening") return;
+      void this.onSilence();
+      this.armQuietTimer();
+    }, VOICE.session.userAwayTimeoutSec * 1000);
+  }
+
+  clearQuietTimer() {
+    if (this.quietTimer) clearTimeout(this.quietTimer);
+    this.quietTimer = null;
   }
 
   secondsIn() {
@@ -685,6 +718,7 @@ class PlatformCall {
   async closeCall(endReason) {
     this.ended = true;
     for (const t of this.timers) clearTimeout(t);
+    this.clearQuietTimer();
     // A phone call: hang the phone up now (owner 2026-11-28: the page said "call ended" but the phone
     // stayed connected to an empty room). Deleting the room ends it for everyone; filing goes on.
     if (this.isPhone && typeof this.ctx.deleteRoom === "function") await this.ctx.deleteRoom().catch((err) => this.log.warn(`[Call] hang-up: ${err.message}`));
@@ -704,6 +738,8 @@ class PlatformCall {
         }
         filed = { outcome: (filed && filed.outcome) || wrapped.outcome || "other", summary: (filed && filed.summary) || wrapped.summary || "" };
         if (!this.callBack && wrapped.callBack && filed.outcome === "call_back_later") this.callBack = wrapped.callBack;
+        // They asked not to be called again and hung up before end_call: the same as end_call's do_not_call.
+        if (wrapped.doNotCall) this.doNotCall = true;
       }
     }
     // Call screening answered and the person never came on: not reached (the campaign tries again).

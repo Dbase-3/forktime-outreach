@@ -408,7 +408,9 @@ export class VoiceService {
   private async optOut(call: { _id: Types.ObjectId; workspaceId: Types.ObjectId; direction?: string | null; fromNumber?: string | null; toNumber?: string | null; contactId?: Types.ObjectId | null }): Promise<string | null> {
     const e164 = theirNumber(call);
     if (!e164) return null;
-    await this.workspaces.updateOne({ _id: call.workspaceId }, { $addToSet: { "settings.doNotCall": e164 } });
+    // The version moves on too: a Settings tab opened before this call can't save over it (its save gets 409 stale
+    // and takes this copy). Without it, the next Settings save replaced the list and lost the opt-out (review 2026-12-02).
+    await this.workspaces.updateOne({ _id: call.workspaceId }, { $addToSet: { "settings.doNotCall": e164 }, $inc: { version: 1 } });
     await this.optOuts.create({ workspaceId: call.workspaceId, e164, callId: call._id, source: "call" });
     const people = await this.contacts.find({ workspaceId: call.workspaceId, phoneE164: e164 }, { _id: 1 }).lean();
     const ids = [...new Set([...people.map((p) => String(p._id)), ...(call.contactId ? [String(call.contactId)] : [])])].map((x) => new Types.ObjectId(x));
@@ -527,13 +529,17 @@ export class VoiceService {
     const { email } = parse(z.object({ email: z.string().trim().email().max(200).optional().or(z.literal("")) }), body ?? {});
     const { call, timeZone, cal } = await this.bookingContext(callId);
     if (!cal) return { text: "The calendar isn't connected. Say the team will help with their booking." };
-    const contact = call.contactId ? await this.contacts.findOne({ _id: call.contactId, workspaceId: call.workspaceId }, { name: 1, phoneE164: 1, email: 1 }).lean() : null;
-    const person = personOf({ contact, saved: (call.saved ?? {}) as Record<string, string>, fromNumber: theirNumber(call) });
-    const who = { phone: person.phone, email: email || person.email };
-    if (!who.phone && !who.email) return { text: "There's no phone number on this call to look them up by. Ask for the email address they booked with, then call find_booking with it." };
+    // Only what proves who they are (review 2026-12-02: saying someone else's email or number listed, moved or
+    // cancelled their bookings): the line they're on (caller ID, or the number we rang) and the email already on
+    // file for this contact. Nothing they say on the call widens the search.
+    const contact = call.contactId ? await this.contacts.findOne({ _id: call.contactId, workspaceId: call.workspaceId }, { email: 1 }).lean() : null;
+    const onFile = contact?.email?.trim().toLowerCase() || undefined;
+    if (email && email.trim().toLowerCase() !== onFile) return { text: "Bookings can only be found by the number they're calling from or the email already on file for them, to keep other people's bookings private. Say the team will help with that booking." };
+    const who = { phone: theirNumber(call) ?? undefined, email: onFile };
+    if (!who.phone && !who.email) return { text: "Their number is hidden, so their bookings can't be looked up on this call. Say the team will help with their booking." };
     try {
       const found = (await cal.client.upcoming(cal.eventType.id, who)).slice(0, 5);
-      if (!found.length) return { text: `No upcoming booking under ${[who.phone && "this phone number", who.email].filter(Boolean).join(" or ")}.${who.email ? "" : " Ask for the email address they booked with and try again."}` };
+      if (!found.length) return { text: `No upcoming booking under ${[who.phone && "the number they're calling from", who.email && "the email on file for them"].filter(Boolean).join(" or ")}. Say the team will help if they booked another way.` };
       await this.calls.updateOne({ _id: callId }, { $addToSet: { bookingRefs: { $each: found.map((b) => b.id) } } });
       return { text: `Their upcoming bookings (${zoneName(timeZone)} time), with the value for each in brackets:\n${found.map((b) => `- ${whenLabel(b.start, timeZone)} [${b.id}]`).join("\n")}` };
     } catch (err) {

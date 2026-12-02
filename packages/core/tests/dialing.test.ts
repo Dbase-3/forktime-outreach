@@ -109,6 +109,9 @@ describe("call-backs (owner 2026-12-01)", () => {
   });
   it("the zone comes from their number when it has one", () => {
     expect(zoneOfNumber("+12125550147", "Asia/Karachi")).toBe("America/New_York");
+    // Codes the table missed before (review 2026-12-02): Oklahoma City, Wichita, Omaha, Indianapolis, Louisville, Grand Rapids.
+    expect(["+14055550100", "+13165550100", "+14025550100"].map((n) => zoneOfNumber(n, "Asia/Karachi"))).toEqual(["America/Chicago", "America/Chicago", "America/Chicago"]);
+    expect(["+13175550100", "+15025550100", "+16165550100"].map((n) => zoneOfNumber(n, "Asia/Karachi"))).toEqual(["America/New_York", "America/New_York", "America/New_York"]);
     expect(zoneOfNumber("+923001234567", "UTC")).toBe("Asia/Karachi");
     expect(zoneOfNumber("+14155550100", "UTC")).toBe("America/Los_Angeles");
     expect(zoneOfNumber(null, "Asia/Karachi")).toBe("Asia/Karachi");

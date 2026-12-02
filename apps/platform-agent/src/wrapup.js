@@ -5,7 +5,8 @@
 // outcome if none was filed, and any listen-for fields still missing.
 // Everything it returns is checked; anything that doesn't fit is dropped.
 // A call that ended on "call me back in an hour" also gets the time they asked
-// for (owner 2026-12-01: Aadeel hung up after asking twice, and nobody called back).
+// for (owner 2026-12-01: Aadeel hung up after asking twice, and nobody called back), and
+// "don't call me again" said before they hung up puts them on the do-not-call list, as end_call's do_not_call does.
 
 const { timeNow } = require("@outreach/core/call-instructions");
 
@@ -17,8 +18,9 @@ function wrapUpPrompt(lines, cfg, fields) {
 ${transcript}
 
 Reply with one JSON object and nothing else, however little was said:
-{"outcome": one of ${JSON.stringify(cfg.outcomes)}, "summary": two short factual sentences about who they were and what happened, "data": {${wanted}}, "call_back": null}
+{"outcome": one of ${JSON.stringify(cfg.outcomes)}, "summary": two short factual sentences about who they were and what happened, "data": {${wanted}}, "call_back": null, "do_not_call": false}
 Use only what was said. If they hung up before anything was settled, the outcome is "other".
+"do_not_call" is true only if they asked not to be called again, in any words (stop calling me, take me off your list, don't ring this number): they will never be called again. A plain "not interested" or "not now" is not that: false.
 If they asked to be called back, the outcome is "call_back_later", and if they said when, "call_back" is {"in_minutes": a number} for a length of time ("in an hour" = 60) or {"at": "YYYY-MM-DD HH:MM"} for a day or clock time, their time. ${timeNow(cfg.theirZone || cfg.flow.timezone || "UTC")}`;
 }
 
@@ -42,6 +44,7 @@ function parseWrapUp(reply, cfg, fields) {
   return {
     outcome: cfg.outcomes.includes(raw.outcome) ? raw.outcome : null,
     callBack: callBackOf(raw.call_back),
+    doNotCall: raw.do_not_call === true,
     summary: typeof raw.summary === "string" ? raw.summary.trim().slice(0, 1200) : null,
     data,
   };

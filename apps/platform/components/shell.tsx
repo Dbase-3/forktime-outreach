@@ -5,7 +5,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { BarChart3, BookOpen, Home, Megaphone, Monitor, Moon, MoreHorizontal, Phone, PhoneCall, Plug, Search, Settings, Sun, Users, Workflow, type LucideIcon } from "lucide-react";
+import { BarChart3, BookOpen, Home, LogOut, Megaphone, Monitor, Moon, MoreHorizontal, Phone, PhoneCall, Plug, Plus, Search, Settings, Sun, Users, Workflow, type LucideIcon } from "lucide-react";
 import { LisnaLogo } from "./brand";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -202,20 +202,31 @@ function ThemeSwitch() {
   );
 }
 
-/** The workspace, a switcher when there's more than one, and sign out. */
-function WorkspaceCard() {
-  const { settings, numbers, flows, workspace } = useApp();
-  const saving = useSaving();
+/** Switching workspace and signing out: the sidebar's workspace card and the phones' More sheet both use these. */
+function useWorkspaceActions() {
   const queries = useQueryClient();
   const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const mine = me()?.workspaces ?? [];
   const signOut = async () => {
     await flush();
     await request("/auth/logout", { method: "POST" });
     queries.clear();
     router.replace("/sign-in");
   };
+  const switchTo = async (id: string) => {
+    await flush();
+    queries.clear();
+    await loadWorkspace(id);
+    router.push("/");
+  };
+  return { mine: me()?.workspaces ?? [], email: me()?.user.email ?? "", signOut, switchTo };
+}
+
+/** The workspace, a switcher when there's more than one, and sign out. */
+function WorkspaceCard() {
+  const { settings, numbers, flows, workspace } = useApp();
+  const saving = useSaving();
+  const [open, setOpen] = useState(false);
+  const { mine, email, signOut, switchTo } = useWorkspaceActions();
   return (
     <div className="relative">
       <button type="button" onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2.5 rounded-lg p-2 text-left transition-colors hover:bg-subtle" aria-expanded={open}>
@@ -238,12 +249,9 @@ function WorkspaceCard() {
                   key={w.id}
                   type="button"
                   className={clsx("flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted", w.id === workspace.id && "font-medium")}
-                  onClick={async () => {
+                  onClick={() => {
                     setOpen(false);
-                    await flush();
-                    queries.clear();
-                    await loadWorkspace(w.id);
-                    router.push("/");
+                    void switchTo(w.id);
                   }}
                 >
                   {w.name}
@@ -255,7 +263,7 @@ function WorkspaceCard() {
           )}
           <Link href="/settings" onClick={() => setOpen(false)} className="block rounded-md px-2 py-1.5 text-sm hover:bg-muted">Settings and team</Link>
           <Link href="/welcome" onClick={() => setOpen(false)} className="block rounded-md px-2 py-1.5 text-sm hover:bg-muted">New workspace</Link>
-          <button type="button" onClick={() => void signOut()} className="block w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted">Sign out <span className="text-fg-3">· {me()?.user.email}</span></button>
+          <button type="button" onClick={() => void signOut()} className="block w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted">Sign out <span className="text-fg-3">· {email}</span></button>
         </div>
       )}
     </div>
@@ -368,16 +376,73 @@ function BottomTabs() {
         </div>
       </nav>
       <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title="More">
-        <div className="card divide-y divide-line overflow-hidden">
-          {extras.map(({ href, label, icon: Icon }) => (
-            <Link key={href} href={href} className={clsx("flex h-12 items-center gap-3 px-4 text-base", isActive(pathname, href) ? "bg-subtle font-medium" : "")}>
-              <Icon size={17} className="text-fg-3" />
-              {label}
-            </Link>
-          ))}
+        <div className="space-y-5">
+          <div className="card divide-y divide-line overflow-hidden">
+            {extras.map(({ href, label, icon: Icon }) => (
+              <Link key={href} href={href} className={clsx("flex h-12 items-center gap-3 px-4 text-base", isActive(pathname, href) ? "bg-subtle font-medium" : "")}>
+                <Icon size={17} className="text-fg-3" />
+                {label}
+              </Link>
+            ))}
+          </div>
+          <MoreWorkspace onDone={() => setMoreOpen(false)} />
         </div>
       </Sheet>
     </>
+  );
+}
+
+/** Phones have no sidebar: the More sheet carries the workspace card's switcher, New workspace and Sign out. */
+function MoreWorkspace({ onDone }: { onDone: () => void }) {
+  const { settings, workspace } = useApp();
+  const { mine, email, signOut, switchTo } = useWorkspaceActions();
+  if (!workspace.id) return null;
+  const others = mine.filter((w) => w.id !== workspace.id);
+  const initial = (name: string) => (
+    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line bg-surface text-xs font-semibold text-fg-2">{name.slice(0, 1).toUpperCase()}</span>
+  );
+  const current = settings.businessName || workspace.name;
+  return (
+    <div>
+      <div className="eyebrow mb-1.5 px-1">Workspace</div>
+      <div className="card divide-y divide-line overflow-hidden">
+        <div className="flex h-12 items-center gap-3 bg-subtle px-4 text-base font-medium">
+          {initial(current)}
+          <span className="min-w-0 flex-1 truncate">{current}</span>
+          <span className="text-sm font-normal text-fg-3">current</span>
+        </div>
+        {others.map((w) => (
+          <button
+            key={w.id}
+            type="button"
+            className="flex h-12 w-full items-center gap-3 px-4 text-left text-base"
+            onClick={() => {
+              onDone();
+              void switchTo(w.id);
+            }}
+          >
+            {initial(w.name)}
+            <span className="min-w-0 flex-1 truncate">{w.name}</span>
+            <span className="text-sm text-fg-3">Switch</span>
+          </button>
+        ))}
+        <Link href="/welcome" className="flex h-12 items-center gap-3 px-4 text-base">
+          <Plus size={17} className="text-fg-3" />
+          New workspace
+        </Link>
+        <button
+          type="button"
+          className="flex h-12 w-full items-center gap-3 px-4 text-left text-base"
+          onClick={() => {
+            onDone();
+            void signOut();
+          }}
+        >
+          <LogOut size={17} className="text-fg-3" />
+          <span className="min-w-0 flex-1 truncate">Sign out{email && <span className="text-fg-3"> · {email}</span>}</span>
+        </button>
+      </div>
+    </div>
   );
 }
 

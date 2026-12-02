@@ -42,6 +42,7 @@ import { storeValue } from "../contacts/typed-fields";
 import { JobsService } from "../jobs/jobs.service";
 import { BillingService } from "../billing/billing.service";
 import { SharedLine } from "../numbers/shared-line.service";
+import { NumberBuying } from "../numbers/number-buying.service";
 import { VoiceService } from "../voice/voice.service";
 
 /** Sends one webhook request (the SSRF-guarded HTTPS client in real life; tests swap in a fake). */
@@ -78,6 +79,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger("Campaigns");
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
+  private lastNumberSweep = 0;
   /** Swapped by the tests for a fake. */
   dialer: Dialer = { place: (o) => this.voice.ring(o) };
   /** The clock (the load test runs days in seconds). */
@@ -97,6 +99,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     private readonly data: WorkspaceData,
     private readonly voice: VoiceService,
     private readonly line: SharedLine,
+    private readonly buying: NumberBuying,
     private readonly jobs: JobsService,
     private readonly billing: BillingService,
     private readonly changes: ContactChanges,
@@ -176,6 +179,11 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     this.busy = true;
     try {
       await this.recover(now);
+      // Hourly: numbers of subscriptions that ended over a week ago go back to the phone company.
+      if (now.getTime() - this.lastNumberSweep >= 3_600_000) {
+        this.lastNumberSweep = now.getTime();
+        await this.buying.releaseLapsed(now).catch((err) => this.log.warn(`releasing lapsed numbers: ${err instanceof Error ? err.message : err}`));
+      }
       const running = await this.campaigns.find({ status: "running", deletedAt: null }).lean();
       for (const c of running) {
         try {
@@ -215,7 +223,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
   // ---- one campaign ----
 
   private async context(ws: Types.ObjectId): Promise<Ctx> {
-    const [settings, flows, defs, nums] = await Promise.all([this.data.settings(ws), this.data.flows(ws), this.data.defs(ws), this.numbers.find({ workspaceId: ws }, { _id: 1, shared: 1, provider: 1, status: 1, e164: 1 }).lean()]);
+    const [settings, flows, defs, nums] = await Promise.all([this.data.settings(ws), this.data.callingFlows(ws), this.data.defs(ws), this.numbers.find({ workspaceId: ws }, { _id: 1, shared: 1, provider: 1, status: 1, e164: 1 }).lean()]);
     return { ws, settings, flows, defs, numbers: nums.map((n) => ({ id: String(n._id), shared: n.shared, real: n.provider === "telnyx" && n.status === "active" && !n.shared, e164: n.e164 })), dnc: dncSet(settings.doNotCall ?? [], countryOfZone(settings.timezone)) };
   }
 
@@ -276,11 +284,14 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     if (ctx.audience && e.source !== "link" && !(await this.contacts.exists({ $and: [ctx.audience, { _id: e.contactId }] }))) return skip("no_longer_matches");
 
     const lateCallBack = e.source === "call_back" && e.nextAttemptAt && now.getTime() - new Date(e.nextAttemptAt).getTime() > CALL_BACK_LATE_MS;
-    if (!cfg.anyTime && (!e.callNow || lateCallBack)) {
+    if (!cfg.anyTime && (!e.callNow || lateCallBack || e.respectHours)) {
       const zone = cfg.contactTimezone ? zoneOfNumber(to, ctx.settings.timezone) : ctx.settings.timezone;
       const next = nextCallTime(now, { window: { days: cfg.days, startHour: cfg.startHour, endHour: cfg.endHour }, zone });
       if (!next) return skip("no_calling_time");
-      if (next.getTime() > now.getTime()) return later(next, "campaign_hours");
+      if (next.getTime() > now.getTime()) {
+        if (lateCallBack) await this.enrollments.updateOne({ _id: e._id, state: "waiting" }, { $set: { respectHours: true } });
+        return later(next, "campaign_hours");
+      }
     }
 
     // The weekly cap: conversations (answered calls) with this person in the last 7 days, from any campaign.

@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { Loader2, Phone, X } from "lucide-react";
+import { Loader2, Lock, Phone, X } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiError, ws } from "@/lib/api";
@@ -9,7 +9,7 @@ import { me } from "@/lib/store";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { WEEKDAYS, hourLabel } from "@outreach/core/format";
-import { update, useApp } from "@/lib/store";
+import { update, useApp, useCanManage } from "@/lib/store";
 import type { WorkspaceSettings } from "@outreach/core/types";
 import { Field, PageHeader } from "@/components/ui";
 import { useBilling } from "@/components/billing";
@@ -22,6 +22,8 @@ export default function SettingsPage() {
   const { settings } = app;
   const set = (patch: Partial<WorkspaceSettings>) => update((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
   const hours = Array.from({ length: 24 }, (_, h) => h);
+  // Business details, calling hours and the do-not-call list are saved by owners and admins only (the API's @Roles).
+  const locked = !useCanManage();
 
   return (
     <div className="max-w-4xl">
@@ -47,8 +49,14 @@ export default function SettingsPage() {
           <Link href="/numbers" className="btn-secondary w-fit">Manage numbers</Link>
         </Section>
 
+        {locked && (
+          <p className="flex items-center gap-2 border-b border-line py-4 text-sm text-fg-3">
+            <Lock size={14} className="shrink-0" /> Only owners and admins can change these.
+          </p>
+        )}
+
         <Section title="Business">
-          <div className="grid gap-4 sm:grid-cols-2">
+          <fieldset disabled={locked} className="grid min-w-0 gap-4 sm:grid-cols-2">
             <Field label="Business name" hint="Agents say it on calls as {business}.">
               <input className="field" value={settings.businessName} onChange={(e) => set({ businessName: e.target.value })} />
             </Field>
@@ -57,37 +65,40 @@ export default function SettingsPage() {
                 {TIMEZONES.map((tz) => <option key={tz}>{tz}</option>)}
               </select>
             </Field>
-          </div>
+          </fieldset>
         </Section>
 
         <Section title="Calling hours" body="The outer limit for every campaign: a campaign can't call outside these hours, in each person's own time zone.">
-          <div className="flex flex-wrap gap-1.5">
-            {WEEKDAYS.map((day, d) => {
-              const on = settings.callingDays.includes(d);
-              return (
-                <button key={day} type="button" onClick={() => set({ callingDays: on ? settings.callingDays.filter((x) => x !== d) : [...settings.callingDays, d].sort() })} className={clsx("h-9 w-11 rounded-lg border text-sm font-medium transition", on ? "border-accent bg-accent/10 text-accent" : "border-line text-fg-3 hover:bg-subtle")}>
-                  {day}
-                </button>
-              );
-            })}
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <Field label="From">
-              <select className="field" value={settings.callingStart} onChange={(e) => set({ callingStart: Number(e.target.value) })}>
-                {hours.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
-              </select>
-            </Field>
-            <Field label="Until">
-              <select className="field" value={settings.callingEnd} onChange={(e) => set({ callingEnd: Number(e.target.value) })}>
-                {hours.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
-              </select>
-            </Field>
-          </div>
+          <fieldset disabled={locked} className="min-w-0 space-y-4">
+            <div className="flex flex-wrap gap-1.5">
+              {WEEKDAYS.map((day, d) => {
+                const on = settings.callingDays.includes(d);
+                return (
+                  <button key={day} type="button" onClick={() => set({ callingDays: on ? settings.callingDays.filter((x) => x !== d) : [...settings.callingDays, d].sort() })} className={clsx("h-9 w-11 rounded-lg border text-sm font-medium transition disabled:cursor-not-allowed", on ? "border-accent bg-accent/10 text-accent" : "border-line text-fg-3 hover:bg-subtle")}>
+                    {day}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="From">
+                <select className="field" value={settings.callingStart} onChange={(e) => set({ callingStart: Number(e.target.value) })}>
+                  {hours.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+                </select>
+              </Field>
+              <Field label="Until">
+                <select className="field" value={settings.callingEnd} onChange={(e) => set({ callingEnd: Number(e.target.value) })}>
+                  {hours.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+                </select>
+              </Field>
+            </div>
+          </fieldset>
         </Section>
 
         <Section title="Do-not-call list" body="One number per line, written any way. These numbers are left out of every campaign. Once calls are live, anyone who asks not to be called again is added here automatically.">
           <textarea
             className="field min-h-28 font-mono text-sm"
+            disabled={locked}
             value={settings.doNotCall.join("\n")}
             onChange={(e) => set({ doNotCall: e.target.value.split("\n") })}
             onBlur={() => set({ doNotCall: settings.doNotCall.map((n) => n.trim()).filter(Boolean) })}

@@ -7,7 +7,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Types } from "mongoose";
 import Stripe from "stripe";
-import { CURRENCIES, PLAN, PRICE_KEYS, WORKING_STATUSES, calendarMonth, callBlock, currencyOf, subscribeBlock, type BillingInfo, type Currency, type SubscriptionStatus } from "@outreach/core/billing";
+import { CURRENCIES, NUMBERS_GRACE_DAYS, PLAN, PRICE_KEYS, WORKING_STATUSES, calendarMonth, callBlock, currencyOf, subscribeBlock, type BillingInfo, type Currency, type SubscriptionStatus } from "@outreach/core/billing";
 import { countryOfZone } from "@outreach/core/phone";
 import { ENV, type Env } from "../../config/env";
 import { ApiError, conflict, notFound } from "../../common/errors";
@@ -33,6 +33,7 @@ export class BillingService {
     @Inject(ENV) private readonly env: Env,
     @InjectModel("Workspace") private readonly workspaces: M<"Workspace">,
     @InjectModel("Call") private readonly calls: M<"Call">,
+    @InjectModel("PhoneNumber") private readonly numbers: M<"PhoneNumber">,
   ) {}
 
   /** This server charges (Stripe is set up). */
@@ -97,6 +98,8 @@ export class BillingService {
       includedSeconds: PLAN.minutes * 60,
       numbers: { included: PLAN.includedNumbers, extra: b.extraNumbers ?? 0 },
       canManage: role === "owner" || role === "admin",
+      hasBillingAccount: Boolean(b.customerId),
+      numbersKeptUntil: required && b.endedAt && !(WORKING_STATUSES as readonly string[]).includes(status) ? new Date(b.endedAt.getTime() + NUMBERS_GRACE_DAYS * 86_400_000).toISOString() : null,
     };
   }
 
@@ -151,8 +154,12 @@ export class BillingService {
     if (!info.required) throw conflict(info.exempt ? "This workspace doesn't need a subscription." : "Billing isn't set up on this server.");
     if (info.active) throw conflict("This workspace is already subscribed.");
     const stripe = this.stripe();
-    const { plan } = await this.loadPrices();
+    const { plan, extraNumber } = await this.loadPrices();
     const customer = await this.customerOf(ws, user.email);
+    // Subscribing again with numbers still kept (review 2026-12-02: extras went unbilled): each one past the
+    // included one is on the new subscription from the start.
+    const own = await this.numbers.countDocuments({ workspaceId: ws, provider: "telnyx", status: "active", shared: { $ne: true } });
+    const extras = Math.max(0, own - PLAN.includedNumbers);
     const app = this.env.APP_URL.replace(/\/$/, "");
     const session = await stripe.checkout.sessions.create({
       mode: "subscription",
@@ -162,7 +169,7 @@ export class BillingService {
       // The price is $200 in US, Australian or Canadian dollars (owner): no conversion to the visitor's
       // own currency (the account has Adaptive Pricing on: a test checkout from Pakistan showed PKR).
       adaptive_pricing: { enabled: false },
-      line_items: [{ price: plan.id, quantity: 1 }],
+      line_items: [{ price: plan.id, quantity: 1 }, ...(extras ? [{ price: extraNumber.id, quantity: extras }] : [])],
       subscription_data: { metadata: { workspaceId: String(ws) } },
       metadata: { workspaceId: String(ws) },
       allow_promotion_codes: true,
@@ -265,6 +272,8 @@ export class BillingService {
           "billing.periodEnd": planItem ? new Date(planItem.current_period_end * 1000) : null,
           "billing.cancelAtPeriodEnd": Boolean(sub.cancel_at_period_end || sub.cancel_at),
           "billing.extraNumbers": extra?.quantity ?? 0,
+          // When it stopped working (kept from the first event that said so), or cleared: numbers are released later.
+          "billing.endedAt": working ? null : (w.billing?.endedAt ?? new Date()),
         },
       },
     );

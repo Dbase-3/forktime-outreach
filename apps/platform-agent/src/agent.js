@@ -41,6 +41,44 @@ function sipNumbers(participant) {
   return { to: a["sip.trunkPhoneNumber"] || "", from: a["sip.phoneNumber"] || "" };
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The call's setup, tried again when the API doesn't answer (it may be mid-restart): 3 tries over ~3 s.
+ * Throws the last error when every try failed.
+ */
+async function setupWithRetry(api, { waits = [1000, 2000], wait = sleep, log = console } = {}) {
+  for (let i = 0; ; i++) {
+    try {
+      return await api.setup();
+    } catch (err) {
+      if (i >= waits.length) throw err;
+      log.warn(`[Platform] setup try ${i + 1} failed (${err.message}); trying again`);
+      await wait(waits[i]);
+    }
+  }
+}
+
+/**
+ * No setup after every try: never leave the person in silence. A caller to one of our numbers hears the
+ * "not taking calls" line and is hung up on (sayAndHangUp deletes the room); a phone we rang is hung up
+ * on; every call is filed as failed (the API ignores a second ended). Never throws.
+ */
+async function giveUpOnSetup({ ctx, api, inbound, phone, sayAndHangUp, log = console }) {
+  try {
+    if (inbound) await sayAndHangUp(ctx);
+    else if (phone && typeof ctx.deleteRoom === "function") await ctx.deleteRoom().catch((err) => log.warn(`[Platform] hang-up: ${err.message}`));
+  } catch (err) {
+    log.warn(`[Platform] hang-up after no setup: ${err && err.message}`);
+  }
+  try {
+    await api.report({ type: "ended", outcome: "failed", summary: "The call couldn't be set up.", endReason: "failed", durationSec: 0 });
+    await api.flush();
+  } catch (err) {
+    log.warn(`[Platform] couldn't file the failed call: ${err && err.message}`);
+  }
+}
+
 const agent = defineAgent({
   prewarm: async (proc) => {
     proc.userData.vad = await silero.VAD.load(VOICE.vad);
@@ -77,18 +115,19 @@ const agent = defineAgent({
       return;
     }
     const api = createApi({ baseUrl: env.apiUrl(), key: env.runtimeKey(), callId });
+    // A phone call: the phone's participant, whoever else joins (the owner may listen in from the browser).
+    const { phoneIdentityFrom } = require("./phone");
+    const phone = caller ? caller.identity : phoneIdentityFrom(ctx.job.metadata) || phoneIdentityFrom(ctx.room.metadata);
     let cfg;
     try {
-      cfg = await api.setup();
+      cfg = await setupWithRetry(api);
     } catch (err) {
-      console.error(`[Platform] call ${callId}: no setup (${err.message}); leaving`);
+      console.error(`[Platform] call ${callId}: no setup (${err.message}); hanging up`);
+      await giveUpOnSetup({ ctx, api, inbound: Boolean(caller), phone: Boolean(phone), sayAndHangUp: require("./not-active").sayAndHangUp });
       ctx.shutdown("no setup");
       return;
     }
     console.log(`[Platform] call ${callId}: ${cfg.flow.name}${cfg.test ? " (test)" : ""}`);
-    // A phone call: the phone's participant, whoever else joins (the owner may listen in from the browser).
-    const { phoneIdentityFrom } = require("./phone");
-    const phone = caller ? caller.identity : phoneIdentityFrom(ctx.job.metadata) || phoneIdentityFrom(ctx.room.metadata);
     const participant = caller || (await ctx.waitForParticipant(phone || undefined));
     const call = new PlatformCall({ ctx, api, cfg, vad: ctx.proc.userData.vad });
     ctx.addShutdownCallback(async () => {
@@ -107,6 +146,8 @@ module.exports = agent;
 module.exports.callIdFrom = callIdFrom;
 module.exports.isInbound = isInbound;
 module.exports.sipNumbers = sipNumbers;
+module.exports.setupWithRetry = setupWithRetry;
+module.exports.giveUpOnSetup = giveUpOnSetup;
 
 // Run as a worker only when started directly; tests load this file for its helpers.
 if (require.main === module) {

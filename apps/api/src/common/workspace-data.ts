@@ -21,6 +21,7 @@ export const USABLE = { connected: true, hasKey: true };
 export class WorkspaceData {
   constructor(
     @InjectModel("Agent") private readonly agents: M<"Agent">,
+    @InjectModel("AgentVersion") private readonly versions: M<"AgentVersion">,
     @InjectModel("Campaign") private readonly campaigns: M<"Campaign">,
     @InjectModel("FieldDef") private readonly fields: M<"FieldDef">,
     @InjectModel("Workspace") private readonly workspaces: M<"Workspace">,
@@ -32,8 +33,24 @@ export class WorkspaceData {
     return (await this.integrations.find({ workspaceId: ws, ...USABLE }, { providerId: 1 }).lean()).map((i) => i.providerId);
   }
 
-  async flows(ws: Types.ObjectId): Promise<Flow[]> {
+  async flows(ws: Types.ObjectId): Promise<(Flow & { publishedVersionId?: string })[]> {
     return (await this.agents.find({ workspaceId: ws, deletedAt: null }).lean()).map(agentOut);
+  }
+
+  /**
+   * The agents as calls see them: a live agent is its PUBLISHED version (what campaign calls run), others their
+   * draft. The campaign checks use this, so an unpublished edit (a cleared box mid-typing, lines not yet
+   * translated) never pauses a running campaign (review 2026-12-02).
+   */
+  async callingFlows(ws: Types.ObjectId): Promise<Flow[]> {
+    const flows = await this.flows(ws);
+    const ids = flows.filter((f) => f.status === "live" && f.publishedVersionId).map((f) => f.publishedVersionId!);
+    if (!ids.length) return flows;
+    const published = new Map((await this.versions.find({ _id: { $in: ids }, workspaceId: ws }, { config: 1 }).lean()).map((v) => [String(v._id), v.config as Partial<Flow>]));
+    return flows.map((f) => {
+      const config = f.status === "live" && f.publishedVersionId ? published.get(f.publishedVersionId) : undefined;
+      return config ? { ...f, ...config, id: f.id, status: f.status, numberId: f.numberId, publishedVersionId: f.publishedVersionId } : f;
+    });
   }
 
   async campaignsOf(ws: Types.ObjectId): Promise<Campaign[]> {

@@ -5,7 +5,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { NextResponse } from "next/server";
-import { clientIp, fromOtherSite, makeLimiter } from "@/lib/server/rate-limit";
+import { payingMember } from "@/lib/server/payer";
+import { fromOtherSite, makeLimiter } from "@/lib/server/rate-limit";
 import { AgentDraft, DRAFT_SYSTEM, WorkflowDraft, applyDraft, draftUserMessage, toSteps, type DraftRequest } from "@outreach/core/agent-draft";
 import { BRIEF_MAX } from "@outreach/core/schemas";
 
@@ -15,9 +16,9 @@ export const maxDuration = 120;
 // Sonnet 5.5: as good as Opus on agent writing and editing at half the price (owner asked for less cost, 2026-11-27).
 const MODEL = process.env.AGENT_WRITER_MODEL || "claude-sonnet-5-5";
 
-// The review deploy has no sign-in yet, so AI writes are capped per caller and
-// in total (lib/server/rate-limit.ts); inputs are size-capped so a request
-// can't be stuffed to raise the bill.
+// Only a signed-in member of a workspace that pays (or doesn't have to) may write (lib/server/payer.ts,
+// review 2026-12-02: it was open to anyone). Writes are also capped per workspace, per caller and in total
+// (lib/server/rate-limit.ts); inputs are size-capped so a request can't be stuffed to raise the bill.
 const limited = makeLimiter({ perCaller: 20, total: 300, windowMs: 60 * 60 * 1000 });
 const MAX_TEXT = 8000;
 
@@ -29,7 +30,9 @@ export async function POST(request: Request) {
   const apiKey = process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY_EVAL; // production key first; local runs have only the eval key
   if (!apiKey) return bad(503, "Writing agents with AI isn't set up on this server yet.");
   if (fromOtherSite(request)) return bad(403, "Not allowed.");
-  if (limited(clientIp(request))) return bad(429, "That's a lot of AI writing for one hour. Try again a bit later.");
+  const payer = await payingMember(request);
+  if (!payer.ok) return bad(payer.status, payer.error);
+  if (limited(`ws:${payer.workspace}`)) return bad(429, "That's a lot of AI writing for one hour. Try again a bit later.");
 
   let body: DraftRequest;
   try {

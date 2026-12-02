@@ -8,7 +8,7 @@ import clsx from "clsx";
 import { Search } from "lucide-react";
 import { useState } from "react";
 import { AVAILABLE_INTEGRATIONS, CATEGORIES, type IntegrationCategory } from "@outreach/core/integrations";
-import { useApp } from "@/lib/store";
+import { useApp, useCanManage } from "@/lib/store";
 import { ConnectSheet, IntegrationLogo } from "@/components/integrations";
 import { PageHeader } from "@/components/ui";
 
@@ -16,6 +16,7 @@ type Filter = "all" | "connected" | IntegrationCategory;
 
 export default function IntegrationsPage() {
   const { integrations } = useApp();
+  const canManage = useCanManage(); // members can look, not connect
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
@@ -73,7 +74,7 @@ export default function IntegrationsPage() {
                   <span className="mt-0.5 line-clamp-2 block text-xs leading-snug text-fg-3">{conn?.account ?? info.blurb}</span>
                 </span>
                 <span className={clsx("shrink-0 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors", conn ? "border-emerald-500/30 text-emerald-700 dark:text-emerald-400" : "border-line text-fg-2 group-hover:border-line-strong group-hover:text-fg")}>
-                  {conn ? "Connected" : "Connect"}
+                  {conn ? "Connected" : canManage ? "Connect" : "Not connected"}
                 </span>
               </button>
             );

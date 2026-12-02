@@ -228,6 +228,46 @@ describe("real numbers (owner 2026-12-02)", () => {
     expect(sip.rules.size).toBe(0);
   });
 
+  it("a subscription that ended over a week ago gives its numbers back to Telnyx; a week's grace, and exempt ones keep theirs (review 2026-12-02)", async () => {
+    const buying = app.get(NumberBuying);
+    const lapsed = await subscribed("lapsed@example.com");
+    const recent = await subscribed("lapsed-recent@example.com");
+    const day = 86_400_000;
+    const own = async (w: { id: string }, e164: string) =>
+      (await numbers.create({ workspaceId: new Types.ObjectId(w.id), e164, display: e164, country: "US", kind: "local", provider: "telnyx", providerId: `pn_${e164.slice(1)}`, status: "active", boughtAt: new Date() }))._id as Types.ObjectId;
+    const a = await own(lapsed, "+12125550301");
+    const b = await own(recent, "+12125550302");
+    const user = (await agents.findOne({ workspaceId: new Types.ObjectId(lapsed.id) }).lean())!;
+    await agents.updateOne({ _id: user._id }, { $set: { numberId: a } });
+    await workspaces.updateOne({ _id: new Types.ObjectId(lapsed.id) }, { $set: { "billing.status": "canceled", "billing.endedAt": new Date(Date.now() - 8 * day) } });
+    await workspaces.updateOne({ _id: new Types.ObjectId(recent.id) }, { $set: { "billing.status": "canceled", "billing.endedAt": new Date(Date.now() - 3 * day) } });
+
+    expect(await buying.releaseLapsed()).toBe(1);
+    expect(telnyx.released).toContain("pn_12125550301");
+    expect(await numbers.exists({ _id: a })).toBeNull();
+    expect((await agents.findById(user._id).lean())!.numberId).toBeNull(); // the agent lost it first
+    expect(await numbers.exists({ _id: b })).not.toBeNull(); // still inside the week
+    expect((await recent.agent.get(`${recent.ws}/billing`)).body.numbersKeptUntil).toBe(new Date(((await workspaces.findById(recent.id).lean())!.billing as { endedAt: Date }).endedAt.getTime() + 7 * day).toISOString());
+    await workspaces.updateOne({ _id: new Types.ObjectId(recent.id) }, { $set: { "billing.endedAt": new Date(Date.now() - 9 * day), "billing.exempt": true } });
+    expect(await buying.releaseLapsed()).toBe(0); // exempt: never released
+  });
+
+  it("a bought number can't be deleted while buying is off: it would stay on Telnyx, still billed (review 2026-12-02)", async () => {
+    const w = await subscribed("release-off@example.com");
+    const id = (await numbers.create({ workspaceId: new Types.ObjectId(w.id), e164: "+12125550311", display: "+1 212 555 0311", country: "US", kind: "local", provider: "telnyx", providerId: "pn_12125550311", status: "active", boughtAt: new Date() }))._id;
+    const buying = app.get(NumberBuying);
+    Object.defineProperty(buying, "on", { get: () => false, configurable: true });
+    try {
+      const res = await w.agent.delete(`${w.ws}/numbers/${String(id)}`);
+      expect(res.status).toBe(422);
+      expect(res.body.error.message).toMatch(/can't be released right now/);
+      expect(await numbers.exists({ _id: id })).not.toBeNull();
+      expect(telnyx.released).not.toContain("pn_12125550311");
+    } finally {
+      delete (buying as unknown as Record<string, unknown>).on;
+    }
+  });
+
   it("an extra number is charged at once; a refused card gives it straight back to Telnyx", async () => {
     const w = await subscribed("charge-now@example.com");
     stock.set("+12125550171", 1).set("+12125550172", 1).set("+12125550173", 1);

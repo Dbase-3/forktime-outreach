@@ -180,6 +180,28 @@ describe("subscriptions (owner 2026-12-02: one plan, 200 a month, 250 minutes)",
     }
   });
 
+  it("an ended subscription is dated (numbers are kept a week); subscribing again bills the numbers still kept (review 2026-12-02)", async () => {
+    const { agent, ws, id } = await withWorkspace(app, "resubscribe@example.com");
+    const wsId = new Types.ObjectId(id);
+    await workspaces.updateOne({ _id: wsId }, { $set: { "billing.customerId": `cus_${id}` } });
+    subs.set("sub_r", subscription("sub_r", id, "canceled"));
+    await billing.syncSubscription("sub_r");
+    const ended = (await workspaces.findById(wsId).lean())!.billing as { endedAt: Date };
+    expect(ended.endedAt).toBeInstanceOf(Date);
+    const info = (await agent.get(`${ws}/billing`)).body;
+    expect(info).toMatchObject({ active: false, hasBillingAccount: true, numbersKeptUntil: new Date(ended.endedAt.getTime() + 7 * 86_400_000).toISOString() });
+    // Three numbers still kept: the new subscription starts with two extras on it.
+    const numbers = app.get(getModelToken("PhoneNumber")) as Model<Record<string, unknown>>;
+    for (const e164 of ["+12125550401", "+12125550402", "+12125550403"]) await numbers.create({ workspaceId: wsId, e164, display: e164, country: "US", kind: "local", provider: "telnyx", status: "active" });
+    await agent.post(`${ws}/billing/checkout`).expect(201);
+    expect(made.sessions.at(-1)!.line_items).toEqual([{ price: "price_plan", quantity: 1 }, { price: "price_extra", quantity: 2 }]);
+    // Working again: no end date.
+    subs.set("sub_r", subscription("sub_r", id, "active"));
+    await billing.syncSubscription("sub_r");
+    expect(((await workspaces.findById(wsId).lean())!.billing as { endedAt?: Date | null }).endedAt ?? null).toBeNull();
+    expect((await agent.get(`${ws}/billing`)).body.numbersKeptUntil).toBeNull();
+  });
+
   it("a cancelled or failed subscription pauses campaigns; an old ended subscription never overwrites the one in use", async () => {
     const { agent, ws, id } = await withWorkspace(app, "ended@example.com");
     const wsId = new Types.ObjectId(id);

@@ -1,3 +1,4 @@
+import { csvCell } from "@outreach/core/csv";
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Res } from "@nestjs/common";
 import { allColumns } from "@outreach/core/contacts-table";
 import { ContactInputSchema, ContactQuerySchema } from "@outreach/core/schemas";
@@ -13,7 +14,7 @@ import { ContactsService, contactOut } from "./contacts.service";
 import { plainFields } from "./typed-fields";
 
 const Target = z.union([z.object({ ids: z.array(z.string().max(64)).min(1).max(5000) }), z.object({ query: ContactQuerySchema.pick({ search: true, list: true, filter: true }) })]);
-const cell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+const cell = csvCell; // never a spreadsheet formula (review 2026-12-02)
 
 @Controller("w/:ws/contacts")
 export class ContactsController {

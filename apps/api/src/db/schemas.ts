@@ -30,7 +30,7 @@ export const SessionSchema = new Schema(
 SessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 export const LoginCodeSchema = new Schema(
-  { email: { type: String, required: true, index: true }, codeHash: { type: String, required: true }, expiresAt: { type: Date, required: true }, attempts: { type: Number, default: 0 }, ip: String },
+  { email: { type: String, required: true, index: true }, codeHash: { type: String, required: true }, expiresAt: { type: Date, required: true }, attempts: { type: Number, default: 0 }, ip: String, remote: String },
   opts,
 );
 LoginCodeSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 3600 }); // kept an hour past expiry for rate limits
@@ -313,6 +313,8 @@ export const CampaignSchema = new Schema(
     round: { type: String, default: "" }, // "on a schedule": the last round enrolled
     changeCursor: { type: ObjectId, default: null }, // "when a field changes": the last change-log row read
     pausedReason: { type: String, default: null }, // why it paused itself, shown on its page
+    dialFailures: { type: Number, default: 0 }, // calls in a row that couldn't be placed: 5 pauses it (a broken line)
+    lastDialAt: { type: Date, default: null }, // its last call placed: running campaigns take the shared line in turns
     triggerToken: { type: String, select: false }, // "From another app": the secret in its link (/hooks/campaigns/<token>)
     version: { type: Number, default: 1 },
     deletedAt: { type: Date, default: null },
@@ -447,6 +449,25 @@ export const IntegrationSchema = new Schema(
 );
 IntegrationSchema.index({ workspaceId: 1, providerId: 1 }, { unique: true });
 
+/**
+ * Every Telnyx number order Lisna places (review 2026-12-02): the daily caps count orders, not numbers still held
+ * (a buy-and-release loop no longer slips past them), and an order Telnyx didn't confirm in time is kept here
+ * (`pending`) so the worker can check it and give the number to the workspace once it's really bought.
+ */
+export const NumberOrderSchema = new Schema(
+  {
+    workspaceId: { type: ObjectId, required: true },
+    e164: { type: String, required: true },
+    orderId: { type: String, default: null },
+    status: { type: String, enum: ["placed", "pending", "done", "failed"], default: "placed" },
+    offer: { type: Mixed, default: null }, // country, kind, area, monthlyUsd: to file the number if it comes through
+  },
+  opts,
+);
+NumberOrderSchema.index({ createdAt: -1 });
+NumberOrderSchema.index({ workspaceId: 1, createdAt: -1 });
+NumberOrderSchema.index({ status: 1 });
+
 export const MODELS = {
   User: UserSchema,
   Session: SessionSchema,
@@ -459,6 +480,7 @@ export const MODELS = {
   PhoneNumber: NumberSchema,
   PlatformState: PlatformStateSchema,
   NumberRequest: NumberRequestSchema,
+  NumberOrder: NumberOrderSchema,
   FieldDef: FieldDefSchema,
   Contact: ContactSchema,
   Source: SourceSchema,

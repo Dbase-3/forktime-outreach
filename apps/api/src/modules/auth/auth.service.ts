@@ -17,6 +17,9 @@ const CODE_MINUTES = 10;
 const SESSION_DAYS = 30;
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
+
+/** Codes one connecting address may ask for in an hour: the website's own servers carry everyone's, so it's high. */
+const CODES_PER_REMOTE_HOUR = 300;
 @Injectable()
 export class AuthService {
   // A short in-memory cache so each request doesn't read the session from the database.
@@ -32,13 +35,22 @@ export class AuthService {
     private readonly mailer: Mailer,
   ) {}
 
-  async requestCode(email: string, ip: string): Promise<void> {
+  /**
+   * `ip` is the person's address as the website passes it (X-Real-IP, which anyone calling the API directly can
+   * set to anything); `remote` is the address that really connected (Caddy's, trusted). Both are capped, so
+   * changing the header on every request no longer gets past the limit (review 2026-12-02).
+   */
+  async requestCode(email: string, ip: string, remote = ip): Promise<void> {
     const since15 = new Date(Date.now() - 15 * 60_000);
     const sinceHour = new Date(Date.now() - 60 * 60_000);
-    const [forEmail, forIp] = await Promise.all([this.codes.countDocuments({ email, createdAt: { $gte: since15 } }), this.codes.countDocuments({ ip, createdAt: { $gte: sinceHour } })]);
-    if (forEmail >= 5 || forIp >= 20) throw tooMany("That's a lot of codes. Wait a few minutes and try again.");
+    const [forEmail, forIp, forRemote] = await Promise.all([
+      this.codes.countDocuments({ email, createdAt: { $gte: since15 } }),
+      this.codes.countDocuments({ ip, createdAt: { $gte: sinceHour } }),
+      this.codes.countDocuments({ remote, createdAt: { $gte: sinceHour } }),
+    ]);
+    if (forEmail >= 5 || forIp >= 20 || forRemote >= CODES_PER_REMOTE_HOUR) throw tooMany("That's a lot of codes. Wait a few minutes and try again.");
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
-    await this.codes.create({ email, codeHash: sha(`${email}:${code}`), expiresAt: new Date(Date.now() + CODE_MINUTES * 60_000), ip });
+    await this.codes.create({ email, codeHash: sha(`${email}:${code}`), expiresAt: new Date(Date.now() + CODE_MINUTES * 60_000), ip, remote });
     await this.mailer.sendCode(email, code);
   }
 
@@ -47,13 +59,14 @@ export class AuthService {
     const devOk = this.env.NODE_ENV !== "production" && this.env.DEV_LOGIN_CODE && code === this.env.DEV_LOGIN_CODE;
     if (!devOk) {
       const latest = await this.codes.findOne({ email, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 });
-      if (!latest || latest.attempts >= 5) throw unprocessable("That code has expired. Ask for a new one.");
+      if (!latest) throw unprocessable("That code has expired. Ask for a new one.");
+      // Each guess takes one of the 5 tries BEFORE it's checked, atomically: guesses sent at the same moment
+      // can't all slip in under the limit (review 2026-12-02).
+      const claimed = await this.codes.findOneAndUpdate({ _id: latest._id, attempts: { $lt: 5 } }, { $inc: { attempts: 1 } }, { new: true });
+      if (!claimed) throw unprocessable("That code has expired. Ask for a new one.");
       const want = Buffer.from(latest.codeHash, "hex");
       const got = Buffer.from(sha(`${email}:${code}`), "hex");
-      if (want.length !== got.length || !timingSafeEqual(want, got)) {
-        await this.codes.updateOne({ _id: latest._id }, { $inc: { attempts: 1 } });
-        throw unprocessable("That code isn't right. Check the email and try again.");
-      }
+      if (want.length !== got.length || !timingSafeEqual(want, got)) throw unprocessable("That code isn't right. Check the email and try again.");
       await this.codes.deleteMany({ email });
     }
     const user = await this.users.findOneAndUpdate({ email }, { $setOnInsert: { email }, $set: { lastSignInAt: new Date() } }, { upsert: true, new: true });

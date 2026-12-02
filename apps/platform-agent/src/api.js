@@ -3,8 +3,61 @@
 // Talking to the platform API. Every request is signed with the shared
 // AGENT_RUNTIME_KEY, the same way apps/api/src/common/runtime-signature.ts
 // checks it. Reports go in small batches, in order; a call never waits on them.
+// Every request has a time limit (review 2026-12-02: a stalled API kept the
+// caller in silence for the fetch default of 5 minutes).
 
 const { createHash, createHmac, randomBytes } = require("crypto");
+
+/** How long each kind of request may take before it counts as not answered. */
+const TIMEOUTS = { setup: 8000, tool: 10000, events: 10000, inbound: 8000 };
+
+/**
+ * Waits between tries of a batch. The batch that ends the call keeps trying for about a minute
+ * (an API restart takes 5–15 s; a lost `ended` means a campaign rings someone who already talked).
+ */
+const RETRY = { batchWaits: [400, 1200, 3000], endedWaits: [500, 1000, 2000, 4000, 8000, 15000], endedWindowMs: 60000 };
+
+/**
+ * The API's limits on a report (apps/api/src/modules/voice/voice.service.ts, `Event`): one event over
+ * a limit refuses the whole batch, `ended` included (a call-back asked for in 3 months = 129,600 minutes
+ * lost the end of a call).
+ */
+const LIMITS = { text: 4000, at: 36000, field: 64, value: 500, pathSteps: 500, stepId: 64, action: 40, outcome: 64, summary: 2000, durationSec: 36000, callBackMinutes: 60 * 24 * 60, callBackAt: 40 };
+
+const clampNumber = (n, min, max) => (Number.isFinite(n) ? Math.min(Math.max(n, min), max) : min);
+const cut = (s, max) => String(s ?? "").slice(0, max);
+
+/** A report trimmed to what the API takes, or null when there's nothing left to send. Pure. */
+function fitEvent(e) {
+  if (!e || typeof e !== "object") return null;
+  switch (e.type) {
+    case "answered":
+      return Number.isFinite(e.atMs) ? { type: "answered", atMs: e.atMs } : { type: "answered" };
+    case "line": {
+      const text = cut(e.line && e.line.text, LIMITS.text).trim();
+      if (!text) return null;
+      const at = e.line.at;
+      return { type: "line", line: { who: e.line.who, text, ...(at === undefined ? {} : { at: clampNumber(Number(at), 0, LIMITS.at) }) } };
+    }
+    case "saved":
+      return { type: "saved", field: cut(e.field, LIMITS.field), value: cut(e.value, LIMITS.value) };
+    case "step":
+      return { type: "step", path: (Array.isArray(e.path) ? e.path : []).slice(0, LIMITS.pathSteps).map((id) => cut(id, LIMITS.stepId)) };
+    case "action":
+      return { type: "action", action: cut(e.action, LIMITS.action) };
+    case "ended": {
+      const out = { ...e, outcome: cut(e.outcome, LIMITS.outcome) || "other", summary: cut(e.summary, LIMITS.summary), durationSec: clampNumber(Number(e.durationSec), 0, LIMITS.durationSec) };
+      delete out.callBack;
+      const cb = e.callBack;
+      // A call-back further out than the API takes is dropped (the API books none past 30 days anyway): the end still goes.
+      if (cb && Number.isFinite(cb.inMinutes) && cb.inMinutes > 0 && cb.inMinutes <= LIMITS.callBackMinutes) out.callBack = { inMinutes: cb.inMinutes };
+      else if (cb && typeof cb.at === "string" && cb.at.trim() && cb.at.length <= LIMITS.callBackAt) out.callBack = { at: cb.at };
+      return out;
+    }
+    default:
+      return e;
+  }
+}
 
 /** The signature header for one request. Pure apart from the clock and the nonce. */
 function sign(key, method, path, body, now = Date.now(), nonce = randomBytes(12).toString("hex")) {
@@ -14,24 +67,40 @@ function sign(key, method, path, body, now = Date.now(), nonce = randomBytes(12)
   return `t=${t},n=${nonce},s=${s}`;
 }
 
-function createApi({ baseUrl, key, callId, fetchImpl = fetch, log = console }) {
-  const base = `/runtime/calls/${callId}`;
-
-  async function send(method, path, payload) {
-    const body = payload === undefined ? "" : JSON.stringify(payload);
-    const res = await fetchImpl(`${baseUrl}${path}`, {
+/** One signed request with a time limit. Throws with `status` when the API refused it, `timeout` when it didn't answer. */
+async function signedRequest({ baseUrl, key, fetchImpl }, method, path, payload, timeoutMs) {
+  const body = payload === undefined ? "" : JSON.stringify(payload);
+  let res;
+  let text;
+  try {
+    res = await fetchImpl(`${baseUrl}${path}`, {
       method,
       headers: { "x-runtime-signature": sign(key, method, path, body), ...(body ? { "content-type": "application/json" } : {}) },
       body: body || undefined,
+      signal: AbortSignal.timeout(timeoutMs),
     });
-    const text = await res.text();
-    if (!res.ok) {
-      const err = new Error(`${method} ${path}: ${res.status} ${text.slice(0, 200)}`);
-      err.status = res.status;
-      throw err;
+    text = await res.text();
+  } catch (err) {
+    if (err && (err.name === "TimeoutError" || err.name === "AbortError")) {
+      const late = new Error(`${method} ${path}: no answer in ${timeoutMs} ms`);
+      late.timeout = true;
+      throw late;
     }
-    return text ? JSON.parse(text) : null;
+    throw err;
   }
+  if (!res.ok) {
+    const err = new Error(`${method} ${path}: ${res.status} ${text.slice(0, 200)}`);
+    err.status = res.status;
+    throw err;
+  }
+  return text ? JSON.parse(text) : null;
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function createApi({ baseUrl, key, callId, fetchImpl = fetch, log = console, timeouts = TIMEOUTS, retry = RETRY, wait = sleep, now = Date.now }) {
+  const base = `/runtime/calls/${callId}`;
+  const send = (method, path, payload, timeoutMs = timeouts.tool) => signedRequest({ baseUrl, key, fetchImpl }, method, path, payload, timeoutMs);
 
   // ---- Reports, batched ----
   let queue = [];
@@ -39,30 +108,51 @@ function createApi({ baseUrl, key, callId, fetchImpl = fetch, log = console }) {
   let timer = null;
   let closed = false;
 
+  /** Send one batch, trying again while the API is down; the batch with `ended` keeps trying for about a minute. */
+  async function deliver(batch) {
+    let events = batch;
+    const final = events.some((e) => e.type === "ended");
+    const waits = final ? retry.endedWaits : retry.batchWaits;
+    const started = now();
+    let alone = false;
+    for (let i = 0; ; i++) {
+      const left = final ? retry.endedWindowMs - (now() - started) : timeouts.events;
+      try {
+        await send("POST", `${base}/events`, { events }, Math.max(1000, Math.min(timeouts.events, left)));
+        return;
+      } catch (err) {
+        if (err.status === 409) return log.warn(`[Api] events refused, the call is already over: ${err.message}`);
+        if (err.status && err.status < 500) {
+          // One event it won't take refuses the whole batch: the end of the call still goes, on its own.
+          if (final && !alone && events.length > 1) {
+            log.warn(`[Api] events refused (${err.message}); sending the end of the call alone`);
+            events = events.filter((e) => e.type === "ended");
+            alone = true;
+            i = -1;
+            continue;
+          }
+          return log.warn(`[Api] events refused: ${err.message}`);
+        }
+        const pause = waits[Math.min(i, waits.length - 1)];
+        const giveUp = final ? now() - started + pause >= retry.endedWindowMs : i >= waits.length;
+        if (giveUp) return log.warn(`[Api] events not delivered${final ? " (the end of the call)" : ""}: ${err.message}`);
+        await wait(pause);
+      }
+    }
+  }
+
   function flush() {
     if (timer) clearTimeout(timer);
     timer = null;
     if (!queue.length) return chain;
     const events = queue;
     queue = [];
-    chain = chain.then(async () => {
-      for (const wait of [0, 400, 1200]) {
-        if (wait) await new Promise((r) => setTimeout(r, wait));
-        try {
-          await send("POST", `${base}/events`, { events });
-          return;
-        } catch (err) {
-          // Refused (bad shape, call over): another try would be refused too.
-          if (err.status && err.status < 500) return log.warn(`[Api] events refused: ${err.message}`);
-          if (wait === 1200) log.warn(`[Api] events not delivered: ${err.message}`);
-        }
-      }
-    });
+    chain = chain.then(() => deliver(events)).catch((err) => log.warn(`[Api] events: ${err && err.message}`));
     return chain;
   }
 
   return {
-    setup: () => send("GET", base),
+    setup: () => send("GET", base, undefined, timeouts.setup),
     search: (query) => send("POST", `${base}/search`, { query }),
     /** Free times on the call's calendar, in words: { text }. */
     freeTimes: (from) => send("POST", `${base}/calendar/times`, from ? { from } : {}),
@@ -77,8 +167,10 @@ function createApi({ baseUrl, key, callId, fetchImpl = fetch, log = console }) {
     /** Queue a report; it goes within a second, or at once for the end of the call. */
     report(event) {
       if (closed) return;
-      queue.push(event);
-      if (event.type === "ended") {
+      const fitted = fitEvent(event);
+      if (!fitted) return;
+      queue.push(fitted);
+      if (fitted.type === "ended") {
         closed = true;
         return flush();
       }
@@ -91,15 +183,10 @@ function createApi({ baseUrl, key, callId, fetchImpl = fetch, log = console }) {
 
 /**
  * A call to a bought number has arrived (owner 2026-12-02): ask the API which call it is.
- * Resolves to {callId} or {refuse: reason}; throws when the API can't be reached.
+ * Resolves to {callId} or {refuse: reason}; throws when the API can't be reached or doesn't answer in time.
  */
-async function startInbound({ baseUrl, key, fetchImpl = fetch }, { to, from, room }) {
-  const path = "/runtime/inbound";
-  const body = JSON.stringify({ to, from: from || "", room });
-  const res = await fetchImpl(`${baseUrl}${path}`, { method: "POST", headers: { "x-runtime-signature": sign(key, "POST", path, body), "content-type": "application/json" }, body });
-  const text = await res.text();
-  if (!res.ok) throw new Error(`POST ${path}: ${res.status} ${text.slice(0, 200)}`);
-  return JSON.parse(text);
+async function startInbound({ baseUrl, key, fetchImpl = fetch, timeoutMs = TIMEOUTS.inbound }, { to, from, room }) {
+  return signedRequest({ baseUrl, key, fetchImpl }, "POST", "/runtime/inbound", { to, from: from || "", room }, timeoutMs);
 }
 
-module.exports = { sign, createApi, startInbound };
+module.exports = { sign, createApi, startInbound, fitEvent, TIMEOUTS, RETRY, LIMITS };

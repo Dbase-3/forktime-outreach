@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callInstructions, callOutcomes, historySection, noteValue, type CallSetup } from "../src/call-instructions";
+import { CALL_BACK_RULE, callBackRule, callInstructions, callOutcomes, historySection, noteValue, type CallSetup } from "../src/call-instructions";
 import { dataSchema } from "../src/agent-data";
 import { nextStep } from "../src/workflow-run";
 import type { Flow, Step } from "../src/types";
@@ -65,6 +65,44 @@ describe("callInstructions", () => {
 
   it("offers the workflow's endings plus the standard ones", () => {
     expect(callOutcomes(flow)).toEqual(["booked", "not_interested", "call_back_later", "do_not_call", "wrong_number", "voicemail", "other"]);
+  });
+});
+
+describe("the list of days uses the zone `today` was worked out in (review 2026-12-02)", () => {
+  // 23:30 UTC on Thursday 26 November = Friday 27 November in Sydney.
+  const now = new Date("2026-11-26T23:30:00Z");
+  const days = (over: Partial<CallSetup>, f = flow) => callInstructions(setup({ flow: f, ...over }), nextStep(steps, {}), null, now);
+
+  it("a blank agent zone: the API's zone (the workspace's), not UTC", () => {
+    const text = days({ zone: "Australia/Sydney" }, { ...flow, timezone: "" });
+    expect(text).toMatch(/Today is Friday 27 November \(2026-11-27\)/);
+  });
+  it("an invalid agent zone: the API's zone too", () => {
+    expect(days({ zone: "Australia/Sydney" }, { ...flow, timezone: "Mars/Olympus" })).toMatch(/Today is Friday 27 November \(2026-11-27\)/);
+  });
+  it("no zone sent (an older API): the agent's zone, else UTC, as before", () => {
+    expect(days({})).toMatch(/Today is Friday 27 November/);
+    expect(days({}, { ...flow, timezone: "" })).toMatch(/Today is Thursday 26 November \(2026-11-26\)/);
+    expect(days({ zone: "Not/AZone" }, { ...flow, timezone: "" })).toMatch(/Today is Thursday 26 November/);
+  });
+});
+
+describe("who calls back when they ask (review 2026-12-02: only campaign calls book a call back)", () => {
+  const OLD_RULE =
+    "If they're busy or ask you to call back (in any words: \"call me back in an hour\", \"I'm driving\", \"not a good time, try later\"), stop the workflow: don't ask its question, don't pitch. If they haven't said when, ask once when suits them. Then confirm the time in a few words (\"Sure, I'll call you back around 3:15\") and call end_call with outcome call_back_later and the time: call_back_in_minutes for a length of time (\"in an hour\" = 60), or call_back_at for a day or clock time (their time, worked out from \"Their time now\"). If they won't say a time, end with call_back_later and no time.";
+
+  it("a campaign call keeps the rule word for word: \"I'll call you back\"", () => {
+    expect(CALL_BACK_RULE).toBe(OLD_RULE);
+    expect(callBackRule("campaign")).toBe(OLD_RULE);
+    expect(callInstructions(setup({ callBackBy: "campaign" }), nextStep(steps, {}))).toContain(OLD_RULE);
+  });
+  it("any other call (and a setup without the field): the team calls back, never \"I\"", () => {
+    for (const s of [setup({ callBackBy: "team" }), setup()]) {
+      const text = callInstructions(s, nextStep(steps, {}));
+      expect(text).not.toContain(OLD_RULE);
+      expect(text).toMatch(/someone from the team will call them back then \("Sure, I'll have the team call you back around 3:15"\): never say you will call them yourself\. Then call end_call with outcome call_back_later and the time/);
+    }
+    expect(callBackRule()).toBe(callBackRule("team"));
   });
 });
 

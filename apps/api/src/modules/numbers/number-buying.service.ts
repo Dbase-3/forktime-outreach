@@ -48,6 +48,9 @@ export const displayOf = (e164: string) => localNumber(e164);
 /** Telnyx lists towns in capitals: "CANBERRA" → "Canberra". */
 const townCase = (s: string | null) => (s ? s.toLowerCase().replace(/(^|[\s-])\p{L}/gu, (m) => m.toUpperCase()) : null);
 
+
+/** Numbers one workspace may order in a day. */
+const BUYS_PER_WORKSPACE_DAY = 5;
 @Injectable()
 export class NumberBuying {
   private readonly log = new Logger(NumberBuying.name);
@@ -64,6 +67,7 @@ export class NumberBuying {
     @InjectModel("PhoneNumber") private readonly numbers: M<"PhoneNumber">,
     @InjectModel("Agent") private readonly agents: M<"Agent">,
     @InjectModel("Workspace") private readonly workspaces: M<"Workspace">,
+    @InjectModel("NumberOrder") private readonly orders: M<"NumberOrder">,
     private readonly billing: BillingService,
     private readonly inbound: InboundLine,
   ) {}
@@ -84,7 +88,10 @@ export class NumberBuying {
     const k = `${country}:${kind}`;
     const hit = this.paperwork.get(k);
     if (hit && hit.until > Date.now()) return hit.names;
-    const names = await this.telnyxFactory().requirements(country, CARRIER_KIND[kind]).catch(() => [] as string[]);
+    // Couldn't ask: say so, never "no documents needed" (review 2026-12-02: a number that needs them could be ordered).
+    const names = await this.telnyxFactory().requirements(country, CARRIER_KIND[kind]).catch(() => {
+      throw new ApiError(502, "carrier", "The phone company didn't answer. Try again in a moment.");
+    });
     this.paperwork.set(k, { names, until: Date.now() + DAY_MS });
     return names;
   }
@@ -101,7 +108,8 @@ export class NumberBuying {
         if (err instanceof TelnyxError && err.status < 500) return [];
         throw new ApiError(502, "carrier", "The phone company didn't answer. Try again in a moment.");
       });
-    const cheap = found.filter((n) => Number.isFinite(n.monthlyUsd) && n.monthlyUsd <= this.env.NUMBER_MAX_MONTHLY_USD);
+    // Both what it costs us a month and what it costs us to buy (review 2026-12-02: the upfront fee wasn't checked).
+    const cheap = found.filter((n) => Number.isFinite(n.monthlyUsd) && n.monthlyUsd <= this.env.NUMBER_MAX_MONTHLY_USD && (!Number.isFinite(n.upfrontUsd) || n.upfrontUsd <= this.env.NUMBER_MAX_MONTHLY_USD));
     const taken = new Set((await this.numbers.find({ e164: { $in: cheap.map((n) => n.e164) } }, { e164: 1 }).lean()).map((n) => n.e164));
     const offers = cheap.filter((n) => !taken.has(n.e164)).slice(0, 8);
     const price = nextNumberIs(await this.owned(ws));
@@ -128,28 +136,41 @@ export class NumberBuying {
     if (await this.numbers.exists({ e164 })) throw conflict("That number has just been taken. Pick another.");
     // Shown as included, but the included number has been taken since: never charge for what was called free.
     if (offer.price === "included" && nextNumberIs(await this.owned(ws)) === "extra") throw conflict(`Search again: your included number is in use now, so another one is ${PLAN.extraNumberMonthly} a month.`);
-    const today = await this.numbers.countDocuments({ provider: "telnyx", shared: { $ne: true }, boughtAt: { $gte: new Date(Date.now() - DAY_MS) } });
+    this.refuseTestMode();
+    // Orders placed, not numbers still held: buying and releasing over and over still counts (review 2026-12-02).
+    const since = new Date(Date.now() - DAY_MS);
+    const [today, mineToday] = await Promise.all([this.orders.countDocuments({ createdAt: { $gte: since } }), this.orders.countDocuments({ workspaceId: ws, createdAt: { $gte: since } })]);
     if (today >= this.env.NUMBER_BUY_DAILY_CAP) throw new ApiError(429, "slow_down", "Lisna has bought a lot of numbers today. Try again tomorrow, or contact us.");
+    if (mineToday >= BUYS_PER_WORKSPACE_DAY) throw new ApiError(429, "slow_down", `That's ${BUYS_PER_WORKSPACE_DAY} numbers today for this workspace. Try again tomorrow, or contact us.`);
 
     const telnyx = this.telnyxFactory();
+    const log = await this.orders.create({ workspaceId: ws, e164, status: "placed", offer: { country: offer.country, kind: offer.kind, area: offer.area ?? null, monthlyUsd: offer.monthlyUsd } });
     let order: { orderId: string; status: string };
     try {
       order = await telnyx.order({ e164, connectionId: this.env.TELNYX_CONNECTION_ID!, reference: `lisna:${String(ws)}` });
     } catch (err) {
-      if (err instanceof TelnyxError && err.status < 500) throw conflict(`That number can't be bought: ${err.message}. Pick another.`);
-      // We can't tell whether it went through: never guess (a second order could mean paying twice).
+      if (err instanceof TelnyxError && err.status < 500) {
+        await this.orders.updateOne({ _id: log._id }, { $set: { status: "failed" } });
+        throw conflict(`That number can't be bought: ${err.message}. Pick another.`);
+      }
+      // We can't tell whether it went through: never order again (it could mean paying twice). The worker checks
+      // the account and files the number if it did (checkPendingOrders).
+      await this.orders.updateOne({ _id: log._id }, { $set: { status: "pending" } });
       this.log.error(`order for ${e164} (workspace ${String(ws)}) has no answer: ${err instanceof Error ? err.message : err}`);
-      throw new ApiError(502, "carrier", "The phone company didn't confirm the order. Check Numbers in a few minutes before trying again.");
+      throw new ApiError(502, "carrier", "The phone company didn't confirm the order. If it went through, it shows on Numbers within a few minutes: don't buy another meanwhile.");
     }
+    await this.orders.updateOne({ _id: log._id }, { $set: { orderId: order.orderId } });
     let status = order.status;
     for (const deadline = Date.now() + ORDER_WAIT_MS; status === "pending" && Date.now() < deadline; ) {
       await new Promise((r) => setTimeout(r, this.pollMs));
       status = await telnyx.orderStatus(order.orderId).catch(() => "pending");
     }
     if (status !== "success") {
+      await this.orders.updateOne({ _id: log._id }, { $set: { status: status === "pending" ? "pending" : "failed" } });
       if (status === "pending") this.log.error(`order ${order.orderId} for ${e164} still pending after 30 s (workspace ${String(ws)})`);
-      throw status === "pending" ? new ApiError(502, "carrier", "The phone company is still working on it. Check Numbers in a few minutes.") : conflict("The phone company couldn't give us that number. Pick another.");
+      throw status === "pending" ? new ApiError(502, "carrier", "The phone company is still working on it. It shows on Numbers within a few minutes once it's done.") : conflict("The phone company couldn't give us that number. Pick another.");
     }
+    await this.orders.updateOne({ _id: log._id }, { $set: { status: "done" } });
     // Paid for: on our books before anything else can fail.
     const found = await telnyx.find(e164).catch(() => null);
     const doc = await this.numbers.create({ workspaceId: ws, e164, display: displayOf(e164), country: offer.country, kind: offer.kind, area: offer.area, provider: "telnyx", providerId: found?.id, status: "active", monthlyUsd: offer.monthlyUsd, boughtAt: new Date() });
@@ -198,6 +219,8 @@ export class NumberBuying {
 
   private async doAttach(ws: Types.ObjectId, e164: string, o: { country: string; kind: NumberKind; area?: string }) {
     if (!this.on) throw unprocessable("Numbers can't be given out on this server (NUMBER_BUY is off, or Telnyx or LiveKit isn't set up).");
+    this.refuseTestMode();
+    if (e164 === this.env.LISNA_LINE) throw conflict("That's the Lisna line.");
     const country = phoneParts(e164)?.country;
     if (country !== o.country) throw unprocessable(`That's ${country ? `a ${countryName(country)} number` : "not a number we can read"}; the request is for ${countryName(o.country)}.`);
     const mine = await this.numbers.findOne({ e164 }, { workspaceId: 1, shared: 1 }).lean();
@@ -209,13 +232,13 @@ export class NumberBuying {
     });
     if (!found) throw unprocessable("That number isn't on the Telnyx account. Buy it there first (with its requirement group), then attach it.");
     if (found.status && found.status !== "active") throw unprocessable(`Telnyx has it as "${found.status}". Attach it once Telnyx shows it active.`);
-    if (found.connectionId !== this.env.TELNYX_CONNECTION_ID) {
-      // Forktime's own numbers live on this account too: only a number nobody else is using is moved.
-      if (found.connectionId) throw conflict("That number is on another Telnyx connection, so it may be one of Forktime's. Check it in Telnyx; move it to getfork-connection yourself if it's meant for Lisna.");
-      await telnyx.setConnection(found.id, this.env.TELNYX_CONNECTION_ID!).catch((err) => {
-        throw new ApiError(502, "carrier", `Telnyx didn't move it onto the connection: ${err instanceof Error ? err.message : err}`);
-      });
-    }
+    // Forktime's own numbers live on this account, several on this very connection: only a number with NO
+    // connection is taken (bought for this request), then moved onto Lisna's (review 2026-12-02: one already on
+    // getfork-connection could be Forktime's).
+    if (found.connectionId) throw conflict("That number is already on a Telnyx connection, so it may be one of Forktime's. Buy the number for this request with no connection, then attach it.");
+    await telnyx.setConnection(found.id, this.env.TELNYX_CONNECTION_ID!).catch((err) => {
+      throw new ApiError(502, "carrier", `Telnyx didn't move it onto the connection: ${err instanceof Error ? err.message : err}`);
+    });
     const doc = await this.numbers.create({ workspaceId: ws, e164, display: displayOf(e164), country: o.country, kind: o.kind, area: o.area, provider: "telnyx", providerId: found.id, status: "active", boughtAt: new Date() });
     this.log.log(`attached ${e164} to workspace ${String(ws)} (bought by hand)`);
     if (!(await this.settle(ws, e164))) {
@@ -225,6 +248,68 @@ export class NumberBuying {
       throw cardRefused("Their card was refused for the extra number, so it wasn't given. It's still on the Telnyx account; try again once they've updated their card.");
     }
     return doc.toObject();
+  }
+
+  /** A server on Stripe's test mode never buys real numbers: a test card would pay for them (review 2026-12-02). */
+  private refuseTestMode() {
+    if (this.env.NODE_ENV !== "test" && this.env.STRIPE_SECRET_KEY?.startsWith("sk_test_") && this.env.NUMBER_BUY_TEST_MODE !== "on") {
+      throw unprocessable("This server uses Stripe's test mode, so it doesn't buy real numbers. Search works; buy on the live app.");
+    }
+  }
+
+  /**
+   * Orders Telnyx didn't confirm in time (review 2026-12-02: the number could be bought and never filed). The
+   * account is asked: there and active = filed for the workspace and charged like any purchase; still not there
+   * after a day = given up. Run by the worker's clock every few minutes.
+   */
+  async checkPendingOrders(now = new Date()): Promise<number> {
+    if (!this.on) return 0;
+    let filed = 0;
+    for (const o of await this.orders.find({ status: "pending" }).limit(50).lean()) {
+      const turn = this.chain.then(async () => {
+        if (await this.numbers.exists({ e164: o.e164 })) return void (await this.orders.updateOne({ _id: o._id }, { $set: { status: "done" } }));
+        const found = await this.telnyxFactory().find(o.e164).catch(() => undefined);
+        if (found === undefined) return; // Telnyx didn't answer: next time
+        if (found && (!found.status || found.status === "active")) {
+          const offer = (o.offer ?? {}) as { country?: string; kind?: NumberKind; area?: string | null; monthlyUsd?: number };
+          await this.numbers.create({ workspaceId: o.workspaceId, e164: o.e164, display: displayOf(o.e164), country: offer.country, kind: offer.kind, area: offer.area ?? undefined, provider: "telnyx", providerId: found.id, status: "active", monthlyUsd: offer.monthlyUsd, boughtAt: new Date() });
+          await this.orders.updateOne({ _id: o._id }, { $set: { status: "done" } });
+          this.log.log(`order for ${o.e164} came through late: filed for workspace ${String(o.workspaceId)}`);
+          filed++;
+          await this.settle(o.workspaceId, o.e164); // a refused card here is fixed by hand: the number is theirs
+        } else if (now.getTime() - new Date(o.createdAt).getTime() > DAY_MS) {
+          await this.orders.updateOne({ _id: o._id }, { $set: { status: "failed" } });
+          this.log.warn(`order for ${o.e164} never came through: given up`);
+        }
+      });
+      this.chain = turn.catch(() => undefined);
+      await turn.catch((err) => this.log.warn(`pending order ${o.e164}: ${err instanceof Error ? err.message : err}`));
+    }
+    return filed;
+  }
+
+  /**
+   * The extra-number charge matches the numbers each paying workspace has (review 2026-12-02: a Stripe error
+   * left it wrong for good, logged and forgotten). Run hourly by the worker.
+   */
+  async reconcileExtras(): Promise<number> {
+    if (!this.on || !this.billing.on) return 0;
+    const holders = await this.numbers.aggregate<{ _id: Types.ObjectId; n: number }>([{ $match: { provider: "telnyx", status: "active", shared: { $ne: true } } }, { $group: { _id: "$workspaceId", n: { $sum: 1 } } }]);
+    const holding = new Map(holders.map((h) => [String(h._id), h.n]));
+    const paying = await this.workspaces.find({ "billing.status": { $in: [...WORKING_STATUSES] }, "billing.subscriptionId": { $type: "string" } }, { billing: 1, createdAt: 1 }).lean();
+    let fixed = 0;
+    for (const w of paying) {
+      if (this.billing.exempt(w)) continue;
+      const want = extraNumbers(holding.get(String(w._id)) ?? 0);
+      if ((w.billing?.extraNumbers ?? 0) === want) continue;
+      const turn = this.chain.then(() => this.billing.setExtraNumbers(w._id, want));
+      this.chain = turn.catch(() => undefined);
+      await turn.then(
+        () => (fixed++, this.log.warn(`workspace ${String(w._id)}: extra numbers charged ${w.billing?.extraNumbers ?? 0}, has ${want}: corrected`)),
+        (err) => this.log.warn(`workspace ${String(w._id)}: extra numbers still off (${err instanceof Error ? err.message : err})`),
+      );
+    }
+    return fixed;
   }
 
   /**
@@ -254,8 +339,17 @@ export class NumberBuying {
     return released;
   }
 
-  /** Give a bought number back: Telnyx stops charging, calls to it stop, and the subscription drops an extra number. */
-  async release(ws: Types.ObjectId, id: Types.ObjectId): Promise<void> {
+  /**
+   * Give a bought number back: Telnyx stops charging, calls to it stop, and the subscription drops an extra number.
+   * Queued behind any purchase (one change to the extra-number charge at a time, review 2026-12-02).
+   */
+  release(ws: Types.ObjectId, id: Types.ObjectId): Promise<void> {
+    const turn = this.chain.then(() => this.doRelease(ws, id));
+    this.chain = turn.catch(() => undefined);
+    return turn;
+  }
+
+  private async doRelease(ws: Types.ObjectId, id: Types.ObjectId): Promise<void> {
     const n = await this.numbers.findOne({ _id: id, workspaceId: ws }).lean();
     if (!n) throw notFound("That number");
     if (n.shared) throw unprocessable("The Lisna line can't be removed.");
@@ -264,7 +358,11 @@ export class NumberBuying {
     if (n.provider === "telnyx") {
       await this.numbers.updateOne({ _id: id }, { $set: { status: "releasing" } });
       const telnyx = this.telnyxFactory();
-      const providerId = n.providerId ?? (await telnyx.find(n.e164).catch(() => null))?.id;
+      // Telnyx not answering is not "it isn't there": never delete ours while it may still be billed (review 2026-12-02).
+      const providerId = n.providerId ?? (await telnyx.find(n.e164).catch(async () => {
+        await this.numbers.updateOne({ _id: id }, { $set: { status: "active" } });
+        throw new ApiError(502, "carrier", "The phone company didn't answer. Try again in a moment.");
+      }))?.id;
       if (providerId) {
         await telnyx.release(providerId).catch(async (err) => {
           if (err instanceof TelnyxError && err.status === 404) return; // already gone

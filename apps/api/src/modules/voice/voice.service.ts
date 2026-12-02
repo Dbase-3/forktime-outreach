@@ -10,6 +10,7 @@ import { dataSchema, structuredResult } from "@outreach/core/agent-data";
 import { INLINE_KNOWLEDGE_CHARS, callOutcomes, type CallHistory, type CallSetup } from "@outreach/core/call-instructions";
 import { AFTER_CALL_LABELS, integrationName, needsConnection } from "@outreach/core/connections";
 import { CRMS, addDays, bookingCalendarOf, dateIn, describeSlots, whenLabel } from "@outreach/core/calendar";
+import { riskyDestination } from "@outreach/core/phone-risk";
 import { callNote, personOf } from "@outreach/core/crm";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { fill } from "@outreach/core/variables";
@@ -35,6 +36,10 @@ import { BillingService } from "../billing/billing.service";
 export interface RuntimeConfig extends CallSetup {
   callId: string;
   agentId: string;
+  /** Who calls them back when they ask: a campaign books the call itself; otherwise the team is told (an email). */
+  callBackBy: "campaign" | "team";
+  /** The time zone the call's dates are in (`today`, the day list): the agent's, else the workspace's. */
+  zone: string;
   greeting: string;
   outcomes: string[];
   voice: { voiceId: string; speed: number; language: string; name: string };
@@ -126,6 +131,8 @@ export class VoiceService {
     const to = toE164(o.to, countryOfZone(settings.timezone));
     if (!to) throw unprocessable("That isn't a phone number we can call. Include the country code, like +1 or +61.");
     if (to === from.e164) throw unprocessable("That's the agent's own number.");
+    const risky = riskyDestination(to);
+    if (risky) throw unprocessable(risky);
     if (dncSet(settings.doNotCall ?? [], countryOfZone(settings.timezone)).has(to)) throw unprocessable("That number is on your do-not-call list.");
     const recent = { live: true, toNumber: { $exists: true }, startedAt: { $gte: new Date(Date.now() - 15 * 60_000) } };
     // One test phone call per workspace (a running campaign's calls don't block it); the line's limit counts every call.
@@ -160,7 +167,10 @@ export class VoiceService {
    * ours, no live agent has it, or the workspace can't take calls (no subscription, minutes used up).
    */
   async startInbound(o: { to: string; from: string; room: string }): Promise<{ callId: string } | { refuse: string }> {
-    const to = toE164(o.to, "US");
+    // LiveKit may send the number we own without its "+" (like the caller's, below): read it as international
+    // first, so an Australian or UK number isn't misread with a US default (review 2026-12-02).
+    const toDigits = o.to.replace(/[^\d+]/g, "");
+    const to = (toDigits && !toDigits.startsWith("+") ? toE164(`+${toDigits}`, "US") : null) ?? toE164(o.to, "US");
     const num = to ? await this.numbers.findOne({ e164: to, provider: "telnyx", status: "active", shared: { $ne: true } }).lean() : null;
     if (!num) return { refuse: "unknown_number" };
     const ws = num.workspaceId as Types.ObjectId;
@@ -304,14 +314,19 @@ export class VoiceService {
     const business = businessOf(draft, settings.businessName) || "the business";
     const contact = call.contactId ? await this.contacts.findOne({ _id: call.contactId, workspaceId: ws }).lean() : null;
     const person = contact ? contactOut(contact) : null;
+    const zone = validZone(draft.timezone) || validZone(settings.timezone) || "UTC";
+    // A caller to our number is matched by caller ID only, which can be faked: their stored email, fields and
+    // earlier answers aren't handed to the model, so it can't read someone else's details out (review 2026-12-02).
+    // Their name stays (the welcome may use it). Calls we placed reached the number we chose: those keep it all.
+    const unverified = call.direction === "inbound" && !call.test;
     const values: Record<string, string> = {
-      ...(person?.fields ?? {}),
+      ...(unverified ? {} : (person?.fields ?? {})),
       agent: draft.agent.name,
       business,
-      today: todayIn(draft.timezone || settings.timezone),
+      today: todayIn(zone),
       first_name: person?.name.split(" ")[0] ?? "",
       name: person?.name ?? "",
-      email: person?.email ?? "", // so an email question checks the one on file instead of asking cold
+      email: unverified ? "" : (person?.email ?? ""), // so an email question checks the one on file instead of asking cold
       phone: theirNumber(call) || person?.phone || "", // the number this call is really on comes first
     };
 
@@ -334,6 +349,8 @@ export class VoiceService {
     return {
       callId: String(call._id),
       agentId: String(call.agentId),
+      callBackBy: call.campaignId ? "campaign" : "team",
+      zone,
       flow: draft,
       business,
       direction: call.direction as "inbound" | "outbound",
@@ -350,7 +367,7 @@ export class VoiceService {
       crms: CRMS.filter((c) => connected.includes(c)),
       maxCallMinutes: call.test ? 10 : 15,
       voicemail: call.direction === "outbound" && call.toNumber ? await this.voicemailFor(call, values) : null,
-      history: call.contactId ? await this.historyOf(call, draft, values, validZone(draft.timezone) || validZone(settings.timezone) || "UTC") : null,
+      history: call.contactId && !unverified ? await this.historyOf(call, draft, values, zone) : null,
       theirZone: this.zoneOf(call, draft, settings),
     };
   }
@@ -392,12 +409,15 @@ export class VoiceService {
    * first voicemail for that person in the campaign; later tries hang up quietly. A campaign set to
    * Hang up hangs up. Test calls leave one.
    */
-  private async voicemailFor(call: { campaignId?: Types.ObjectId | null; enrollmentId?: Types.ObjectId | null }, values: Record<string, string>): Promise<{ action: "hang_up" | "leave_message"; text: string }> {
+  private async voicemailFor(call: { campaignId?: Types.ObjectId | null; enrollmentId?: Types.ObjectId | null; contactId?: Types.ObjectId | null }, values: Record<string, string>): Promise<{ action: "hang_up" | "leave_message"; text: string }> {
     if (!call.campaignId) return { action: "leave_message", text: "" };
     const c = await this.campaigns.findById(call.campaignId, { config: 1 }).lean();
     const cfg = c?.config as { voicemail?: string; voicemailText?: string } | undefined;
     if (cfg?.voicemail === "hang_up") return { action: "hang_up", text: "" };
-    if (call.enrollmentId && (await this.calls.exists({ enrollmentId: call.enrollmentId, messageLeft: true }))) return { action: "hang_up", text: "" };
+    // Once per PERSON in a campaign, across its rounds (daily schedules, follow-ups, call-backs), not once per
+    // round (review 2026-12-02: each round left another message).
+    const before = call.contactId ? { campaignId: call.campaignId, contactId: call.contactId, messageLeft: true } : call.enrollmentId ? { enrollmentId: call.enrollmentId, messageLeft: true } : null;
+    if (before && (await this.calls.exists(before))) return { action: "hang_up", text: "" };
     return { action: "leave_message", text: fill(cfg?.voicemailText ?? "", values).trim() };
   }
 

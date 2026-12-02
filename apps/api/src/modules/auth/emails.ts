@@ -125,6 +125,32 @@ export function minutesEmail(o: { to: string; workspace: string; level: "low" | 
   };
 }
 
+/**
+ * Someone asked to be called back on a call no campaign made (an inbound call, a test call from Preview is left
+ * out): the agent told them the team will call (review 2026-12-02: they were promised a call nobody made).
+ */
+export function callBackEmail(o: { to: string; workspace: string; agent: string; who: string; number: string | null; when: string | null; summary: string; appUrl: string }): Email {
+  const url = `${o.appUrl.replace(/\/$/, "")}/calls`;
+  const when = o.when ? `around ${o.when}` : "(they didn't say when)";
+  const lines = [
+    `${o.who} spoke with ${o.agent} and asked to be called back ${when}.`,
+    o.number ? `Their number: ${o.number}` : "Their number was hidden.",
+    o.summary ? `What happened: ${o.summary}` : "",
+  ].filter(Boolean);
+  const body = [
+    ...lines.map((l) => p(esc(l))),
+    `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px;"><tr>
+      <td style="background:${C.fg};border-radius:10px;"><a href="${url}" style="display:inline-block;padding:12px 20px;font-family:${SANS};font-size:14px;line-height:20px;font-weight:500;color:#ffffff;text-decoration:none;">Open Calls</a></td>
+    </tr></table>`,
+    small(`${esc(o.agent)} told them the team will call back. Lisna doesn&rsquo;t call back by itself outside a campaign.`),
+  ].join("\n");
+  return {
+    subject: `${o.workspace}: ${o.who} asked to be called back`,
+    html: layout({ appUrl: o.appUrl, preheader: `${o.who} asked to be called back ${when}.`, label: "Call back", title: "Please call them back", body, to: o.to }),
+    text: `${lines.join("\n\n")}\n\nCalls: ${url}\n\nLisna · AI phone agents that answer and call for your business.`,
+  };
+}
+
 /** A number the team set up by hand (countries that need documents) is in the workspace. */
 export function numberReadyEmail(o: { to: string; workspace: string; display: string; country: string; appUrl: string }): Email {
   const url = `${o.appUrl.replace(/\/$/, "")}/numbers`;

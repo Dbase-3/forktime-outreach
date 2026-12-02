@@ -140,7 +140,8 @@ function OpenRequest({ r }: { r: TeamRow }) {
   });
   const cancel = useMutation({ mutationFn: () => request(`/team/number-requests/${r.id}/cancel`, { body: { reason } }), onSuccess: done });
   const problem = (attach.error ?? cancel.error) as Error | null;
-  const next = r.workspace.numbers === 0 ? "Their first number: included in the plan" : `Their number ${r.workspace.numbers + 1}: charged as an extra`;
+  // A workspace that doesn't pay is never charged for a number (review B13).
+  const next = r.workspace.exempt ? `Their number ${r.workspace.numbers + 1}: no charge (they don't pay)` : r.workspace.numbers === 0 ? "Their first number: included in the plan" : `Their number ${r.workspace.numbers + 1}: charged as an extra`;
   return (
     <li className="card space-y-3 p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -169,7 +170,7 @@ function OpenRequest({ r }: { r: TeamRow }) {
           {r.documents.join(" · ")}
         </div>
       )}
-      <p className="text-sm text-fg-3">{next}. Buy it in Telnyx with its requirement group, on getfork-connection or no connection, then attach it here.</p>
+      <p className="text-sm text-fg-3">{next}. Buy it in Telnyx with its requirement group and no connection (Lisna moves it onto its own), then attach it here.</p>
       {result ? (
         <p className="text-sm text-emerald-700 dark:text-emerald-400" role="status">{result}</p>
       ) : (

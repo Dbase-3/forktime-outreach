@@ -7,13 +7,14 @@
 
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ArrowLeft, ArrowRight, Pause, Play, Plus, Trash2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Lock, Pause, Play, Plus, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { Confirm } from "../confirm";
 import { dataSchema } from "@outreach/core/agent-data";
 import { daysLabel } from "@outreach/core/automation";
+import { callBlock } from "@outreach/core/billing";
 import { campaignSummary, daysWords } from "@outreach/core/campaign";
 import { ApiError, ws } from "@/lib/api";
 import { addField, deleteCampaign, pauseCampaign, startCampaign } from "@/lib/actions";
@@ -26,6 +27,7 @@ import { integrationInfo } from "@outreach/core/integrations";
 import { contactLists } from "@/lib/contacts-api";
 import { update, useApp, useCanManage, type Loaded } from "@/lib/store";
 import type { AppState, Campaign, FollowUp, Trigger, WriteBack } from "@outreach/core/types";
+import { useBilling } from "../billing";
 import { IntegrationLogo } from "../integrations";
 import { RulesEditor } from "../rules-editor";
 import { Avatar, Badge, EmptyState, Segmented, Toggle } from "../ui";
@@ -47,11 +49,16 @@ export function CampaignEditor({ id }: { id: string }) {
   const c = app.campaigns.find((x) => x.id === id);
   const check = useCampaignCheck(c, app.workspace.id);
   const progress = useCampaignProgress(c ?? ({ id, status: "draft" } as Campaign), app.workspace.id);
+  const billing = useBilling();
   const [busy, setBusy] = useState(false);
   const [actionProblem, setActionProblem] = useState<string | null>(null);
   if (!c) return <EmptyState icon={<Play size={20} />} title="This campaign isn't here" body="It may have been deleted." action={<Link href="/campaigns" className="btn-primary">Back to campaigns</Link>} />;
 
   const edit = (fn: (c: Campaign) => Campaign) => save(c.id, fn);
+  // Running but nothing dials (minutes used up, no subscription): the runner holds every call, so say why here,
+  // not only in the banner at the top of the app (review W7).
+  const held = c.status === "running" && billing.data ? callBlock(billing.data) : null;
+  const badge = held ? { label: "On hold", tone: "amber" as const } : STATUS[c.status];
   const count = check.data?.audienceCount ?? 0;
   const skipped = check.data?.skipped ?? { doNotCall: 0, badPhone: 0 };
   const issues = check.data?.issues ?? ["Checking…"];
@@ -86,7 +93,7 @@ export function CampaignEditor({ id }: { id: string }) {
       <Link href="/campaigns" className="mb-3 inline-flex items-center gap-1.5 text-sm text-fg-3 hover:text-fg"><ArrowLeft size={15} /> Campaigns</Link>
       <div className="mb-6 flex flex-wrap items-center gap-3">
         <input className="-ml-1 min-w-0 flex-1 rounded-lg bg-transparent px-1 py-0.5 text-xl font-semibold tracking-[-0.02em] outline-none transition-colors hover:bg-subtle focus:bg-surface focus:ring-[3px] focus:ring-fg/5" value={c.name} onChange={(e) => edit((x) => ({ ...x, name: e.target.value }))} aria-label="Campaign name" />
-        <Badge tone={STATUS[c.status].tone} dot>{STATUS[c.status].label}</Badge>
+        <Badge tone={badge.tone} dot>{badge.label}</Badge>
         {c.status === "running" ? (
           <button type="button" className="btn-secondary" disabled={busy} onClick={() => void run(() => pauseCampaign(c.id))}><Pause size={15} /> Pause</button>
         ) : c.status === "done" ? null : (
@@ -102,7 +109,9 @@ export function CampaignEditor({ id }: { id: string }) {
 
       {actionProblem && <p className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300" role="alert">{actionProblem}</p>}
       {c.status === "paused" && c.pausedReason && <p className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300" role="status">Paused: {c.pausedReason}</p>}
-      {c.status === "running" && <p className="mb-4 text-sm text-fg-3">It&apos;s calling: pause it to change who it calls, when, or with which agent.</p>}
+      {held ? (
+        <p className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300" role="status">Nobody is being called right now. {held}</p>
+      ) : c.status === "running" && <p className="mb-4 text-sm text-fg-3">It&apos;s calling: pause it to change who it calls, when, or with which agent.</p>}
       {c.status === "done" && <p className="mb-4 text-sm text-fg-3">Finished: everyone it was going to call has been called. Make a new campaign to call them again.</p>}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -122,7 +131,7 @@ export function CampaignEditor({ id }: { id: string }) {
           />
         </div>
         <aside className="space-y-3 lg:sticky lg:top-20 lg:self-start">
-          {progress.data && <CampaignProgress p={progress.data} campaignId={c.id} />}
+          {progress.data && <CampaignProgress p={progress.data} campaignId={c.id} held={Boolean(held)} />}
           <Summary c={c} app={app} count={count} issues={issues} upcoming={check.data?.upcoming.next ?? []} called={progress.data?.called ?? c.called} answered={progress.data?.answered ?? c.answered} />
         </aside>
       </div>
@@ -139,6 +148,21 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
       </div>
       {children}
     </section>
+  );
+}
+
+/**
+ * What the API refuses to change while a campaign is running (`CAMPAIGN_LOCKED_WHILE_RUNNING`: agent, mode,
+ * audience, trigger, days, hours, their time zone). Shown read-only then, so an edit never sits unsaved in the
+ * tab and takes a rename down with it (review W6). Everything else (name, retries, voicemail, pace, follow-ups,
+ * after the call) still saves while it calls.
+ */
+function LockedWhileRunning({ running, note = true, className, children }: { running: boolean; note?: boolean; className?: string; children: ReactNode }) {
+  return (
+    <fieldset disabled={running} className={clsx("min-w-0 [&_:disabled]:cursor-not-allowed", className)}>
+      {running && note && <p className="mb-2 flex items-center gap-1.5 text-sm text-fg-3"><Lock size={13} className="shrink-0" /> Pause the campaign to change these.</p>}
+      {children}
+    </fieldset>
   );
 }
 
@@ -165,6 +189,7 @@ function AgentSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit
   const agent = app.flows.find((f) => f.id === c.agentId);
   return (
     <Section title="Agent" aside={agent && <Link href={`/agents/${agent.id}`} className="flex items-center gap-1 text-xs text-fg-3 hover:text-fg">Open agent <ArrowRight size={12} /></Link>}>
+      <LockedWhileRunning running={c.status === "running"}>
       <div className="flex flex-wrap items-center gap-3">
         <select className="field sm:w-72" value={c.agentId} onChange={(e) => edit((x) => ({ ...x, agentId: e.target.value }))} aria-label="Agent">
           {app.flows.map((f) => <option key={f.id} value={f.id}>{f.name}{f.status === "draft" ? " (draft)" : ""}</option>)}
@@ -175,6 +200,7 @@ function AgentSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit
           </span>
         )}
       </div>
+      </LockedWhileRunning>
     </Section>
   );
 }
@@ -187,17 +213,20 @@ function AudienceSection({ c, app, edit, count, skipped }: { c: Campaign; app: L
     const setList = (v: string) => edit((x) => ({ ...x, audience: { ...x.audience, list: v.trimStart() || null } }));
     return (
       <Section title="Who to call">
+        <LockedWhileRunning running={c.status === "running"}>
         <p className="mb-2 text-sm text-fg-2">Whoever GHL (or another app) sends to this campaign&apos;s link. New people are added to your contacts by their number.</p>
         <Row label="Add them to list">
           <input className="field sm:w-72" list="campaign-lists" value={c.audience.list ?? ""} onChange={(e) => setList(e.target.value)} placeholder="e.g. From GHL" aria-label="List" />
           <datalist id="campaign-lists">{lists.map((l) => <option key={l} value={l} />)}</datalist>
         </Row>
+        </LockedWhileRunning>
       </Section>
     );
   }
   const fields = allColumns(app.fieldDefs).filter((f) => !["lists", "last_call", "last_outcome", "created"].includes(f.key));
   return (
     <Section title="Who to call" aside={<span className="font-mono text-xs text-fg-3">{count} {count === 1 ? "person" : "people"}</span>}>
+      <LockedWhileRunning running={c.status === "running"}>
       <Row label="From">
         <select className="field sm:w-72" value={c.audience.list ?? ""} onChange={(e) => edit((x) => ({ ...x, audience: { ...x.audience, list: e.target.value || null } }))} aria-label="List">
           <option value="">All contacts</option>
@@ -207,6 +236,7 @@ function AudienceSection({ c, app, edit, count, skipped }: { c: Campaign; app: L
       <div className="mt-1 border-t border-line pt-3">
         <RulesEditor group={c.audience.filter} fields={fields} onChange={(filter) => edit((x) => ({ ...x, audience: { ...x.audience, filter } }))} addLabel="Add a condition" />
       </div>
+      </LockedWhileRunning>
       {(skipped.doNotCall > 0 || skipped.badPhone > 0) && (
         <p className="mt-3 text-xs text-fg-3">
           Never called:{" "}
@@ -233,9 +263,12 @@ function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit 
     edit((x) => ({ ...x, trigger: t }));
   };
   const t = c.trigger;
+  const running = c.status === "running";
   return (
     <Section title="When to call">
-      <Segmented<Campaign["mode"]> value={c.mode} onChange={(mode) => edit((x) => ({ ...x, mode }))} options={[{ value: "once", label: "Call everyone once" }, { value: "always", label: "Keep calling as people qualify" }]} />
+      <LockedWhileRunning running={running}>
+        <Segmented<Campaign["mode"]> value={c.mode} onChange={(mode) => edit((x) => ({ ...x, mode }))} options={[{ value: "once", label: "Call everyone once" }, { value: "always", label: "Keep calling as people qualify" }]} />
+      </LockedWhileRunning>
 
       <div className="mt-3 divide-y divide-line">
         {c.mode === "once" ? (
@@ -246,6 +279,7 @@ function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit 
           </Row>
         ) : (
           <div className="py-2">
+            <LockedWhileRunning running={running} note={false}>
             <div className="mb-2 flex flex-wrap gap-1.5">
               {TRIGGERS.map((opt) => (
                 <button key={opt.kind} type="button" onClick={() => opt.kind !== t.kind && setTrigger(opt.kind)} className={clsx("h-8 rounded-full border px-3 text-sm transition-colors", t.kind === opt.kind ? "border-fg bg-fg text-background" : "border-line text-fg-2 hover:border-line-strong")}>{opt.label}</button>
@@ -279,7 +313,6 @@ function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit 
                 <p className="w-full text-fg-3">Calls people whose field changes to this after you start it: by hand, an import or a call. People who already have it aren&apos;t called.</p>
               </div>
             )}
-            {t.kind === "webhook" && <CampaignLink c={c} />}
             {t.kind === "schedule" && (
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="text-fg-3">Every</span>
@@ -292,6 +325,9 @@ function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit 
                 <input type="time" className="field h-9 w-auto" value={t.time} onChange={(e) => edit((x) => ({ ...x, trigger: { ...t, time: e.target.value } }))} aria-label="Time" />
               </div>
             )}
+            </LockedWhileRunning>
+            {/* The link itself stays usable while it runs (copy it, make a new one). */}
+            {t.kind === "webhook" && <CampaignLink c={c} />}
           </div>
         )}
 
@@ -299,7 +335,7 @@ function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit 
           <Segmented<"set" | "any"> value={c.anyTime ? "any" : "set"} onChange={(v) => edit((x) => ({ ...x, anyTime: v === "any" }))} options={[{ value: "set", label: "Set days and hours" }, { value: "any", label: "Call any time" }]} />
           {c.anyTime && <p className="w-full text-xs text-fg-3">Calls can go out as soon as people are due, any day and hour.</p>}
         </Row>
-        {!c.anyTime && <>
+        {!c.anyTime && <LockedWhileRunning running={running} note={false} className="divide-y divide-line">
         <Row label="Days">
           {WEEKDAYS.map((day, d) => {
             const on = c.days.includes(d);
@@ -313,7 +349,7 @@ function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit 
           <label className="ml-1 flex items-center gap-2 text-sm text-fg-2"><Toggle checked={c.contactTimezone} onChange={(v) => edit((x) => ({ ...x, contactTimezone: v }))} label="In each person's time zone" /> their time zone</label>
           {c.contactTimezone && <p className="w-full text-xs text-fg-3">Uses the workspace time zone when the number doesn’t identify a single time zone.</p>}
         </Row>
-        </>}
+        </LockedWhileRunning>}
         <Row label="No answer">
           <select className="field h-9 w-auto" value={c.attempts} onChange={(e) => edit((x) => ({ ...x, attempts: Number(e.target.value) }))} aria-label="Tries">{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n === 1 ? "Don't try again" : `Try ${n - 1} more ${n === 2 ? "time" : "times"}`}</option>)}</select>
           {c.attempts > 1 && <select className="field h-9 w-auto" value={c.retryHours} onChange={(e) => edit((x) => ({ ...x, retryHours: Number(e.target.value) }))} aria-label="Gap">{[1, 2, 4, 24].map((h) => <option key={h} value={h}>{h === 24 ? "next day" : `${h} h later`}</option>)}</select>}

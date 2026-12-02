@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callBlock, calendarMonth, currencyOf, minutesAlertDue, minutesLeft, minutesOf, minutesState, money, subscribeBlock, type BillingInfo } from "../src/billing";
+import { callBlock, calendarMonth, currencyOf, currentPeriod, minutesAlertDue, minutesLeft, minutesOf, minutesState, money, subscribeBlock, type BillingInfo } from "../src/billing";
 
 const base: BillingInfo = {
   required: true,
@@ -60,6 +60,16 @@ describe("the Lisna plan", () => {
     expect(minutesAlertDue(at(210), { periodStart: "2026-11-02T00:00:00.000Z", level: "out" })).toBe("low");
     expect(minutesAlertDue({ ...at(260), required: false }, null)).toBeNull();
     expect(minutesAlertDue({ ...at(260), active: false }, null)).toBeNull();
+  });
+
+  it("moves a period Stripe hasn't renewed for us yet on by whole months (review 2026-12-02)", () => {
+    const start = new Date("2026-11-15T10:00:00Z");
+    const end = new Date("2026-12-15T10:00:00Z");
+    expect(currentPeriod(start, end, new Date("2026-12-01T00:00:00Z"))).toEqual({ start, end });
+    const late = currentPeriod(start, end, new Date("2026-12-20T00:00:00Z"));
+    expect([late.start.toISOString(), late.end.toISOString()]).toEqual(["2026-12-15T10:00:00.000Z", "2027-01-15T10:00:00.000Z"]);
+    const jan31 = currentPeriod(new Date("2027-01-31T00:00:00Z"), new Date("2027-02-28T00:00:00Z"), new Date("2027-03-05T00:00:00Z"));
+    expect([jan31.start.toISOString(), jan31.end.toISOString()]).toEqual(["2027-02-28T00:00:00.000Z", "2027-03-31T00:00:00.000Z"]);
   });
 
   it("uses the calendar month when there's no subscription period", () => {

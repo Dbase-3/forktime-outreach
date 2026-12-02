@@ -6,6 +6,7 @@ import { InboundController, RuntimeController, RuntimeGuard, TestCallsController
 import { VoiceService } from "./voice.service";
 import { BillingModule } from "../billing/billing.module";
 import { MinutesAlerts } from "../billing/minutes-alerts";
+import { CallBackNotice } from "./call-back-notice";
 
-@Module({ imports: [IntegrationsModule, NumbersModule, BillingModule], controllers: [TestCallsController, RuntimeController, InboundController], providers: [VoiceService, LiveKitService, RuntimeGuard, MinutesAlerts], exports: [VoiceService, MinutesAlerts] })
+@Module({ imports: [IntegrationsModule, NumbersModule, BillingModule], controllers: [TestCallsController, RuntimeController, InboundController], providers: [VoiceService, LiveKitService, RuntimeGuard, MinutesAlerts, CallBackNotice], exports: [VoiceService, MinutesAlerts, CallBackNotice] })
 export class VoiceModule {}

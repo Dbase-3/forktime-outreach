@@ -67,7 +67,7 @@ export class WorkspacesController {
   @Delete("w/:ws/members/:userId")
   @Roles("owner", "admin")
   async remove(@Ctx() ctx: RequestContext, @Param("userId") userId: string) {
-    const out = await this.service.remove(ctx.workspaceId!, oid(userId, "That member"));
+    const out = await this.service.remove(ctx.workspaceId!, oid(userId, "That member"), ctx.role!);
     this.guard.forget(String(ctx.workspaceId));
     return out;
   }

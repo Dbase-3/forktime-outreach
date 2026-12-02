@@ -22,6 +22,14 @@ const { flowIn, languagesOf } = require("@outreach/core/translate");
 const { switchDescription } = require("./switch-language");
 const { wrapUp, callBackOf } = require("./wrapup");
 const { asksForPhoneNumber, isIncompletePhoneReply } = require("./phone-input");
+const { troubleLines } = require("./model-trouble");
+
+/** Whether `identity` is still in the room (a room without a participant list, as in tests, counts as yes). Pure. */
+function stillInRoom(room, identity) {
+  const people = room && room.remoteParticipants;
+  if (!people || typeof people.values !== "function") return true;
+  return Boolean((typeof people.get === "function" && people.get(identity)) || [...people.values()].some((p) => p.identity === identity));
+}
 
 /** The model's side of the call: a caller turn that's only part of a phone number waits for the rest. */
 class PlatformAgent extends voice.Agent {
@@ -30,6 +38,11 @@ class PlatformAgent extends voice.Agent {
     this.call = call;
   }
   async onUserTurnCompleted(_chatCtx, newMessage) {
+    // The goodbye is playing and the call is closing: what they say goes on the transcript, with no reply.
+    if (this.call.hangingUp) {
+      this.call.onItem({ role: "user", textContent: (newMessage && newMessage.textContent) || "" });
+      throw new voice.StopResponse();
+    }
     if (!(await this.call.screenFirstTurn(newMessage))) throw new voice.StopResponse();
     if (!(await this.call.whileScreening(newMessage))) throw new voice.StopResponse();
     if (!this.call.acceptCallerTurn(newMessage)) throw new voice.StopResponse();
@@ -44,7 +57,10 @@ class PlatformAgent extends voice.Agent {
       new TransformStream({
         transform(chunk, out) {
           const text = typeof chunk === "string" ? chunk : chunk && chunk.delta && chunk.delta.content;
-          if (text) call.replyText += text;
+          if (text) {
+            call.replyText += text;
+            call.modelFailures = 0; // the model answered: earlier failures are behind us
+          }
           out.enqueue(chunk);
         },
       }),
@@ -118,10 +134,51 @@ class PlatformCall {
     this.replyText = "";
     this.lineChecked = false;
     this.doNotCall = false;
+    this.hangingUp = false;
+    this.modelFailures = 0;
+    /** Tool work still running (a booking, a CRM save): its lines are reported before the call's end. */
+    this.inflight = new Set();
     /** Who answered (a phone call we placed): replaced in tests. */
-    this.classify = (text) => classifyLine({ llmModel: this.llm, firstHeard: text, ChatContext: llm.ChatContext, log: this.log });
+    this.classify = (text) => classifyLine({ llmModel: this.sideModel(), firstHeard: text, ChatContext: llm.ChatContext, log: this.log });
     /** After call screening: still its assistant, or the person? Replaced in tests. */
-    this.whoNow = (screening, heard) => whoAfterScreening({ llmModel: this.llm, screening, heard, ChatContext: llm.ChatContext, log: this.log });
+    this.whoNow = (screening, heard) => whoAfterScreening({ llmModel: this.sideModel(), screening, heard, ChatContext: llm.ChatContext, log: this.log });
+  }
+
+  /**
+   * The model for one-off checks (who answered, the wrap-up): its own client, so their failures never
+   * count as the conversation's model failing (the session hears every error of the client it uses).
+   */
+  sideModel() {
+    return this.sideLlm || this.llm;
+  }
+
+  /** Keep track of tool work that reports when it finishes, so the call's end waits a moment for it. */
+  track(work) {
+    const p = Promise.resolve(work);
+    this.inflight.add(p);
+    const done = () => this.inflight.delete(p);
+    p.then(done, done);
+    return p;
+  }
+
+  /** Wait (at most `ms`) for tool work in flight: a booking finishing as they hang up is still reported. */
+  async settleInflight(ms = TIMING.inflightWaitMs) {
+    if (!this.inflight.size) return;
+    let timer;
+    await Promise.race([Promise.allSettled([...this.inflight]), new Promise((r) => (timer = setTimeout(r, ms)))]);
+    clearTimeout(timer);
+  }
+
+  /**
+   * How a call that stopped by itself (the room went, the session closed) is filed. A call that never got
+   * going failed (a campaign tries again). An answered one was ended by them, or by us on our own error:
+   * never "failed", which drops the recording and has a campaign ring someone who already talked
+   * (review 2026-12-02: an owner pressing End on a phone test call). Nothing said at all after an error = failed.
+   */
+  closedReason(cause) {
+    if (!this.startedAt) return "failed";
+    if (cause === "error") return this.lines.length ? "agent_ended" : "failed";
+    return "caller_hung_up";
   }
 
   /**
@@ -209,6 +266,7 @@ class PlatformCall {
   }
 
   after(ms, fn) {
+    if (this.ended) return; // the call is over: nothing more to schedule
     const t = setTimeout(() => {
       this.timers.delete(t);
       fn();
@@ -250,14 +308,22 @@ class PlatformCall {
       this.log.log(`[Call] phone ${pickup}`);
       if (pickup !== "answered") return this.finalize("no_answer");
     }
-    this.ctx.room.on("participantDisconnected", (p) => {
+    const room = this.ctx.room;
+    room.on("participantDisconnected", (p) => {
       if (p.identity === participant.identity) this.finalize("caller_hung_up");
     });
+    // They may have gone already (review 2026-12-02: an inbound caller who hangs up in the first second or
+    // two, while the call is looked up and set up, left the agent talking to an empty room).
+    if (!stillInRoom(room, participant.identity)) {
+      this.log.log("[Call] they left before the call started");
+      return this.finalize("caller_hung_up");
+    }
     // The call's clock starts at pickup, as the recording does: line times are seconds into it.
     this.startedAt = Date.now();
     this.api.report({ type: "answered", atMs: this.startedAt });
     this.api.report({ type: "step", path: this.position.path });
     await this.startSession(participant);
+    if (this.ended) return; // they hung up while the session was starting
     this.after(TIMING.greetingDelayMs, () => {
       this.session.say(this.cfg.greeting, { allowInterruptions: true, addToChatCtx: true });
     });
@@ -269,6 +335,7 @@ class PlatformCall {
     // All its languages (it may switch), plus English (numbers, emails and names come in English).
     const hints = [...new Set(languagesOf(cfg.flow).flatMap((l) => listenFor(l)))];
     this.llm = new anthropic.LLM({ ...VOICE.llm, apiKey: env.anthropicKey() });
+    this.sideLlm = new anthropic.LLM({ ...VOICE.llm, apiKey: env.anthropicKey() });
     // Turn detection as on the outreach agent: LiveKit's audio model, with its smaller one as the fallback.
     const detector = env.turnDetector();
     let turnDetection = "stt";
@@ -315,8 +382,9 @@ class PlatformCall {
         else if (m.type === "tts_metrics") this.log.log(`[Metrics] voice first audio ${Math.round(m.ttfbMs)} ms`);
       });
     }
-    this.session.on(Events.Error, (e) => this.log.warn(`[Call] session error: ${e.error && e.error.message}`));
-    this.session.on(Events.Close, (e) => this.finalize(e.error ? "failed" : "agent_ended"));
+    this.session.on(Events.Error, (e) => this.onSessionError(e));
+    // We close the session only after finalize has started; any other close is the room or job going, or an error.
+    this.session.on(Events.Close, (e) => this.finalize(this.closedReason(e.error ? "error" : "gone")));
 
     this.agent = new PlatformAgent(this, { instructions: this.instructions(), tools: this.tools() });
     // Background voices and noise removed from the caller's audio: the phone model for phone calls (as on outreach), the general one for browsers.
@@ -350,6 +418,33 @@ class PlatformCall {
     if (this.agentSpeechStart == null) this.agentSpeechStart = this.secondsIn();
     // Anything heard before the agent spoke (a cough, an "mm") isn't the start of their next line.
     if (this.userState !== "speaking") this.callerSpeechStart = null;
+  }
+
+  /**
+   * A session error. The model failing outright (an error it won't retry, or a timeout after its one
+   * retry: `recoverable: false` on an llm_error) would leave the caller in silence: the first time they
+   * hear "Sorry, one moment" and the model is asked again; if it fails again before answering, the call
+   * ends politely. The SDK's own limit (maxUnrecoverableErrors) is set high so it never closes the session for this.
+   */
+  onSessionError(e) {
+    const err = e && e.error;
+    this.log.warn(`[Call] session error: ${(err && err.error && err.error.message) || (err && err.message)}`);
+    if (err && err.type === "llm_error" && err.recoverable === false) void this.onModelFailed();
+  }
+
+  async onModelFailed() {
+    if (this.ended || this.pending || !this.session || (this.screening && this.screening.waiting)) return;
+    this.modelFailures += 1;
+    const lines = troubleLines(this.language);
+    this.log.warn(`[Call] the model didn't answer (${this.modelFailures} in a row)`);
+    if (this.modelFailures >= 2) {
+      this.api.report({ type: "line", line: { who: "action", text: "The AI model stopped answering: the call was ended", at: Math.round(this.secondsIn()) } });
+      this.filed = this.filed && this.filed.summary ? this.filed : { outcome: (this.filed && this.filed.outcome) || "other", summary: "The AI model stopped answering part-way through, so the call was ended." };
+      this.pending = { type: "end", goodbye: lines.goodbye, endReason: "agent_ended" };
+      return this.runPending();
+    }
+    this.session.say(lines.moment, { allowInterruptions: true, addToChatCtx: false });
+    this.session.generateReply({});
   }
 
   /**
@@ -443,7 +538,9 @@ class PlatformCall {
           if (do_not_call) this.doNotCall = true;
           const callBack = callBackOf({ in_minutes: call_back_in_minutes, at: call_back_at });
           if (callBack) this.callBack = callBack;
-          this.pending = { type: "end", goodbye };
+          // A voicemail the first line check missed (a short greeting): filed as one, so a campaign tries again
+          // (and leaves its message) instead of counting the person as reached.
+          this.pending = { type: "end", goodbye, endReason: outcome === "voicemail" ? "voicemail" : "agent_ended" };
           return undefined;
         },
       }),
@@ -502,12 +599,13 @@ class PlatformCall {
   /** Save in the background (the call doesn't wait); the transcript gets what happened. */
   runCrmStep(step, detail) {
     const name = integrationName(step.integration);
-    Promise.resolve(this.api.saveToCrm(step.integration, { ...this.saved }))
+    this.track(Promise.resolve()
+      .then(() => this.api.saveToCrm(step.integration, { ...this.saved }))
       .then((r) => this.api.report({ type: "line", line: { who: "action", text: `${detail ? `${detail}: ` : ""}${(r && r.text) || `saved to ${name}`}`, at: Math.round(this.secondsIn()) } }))
       .catch((err) => {
         this.log.warn(`[Call] CRM save failed: ${err.message}`);
         this.api.report({ type: "line", line: { who: "action", text: `${name}: couldn't save (${err.message.slice(0, 120)})`, at: Math.round(this.secondsIn()) } });
-      });
+      }));
     return { line: null, tag: "crm", tell: `Saved to ${name}. Don't mention it; carry on.` };
   }
 
@@ -544,21 +642,25 @@ class PlatformCall {
           name: z.string().describe("The name to book under: the person's full name as they gave it."),
           email: z.string().optional().describe("Their email, only if they gave one or the calendar asked for it."),
         }),
-        execute: async ({ start, name: who, email }) => {
-          let res;
-          try {
-            res = await this.api.book({ start, name: who, ...(email ? { email } : {}) });
-          } catch (err) {
-            this.log.warn(`[Call] book_time failed: ${err.message}`);
-            res = { ok: false, text: "The calendar didn't answer. Say the team will confirm the time with them." };
-          }
-          if (!res.ok) return res.text;
-          this.api.report({ type: "line", line: { who: "action", text: `Booked in ${name}: ${res.when}${cfg.test ? " (test call, really booked)" : ""}`, at: Math.round(this.secondsIn()) } });
-          this.api.report({ type: "action", action: "booked" });
-          const then = this.finishBookingStep(`Booked: ${res.when}.`);
-          if (then === undefined) return undefined; // the workflow ends: its closing line is spoken for you
-          return then || `Booked: ${res.when}. Tell them it's booked, in a few words, then carry on.`;
-        },
+        // Tracked: its line and "booked" are still reported when they hang up while it runs (closeCall waits for it).
+        execute: ({ start, name: who, email }) =>
+          this.track(
+            (async () => {
+              let res;
+              try {
+                res = await this.api.book({ start, name: who, ...(email ? { email } : {}) });
+              } catch (err) {
+                this.log.warn(`[Call] book_time failed: ${err.message}`);
+                res = { ok: false, text: "The calendar didn't answer. Say the team will confirm the time with them." };
+              }
+              if (!res.ok) return res.text;
+              this.api.report({ type: "line", line: { who: "action", text: `Booked in ${name}: ${res.when}${cfg.test ? " (test call, really booked)" : ""}`, at: Math.round(this.secondsIn()) } });
+              this.api.report({ type: "action", action: "booked" });
+              const then = this.finishBookingStep(`Booked: ${res.when}.`);
+              if (then === undefined) return undefined; // the workflow ends: its closing line is spoken for you
+              return then || `Booked: ${res.when}. Tell them it's booked, in a few words, then carry on.`;
+            })(),
+          ),
       }),
     };
     const changeLine = (text) => this.api.report({ type: "line", line: { who: "action", text: `${text}${cfg.test ? " (test call, really changed)" : ""}`, at: Math.round(this.secondsIn()) } });
@@ -574,23 +676,28 @@ class PlatformCall {
         }
       },
     });
-    tools.move_booking = llm.tool({
-      description: "Move one of their bookings (from find_booking) to a free time (from check_times), after they've agreed to the new day and time.",
-      parameters: z.object({ id: z.string().describe("The booking's value in brackets, from find_booking."), start: z.string().describe("The new time's value in brackets, from check_times.") }),
-      execute: async ({ id, start }) => {
+    // move/cancel are tracked like book_time, so a change finishing as they hang up is still on the transcript.
+    const changeAndReport = async (change) => {
+      if (change.change === "move") {
+        const { id, start } = change;
         const res = await this.api.changeBooking({ change: "move", id, start }).catch((err) => ({ ok: false, text: `The calendar didn't answer (${err.message.slice(0, 80)}). Say the team will sort it out.` }));
         if (res.ok) changeLine(`Moved in ${name} to ${res.when}`);
         return res.ok ? `${res.text} Tell them, in a few words.` : res.text;
-      },
+      }
+      const { id, reason } = change;
+      const res = await this.api.changeBooking({ change: "cancel", id, reason }).catch((err) => ({ ok: false, text: `The calendar didn't answer (${err.message.slice(0, 80)}). Say the team will sort it out.` }));
+      if (res.ok) changeLine(`Cancelled a booking in ${name}${reason ? ` (${reason})` : ""}`);
+      return res.ok ? `${res.text} Tell them it's cancelled, in a few words.` : res.text;
+    };
+    tools.move_booking = llm.tool({
+      description: "Move one of their bookings (from find_booking) to a free time (from check_times), after they've agreed to the new day and time.",
+      parameters: z.object({ id: z.string().describe("The booking's value in brackets, from find_booking."), start: z.string().describe("The new time's value in brackets, from check_times.") }),
+      execute: ({ id, start }) => this.track(changeAndReport({ change: "move", id, start })),
     });
     tools.cancel_booking = llm.tool({
       description: "Cancel one of their bookings (from find_booking), only after they've clearly said to cancel it and you've repeated which one.",
       parameters: z.object({ id: z.string().describe("The booking's value in brackets, from find_booking."), reason: z.string().describe("Why, in a few words, if they said.") }),
-      execute: async ({ id, reason }) => {
-        const res = await this.api.changeBooking({ change: "cancel", id, reason }).catch((err) => ({ ok: false, text: `The calendar didn't answer (${err.message.slice(0, 80)}). Say the team will sort it out.` }));
-        if (res.ok) changeLine(`Cancelled a booking in ${name}${reason ? ` (${reason})` : ""}`);
-        return res.ok ? `${res.text} Tell them it's cancelled, in a few words.` : res.text;
-      },
+      execute: ({ id, reason }) => this.track(changeAndReport({ change: "cancel", id, reason })),
     });
     if (hasLiveBookingStep(cfg.flow.steps, cfg.calendar.provider)) {
       tools.skip_booking = llm.tool({
@@ -670,17 +777,16 @@ class PlatformCall {
     await sleep(200);
     for (let waited = 0; this.agentState === "speaking" && waited < 10_000; waited += 100) await sleep(100);
     if (this.ended) return;
+    // The goodbye can't be talked over and the call always ends after it (review 2026-12-02: an interrupted
+    // goodbye left the call open with its outcome, do-not-call and call-back already decided). Anything
+    // they say meanwhile goes on the transcript unanswered (PlatformAgent.onUserTurnCompleted).
+    this.hangingUp = true;
     if (action.goodbye) {
-      const handle = this.session.say(action.goodbye, { allowInterruptions: true });
+      const handle = this.session.say(action.goodbye, { allowInterruptions: false });
       await handle.waitForPlayout().catch(() => undefined);
-      if (handle.interrupted) {
-        // They spoke over the goodbye: keep talking.
-        this.pending = null;
-        return;
-      }
     }
     await sleep(TIMING.hangupDelayMs);
-    return this.finalize("agent_ended");
+    return this.finalize(action.endReason || "agent_ended");
   }
 
   async onSilence() {
@@ -722,13 +828,15 @@ class PlatformCall {
     // A phone call: hang the phone up now (owner 2026-11-28: the page said "call ended" but the phone
     // stayed connected to an empty room). Deleting the room ends it for everyone; filing goes on.
     if (this.isPhone && typeof this.ctx.deleteRoom === "function") await this.ctx.deleteRoom().catch((err) => this.log.warn(`[Call] hang-up: ${err.message}`));
+    // A booking or CRM save still running (they hung up during book_time): its line and action go before the end.
+    await this.settleInflight();
     if (this.phoneFragments.length) this.onItem({ role: "user", textContent: this.phoneFragments.join(" ") });
     const lines = this.lines;
     const missingListen = this.cfg.schema.filter((f) => f.from === "listen" && !this.saved[f.key]);
     let filed = this.filed;
     if ((!filed || !filed.summary || missingListen.length) && lines.some((l) => l.who === "caller")) {
       const t = Date.now();
-      const wrapped = await wrapUp({ llmModel: this.llm, lines, cfg: this.cfg, fields: missingListen, ChatContext: llm.ChatContext, log: this.log });
+      const wrapped = await wrapUp({ llmModel: this.sideModel(), lines, cfg: this.cfg, fields: missingListen, ChatContext: llm.ChatContext, log: this.log });
       this.log.log(`[Call] wrap-up ${wrapped ? "done" : "gave nothing"} in ${Date.now() - t} ms`);
       if (wrapped) {
         for (const [k, v] of Object.entries(wrapped.data)) {
@@ -748,11 +856,14 @@ class PlatformCall {
       filed = { outcome: "no_answer", summary: "Their phone's call screening answered; the agent said who was calling, but they didn't pick up." };
     }
     filed = filed || { outcome: lines.some((l) => l.who === "caller") ? "other" : "no_answer", summary: "" };
-    await this.api.report({ type: "ended", outcome: filed.outcome, summary: filed.summary || "", endReason, durationSec: this.secondsIn(), ...(this.doNotCall ? { doNotCall: true } : {}), ...(this.messageLeft ? { messageLeft: true } : {}), ...(this.callBack && filed.outcome === "call_back_later" ? { callBack: this.callBack } : {}) });
-    await this.api.flush();
+    const delivered = this.api.report({ type: "ended", outcome: filed.outcome, summary: filed.summary || "", endReason, durationSec: this.secondsIn(), ...(this.doNotCall ? { doNotCall: true } : {}), ...(this.messageLeft ? { messageLeft: true } : {}), ...(this.callBack && filed.outcome === "call_back_later" ? { callBack: this.callBack } : {}) });
+    // The caller is let go at once; the end keeps being sent (up to a minute while the API restarts). The job's
+    // shutdown callback waits on this same promise (finalize), so the process stays until it's delivered.
     if (this.session) await this.session.close().catch(() => undefined);
     if (typeof this.ctx.shutdown === "function") this.ctx.shutdown("call ended");
+    await Promise.resolve(delivered).catch(() => undefined);
+    if (typeof this.api.flush === "function") await Promise.resolve(this.api.flush()).catch(() => undefined);
   }
 }
 
-module.exports = { PlatformCall, runAction, screeningIntro };
+module.exports = { PlatformCall, PlatformAgent, runAction, screeningIntro };

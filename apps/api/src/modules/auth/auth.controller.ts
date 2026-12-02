@@ -29,7 +29,7 @@ export class AuthController {
   @HttpCode(200)
   async code(@Body() body: unknown, @Req() req: Request) {
     const { email } = parse(z.object({ email: EmailSchema }), body);
-    await this.auth.requestCode(email, ip(req));
+    await this.auth.requestCode(email, ip(req), req.ip || "unknown");
     return { sent: true };
   }
 

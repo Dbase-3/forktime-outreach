@@ -42,6 +42,7 @@ const RESULT: Record<string, string> = {
   no_calling_time: "No calling time fits",
   agent_unavailable: "Follow-up agent can't call",
   no_longer_matches: "No longer matches who to call",
+  blocked_number: "Premium-rate or satellite number (never called)",
 };
 const resultLabel = (r: string) => RESULT[r] ?? humanize(r);
 
@@ -90,7 +91,8 @@ export function useCampaignProgress(c: Campaign & { version?: number }, workspac
   return q;
 }
 
-export function CampaignProgress({ p, campaignId }: { p: Progress; campaignId: string }) {
+/** `held`: running, but billing holds every call (the reason is in the campaign's status line). */
+export function CampaignProgress({ p, campaignId, held = false }: { p: Progress; campaignId: string; held?: boolean }) {
   const queries = useQueryClient();
   const [calling, setCalling] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -139,7 +141,7 @@ export function CampaignProgress({ p, campaignId }: { p: Progress; campaignId: s
       <div className="space-y-4 p-4">
         {p.waiting > 0 && p.nextAt && (
           <p className="text-sm text-fg-2">
-            {new Date(p.nextAt).getTime() <= Date.now() ? (p.status === "running" ? "Next calls go out now." : "Next calls are due; it's paused.") : <>Next call {when(p.nextAt)}, inside calling hours.</>}
+            {new Date(p.nextAt).getTime() <= Date.now() ? (p.status !== "running" ? "Next calls are due; it's paused." : held ? "Next calls are due, but calls are on hold." : "Next calls go out now.") : <>Next call {when(p.nextAt)}, inside calling hours.</>}
           </p>
         )}
         {(p.upNext?.length ?? 0) > 0 && (
@@ -160,7 +162,7 @@ export function CampaignProgress({ p, campaignId }: { p: Progress; campaignId: s
                       )}
                     </span>
                     <span className="text-xs text-fg-3">
-                      {due ? (p.status === "running" ? "Due now" : "Due, but the campaign is paused") : `${theirTime(u.at, u.zone)}${why ? ` · ${why}` : ""}`}
+                      {due ? (p.status !== "running" ? "Due, but the campaign is paused" : held ? "Due, but calls are on hold" : "Due now") : `${theirTime(u.at, u.zone)}${why ? ` · ${why}` : ""}`}
                     </span>
                   </li>
                 );
@@ -168,7 +170,7 @@ export function CampaignProgress({ p, campaignId }: { p: Progress; campaignId: s
             </ul>
           </div>
         )}
-        {problem && <p className="text-xs text-rose-700 dark:text-rose-400" role="alert">{problem}</p>}
+        {problem && <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{problem}</p>}
         {p.results.length > 0 && (
           <div>
             <div className="mb-1.5 text-xs font-medium text-fg-2">How they ended</div>

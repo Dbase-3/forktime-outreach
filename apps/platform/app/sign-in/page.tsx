@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { ApiError, request } from "@/lib/api";
 import { AuthCard } from "@/components/auth-card";
 import { CodeInput } from "@/components/auth/code-input";
+import { safeNext } from "@/lib/safe-next";
 
 const RESEND_AFTER = 30; // seconds before "Send a new code" works again
 
@@ -97,8 +98,7 @@ export default function SignInPage() {
       // Someone with no workspace yet goes straight to setting one up.
       const mine = await request<{ workspaces: unknown[] }>("/me").catch(() => null);
       if (mine && mine.workspaces.length === 0) return router.replace("/welcome");
-      const next = new URLSearchParams(window.location.search).get("next");
-      router.replace(next && next.startsWith("/") && !next.startsWith("//") ? next : "/");
+      router.replace(safeNext(new URLSearchParams(window.location.search).get("next"), window.location.origin));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't sign in.");
       setBusy(false);

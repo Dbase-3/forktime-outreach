@@ -8,7 +8,7 @@
  *   pnpm dev:platform-agent      (from the repo root; reads apps/platform-agent/.env)
  */
 
-const { env, VOICE } = require("./config");
+const { env, VOICE, TIMING } = require("./config");
 require("events").EventEmitter.defaultMaxListeners = 100;
 
 const { ServerOptions, cli, defineAgent } = require("@livekit/agents");
@@ -79,6 +79,37 @@ async function giveUpOnSetup({ ctx, api, inbound, phone, sayAndHangUp, log = con
   }
 }
 
+/**
+ * The call's person (the phone we rang, the browser), or null when they haven't joined within `ms` or the room
+ * went (review 2026-12-02: a busy or invalid number's phone left before the agent connected, and the wait,
+ * which had no limit, kept the call live and a dialling slot taken for 25 minutes).
+ */
+async function participantOrNothing(ctx, identity, ms = TIMING.joinMs) {
+  let timer;
+  const joined = Promise.resolve()
+    .then(() => ctx.waitForParticipant(identity))
+    .catch(() => null); // the room closed while waiting
+  const late = new Promise((resolve) => (timer = setTimeout(() => resolve(null), ms)));
+  const who = await Promise.race([joined, late]);
+  clearTimeout(timer);
+  return who || null;
+}
+
+/** Nobody joined: a phone call is hung up (the room deleted) and the call filed as not answered, so a campaign tries again. Never throws. */
+async function fileNoShow({ ctx, api, phone, log = console }) {
+  try {
+    if (phone && typeof ctx.deleteRoom === "function") await ctx.deleteRoom();
+  } catch (err) {
+    log.warn(`[Platform] hang-up after nobody joined: ${err && err.message}`);
+  }
+  try {
+    await api.report({ type: "ended", outcome: "no_answer", summary: "Nobody came on the line.", endReason: "no_answer", durationSec: 0 });
+    await api.flush();
+  } catch (err) {
+    log.warn(`[Platform] couldn't file the unanswered call: ${err && err.message}`);
+  }
+}
+
 const agent = defineAgent({
   prewarm: async (proc) => {
     proc.userData.vad = await silero.VAD.load(VOICE.vad);
@@ -128,16 +159,23 @@ const agent = defineAgent({
       return;
     }
     console.log(`[Platform] call ${callId}: ${cfg.flow.name}${cfg.test ? " (test)" : ""}`);
-    const participant = caller || (await ctx.waitForParticipant(phone || undefined));
+    const participant = caller || (await participantOrNothing(ctx, phone || undefined));
+    if (!participant) {
+      console.warn(`[Platform] call ${callId}: nobody joined in ${TIMING.joinMs / 1000} s; filed as no answer`);
+      await fileNoShow({ ctx, api, phone: Boolean(phone) });
+      ctx.shutdown("nobody joined");
+      return;
+    }
     const call = new PlatformCall({ ctx, api, cfg, vad: ctx.proc.userData.vad });
+    // The room went (the owner pressed End, the phone network dropped it): an answered call was hung up, not "failed".
     ctx.addShutdownCallback(async () => {
-      await call.finalize("failed").catch(() => undefined);
+      await call.finalize(call.closedReason("gone")).catch(() => undefined);
     });
     try {
       await call.start(participant, { phone: Boolean(phone), answered: Boolean(caller) });
     } catch (err) {
       console.error("[Platform] call failed:", (err && err.stack) || err);
-      await call.finalize("failed").catch(() => undefined);
+      await call.finalize(call.closedReason("error")).catch(() => undefined);
     }
   },
 });
@@ -148,6 +186,8 @@ module.exports.isInbound = isInbound;
 module.exports.sipNumbers = sipNumbers;
 module.exports.setupWithRetry = setupWithRetry;
 module.exports.giveUpOnSetup = giveUpOnSetup;
+module.exports.participantOrNothing = participantOrNothing;
+module.exports.fileNoShow = fileNoShow;
 
 // Run as a worker only when started directly; tests load this file for its helpers.
 if (require.main === module) {

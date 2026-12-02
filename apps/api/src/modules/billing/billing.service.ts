@@ -7,13 +7,15 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Types } from "mongoose";
 import Stripe from "stripe";
-import { CURRENCIES, NUMBERS_GRACE_DAYS, PLAN, PRICE_KEYS, WORKING_STATUSES, calendarMonth, callBlock, currencyOf, subscribeBlock, type BillingInfo, type Currency, type SubscriptionStatus } from "@outreach/core/billing";
+import { CURRENCIES, NUMBERS_GRACE_DAYS, PLAN, PRICE_KEYS, WORKING_STATUSES, calendarMonth, currentPeriod, callBlock, currencyOf, subscribeBlock, type BillingInfo, type Currency, type SubscriptionStatus } from "@outreach/core/billing";
 import { countryOfZone } from "@outreach/core/phone";
 import { ENV, type Env } from "../../config/env";
 import { ApiError, conflict, notFound } from "../../common/errors";
 import type { M, Row } from "../../db/models";
 
 /** A call on a real phone line (either side has a number): browser test calls don't use minutes. */
+/** The longest a call runs (the agent's limit): a live call counts at most this much while it's going. */
+const MAX_CALL_SECONDS = 15 * 60;
 export const BILLABLE_CALL = { $or: [{ toNumber: { $type: "string" } }, { fromNumber: { $type: "string" } }] };
 
 type WorkspaceRow = Row<"Workspace">;
@@ -79,11 +81,17 @@ export class BillingService {
     const exempt = this.exempt(w);
     const required = this.on && !exempt;
     const status = (b.status || "none") as SubscriptionStatus;
-    const hasPeriod = b.periodStart && b.periodEnd && b.periodEnd > now;
-    const month = calendarMonth(now);
-    const start = hasPeriod ? b.periodStart! : month.start;
-    const end = hasPeriod ? b.periodEnd! : month.end;
-    const [used] = await this.calls.aggregate<{ s: number }>([{ $match: { workspaceId: ws, startedAt: { $gte: start, $lt: end }, ...BILLABLE_CALL } }, { $group: { _id: null, s: { $sum: { $ifNull: ["$durationSec", 0] } } } }]);
+    const working = (WORKING_STATUSES as readonly string[]).includes(status);
+    // A working subscription whose renewal we haven't heard of yet keeps its own monthly rhythm (currentPeriod).
+    const period = b.periodStart && b.periodEnd && (b.periodEnd > now || working) ? currentPeriod(b.periodStart, b.periodEnd, now) : calendarMonth(now);
+    const { start, end } = period;
+    const [[used], live] = await Promise.all([
+      this.calls.aggregate<{ s: number }>([{ $match: { workspaceId: ws, startedAt: { $gte: start, $lt: end }, ...BILLABLE_CALL } }, { $group: { _id: null, s: { $sum: { $ifNull: ["$durationSec", 0] } } } }]),
+      // Calls going on right now count too (talk time so far), so a workspace near its limit can't start several
+      // more on minutes it doesn't have (review 2026-12-02).
+      this.calls.find({ workspaceId: ws, live: true, answeredAt: { $type: "date" }, ...BILLABLE_CALL }, { answeredAt: 1 }).lean(),
+    ]);
+    const liveSeconds = live.reduce((n, c) => n + Math.min(MAX_CALL_SECONDS, Math.max(0, (now.getTime() - new Date(c.answeredAt as Date).getTime()) / 1000)), 0);
     const currency = (CURRENCIES as readonly string[]).includes(b.currency ?? "") ? (b.currency as Currency) : currencyOf(countryOfZone(w.settings?.timezone ?? "UTC"));
     return {
       required,
@@ -94,7 +102,7 @@ export class BillingService {
       periodStart: start.toISOString(),
       periodEnd: end.toISOString(),
       cancelAtPeriodEnd: Boolean(b.cancelAtPeriodEnd),
-      usedSeconds: used?.s ?? 0,
+      usedSeconds: Math.round((used?.s ?? 0) + liveSeconds),
       includedSeconds: PLAN.minutes * 60,
       numbers: { included: PLAN.includedNumbers, extra: b.extraNumbers ?? 0 },
       canManage: role === "owner" || role === "admin",
@@ -156,6 +164,15 @@ export class BillingService {
     const stripe = this.stripe();
     const { plan, extraNumber } = await this.loadPrices();
     const customer = await this.customerOf(ws, user.email);
+    // Paid already, and we haven't heard yet (a slow webhook, a failed after-checkout): take that one, never a
+    // second $200 subscription (review 2026-12-02). And only the newest Checkout page can be paid: older open
+    // ones (another tab) are closed.
+    const existing = (await stripe.subscriptions.list({ customer, status: "all", limit: 20 })).data.find((sub) => (WORKING_STATUSES as readonly string[]).includes(sub.status) && sub.items.data.some((i) => i.price.lookup_key === PRICE_KEYS.plan));
+    if (existing) {
+      await this.syncSubscription(existing.id);
+      throw conflict("This workspace is already subscribed. Reload the page.");
+    }
+    for (const open of (await stripe.checkout.sessions.list({ customer, status: "open", limit: 20 })).data) await stripe.checkout.sessions.expire(open.id).catch(() => undefined);
     // Subscribing again with numbers still kept (review 2026-12-02: extras went unbilled): each one past the
     // included one is on the new subscription from the start.
     const own = await this.numbers.countDocuments({ workspaceId: ws, provider: "telnyx", status: "active", shared: { $ne: true } });

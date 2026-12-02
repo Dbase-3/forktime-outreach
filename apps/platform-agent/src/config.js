@@ -45,6 +45,10 @@ const TIMING = {
   beepWaitMs: 1200,
   /** After being told to wrap up at the time limit, how long before the line is cut. */
   timeLimitGraceMs: 20000,
+  /** The call's person (the phone, the browser) hasn't joined the room in this long: filed as no answer (a busy number's phone left before the agent came). */
+  joinMs: 60000,
+  /** At the end of a call, how long to wait for a booking or CRM save still running, so its line is reported. */
+  inflightWaitMs: 4000,
 };
 
 /** ElevenLabs model and settings for a speaking speed: normal speed gets the most natural model. Pure. */

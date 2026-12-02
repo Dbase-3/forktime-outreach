@@ -119,8 +119,24 @@ export function describePosition(position: Position): string {
   return parts.join(" Then ") || "Nothing to say right now.";
 }
 
-// Any script (Hindi, Urdu, Arabic…: letters and their combining marks), not only Latin.
-const wordsOf = (text: string) => (text.toLowerCase().match(/[\p{L}\p{M}']{4,}/gu) ?? []).map((w) => w.replace(/'/g, ""));
+// Scripts written without spaces between words (Chinese, Japanese, Thai…): a whole clause reads as one
+// "word", so a Mandarin question was one word and always counted as asked (review 2026-12-02).
+const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+/gu;
+
+/**
+ * What a line is compared by: words of 4+ letters in any spaced script (Hindi, Urdu, Arabic…: letters and
+ * their combining marks), and pairs of neighbouring characters in scripts without spaces.
+ */
+const wordsOf = (text: string): string[] => {
+  const lower = text.toLowerCase();
+  const words = (lower.replace(NO_SPACES, " ").match(/[\p{L}\p{M}']{4,}/gu) ?? []).map((w) => w.replace(/'/g, ""));
+  const pairs: string[] = [];
+  for (const run of lower.match(NO_SPACES) ?? []) {
+    const chars = [...run];
+    for (let i = 0; i + 1 < chars.length; i++) pairs.push(chars[i] + chars[i + 1]);
+  }
+  return [...words, ...pairs];
+};
 
 /**
  * Whether a spoken reply asked the given question, in the model's own words:

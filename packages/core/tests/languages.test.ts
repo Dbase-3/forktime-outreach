@@ -58,6 +58,15 @@ describe("languages on the call", () => {
     expect(askedInReply("ٹھیک ہے۔ کیا آپ اپوائنٹمنٹ بک کرنا چاہیں گے؟", "کیا آپ اپوائنٹمنٹ بک کرنا چاہیں گے؟")).toBe(true);
     expect(askedInReply("ठीक है। आपका नाम क्या है?", "क्या आप चेक-अप बुक करना चाहेंगे?")).toBe(false);
   });
+  it("Mandarin (no spaces between words): sees the question asked, and not a different one (review 2026-12-02: always 'asked')", () => {
+    const q = "请问您的电子邮件地址是什么？";
+    expect(askedInReply("好的，谢谢。请问您的电子邮件地址是什么？", q)).toBe(true);
+    expect(askedInReply("好的。您的电子邮件地址是什么？", q)).toBe(true); // in its own words, a little shorter
+    expect(askedInReply("好的，谢谢您。您明天方便来店里吗？", q)).toBe(false);
+    expect(askedInReply("好的，谢谢。请问您贵姓？", "您想预约哪一天？")).toBe(false);
+    expect(askedInReply("好的，记下了。", q)).toBe(false); // no question at all
+    expect(askedInReply("Sure. 您想预约哪一天?", "您想预约哪一天？")).toBe(true); // Latin question mark, mixed text
+  });
 });
 
 describe("switching language mid-call (owner 2026-12-01: carry on in the caller's language)", () => {

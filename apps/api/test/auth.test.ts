@@ -21,6 +21,15 @@ describe("signing in with an emailed code", () => {
     expect(String(ok.headers["set-cookie"])).toMatch(/ft_session=.+HttpOnly/i);
   });
 
+  it("guesses sent at the same moment can't get past the 5 tries (review 2026-12-02)", async () => {
+    const server = app.getHttpServer();
+    await request(server).post("/auth/code").send({ email: "target@example.com" }).expect(200);
+    const tries = await Promise.all(Array.from({ length: 12 }, (_, i) => request(server).post("/auth/verify").send({ email: "target@example.com", code: String(100000 + i) })));
+    const checked = tries.filter((r) => /isn't right/.test(r.body.error?.message ?? "")).length;
+    expect(checked).toBe(5); // the rest were told the code is used up, without being compared
+    expect(tries.every((r) => r.status === 422)).toBe(true);
+  });
+
   it("limits how many codes one email can ask for", async () => {
     const server = app.getHttpServer();
     for (let i = 0; i < 5; i++) await request(server).post("/auth/code").send({ email: "spam@example.com" }).expect(200);
@@ -91,6 +100,19 @@ describe("workspaces and members", () => {
     const k2 = (await member.get(`${ws}/campaigns/${campaignId}`)).body;
     await owner.patch(`${ws}/campaigns/${campaignId}`).send({ version: k1.version, name: "Owner's name" }).expect(200);
     await member.patch(`${ws}/campaigns/${campaignId}`).send({ version: k2.version, name: "Member's name" }).expect(409);
+  });
+
+  it("an admin can't remove an owner; an owner can (review 2026-12-02)", async () => {
+    const { agent, ws } = await withWorkspace(app, "owner-a@example.com");
+    await agent.post(`${ws}/invites`).send({ email: "owner-b@example.com", role: "owner" }).expect(201);
+    await agent.post(`${ws}/invites`).send({ email: "admin-c@example.com", role: "admin" }).expect(201);
+    const b = await signIn(app, "owner-b@example.com");
+    const c = await signIn(app, "admin-c@example.com");
+    const bId = (await b.get("/me")).body.user.id;
+    const res = await c.delete(`${ws}/members/${bId}`);
+    expect(res.status).toBe(403);
+    expect(res.body.error.message).toMatch(/Only owners can remove an owner/);
+    await agent.delete(`${ws}/members/${bId}`).expect(200);
   });
 
   it("never leaves a workspace without an owner", async () => {

@@ -60,6 +60,8 @@ const EnvSchema = z.object({
   NUMBER_MAX_MONTHLY_USD: z.coerce.number().min(0.5).max(100).default(8),
   /** Numbers bought across Lisna in 24 hours, at most. */
   NUMBER_BUY_DAILY_CAP: z.coerce.number().int().min(1).max(500).default(20),
+  /** "on" lets a server on Stripe's test mode buy real numbers anyway (normally refused: a test card would pay). */
+  NUMBER_BUY_TEST_MODE: z.string().optional(),
   /**
    * Call recordings (owner 2026-12-01: every welcome says the call is recorded): LiveKit Egress writes
    * each call's audio to this S3-compatible bucket (the outreach agent's), under lisna/. Unset = not recorded.

@@ -3,7 +3,7 @@
 import clsx from "clsx";
 import { Loader2, Lock, Phone, X } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ApiError, ws } from "@/lib/api";
 import { me } from "@/lib/store";
 import Link from "next/link";
@@ -14,8 +14,7 @@ import type { WorkspaceSettings } from "@outreach/core/types";
 import { Field, PageHeader } from "@/components/ui";
 import { useBilling } from "@/components/billing";
 import { PLAN, minutesOf, money } from "@outreach/core/billing";
-
-const TIMEZONES = ["Australia/Sydney", "Australia/Melbourne", "Australia/Brisbane", "Australia/Perth", "Pacific/Auckland", "America/New_York", "America/Chicago", "America/Los_Angeles", "America/Toronto", "Europe/London", "Asia/Karachi", "Asia/Dubai"];
+import { allTimezones, offsetLabel, zoneName } from "@outreach/core/timezones";
 
 export default function SettingsPage() {
   const app = useApp();
@@ -24,6 +23,9 @@ export default function SettingsPage() {
   const hours = Array.from({ length: 24 }, (_, h) => h);
   // Business details, calling hours and the do-not-call list are saved by owners and admins only (the API's @Roles).
   const locked = !useCanManage();
+  // Every zone, as on /welcome and the agent's Config; the saved one is kept even if this browser doesn't list it (review W10).
+  const zones = useMemo(() => allTimezones(), []);
+  const zoneList = zones.includes(settings.timezone) ? zones : [settings.timezone, ...zones];
 
   return (
     <div className="max-w-4xl">
@@ -62,13 +64,13 @@ export default function SettingsPage() {
             </Field>
             <Field label="Time zone">
               <select className="field" value={settings.timezone} onChange={(e) => set({ timezone: e.target.value })}>
-                {TIMEZONES.map((tz) => <option key={tz}>{tz}</option>)}
+                {zoneList.map((z) => <option key={z} value={z}>{zoneName(z)} · {offsetLabel(z)}</option>)}
               </select>
             </Field>
           </fieldset>
         </Section>
 
-        <Section title="Calling hours" body="The outer limit for every campaign: a campaign can't call outside these hours, in each person's own time zone.">
+        <Section title="Calling hours" body="A campaign with set days and hours has to fit inside these to start or resume. Once it's calling it keeps to its own days and hours, and campaigns set to call any time aren't held to these.">
           <fieldset disabled={locked} className="min-w-0 space-y-4">
             <div className="flex flex-wrap gap-1.5">
               {WEEKDAYS.map((day, d) => {

@@ -34,6 +34,10 @@ export interface CallSetup {
   history?: CallHistory | null;
   /** Their time zone (from their number, else the agent's): the clock a call-back time is said in. */
   theirZone?: string | null;
+  /** The zone the API worked `values.today` out in (the agent's valid zone, else the workspace's, else UTC): the list of days uses it too. */
+  zone?: string | null;
+  /** Who rings back when they ask for it: a campaign books the call itself; on any other call the team is told. Missing = "team". */
+  callBackBy?: "campaign" | "team" | null;
 }
 
 /** "It's 6:05 pm on Tuesday 1 December their time": a call-back time is worked out from this. Pure. */
@@ -52,9 +56,30 @@ export function timeNow(zone: string, now = new Date()): string {
 /**
  * Busy, or "call me back later" (owner 2026-12-01: Aadeel asked twice for a call back in an hour and
  * was asked the workflow's question both times). Said for every agent, not in the owner's prompt.
+ * Only campaign calls book the call back themselves (review 2026-12-02: every call promised "I'll call
+ * you back"); on any other call the team is told, so the agent says the team will call.
  */
-export const CALL_BACK_RULE =
-  "If they're busy or ask you to call back (in any words: \"call me back in an hour\", \"I'm driving\", \"not a good time, try later\"), stop the workflow: don't ask its question, don't pitch. If they haven't said when, ask once when suits them. Then confirm the time in a few words (\"Sure, I'll call you back around 3:15\") and call end_call with outcome call_back_later and the time: call_back_in_minutes for a length of time (\"in an hour\" = 60), or call_back_at for a day or clock time (their time, worked out from \"Their time now\"). If they won't say a time, end with call_back_later and no time.";
+export function callBackRule(by: CallSetup["callBackBy"] = "team"): string {
+  const confirm =
+    by === "campaign"
+      ? 'Then confirm the time in a few words ("Sure, I\'ll call you back around 3:15") and'
+      : 'Then confirm the time in a few words, saying someone from the team will call them back then ("Sure, I\'ll have the team call you back around 3:15"): never say you will call them yourself. Then';
+  return `If they're busy or ask you to call back (in any words: "call me back in an hour", "I'm driving", "not a good time, try later"), stop the workflow: don't ask its question, don't pitch. If they haven't said when, ask once when suits them. ${confirm} call end_call with outcome call_back_later and the time: call_back_in_minutes for a length of time ("in an hour" = 60), or call_back_at for a day or clock time (their time, worked out from "Their time now"). If they won't say a time, end with call_back_later and no time.`;
+}
+
+/** The rule on a campaign call (it books the call back itself). */
+export const CALL_BACK_RULE = callBackRule("campaign");
+
+/** A valid IANA zone, or null. Pure. */
+function validZone(zone: string | null | undefined): string | null {
+  if (!zone) return null;
+  try {
+    new Intl.DateTimeFormat("en-AU", { timeZone: zone });
+    return zone;
+  } catch {
+    return null;
+  }
+}
 
 /** What we know from earlier calls with this person (the API builds it; owner 2026-11-26: "does the agent know it's a second call?"). */
 export interface CallHistory {
@@ -234,13 +259,13 @@ You are speaking on a live phone call as ${values.agent}, the AI assistant for $
 - If they ask, you are an AI assistant, and the call is recorded. Never claim to be a person.
 - Never make up facts, prices or availability. If you don't know, say the team will follow up.
 - Never say something is booked, saved or sent unless a tool result told you it was.
-- ${CALL_BACK_RULE}`,
+- ${callBackRule(setup.callBackBy === "campaign" ? "campaign" : "team")}`,
     `# This call
 - ${setup.direction === "inbound" ? "They called you." : "You called them."}
 - Business: ${setup.business}
-- ${comingDays(setup.flow.timezone || "UTC", now)}
+- ${comingDays(validZone(setup.zone) || validZone(setup.flow.timezone) || "UTC", now)}
   Work out any day they name ("next Monday", "this Friday") from this list, never in your head.
-- ${timeNow(setup.theirZone || setup.flow.timezone || "UTC", now)}
+- ${timeNow(setup.theirZone || setup.zone || setup.flow.timezone || "UTC", now)}
 ${facts}${setup.test ? "\n- This is a test call by the business owner. Act exactly as on a real call." : ""}`,
     historySection(setup.history),
     `# The workflow

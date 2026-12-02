@@ -3,7 +3,9 @@ import { InjectModel } from "@nestjs/mongoose";
 import { Types } from "mongoose";
 import type { SettingsSchema } from "@outreach/core/schemas";
 import type { z } from "zod";
-import { conflict, forbidden, notFound, stale } from "../../common/errors";
+import { ApiError, conflict, forbidden, notFound, stale } from "../../common/errors";
+
+const INVITES_PER_DAY = 30;
 import { agentOut, campaignOut, fieldOut, integrationOut, knowledgeOut, numberOut, sourceOut } from "../../common/serialize";
 import type { M, Row } from "../../db/models";
 import type { Role } from "../../db/schemas";
@@ -101,6 +103,10 @@ export class WorkspacesService {
 
   async invite(ws: Types.ObjectId, byUser: Types.ObjectId, byEmail: string, email: string, role: Role, byRole: Role) {
     if (role === "owner" && byRole !== "owner") throw forbidden("Only owners can invite owners.");
+    // Invites are emails from Lisna's domain with the workspace's name in them: capped, so they can't be used
+    // to spam or phish (review 2026-12-02).
+    const sent = await this.invites.countDocuments({ workspaceId: ws, updatedAt: { $gt: new Date(Date.now() - 86_400_000) } });
+    if (sent >= INVITES_PER_DAY) throw new ApiError(429, "too_many", `That's ${INVITES_PER_DAY} invites today. Try again tomorrow, or ask us to raise it.`);
     const w = await this.workspaces.findById(ws).lean();
     const existing = await this.users.findOne({ email }).lean();
     if (existing) {
@@ -120,7 +126,9 @@ export class WorkspacesService {
     return this.members(ws);
   }
 
-  async remove(ws: Types.ObjectId, userId: Types.ObjectId) {
+  async remove(ws: Types.ObjectId, userId: Types.ObjectId, byRole: Role = "owner") {
+    // Admins can't remove owners (review 2026-12-02: only the last owner was protected).
+    if (byRole !== "owner" && (await this.memberships.exists({ workspaceId: ws, userId, role: "owner" }))) throw forbidden("Only owners can remove an owner.");
     await this.keepAnOwner(ws, userId);
     await this.memberships.deleteOne({ workspaceId: ws, userId });
     return this.members(ws);

@@ -85,3 +85,15 @@ export function importContacts(text: string): CsvImport {
   });
   return { contacts, newFields: extra.map(({ key, label }) => ({ key, label })), skipped };
 }
+
+/**
+ * One CSV cell, quoted when needed, and never a spreadsheet formula (review 2026-12-02): a value that starts with
+ * = + - @ or a tab/return runs as a formula when the file is opened in Excel or Sheets, so it gets a leading '
+ * (shown as text). Plain numbers and phone numbers (+61 400 000 000, -12.5) are left as they are.
+ */
+export function csvCell(value: string | number | null | undefined): string {
+  let s = value == null ? "" : String(value);
+  if (/^[=+\-@\t\r]/.test(s) && !/^[+-]?\d[\d\s().-]*$/.test(s)) s = `'${s}`;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+

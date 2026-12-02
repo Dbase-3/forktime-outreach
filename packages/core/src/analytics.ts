@@ -3,6 +3,7 @@
 // outbound, per agent, lead quality, engagement, mood, transfers, and the best
 // time to call in each region's own local time. Pure.
 
+import { csvCell } from "./csv";
 import { isWin, pickupOf } from "./stats";
 import type { Call, Contact, Flow } from "./types";
 
@@ -355,10 +356,6 @@ export function bestTimes(calls: Call[], contacts: Contact[], fallbackZone: stri
 
 // ---- Export ----
 
-function csvCell(value: string | number): string {
-  const s = String(value);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
 
 export function callsCsv(calls: Call[], flows: Flow[], contacts: Contact[]): string {
   const flow = new Map(flows.map((f) => [f.id, f.name]));

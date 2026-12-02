@@ -6,7 +6,7 @@
 import { Body, Controller, Get, Param, Post, Res, type OnModuleInit } from "@nestjs/common";
 import type { Response } from "express";
 import { InjectModel } from "@nestjs/mongoose";
-import { parseCsv } from "@outreach/core/csv";
+import { csvCell, parseCsv } from "@outreach/core/csv";
 import { IMPORT_PROBLEM_TEXT, planImport, type ImportColumn } from "@outreach/core/contacts-table";
 import { countryOfZone, toE164 } from "@outreach/core/phone";
 import type { Types } from "mongoose";
@@ -28,7 +28,7 @@ const Input = z.object({ fileName: z.string().max(200).default("import.csv"), cs
 
 const MAX_PROBLEMS = 5000;
 const importOut = (i: Row<"Import">) => ({ id: String(i._id), status: i.status, fileName: i.fileName, total: i.total, done: i.done, created: i.created, duplicates: i.duplicates, skipped: i.skipped, problems: i.problemCount ?? 0, error: i.error ?? null });
-const cell = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+const cell = csvCell; // never a spreadsheet formula (review 2026-12-02)
 
 @Controller("w/:ws/imports")
 export class ImportsController implements OnModuleInit {

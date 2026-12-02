@@ -21,7 +21,7 @@ Reply with one JSON object and nothing else, however little was said:
 {"outcome": one of ${JSON.stringify(cfg.outcomes)}, "summary": two short factual sentences about who they were and what happened, "data": {${wanted}}, "call_back": null, "do_not_call": false}
 Use only what was said. If they hung up before anything was settled, the outcome is "other".
 "do_not_call" is true only if they asked not to be called again, in any words (stop calling me, take me off your list, don't ring this number): they will never be called again. A plain "not interested" or "not now" is not that: false.
-If they asked to be called back, the outcome is "call_back_later", and if they said when, "call_back" is {"in_minutes": a number} for a length of time ("in an hour" = 60) or {"at": "YYYY-MM-DD HH:MM"} for a day or clock time, their time. ${timeNow(cfg.theirZone || cfg.flow.timezone || "UTC")}`;
+If they asked to be called back, the outcome is "call_back_later", and if they said when, "call_back" is {"in_minutes": a number} for a length of time ("in an hour" = 60) or {"at": "YYYY-MM-DD HH:MM"} for a day or clock time, their time. ${timeNow(cfg.theirZone || cfg.zone || cfg.flow.timezone || "UTC")}`;
 }
 
 /** The useful parts of the model's reply, or null. Pure. */

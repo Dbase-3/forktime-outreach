@@ -1,5 +1,6 @@
 // The Contacts table: columns, sorting, filtering, paging and export. Pure.
 
+import { csvCell } from "./csv";
 import { dateOrderOf, groupHolds, toIsoDate } from "./conditions";
 import { toE164 } from "./phone";
 import { parseCsv } from "./csv";
@@ -95,7 +96,7 @@ export function runQuery(contacts: Contact[], calls: Call[], defs: FieldDef[], q
 
 /** CSV of the given rows and columns, quoted where needed. */
 export function toCsv(rows: TableRow[], columns: FieldDef[]): string {
-  const cell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const cell = csvCell;
   return [columns.map((c) => cell(c.label)).join(","), ...rows.map((r) => columns.map((c) => cell(r.values[c.key] ?? "")).join(","))].join("\n");
 }
 

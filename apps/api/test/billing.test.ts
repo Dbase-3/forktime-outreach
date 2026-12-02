@@ -17,7 +17,7 @@ let stop: () => Promise<void>;
 let billing: BillingService;
 let workspaces: Model<Record<string, unknown>>, calls: Model<Record<string, unknown>>;
 const real = new Stripe("sk_test_not_a_real_key");
-const made: { sessions: Record<string, unknown>[]; customers: number } = { sessions: [], customers: 0 };
+const made: { sessions: Record<string, unknown>[]; customers: number; open: string[]; expired: string[] } = { sessions: [], customers: 0, open: [], expired: [] };
 const subs = new Map<string, unknown>();
 const now = Math.floor(Date.now() / 1000);
 
@@ -29,9 +29,11 @@ const fakeStripe = {
     sessions: {
       create: async (o: Record<string, unknown>) => (made.sessions.push(o), { id: "cs_test_1", url: "https://checkout.stripe.test/cs_test_1" }),
       retrieve: async (id: string) => ({ id, client_reference_id: made.sessions.at(-1)?.client_reference_id, subscription: "sub_1" }),
+      list: async () => ({ data: made.open.map((id) => ({ id })) }),
+      expire: async (id: string) => void (made.expired.push(id), (made.open = made.open.filter((x) => x !== id))),
     },
   },
-  subscriptions: { retrieve: async (id: string) => subs.get(id) },
+  subscriptions: { retrieve: async (id: string) => subs.get(id), list: async (o: { customer: string }) => ({ data: [...subs.values()].filter((x) => (x as { customer: string }).customer === o.customer) }) },
   billingPortal: {
     configurations: { list: async () => ({ data: [{ id: "bpc_forktime", metadata: {} }, { id: "bpc_lisna", metadata: { app: "lisna" } }] }) },
     sessions: { create: async (o: { configuration: string }) => ({ url: `https://billing.stripe.test/${o.configuration}` }) },
@@ -200,6 +202,22 @@ describe("subscriptions (owner 2026-12-02: one plan, 200 a month, 250 minutes)",
     await billing.syncSubscription("sub_r");
     expect(((await workspaces.findById(wsId).lean())!.billing as { endedAt?: Date | null }).endedAt ?? null).toBeNull();
     expect((await agent.get(`${ws}/billing`)).body.numbersKeptUntil).toBeNull();
+  });
+
+  it("never makes a second subscription: paid but not heard of yet = synced and refused; older open Checkout pages are closed (review 2026-12-02)", async () => {
+    const { agent, ws, id } = await withWorkspace(app, "twice@example.com");
+    // Another tab opened Checkout earlier: closed when a new one opens.
+    made.open = ["cs_old_tab"];
+    await agent.post(`${ws}/billing/checkout`).expect(201);
+    expect(made.expired).toContain("cs_old_tab");
+    // That other tab was paid, but no webhook or after-checkout reached us: Subscribe again is refused, and the
+    // paid subscription is taken.
+    subs.set("sub_paid", subscription("sub_paid", id, "active"));
+    const res = await agent.post(`${ws}/billing/checkout`);
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/already subscribed/);
+    expect((await agent.get(`${ws}/billing`)).body).toMatchObject({ active: true, status: "active" });
+    subs.delete("sub_paid");
   });
 
   it("a cancelled or failed subscription pauses campaigns; an old ended subscription never overwrites the one in use", async () => {

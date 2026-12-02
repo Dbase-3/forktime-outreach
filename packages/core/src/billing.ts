@@ -105,8 +105,32 @@ export function subscribeBlock(b: BillingInfo): string | null {
 export function callBlock(b: BillingInfo): string | null {
   const sub = subscribeBlock(b);
   if (sub) return sub;
-  if (b.required && b.usedSeconds >= b.includedSeconds) return `This month's ${PLAN.minutes} minutes are used up. Calls start again on ${day(b.periodEnd)}, when your subscription renews.`;
+  if (b.required && b.usedSeconds >= b.includedSeconds) {
+    // A cancelled subscription doesn't renew (review 2026-12-02: it said it would).
+    return b.cancelAtPeriodEnd
+      ? `This month's ${PLAN.minutes} minutes are used up, and the subscription ends on ${day(b.periodEnd)}, so calls won't start again unless you renew it in Settings → Billing.`
+      : `This month's ${PLAN.minutes} minutes are used up. Calls start again on ${day(b.periodEnd)}, when your subscription renews.`;
+  }
   return null;
+}
+
+/**
+ * The subscription month that `now` is in. A renewal Stripe hasn't told us about yet (a late or missed webhook)
+ * moves the stored period on by whole months from its start, instead of falling back to the calendar month
+ * (review 2026-12-02: minutes counted from the 1st meanwhile).
+ */
+export function currentPeriod(start: Date, end: Date, now: Date): { start: Date; end: Date } {
+  if (end > now) return { start, end };
+  const day = start.getUTCDate();
+  const at = (months: number) => {
+    const d = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + months, 1, start.getUTCHours(), start.getUTCMinutes(), start.getUTCSeconds()));
+    const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+    d.setUTCDate(Math.min(day, last)); // like Stripe: the 31st renews on the month's last day
+    return d;
+  };
+  let n = 1;
+  while (at(n + 1) <= now && n < 1200) n++;
+  return { start: at(n), end: at(n + 1) };
 }
 
 /** The calendar month around `now` (UTC), for workspaces without a subscription period. */

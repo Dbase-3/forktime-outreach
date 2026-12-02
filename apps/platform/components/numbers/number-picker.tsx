@@ -121,7 +121,8 @@ export function NumberPicker({
 /**
  * Get a real number (owner 2026-12-02): any country the phone company sells in, by type and an optional
  * area code. The first one comes with the subscription; each one after that is 10 a month. Buying asks
- * once more, because it can't be undone for free.
+ * once more, because it can't be undone for free. A workspace that doesn't pay (exempt, or a server that
+ * doesn't charge: `billing.required` false) is never shown a price (review B13).
  */
 export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
   const app = useApp();
@@ -142,6 +143,10 @@ export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
   // Included or extra from the numbers you have NOW, not from when the list was loaded (a list saved from
   // before the first purchase still said "included", owner 2026-12-02). The server checks it again on buying.
   const nextIs = nextNumberIs(app.numbers.filter((n) => n.real).length);
+  const free = billing?.required === false;
+  const priceLine = free ? "No charge" : nextIs === "included" ? "Included with your plan, no extra charge" : extraPrice;
+  const priceSentence = (display: string) =>
+    free ? `${display} is yours at no charge.` : nextIs === "included" ? `${display} comes with your plan: no extra charge.` : `${display} adds ${extraPrice} to your subscription. The rest of this month is charged to your card now.`;
 
   const buy = async (o: Offer) => {
     setBuying(true);
@@ -205,7 +210,7 @@ export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
                   <Phone size={14} className="shrink-0 text-fg-4" />
                   <div className="min-w-0 flex-1">
                     <div className="font-mono text-sm">{o.display}</div>
-                    <div className="truncate text-xs text-fg-3">{[o.locality, nextIs === "included" ? "Included with your plan, no extra charge" : extraPrice].filter(Boolean).join(" · ")}</div>
+                    <div className="truncate text-xs text-fg-3">{[o.locality, priceLine].filter(Boolean).join(" · ")}</div>
                   </div>
                   <button type="button" className="btn-secondary h-8 px-3 text-sm" disabled={buying} onClick={() => setConfirm(o)}>
                     Get it
@@ -213,7 +218,7 @@ export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
                 </div>
                 {confirm?.e164 === o.e164 && (
                   <div className="mt-2.5 rounded-lg border border-line bg-subtle/60 p-3 text-sm">
-                    <p>{nextIs === "included" ? `${o.display} comes with your plan: no extra charge.` : `${o.display} adds ${extraPrice} to your subscription. The rest of this month is charged to your card now.`} It makes and answers calls for the agent you give it to.</p>
+                    <p>{priceSentence(o.display)} It makes and answers calls for the agent you give it to.</p>
                     <div className="mt-2.5 flex gap-2">
                       <button type="button" className="btn-primary h-8 px-3 text-sm" disabled={buying} onClick={() => void buy(o)}>
                         {buying ? <><Loader2 size={14} className="animate-spin" /> Getting it…</> : <><Check size={14} /> Get {o.display}</>}

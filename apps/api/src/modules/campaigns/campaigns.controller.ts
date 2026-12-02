@@ -161,6 +161,8 @@ export class CampaignsController {
   async callNow(@Ctx() ctx: RequestContext, @Param("id") id: string, @Param("eid") eid: string) {
     const c = await this.load(ctx.workspaceId!, id);
     if (c.status !== "running") throw conflict("Start or resume the campaign first.");
+    // Minutes used up (or no subscription): say so instead of showing "Calling…" for a call that won't ring (review 2026-12-02).
+    await this.billing.assertCanCall(ctx.workspaceId!);
     if (!(await this.runner.callNow(c._id, oid(eid, "That person")))) throw conflict("They aren't waiting any more: they may be on the phone already.");
     return { ok: true };
   }

@@ -28,6 +28,7 @@ import { agentProblem, dueDate } from "@outreach/core/campaign";
 import { CRMS } from "@outreach/core/calendar";
 import { afterAttempt, localTime, nextCallTime, reached, scheduleRound, startInstant, zoneOfNumber, zonedInstant } from "@outreach/core/dialing";
 import { countryOfZone, dncSet } from "@outreach/core/phone";
+import { riskyDestination } from "@outreach/core/phone-risk";
 import type { FieldDef, Flow, WorkspaceSettings } from "@outreach/core/types";
 import { Types, type FilterQuery } from "mongoose";
 import { ContactChanges, sameValue } from "../../common/contact-changes";
@@ -60,6 +61,8 @@ export interface Dialer {
 
 const CLAIM_MS = 5 * 60_000; // a claim older than this without a call was a crash
 const STALE_CALL_MS = 25 * 60_000; // calls last at most 15 minutes
+const DIAL_FAILURES_TO_PAUSE = 5;
+const CHANGE_OVERLAP_S = 10;
 const SCAN_MS = 60_000; // "keep calling": look for new people every minute…
 const FULL_SCAN_MS = 60 * 60_000; // …and through everyone every hour
 const BATCH = 50; // due people looked at per campaign per tick
@@ -80,6 +83,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
   private lastNumberSweep = 0;
+  private lastOrderCheck = 0;
   /** Swapped by the tests for a fake. */
   dialer: Dialer = { place: (o) => this.voice.ring(o) };
   /** The clock (the load test runs days in seconds). */
@@ -179,12 +183,21 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     this.busy = true;
     try {
       await this.recover(now);
-      // Hourly: numbers of subscriptions that ended over a week ago go back to the phone company.
+      // Hourly: numbers of subscriptions that ended over a week ago go back to the phone company, and every paying
+      // workspace's extra-number charge is checked against the numbers it has.
       if (now.getTime() - this.lastNumberSweep >= 3_600_000) {
         this.lastNumberSweep = now.getTime();
         await this.buying.releaseLapsed(now).catch((err) => this.log.warn(`releasing lapsed numbers: ${err instanceof Error ? err.message : err}`));
+        await this.buying.reconcileExtras().catch((err) => this.log.warn(`checking extra-number charges: ${err instanceof Error ? err.message : err}`));
       }
-      const running = await this.campaigns.find({ status: "running", deletedAt: null }).lean();
+      // Every 2 minutes: number orders Telnyx didn't confirm in time ("shows on Numbers within a few minutes").
+      if (now.getTime() - this.lastOrderCheck >= 120_000) {
+        this.lastOrderCheck = now.getTime();
+        await this.buying.checkPendingOrders(now).catch((err) => this.log.warn(`checking pending orders: ${err instanceof Error ? err.message : err}`));
+      }
+      // Least recently dialled first: the shared line limit (PHONE_CALLS_MAX) is taken in turns, so the campaigns
+      // that come first in the database don't take every free slot every tick (review 2026-12-02).
+      const running = await this.campaigns.find({ status: "running", deletedAt: null }).sort({ lastDialAt: 1, _id: 1 }).lean();
       for (const c of running) {
         try {
           await this.runCampaign(c, now);
@@ -206,8 +219,10 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
       if (call) await this.enrollments.updateOne({ _id: e._id, state: "dialling" }, { $set: { state: "calling", lastCallId: call._id } });
       else await this.enrollments.updateOne({ _id: e._id, state: "dialling", attempt: e.attempt }, { $set: { state: "waiting", nextAttemptAt: now, lockedUntil: null }, $inc: { attempt: -1 } });
     }
-    // Calls that never reported their end (the agent crashed, the room never started): closed as failed.
-    for (const call of await this.calls.find({ live: true, campaignId: { $type: "objectId" }, startedAt: { $lt: new Date(now.getTime() - STALE_CALL_MS) } }, { _id: 1 }).limit(200).lean()) {
+    // Calls that never reported their end (the agent crashed, the room never started): closed as failed. Every
+    // call, not just campaign ones (review 2026-12-02: inbound and test calls stayed "live" for good, kept a
+    // contact "on another call" in every campaign and inflated the live count).
+    for (const call of await this.calls.find({ live: true, startedAt: { $lt: new Date(now.getTime() - STALE_CALL_MS) } }, { _id: 1 }).limit(200).lean()) {
       const res = await this.calls.updateOne({ _id: call._id, live: true }, { $set: { live: false, endReason: "failed", outcome: "failed", summary: "The call never reported how it ended." } });
       if (res.modifiedCount) {
         void this.voice.closeCallRoom(String(call._id));
@@ -278,10 +293,13 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     if (!contact || contact.deletedAt) return skip("removed");
     const to = contact.phoneE164;
     if (!to) return skip("no_number");
+    if (riskyDestination(to)) return skip("blocked_number"); // premium-rate / satellite: never dialled (toll fraud)
     if (ctx.dnc.has(to)) return skip("do_not_call");
     if (to === this.line.number || ctx.numbers.some((n) => n.e164 === to)) return skip("no_number"); // one of our own lines
-    // Still in the list and still matching the conditions (not for people another app sent: the link chose them).
-    if (ctx.audience && e.source !== "link" && !(await this.contacts.exists({ $and: [ctx.audience, { _id: e.contactId }] }))) return skip("no_longer_matches");
+    // Still in the list and still matching the conditions: only for people the audience chose. Not for people
+    // another app sent (the link chose them), a call-back they asked for, or a follow-up of a call they had
+    // (review 2026-12-02: a write-back that changed the field the audience reads dropped their call-back).
+    if (ctx.audience && (e.source ?? "campaign") === "campaign" && !(await this.contacts.exists({ $and: [ctx.audience, { _id: e.contactId }] }))) return skip("no_longer_matches");
 
     const lateCallBack = e.source === "call_back" && e.nextAttemptAt && now.getTime() - new Date(e.nextAttemptAt).getTime() > CALL_BACK_LATE_MS;
     if (!cfg.anyTime && (!e.callNow || lateCallBack || e.respectHours)) {
@@ -332,10 +350,18 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     try {
       await this.dialer.place({ callId: String(callId), to, from: fromNumber, name: (agentDoc.draft as { name?: string })?.name ?? "Lisna" });
       this.log.log(`campaign ${String(c._id)}: ringing ${to.slice(0, -4)}•••• (try ${claimed.attempt})`);
+      await this.campaigns.updateOne({ _id: c._id }, { $set: { dialFailures: 0, lastDialAt: now } });
     } catch (err) {
-      this.log.warn(`campaign ${String(c._id)}: couldn't place call ${String(callId)}: ${err instanceof Error ? err.message : err}`);
+      const why = err instanceof Error ? err.message : String(err);
+      this.log.warn(`campaign ${String(c._id)}: couldn't place call ${String(callId)}: ${why}`);
       const res = await this.calls.updateOne({ _id: callId, live: true }, { $set: { live: false, endReason: "failed", outcome: "failed", summary: "The call couldn't be placed." } });
       if (res.modifiedCount) await this.voice.notifyEnded(callId);
+      // The line itself is broken (trunk, keys): stop before every person's tries are used up (review 2026-12-02).
+      const after = await this.campaigns.findOneAndUpdate({ _id: c._id }, { $inc: { dialFailures: 1 } }, { new: true, projection: { dialFailures: 1 } }).lean();
+      if ((after?.dialFailures ?? 0) >= DIAL_FAILURES_TO_PAUSE) {
+        await this.campaigns.updateOne({ _id: c._id }, { $set: { dialFailures: 0 } });
+        await this.pause(c, `Calls couldn't be placed ${DIAL_FAILURES_TO_PAUSE} times in a row, so the campaign paused. Try a test call from the agent, then Resume.`);
+      }
     }
     return true;
   }
@@ -427,10 +453,15 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
    * so someone who goes Sold → Lost → Sold is called again (the weekly cap still applies).
    */
   private async enrolChanges(c: CampaignRow, cfg: ReturnType<typeof campaignOut>, ctx: Ctx, field: string, becomes: string, set: Record<string, unknown>): Promise<number> {
-    const since = c.changeCursor ?? Types.ObjectId.createFromTime(Math.floor((c.startedAt ?? c.createdAt).getTime() / 1000));
+    const start = Types.ObjectId.createFromTime(Math.floor((c.startedAt ?? c.createdAt).getTime() / 1000));
+    // Ids written in the same second by the API and the worker aren't in order, so a row can land just behind
+    // the cursor (review 2026-12-02). Each pass reads again from CHANGE_OVERLAP_S before it (never before the start):
+    // a change already enrolled is the same round (`change:<id>`), so reading it twice adds nobody twice.
+    const since = c.changeCursor ? Types.ObjectId.createFromTime(Math.floor(Math.max(c.changeCursor.getTimestamp().getTime() / 1000 - CHANGE_OVERLAP_S, start.getTimestamp().getTime() / 1000))) : start;
     const rows = await this.changeLog.find({ workspaceId: ctx.ws, field, _id: { $gt: since } }).sort({ _id: 1 }).limit(2000).lean();
     if (!rows.length) return 0;
-    set.changeCursor = rows[rows.length - 1]._id;
+    const last = rows[rows.length - 1]._id;
+    if (!c.changeCursor || String(last) > String(c.changeCursor)) set.changeCursor = last;
     const hits = rows.filter((r) => sameValue(r.to ?? "", becomes) && !sameValue(r.from ?? "", becomes));
     if (!hits.length) return 0;
     const inAudience = new Set((await this.contacts.find(await this.audienceFilter(cfg, ctx, [{ _id: { $in: hits.map((h) => h.contactId) } }]), { _id: 1 }).lean()).map((p) => String(p._id)));
@@ -449,6 +480,33 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     if (!c) return;
     const cfg = campaignOut(c);
     const answered = reached(call.endReason);
+
+    // Call-backs and follow-ups are booked BEFORE this try is marked done (review 2026-12-02): a "call everyone
+    // once" campaign checks for anyone left to call, and in between it could finish without them.
+    const callBack = answered && Boolean(call.contactId) && call.outcome === "call_back_later";
+    if (answered && call.contactId) {
+      // They asked to be called back (owner 2026-12-01): one call at the time they asked for, past the campaign's
+      // own hours and the weekly limit. No time given: the campaign's
+      // retry gap, inside its hours. It replaces any follow-up set for "call back later".
+      if (callBack) {
+        const at = call.callBackAt ?? new Date(now.getTime() + cfg.retryHours * 3_600_000);
+        await this.enrollments.updateOne(
+          { campaignId: c._id, contactId: call.contactId, round: `callback:${String(call._id)}` },
+          { $setOnInsert: { workspaceId: c.workspaceId, source: "call_back", waitReason: "call_back", state: "waiting", attempt: 0, nextAttemptAt: at, callNow: Boolean(call.callBackAt), agentId: null } },
+          { upsert: true },
+        );
+      }
+
+      // Follow-up calls for this outcome (texts can't be sent yet; a campaign with one can't start).
+      for (const f of cfg.followUps) {
+        if (f.action !== "call" || f.outcome !== call.outcome || callBack) continue;
+        await this.enrollments.updateOne(
+          { campaignId: c._id, contactId: call.contactId, round: `after:${String(call._id)}:${f.id}` },
+          { $setOnInsert: { workspaceId: c.workspaceId, source: "follow_up", waitReason: f.afterDays ? "follow_up" : "", state: "waiting", attempt: 0, nextAttemptAt: new Date(now.getTime() + f.afterDays * DAY), agentId: f.agentId && f.agentId !== cfg.agentId && Types.ObjectId.isValid(f.agentId) ? new Types.ObjectId(f.agentId) : null } },
+          { upsert: true },
+        );
+      }
+    }
 
     const next = afterAttempt({ endReason: call.endReason ?? "failed", outcome: call.outcome ?? "", attempt: call.attempt ?? 1, attempts: cfg.attempts, retryHours: cfg.retryHours, now });
     await this.enrollments.updateOne(
@@ -479,29 +537,6 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
         const after = { ...((before?.fields ?? {}) as Record<string, unknown>), ...Object.fromEntries(Object.entries($set).map(([k, v]) => [k.slice("fields.".length), v])) };
         await this.changes.record(c.workspaceId, [{ contactId: call.contactId, before: (before?.fields ?? {}) as Record<string, unknown>, after }], "call");
       }
-    }
-
-    // They asked to be called back (owner 2026-12-01): one call at the time they asked for, past the campaign's
-    // own hours and the weekly limit. No time given: the campaign's
-    // retry gap, inside its hours. It replaces any follow-up set for "call back later".
-    const callBack = call.outcome === "call_back_later";
-    if (callBack) {
-      const at = call.callBackAt ?? new Date(now.getTime() + cfg.retryHours * 3_600_000);
-      await this.enrollments.updateOne(
-        { campaignId: c._id, contactId: call.contactId, round: `callback:${String(call._id)}` },
-        { $setOnInsert: { workspaceId: c.workspaceId, source: "call_back", waitReason: "call_back", state: "waiting", attempt: 0, nextAttemptAt: at, callNow: Boolean(call.callBackAt), agentId: null } },
-        { upsert: true },
-      );
-    }
-
-    // Follow-up calls for this outcome (texts can't be sent yet; a campaign with one can't start).
-    for (const f of cfg.followUps) {
-      if (f.action !== "call" || f.outcome !== call.outcome || callBack) continue;
-      await this.enrollments.updateOne(
-        { campaignId: c._id, contactId: call.contactId, round: `after:${String(call._id)}:${f.id}` },
-        { $setOnInsert: { workspaceId: c.workspaceId, source: "follow_up", waitReason: f.afterDays ? "follow_up" : "", state: "waiting", attempt: 0, nextAttemptAt: new Date(now.getTime() + f.afterDays * DAY), agentId: f.agentId && f.agentId !== cfg.agentId && Types.ObjectId.isValid(f.agentId) ? new Types.ObjectId(f.agentId) : null } },
-        { upsert: true },
-      );
     }
 
     // "Log each call in …": the connected CRMs the campaign names (in the background).

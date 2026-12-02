@@ -306,7 +306,7 @@ export function BillingPanel() {
         <div className="mt-1 text-base font-medium">
           {info.numbers.included} included{info.numbers.extra ? ` · ${info.numbers.extra} extra` : ""}
         </div>
-        <p className="mt-1 text-sm text-fg-3">Each extra number is {money(PLAN.extraNumberMonthly, info.currency)} a month.</p>
+        <p className="mt-1 text-sm text-fg-3">{info.required ? `Each extra number is ${money(PLAN.extraNumberMonthly, info.currency)} a month.` : "Numbers are at no charge for this workspace."}</p>
       </section>
     </div>
   );

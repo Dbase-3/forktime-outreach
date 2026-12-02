@@ -47,7 +47,7 @@ export default function NumbersPage() {
     <div className="max-w-4xl">
       <PageHeader
         title="Numbers"
-        subtitle={mine ? "Each number belongs to one agent at a time. Your own numbers make and answer calls." : "Your first number comes with your plan. It makes and answers calls for the agent you give it to."}
+        subtitle={mine ? "Each number belongs to one agent at a time. Your own numbers make and answer calls." : billing?.required === false ? "A number of your own makes and answers calls for the agent you give it to." : "Your first number comes with your plan. It makes and answers calls for the agent you give it to."}
         actions={
           <>
             {me()?.team && <Link href="/numbers/requests" className="btn-ghost"><Inbox size={14} /> Requests (team)</Link>}

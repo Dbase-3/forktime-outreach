@@ -23,6 +23,11 @@ type Started = { callId: string; url: string; token: string; to?: string };
 
 const AGENT_STATE: Record<string, VoicePhase> = { initializing: "waiting", idle: "listening", listening: "listening", thinking: "thinking", speaking: "speaking" };
 
+/** The agent joins a room in a few seconds; past this it isn't coming and the call is stopped (review W14). */
+export const AGENT_JOIN_MS = 30_000;
+/** After hanging up the agent files the call in seconds; past this the page stops waiting and shows the call as it is. */
+export const WRAP_UP_MS = 30_000;
+
 export function useVoiceCall(agentId: string) {
   const [phase, setPhase] = useState<VoicePhase>("idle");
   const [callId, setCallId] = useState<string | null>(null);
@@ -32,6 +37,8 @@ export function useVoiceCall(agentId: string) {
   const room = useRef<Room | null>(null);
   const audio = useRef<HTMLDivElement | null>(null);
   const segments = useRef(new Map<string, number>()); // transcription segment → caption index
+  const joinTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [wrapUpLate, setWrapUpLate] = useState(false); // hung up, but the call wasn't filed in WRAP_UP_MS
 
   const wsId = currentWorkspace();
   const record = useQuery({
@@ -41,10 +48,24 @@ export function useVoiceCall(agentId: string) {
     queryFn: () => ws<{ call: Call }>(`/calls/${callId}`).then((r) => r.call),
     enabled: Boolean(callId),
     // Fast while talking; after hanging up, until the agent has filed it.
-    refetchInterval: (q) => (phase !== "ended" && phase !== "idle" ? 1500 : q.state.data?.live ? 1000 : false),
+    refetchInterval: (q) => (phase !== "ended" && phase !== "idle" ? 1500 : q.state.data?.live && !wrapUpLate ? 1000 : false),
   });
 
+  // "Wrapping up…" doesn't wait forever: past WRAP_UP_MS the call is read once more and shown as it is.
+  const filedYet = record.data ? !record.data.live : false;
+  const { refetch } = record;
+  useEffect(() => {
+    if (phase !== "ended" || filedYet || !callId) return;
+    const t = setTimeout(() => {
+      setWrapUpLate(true);
+      void refetch();
+    }, WRAP_UP_MS);
+    return () => clearTimeout(t);
+  }, [phase, filedYet, callId, refetch]);
+
   const leave = useCallback(async (next: VoicePhase) => {
+    if (joinTimer.current) clearTimeout(joinTimer.current);
+    joinTimer.current = null;
     const r = room.current;
     room.current = null;
     if (r) await r.disconnect().catch(() => undefined);
@@ -60,6 +81,7 @@ export function useVoiceCall(agentId: string) {
       segments.current.clear();
       setMuted(false);
       setPhoneTo(null);
+      setWrapUpLate(false);
       setPhase("connecting");
       try {
         await flush(); // the call runs the draft as saved: send any edits first
@@ -110,6 +132,21 @@ export function useVoiceCall(agentId: string) {
         await r.connect(s.url, s.token, { autoSubscribe: !phone });
         if (!phone) await r.localParticipant.setMicrophoneEnabled(true);
         if (r.state === ConnectionState.Connected) setPhase((cur) => (cur === "connecting" ? "waiting" : cur));
+        // The agent never came (no worker free, a failed dispatch): stop rather than show "Joining…" until End.
+        const agentHere = () => [...r.remoteParticipants.values()].some((p) => p.kind === ParticipantKind.AGENT);
+        if (!agentHere()) {
+          joinTimer.current = setTimeout(() => {
+            joinTimer.current = null;
+            if (room.current !== r || agentHere()) return;
+            void (async () => {
+              await leave("idle");
+              setCallId(null);
+              setPhoneTo(null);
+              await ws(`/calls/${s.callId}/hang-up`, { method: "POST" }).catch(() => undefined);
+              setError("The agent didn't join within 30 seconds, so the call was stopped. Try again in a moment.");
+            })();
+          }, AGENT_JOIN_MS);
+        }
       } catch (err) {
         await leave("idle");
         setError(
@@ -142,9 +179,16 @@ export function useVoiceCall(agentId: string) {
     void leave("idle");
     setCallId(null);
     setCaptions([]);
+    setWrapUpLate(false);
   }, [leave]);
 
-  useEffect(() => () => void room.current?.disconnect(), []);
+  useEffect(
+    () => () => {
+      if (joinTimer.current) clearTimeout(joinTimer.current);
+      void room.current?.disconnect();
+    },
+    [],
+  );
 
-  return { phase, callId, call: record.data ?? null, error, muted, captions, start, end, toggleMute, reset, audioRef: audio, phoneTo };
+  return { phase, callId, call: record.data ?? null, error, muted, captions, start, end, toggleMute, reset, audioRef: audio, phoneTo, wrapUpLate };
 }

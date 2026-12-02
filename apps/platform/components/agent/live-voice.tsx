@@ -69,6 +69,8 @@ export function LiveVoice({ flow, contactId, onActiveStep, onSaved }: { flow: Fl
   const lastYou = [...v.captions].reverse().find((c) => c.who === "you");
   const youAfterAgent = lastYou && v.captions.lastIndexOf(lastYou) > (lastAgent ? v.captions.lastIndexOf(lastAgent) : -1);
   const filed = v.phase === "ended" && call && !call.live;
+  // Not filed WRAP_UP_MS after hanging up: it has ended all the same; show the call as it is (review W14).
+  const late = v.phase === "ended" && !filed && v.wrapUpLate;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -82,7 +84,7 @@ export function LiveVoice({ flow, contactId, onActiveStep, onSaved }: { flow: Fl
           {PROVIDER_LABEL[voice.provider]} · {voice.accent} · {voice.tone}
         </div>
         <div className={clsx("mt-3 text-sm font-medium", v.phase === "listening" ? "text-accent" : "text-fg-2")} aria-live="polite">
-          {v.phase === "ended" ? (filed ? <>Call ended · {humanize(call.outcome || "done")}</> : "Wrapping up…") : v.muted && inCall ? "You're muted" : LABEL[v.phase]}
+          {v.phase === "ended" ? (filed ? <>Call ended · {humanize(call.outcome || "done")}</> : late ? "Call ended" : "Wrapping up…") : v.muted && inCall ? "You're muted" : LABEL[v.phase]}
         </div>
 
         {inCall && (lastAgent || lastYou) && (
@@ -93,6 +95,7 @@ export function LiveVoice({ flow, contactId, onActiveStep, onSaved }: { flow: Fl
         )}
 
         {filed && call.summary && <p className="mt-4 text-sm text-fg-2">{call.summary}</p>}
+        {late && <p className="mt-4 text-sm text-fg-3">It hasn&apos;t been filed yet, so there&apos;s no outcome or summary. The full call shows what was saved so far.</p>}
 
         <div className="mt-6 flex items-center gap-3">
           {inCall ? (
@@ -141,8 +144,8 @@ export function LiveVoice({ flow, contactId, onActiveStep, onSaved }: { flow: Fl
             {v.error}
           </p>
         )}
-        {filed && (
-          <Link href={`/calls?open=${call.id}`} className="mt-4 text-sm text-fg-2 underline-offset-4 hover:text-fg hover:underline">
+        {(filed || late) && v.callId && (
+          <Link href={`/calls?open=${v.callId}`} className="mt-4 text-sm text-fg-2 underline-offset-4 hover:text-fg hover:underline">
             Open the full call
           </Link>
         )}

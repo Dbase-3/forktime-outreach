@@ -317,8 +317,16 @@ describe("real numbers (owner 2026-12-02)", () => {
     telnyx.failNextOrder = 504;
     const res = await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550131" });
     expect(res.status).toBe(502);
-    expect(res.body.error.message).toMatch(/Check Numbers in a few minutes/);
+    expect(res.body.error.message).toMatch(/shows on Numbers within a few minutes/);
     expect(await numbers.countDocuments({ e164: "+12125550131" })).toBe(0);
+    // It went through after all (review 2026-12-02: it was never filed): the worker finds it on the account and
+    // files it for the workspace; nothing is ordered twice.
+    const orders = app.get(getModelToken("NumberOrder")) as AnyModel;
+    expect(await orders.findOne({ e164: "+12125550131" }).sort({ createdAt: -1 }).lean()).toMatchObject({ status: "pending" });
+    const ordered = telnyx.orders.length;
+    expect(await app.get(NumberBuying).checkPendingOrders()).toBe(1);
+    expect(await numbers.findOne({ e164: "+12125550131" }).lean()).toMatchObject({ workspaceId: new Types.ObjectId(w.id), provider: "telnyx", status: "active" });
+    expect(telnyx.orders.length).toBe(ordered);
   });
 
   it("a call to a bought number is filed for the live agent that has it; anything else is hung up", async () => {
@@ -421,10 +429,13 @@ describe("numbers bought by hand for a request (countries that need documents)",
     expect((await attach(first, "+61291230005")).status).toBe(409); // closed already
     expect((await w.agent.get(`${w.ws}/numbers/requests`)).body.map((r: { id: string }) => r.id)).toEqual([second]);
 
-    // The second number is an extra one; one already on Lisna's connection isn't moved.
-    telnyx.account.set("+61391230006", { id: "pn_au_2", connectionId: "conn_1", status: "active" });
+    // One already on a connection (even Lisna's: Forktime's numbers ride it too) is refused (review 2026-12-02).
+    telnyx.account.set("+61391230007", { id: "pn_au_3", connectionId: "conn_1", status: "active" });
+    expect((await attach(second, "+61391230007")).status).toBe(409);
+    // The second number is an extra one, bought for the request with no connection and moved onto Lisna's.
+    telnyx.account.set("+61391230006", { id: "pn_au_2", connectionId: null, status: "active" });
     await attach(second, "+61391230006").expect(201);
-    expect(telnyx.moved).toHaveLength(1);
+    expect(telnyx.moved).toHaveLength(2);
     expect(items.get(w.sub)).toEqual([expect.objectContaining({ quantity: 1, price: { lookup_key: "lisna_extra_number" } })]);
     expect((await team.get("/team/number-requests")).body.find((r: { id: string }) => r.id === first)).toMatchObject({ status: "done", e164: "+61291230004", closedBy: "team@example.com" });
     // A number another workspace has can't be attached again.

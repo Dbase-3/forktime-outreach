@@ -35,6 +35,7 @@ export class NumberRequestsController {
     @InjectModel("NumberRequest") private readonly requests: M<"NumberRequest">,
     @InjectModel("Workspace") private readonly workspaces: M<"Workspace">,
     @InjectModel("PhoneNumber") private readonly numbers: M<"PhoneNumber">,
+    @InjectModel("Agent") private readonly agents: M<"Agent">,
     private readonly buying: NumberBuying,
     private readonly billing: BillingService,
     private readonly mailer: Mailer,
@@ -87,6 +88,8 @@ export class NumberRequestsController {
     if (req.status !== "open") throw conflict(`That request is ${req.status === "done" ? "done" : "cancelled"} already.`);
     const doc = await this.buying.attach(req.workspaceId, e164, { country: req.country, kind: req.kind as NumberKind, area: req.area ?? undefined });
     await this.requests.updateOne({ _id: req._id }, { $set: { status: "done", numberId: doc._id, e164, closedAt: new Date(), closedBy: ctx.email } });
+    // Asked from an agent's "Go live": the number goes onto that agent if it still has none.
+    if (req.agentId) await this.agents.updateOne({ _id: req.agentId, workspaceId: req.workspaceId, deletedAt: null, numberId: null }, { $set: { numberId: doc._id } }).catch(() => undefined);
     const ws = await this.workspaces.findById(req.workspaceId, { name: 1 }).lean();
     const emailed = req.email ? await this.mailer.sendNumberReady({ to: req.email, workspace: ws?.name ?? "", display: doc.display, country: countryName(req.country) }) : false;
     return { number: numberOut(doc), emailed };

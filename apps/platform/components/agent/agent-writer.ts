@@ -5,6 +5,7 @@
 
 import { useRef, useState } from "react";
 import { currentWorkspace } from "@/lib/api";
+import { openUpgrade } from "@/lib/upgrade";
 import type { DraftParts, DraftRequest } from "@outreach/core/agent-draft";
 import type { AppState, Step } from "@outreach/core/types";
 
@@ -28,6 +29,8 @@ export function useAgentWriter() {
       const res = await fetch("/api/agents/generate", { method: "POST", headers: { "content-type": "application/json", "x-workspace": currentWorkspace() ?? "" }, body: JSON.stringify(req) });
       const body = (await res.json().catch(() => ({}))) as T & { error?: string };
       if (!res.ok) {
+        // The free plan's AI builds are used up: the upgrade sheet says so (owner 2026-12-03).
+        if (res.status === 402) openUpgrade({ title: "Keep building with AI", reason: body.error, what: "keep building agents with AI" });
         last.current = body.error ?? "Something went wrong. Try again.";
         setError(last.current);
         return null;

@@ -19,7 +19,7 @@ export class BuilderController {
   @Post()
   @HttpCode(200)
   async change(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
-    await this.billing.assertSubscribed(ctx.workspaceId!);
+    await this.billing.useAi(ctx.workspaceId!); // counted on the free plan (owner 2026-12-03)
     return this.builder.change(ctx.workspaceId!, oid(id, "That agent"), parse(BuilderBody, body));
   }
 }
@@ -32,7 +32,7 @@ export class TranslateController {
   @Post()
   @HttpCode(200)
   async translate(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
-    await this.billing.assertSubscribed(ctx.workspaceId!);
+    await this.billing.useAi(ctx.workspaceId!); // counted on the free plan (owner 2026-12-03)
     const { language } = parse(z.object({ language: z.enum(LANGUAGES as [string, ...string[]]) }), body);
     return this.builder.translate(ctx.workspaceId!, oid(id, "That agent"), language);
   }

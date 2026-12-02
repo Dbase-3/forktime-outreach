@@ -67,6 +67,10 @@ export const WorkspaceSchema = new Schema(
       extraNumbers: { type: Number, default: 0 },
       /** When the subscription stopped working (canceled, expired, unpaid); cleared when one works again. Bought numbers are released NUMBERS_GRACE_DAYS later. */
       endedAt: Date,
+      /** AI builds used on the free plan (Write with AI, Change with AI, translating), capped at FREE_PLAN.aiUses. */
+      freeAi: { type: Number, default: 0 },
+      /** When a member last asked the owners to upgrade (once a day). */
+      askedOwnersAt: Date,
       /** The minutes email this period already got ("low" at 80%, "out" used up), so each goes once (MinutesAlerts). */
       minutesAlert: { periodStart: Date, level: String },
     },
@@ -156,6 +160,7 @@ export const NumberRequestSchema = new Schema(
     email: String,
     documents: [String],
     status: { type: String, enum: ["open", "done", "cancelled"], default: "open" },
+    agentId: ObjectId, // the agent it was asked for: the number goes onto it when given
     /** Closed by the team (`/team/number-requests`): the number given (done) or why not (cancelled). */
     numberId: ObjectId,
     e164: String,
@@ -395,6 +400,7 @@ export const CallSchema = new Schema(
     fromNumber: String,
     toNumber: String,
     /** The LiveKit room, when it isn't pf-<callId>: a call to a bought number is in the room LiveKit made for it (lisna-in-…). */
+    maxMinutes: Number, // a free-plan test call stops at what's left of the free test minutes
     room: String,
     startedAt: { type: Date, required: true },
     durationSec: { type: Number, default: 0 },

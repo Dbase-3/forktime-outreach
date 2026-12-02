@@ -7,6 +7,7 @@ import { Body, Controller, Delete, Get, Inject, Param, Post } from "@nestjs/comm
 import { ENV, type Env } from "../../config/env";
 import { SharedLine } from "./shared-line.service";
 import { NumberBuying } from "./number-buying.service";
+import { BillingService } from "../billing/billing.service";
 import { Mailer } from "../auth/mailer";
 import { tooMany } from "../../common/errors";
 import { InjectModel } from "@nestjs/mongoose";
@@ -34,6 +35,7 @@ export class NumbersController {
     @Inject(ENV) private readonly env: Env,
     private readonly line: SharedLine,
     private readonly buying: NumberBuying,
+    private readonly billing: BillingService,
   ) {}
 
   /** Buying is off here: production says so; elsewhere sample numbers stand in. */
@@ -91,10 +93,13 @@ export class NumbersController {
   @Post("requests")
   @Roles("owner", "admin")
   async request(@Ctx() ctx: RequestContext, @Body() body: unknown) {
-    const q = parse(Search.extend({ note: z.string().trim().max(1000).default("") }), body);
+    const q = parse(Search.extend({ note: z.string().trim().max(1000).default(""), agentId: z.string().regex(/^[a-f0-9]{24}$/).nullable().optional() }), body);
+    await this.billing.assertSubscribed(ctx.workspaceId!); // the team can only give a number to a paying workspace
     if ((await this.requests.countDocuments({ workspaceId: ctx.workspaceId, status: "open" })) >= 5) throw tooMany("You have five requests waiting already. We'll be in touch about those first.");
     const documents = this.buying.on ? await this.buying.documentsFor(q.country, q.kind) : [];
-    const doc = await this.requests.create({ workspaceId: ctx.workspaceId, country: q.country, kind: q.kind, area: q.area || undefined, note: q.note || undefined, email: ctx.email, documents });
+    // The agent it's for (asked from its "Go live"): the number goes straight onto it when the team gives it.
+    const forAgent = q.agentId && (await this.agents.exists({ _id: q.agentId, workspaceId: ctx.workspaceId, deletedAt: null })) ? q.agentId : undefined;
+    const doc = await this.requests.create({ workspaceId: ctx.workspaceId, country: q.country, kind: q.kind, area: q.area || undefined, note: q.note || undefined, email: ctx.email, documents, agentId: forAgent });
     const ws = await this.workspaces.findById(ctx.workspaceId, { name: 1 }).lean();
     const lines = [
       `${ctx.email} asked for a ${q.kind} number in ${q.country}${q.area ? ` (area ${q.area})` : ""} for the workspace "${ws?.name ?? ""}" (${String(ctx.workspaceId)}).`,

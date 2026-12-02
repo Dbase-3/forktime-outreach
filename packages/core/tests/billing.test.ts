@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callBlock, calendarMonth, currencyOf, currentPeriod, minutesAlertDue, minutesLeft, minutesOf, minutesState, money, subscribeBlock, type BillingInfo } from "../src/billing";
+import { FREE_PLAN, callBlock, calendarMonth, currencyOf, currentPeriod, freeLimitBlock, freeTestSecondsLeft, goLiveBlock, stageOf, minutesAlertDue, minutesLeft, minutesOf, minutesState, money, subscribeBlock, type BillingInfo } from "../src/billing";
 
 const base: BillingInfo = {
   required: true,
@@ -70,6 +70,24 @@ describe("the Lisna plan", () => {
     expect([late.start.toISOString(), late.end.toISOString()]).toEqual(["2026-12-15T10:00:00.000Z", "2027-01-15T10:00:00.000Z"]);
     const jan31 = currentPeriod(new Date("2027-01-31T00:00:00Z"), new Date("2027-02-28T00:00:00Z"), new Date("2027-03-05T00:00:00Z"));
     expect([jan31.start.toISOString(), jan31.end.toISOString()]).toEqual(["2027-02-28T00:00:00.000Z", "2027-03-31T00:00:00.000Z"]);
+  });
+
+  it("the free plan: build and test up to an allowance, never live (owner 2026-12-03)", () => {
+    const free = { ...base, status: "none" as const, active: false, stage: "free" as const, free: { agents: 0, testSecondsUsed: 0, aiUsed: 0 } };
+    expect(goLiveBlock(free)).toMatch(/Going live needs the Lisna plan/);
+    expect(goLiveBlock({ ...free, stage: "ended", status: "canceled" })).toMatch(/plan has ended/);
+    expect(goLiveBlock({ ...free, stage: "ended", status: "unpaid" })).toMatch(/payment didn't go through/);
+    expect(goLiveBlock({ ...base, stage: "active" })).toBeNull();
+    expect(goLiveBlock({ ...base, required: false, stage: "unlimited" })).toBeNull();
+    expect(freeLimitBlock(free, "agent")).toBeNull();
+    expect(freeLimitBlock({ ...free, free: { ...free.free, agents: 1 } }, "agent")).toMatch(/1 agent/);
+    expect(freeLimitBlock({ ...free, free: { ...free.free, testSecondsUsed: 30 * 60 } }, "test_call")).toMatch(/30 minutes/);
+    expect(freeLimitBlock({ ...free, free: { ...free.free, aiUsed: 25 } }, "ai")).toMatch(/25 AI builds/);
+    expect(freeLimitBlock({ ...base, stage: "active", free: { agents: 9, testSecondsUsed: 1e6, aiUsed: 99 } }, "agent")).toBeNull();
+    expect(freeTestSecondsLeft({ ...free, free: { ...free.free, testSecondsUsed: 25 * 60 } })).toBe(300);
+    expect(freeTestSecondsLeft({ ...base, stage: "active" })).toBeNull();
+    // Older answers without `stage`: read from required/active.
+    expect(stageOf({ required: true, active: false })).toBe("free");
   });
 
   it("uses the calendar month when there's no subscription period", () => {

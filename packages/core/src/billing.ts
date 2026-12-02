@@ -56,6 +56,60 @@ export interface BillingInfo {
   hasBillingAccount?: boolean;
   /** The subscription ended: its own phone numbers are kept until then (ISO), then given back to the phone company. */
   numbersKeptUntil?: string | null;
+  /**
+   * Where the workspace is (owner 2026-12-03: sign up, build and test free; pay to go live): `unlimited` doesn't pay
+   * (exempt, or no billing here), `free` never subscribed, `active` pays, `ended` paid before and doesn't now.
+   * Missing (older servers) = read from `required`/`active`.
+   */
+  stage?: BillingStage;
+  /** What's used of the free allowance (free and ended workspaces only). */
+  free?: FreeUsage | null;
+}
+
+export type BillingStage = "unlimited" | "free" | "active" | "ended";
+
+/** The free plan (owner 2026-12-03): one agent, browser test calls and AI building up to an allowance; nothing live. */
+export const FREE_PLAN = { agents: 1, testMinutes: 30, aiUses: 25 } as const;
+
+export interface FreeUsage {
+  agents: number;
+  testSecondsUsed: number;
+  aiUsed: number;
+}
+
+/** A workspace's stage from its billing (see BillingInfo.stage). */
+export function stageOf(b: Pick<BillingInfo, "required" | "active"> & { stage?: BillingStage }): BillingStage {
+  if (b.stage) return b.stage;
+  return !b.required ? "unlimited" : b.active ? "active" : "free";
+}
+
+/** True when the free plan's limits apply (not paying now, and billing applies). */
+export const onFreePlan = (b: Pick<BillingInfo, "required" | "active"> & { stage?: BillingStage }) => {
+  const s = stageOf(b);
+  return s === "free" || s === "ended";
+};
+
+/** Why this workspace can't put an agent live or start a campaign now (it doesn't pay), or null. */
+export function goLiveBlock(b: Pick<BillingInfo, "required" | "active" | "status"> & { stage?: BillingStage }): string | null {
+  const s = stageOf(b);
+  if (s === "unlimited" || s === "active") return null;
+  if (b.status === "unpaid" || b.status === "past_due") return "Your last payment didn't go through. Update your card in Settings → Billing to go live again.";
+  return s === "ended" ? "Your plan has ended. Renew it to go live again." : "Going live needs the Lisna plan: it comes with your phone number and call minutes.";
+}
+
+/** Why a free workspace can't do this one more time (agents, test minutes, AI building), or null. */
+export function freeLimitBlock(b: Pick<BillingInfo, "required" | "active"> & { stage?: BillingStage; free?: FreeUsage | null }, what: "agent" | "test_call" | "ai"): string | null {
+  if (!onFreePlan(b) || !b.free) return null;
+  if (what === "agent" && b.free.agents >= FREE_PLAN.agents) return `The free plan has ${FREE_PLAN.agents} agent. Upgrade to make more.`;
+  if (what === "test_call" && b.free.testSecondsUsed >= FREE_PLAN.testMinutes * 60) return `You've used the free plan's ${FREE_PLAN.testMinutes} minutes of test calls. Upgrade to keep testing.`;
+  if (what === "ai" && b.free.aiUsed >= FREE_PLAN.aiUses) return `You've used the free plan's ${FREE_PLAN.aiUses} AI builds. Upgrade to keep building with AI.`;
+  return null;
+}
+
+/** Free test-call seconds left (null = no limit). */
+export function freeTestSecondsLeft(b: Pick<BillingInfo, "required" | "active"> & { stage?: BillingStage; free?: FreeUsage | null }): number | null {
+  if (!onFreePlan(b) || !b.free) return null;
+  return Math.max(0, FREE_PLAN.testMinutes * 60 - b.free.testSecondsUsed);
 }
 
 /** Days a workspace keeps its own phone numbers after its subscription ends (review 2026-12-02: they were never given back). */

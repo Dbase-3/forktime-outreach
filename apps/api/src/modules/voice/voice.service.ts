@@ -266,11 +266,14 @@ export class VoiceService {
   /** The owner talks to the agent's current draft from the browser. */
   async startTest(ws: Types.ObjectId, agentId: Types.ObjectId, user: { id: Types.ObjectId; email: string }, contactId: string | null) {
     this.livekit.ready();
-    await this.billing.assertSubscribed(ws); // browser calls use no minutes, but they cost us (voice, AI)
+    // Browser calls use no plan minutes but cost us (voice, AI): free on the free plan up to its allowance
+    // (owner 2026-12-03), and a free call can't run past what's left of it.
+    await this.billing.assertFree(ws, "test_call");
+    const left = await this.billing.testSecondsLeft(ws);
     const agent = await this.agents.findOne({ _id: agentId, workspaceId: ws, deletedAt: null }).lean();
     if (!agent) throw notFound("That agent");
     const busy = await this.calls.countDocuments({ workspaceId: ws, test: true, live: true, startedAt: { $gte: new Date(Date.now() - 15 * 60_000) } });
-    if (busy >= 3) throw conflict("Three test calls are going already. End one first.");
+    if (busy >= (left === null ? 3 : 1)) throw conflict(left === null ? "Three test calls are going already. End one first." : "A test call is going already. End it first.");
     const contact = contactId && Types.ObjectId.isValid(contactId) ? await this.contacts.findOne({ _id: new Types.ObjectId(contactId), workspaceId: ws, deletedAt: null }, { _id: 1 }).lean() : null;
     const draft = agent.draft as AgentDraft;
     const call = await this.calls.create({
@@ -282,6 +285,7 @@ export class VoiceService {
       live: true,
       test: true,
       config: draft,
+      ...(left !== null ? { maxMinutes: Math.max(1, Math.min(10, Math.ceil(left / 60))) } : {}),
     });
     const callId = String(call._id);
     try {
@@ -365,7 +369,7 @@ export class VoiceService {
       connected,
       calendar: provider && cal ? { provider, name: integrationName(provider), eventType: cal.eventType.name } : null,
       crms: CRMS.filter((c) => connected.includes(c)),
-      maxCallMinutes: call.test ? 10 : 15,
+      maxCallMinutes: call.maxMinutes ?? (call.test ? 10 : 15),
       voicemail: call.direction === "outbound" && call.toNumber ? await this.voicemailFor(call, values) : null,
       history: call.contactId && !unverified ? await this.historyOf(call, draft, values, zone) : null,
       theirZone: this.zoneOf(call, draft, settings),

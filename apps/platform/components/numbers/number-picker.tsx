@@ -124,7 +124,7 @@ export function NumberPicker({
  * once more, because it can't be undone for free. A workspace that doesn't pay (exempt, or a server that
  * doesn't charge: `billing.required` false) is never shown a price (review B13).
  */
-export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
+export function GetNumber({ onAdded, forAgent }: { onAdded: (n: PhoneNumber) => void; forAgent?: { id: string; name: string } }) {
   const app = useApp();
   const queries = useQueryClient();
   const { data: billing } = useBilling();
@@ -203,7 +203,7 @@ export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
           <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
             {offersQuery.isLoading && Array.from({ length: 3 }, (_, i) => <li key={i} className="px-3 py-3"><span className="skeleton block h-4 w-36 rounded" /></li>)}
             {!offersQuery.isLoading && !offers.length && !needsDocs && <li className="px-3 py-3 text-sm text-fg-3">{offersQuery.error ? (offersQuery.error as Error).message : "None for sale there right now. Try another area code or type."}</li>}
-            {needsDocs && asked && <NeedsDocuments error={offersQuery.error as ApiError} asked={asked} />}
+            {needsDocs && asked && <NeedsDocuments error={offersQuery.error as ApiError} asked={asked} forAgent={forAgent} />}
             {offers.map((o) => (
               <li key={o.e164} className="px-3 py-2.5">
                 <div className="flex items-center gap-3">
@@ -238,14 +238,21 @@ export function GetNumber({ onAdded }: { onAdded: (n: PhoneNumber) => void }) {
 }
 
 /** The carrier needs documents for numbers here: say what, and ask the Lisna team to set one up. */
-function NeedsDocuments({ error, asked }: { error: ApiError; asked: { country: string; kind: NumberKind; area: string } }) {
+function NeedsDocuments({ error, asked, forAgent }: { error: ApiError; asked: { country: string; kind: NumberKind; area: string }; forAgent?: { id: string; name: string } }) {
   const documents = ((error.details as { documents?: string[] } | undefined)?.documents ?? []).slice(0, 6);
   const [note, setNote] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
   const queries = useQueryClient();
   const app = useApp();
   const [problem, setProblem] = useState<string | null>(null);
-  if (state === "sent") return <li className="px-3 py-3 text-sm">Thanks. We&apos;ll get in touch by email to set it up, then it shows here.</li>;
+  if (state === "sent")
+    return (
+      <li className="px-3 py-3 text-sm">
+        {forAgent
+          ? `Thanks. We'll get in touch by email to set it up. When it's ready it goes straight onto ${forAgent.name}, and we email you: then press Go live.`
+          : "Thanks. We'll get in touch by email to set it up, then it shows here."}
+      </li>
+    );
   return (
     <li className="space-y-2.5 px-3 py-3 text-sm">
       <p>{error.message}</p>
@@ -263,7 +270,7 @@ function NeedsDocuments({ error, asked }: { error: ApiError; asked: { country: s
           setState("sending");
           setProblem(null);
           try {
-            await ws("/numbers/requests", { body: { ...asked, note } });
+            await ws("/numbers/requests", { body: { ...asked, note, agentId: forAgent?.id ?? null } });
             setState("sent");
             void queries.invalidateQueries({ queryKey: waitingKey(app.workspace.id) });
           } catch (err) {

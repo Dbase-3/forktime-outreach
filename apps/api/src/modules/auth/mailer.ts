@@ -5,7 +5,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { Resend } from "resend";
 import { ENV, type Env } from "../../config/env";
 import { ApiError } from "../../common/errors";
-import { callBackEmail, codeEmail, inviteEmail, minutesEmail, numberReadyEmail, type Email } from "./emails";
+import { callBackEmail, codeEmail, inviteEmail, minutesEmail, numberReadyEmail, upgradeAskEmail, type Email } from "./emails";
 
 @Injectable()
 export class Mailer {
@@ -85,6 +85,26 @@ export class Mailer {
       to.map((email) => {
         const m = callBackEmail({ ...o, to: email, appUrl: this.assets });
         const html = m.html.split(`${this.assets.replace(/\/$/, "")}/calls`).join(`${app}/calls`);
+        return this.send(email, { ...m, html }).then(
+          () => 1,
+          () => 0,
+        );
+      }),
+    );
+    return sent.reduce<number>((a, b) => a + b, 0);
+  }
+
+  /** "X would like to go live" to each owner and admin. Never throws. */
+  async sendUpgradeAsk(to: string[], o: { workspace: string; by: string; what: string }): Promise<number> {
+    if (!this.resend) {
+      this.log.warn(`No RESEND_API_KEY: upgrade ask in ${o.workspace} to ${to.length} people`);
+      return 0;
+    }
+    const app = this.env.APP_URL.replace(/\/$/, "");
+    const sent = await Promise.all(
+      to.map((email) => {
+        const m = upgradeAskEmail({ ...o, to: email, appUrl: this.assets });
+        const html = m.html.split(`${this.assets.replace(/\/$/, "")}/settings/billing`).join(`${app}/settings/billing`);
         return this.send(email, { ...m, html }).then(
           () => 1,
           () => 0,

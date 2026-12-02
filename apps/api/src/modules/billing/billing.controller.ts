@@ -18,8 +18,26 @@ export class BillingController {
 
   @Post("w/:ws/billing/checkout")
   @Roles("owner", "admin")
-  checkout(@Ctx() ctx: RequestContext) {
-    return this.billing.checkout(ctx.workspaceId!, { email: ctx.email });
+  checkout(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    // Where to come back to after paying: a path in this app only.
+    const { next } = parse(z.object({ next: z.string().max(300).regex(/^\/(?!\/)[A-Za-z0-9/_\-?=&.%]*$/).nullable().optional() }), body ?? {});
+    return this.billing.checkout(ctx.workspaceId!, { email: ctx.email }, next ?? null);
+  }
+
+  /** A member asks the owners and admins to upgrade (any role; once a day per workspace). */
+  @Post("w/:ws/billing/ask-owners")
+  @HttpCode(200)
+  askOwners(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const { what } = parse(z.object({ what: z.string().trim().max(200).default("go live") }), body ?? {});
+    return this.billing.askOwners(ctx.workspaceId!, { email: ctx.email }, what);
+  }
+
+  /** One AI build for the web app's own AI route (Write with AI): counted on the free plan, 402 past it. */
+  @Post("w/:ws/billing/ai-use")
+  @HttpCode(200)
+  async aiUse(@Ctx() ctx: RequestContext) {
+    await this.billing.useAi(ctx.workspaceId!);
+    return { ok: true };
   }
 
   @Post("w/:ws/billing/portal")

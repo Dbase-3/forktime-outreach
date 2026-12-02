@@ -16,6 +16,7 @@ import type { Flow } from "@outreach/core/types";
 import { AreaChart, Legend, Sparkline, type Series } from "@/components/charts";
 import { CallSheet, outcomeTone } from "@/components/call-sheet";
 import { IncludedNumberCard } from "@/components/numbers/included-number";
+import { FreePlanCard } from "@/components/billing";
 import { Avatar, Badge, EmptyState, Segmented } from "@/components/ui";
 
 const SERIES: Series[] = [
@@ -32,6 +33,7 @@ export default function HomePage() {
   return (
     <div className="space-y-10">
       <IncludedNumberCard />
+      <FreePlanCard />
       <StatusStrip app={app} data={data} />
       <QuickActions />
       <Agents app={app} data={data} now={now} onOpen={setOpen} />

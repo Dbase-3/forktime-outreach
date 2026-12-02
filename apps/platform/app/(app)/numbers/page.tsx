@@ -5,7 +5,7 @@
 // (makes calls, doesn't take them) and any old sample numbers. A number no agent uses can be released;
 // the Lisna line can't.
 
-import { Inbox, Phone, Plus, Trash2 } from "lucide-react";
+import { Inbox, Phone, Plus, Sparkles, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { relativeTime } from "@outreach/core/format";
@@ -13,7 +13,8 @@ import { numberOwner } from "@outreach/core/numbers";
 import { releaseNumber } from "@/lib/actions";
 import { takePickRequest } from "@/lib/pick-number";
 import { me, useApp, useCanManage } from "@/lib/store";
-import { PLAN, money } from "@outreach/core/billing";
+import { PLAN, money, onFreePlan } from "@outreach/core/billing";
+import { openUpgrade } from "@/lib/upgrade";
 import { useBilling } from "@/components/billing";
 import { GetNumber, byUse, describeNumber } from "@/components/numbers/number-picker";
 import { WaitingRequests } from "@/components/numbers/number-requests";
@@ -38,6 +39,9 @@ export default function NumbersPage() {
   const free = numbers.filter((n) => !numberOwner(app.flows, n.id)).length;
   // What each of your own numbers costs: the oldest comes with the plan, the rest are extra (none for workspaces that don't pay).
   const { data: billing } = useBilling();
+  // Numbers come with the plan (owner 2026-12-03): on the free plan, Get a number is the way up, and back here after.
+  const onFree = billing ? onFreePlan(billing) : false;
+  const getNumber = () => (onFree ? openUpgrade({ title: "Get a phone number", reason: "Phone numbers come with the Lisna plan: the first is included.", next: "/numbers?included=1", what: "get a phone number" }) : setGetting(true));
   const included = [...app.numbers].filter((n) => n.real).sort((a, b) => a.addedAt.localeCompare(b.addedAt))[0]?.id;
   const priceOf = (n: (typeof numbers)[number]) => (!n.real || !billing?.required ? null : n.id === included ? "Included in your plan" : `${money(PLAN.extraNumberMonthly, billing.currency)} a month`);
   // The plan's number is still to be picked: the panel says so (it's the same Get a number).
@@ -51,7 +55,7 @@ export default function NumbersPage() {
         actions={
           <>
             {me()?.team && <Link href="/numbers/requests" className="btn-ghost"><Inbox size={14} /> Requests (team)</Link>}
-            {canManage && <button type="button" className="btn-primary" onClick={() => setGetting(true)}><Plus size={14} /> Get a number</button>}
+            {canManage && <button type="button" className="btn-primary" onClick={getNumber}>{onFree ? <Sparkles size={14} /> : <Plus size={14} />} Get a number</button>}
           </>
         }
       />
@@ -84,7 +88,7 @@ export default function NumbersPage() {
           icon={<Phone size={20} />}
           title="No numbers yet"
           body={canManage ? "Get your first number: it comes with your plan." : "An owner or admin of this workspace can get one."}
-          action={canManage ? <button type="button" className="btn-primary" onClick={() => setGetting(true)}><Plus size={14} /> Get a number</button> : undefined}
+          action={canManage ? <button type="button" className="btn-primary" onClick={getNumber}>{onFree ? <Sparkles size={14} /> : <Plus size={14} />} Get a number</button> : undefined}
         />
       ) : (
         <>

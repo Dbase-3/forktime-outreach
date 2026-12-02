@@ -39,6 +39,7 @@ import { KnowledgeTab } from "./knowledge-tab";
 import { AgentMenu } from "./agent-menu";
 import { PreviewPanel } from "./preview-panel";
 import { ToolsTab } from "./tools-tab";
+import { GoLiveButton } from "./go-live";
 import { ChangeWithAi } from "./change-with-ai";
 import { SplitDivider, useSplit } from "./split-divider";
 
@@ -74,14 +75,18 @@ export function AgentEditor({ id }: { id: string }) {
   // Go live / back to draft run on the server (same checks) and say why if refused.
   const [going, setGoing] = useState(false);
   const [goProblem, setGoProblem] = useState<string | null>(null);
-  const go = async (fn: () => Promise<unknown>) => {
+  const go = async (fn: () => Promise<unknown>): Promise<boolean> => {
     setGoing(true);
     setGoProblem(null);
     try {
       await fn();
+      return true;
     } catch (err) {
+      // Needs the plan: the upgrade sheet has opened with the reason (lib/api.ts); nothing to repeat here.
+      if (err instanceof ApiError && err.code === "upgrade") return false;
       const issues = err instanceof ApiError ? (err.details as { issues?: string[] } | undefined)?.issues : undefined;
       setGoProblem(issues?.length ? issues.join(" ") : err instanceof Error ? err.message : "That didn't work.");
+      return false;
     } finally {
       setGoing(false);
     }
@@ -118,7 +123,8 @@ export function AgentEditor({ id }: { id: string }) {
 
   const steps = useMemo(() => flow?.steps ?? [], [flow?.steps]);
   const issues = useMemo(
-    () => (flow ? [...(flow.numberId ? [] : [{ message: "Pick a phone number for it to call from and answer on", stepId: undefined as string | undefined, number: true }]), ...flowIssues(flow, [...app.fieldDefs.map((d) => ({ key: d.key, type: d.type })), "name", "phone"], app.integrations.filter((i) => i.connected).map((i) => i.id))] : []),
+    // A draft without a number isn't a problem: Go live gives it one (owner 2026-12-03). A live one without is.
+    () => (flow ? [...(flow.numberId || flow.status !== "live" ? [] : [{ message: "Pick a phone number for it to call from and answer on", stepId: undefined as string | undefined, number: true }]), ...flowIssues(flow, [...app.fieldDefs.map((d) => ({ key: d.key, type: d.type })), "name", "phone"], app.integrations.filter((i) => i.connected).map((i) => i.id))] : []),
     [flow, app.fieldDefs, app.integrations],
   );
   const questions = useMemo(() => Object.fromEntries(allSteps(steps).flatMap((s) => (s.kind === "ask" && s.field ? [[s.field, s.question]] : []))), [steps]);
@@ -263,7 +269,7 @@ export function AgentEditor({ id }: { id: string }) {
             />
           </>
         ) : (
-          <button type="button" className="btn-primary h-8" disabled={issues.length > 0 || going} onClick={() => void go(() => publishAgent(flow.id))}>{going ? "Going live…" : "Go live"}</button>
+          <GoLiveButton flow={flow} blocked={issues[0]?.message ?? null} busy={going} publish={() => go(() => publishAgent(flow.id))} />
         )}
       </div>
 

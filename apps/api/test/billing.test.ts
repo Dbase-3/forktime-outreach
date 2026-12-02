@@ -77,16 +77,44 @@ afterAll(async () => {
 });
 
 describe("subscriptions (owner 2026-12-02: one plan, 200 a month, 250 minutes)", () => {
-  it("a new workspace must subscribe: phone calls, test calls and AI writing are refused with the reason", async () => {
-    const { agent, ws } = await withWorkspace(app, "new-owner@example.com");
+  it("a new workspace is on the free plan: one agent, test calls and AI building up to an allowance, nothing live (owner 2026-12-03)", async () => {
+    const { agent, ws, id } = await withWorkspace(app, "new-owner@example.com");
+    const wsId = new Types.ObjectId(id);
     const info = (await agent.get(`${ws}/billing`).expect(200)).body;
-    expect(info).toMatchObject({ required: true, active: false, status: "none", currency: "aud", usedSeconds: 0, includedSeconds: 250 * 60, numbers: { included: 1, extra: 0 }, canManage: true });
-    const someAgent = String(new Types.ObjectId());
-    for (const [path, body] of [[`agents/${someAgent}/phone-call`, { to: "+61400000001" }], [`agents/${someAgent}/test-call`, {}], [`agents/${someAgent}/builder`, { message: "hi", history: [] }]] as const) {
-      const res = await agent.post(`${ws}/${path}`).send(body);
-      expect([path, res.status, res.body.error?.code]).toEqual([path, 402, "subscribe"]);
-      expect(res.body.error.message).toMatch(/Subscribe in Settings → Billing/);
+    expect(info).toMatchObject({ required: true, active: false, stage: "free", status: "none", currency: "aud", free: { agents: 0, testSecondsUsed: 0, aiUsed: 0 }, canManage: true });
+    // One agent; a second (or a copy) needs the plan.
+    const made1 = (await agent.post(`${ws}/agents`).send({ name: "Front desk" }).expect(201)).body;
+    for (const res of [await agent.post(`${ws}/agents`).send({ name: "Second" }), await agent.post(`${ws}/agents/${made1.id}/duplicate`)]) {
+      expect([res.status, res.body.error?.code]).toEqual([402, "upgrade"]);
+      expect(res.body.error.message).toMatch(/free plan has 1 agent/);
     }
+    // It can't go live, call a phone, or start a campaign: the plan is needed.
+    const live = await agent.post(`${ws}/agents/${made1.id}/publish`).send({ version: made1.version });
+    expect([live.status, live.body.error?.code]).toEqual([402, "upgrade"]);
+    expect(live.body.error.message).toMatch(/Going live needs the Lisna plan/);
+    expect((await agent.post(`${ws}/agents/${made1.id}/phone-call`).send({ to: "+61400000001" })).status).toBe(402);
+    // AI building is counted (the builder's own errors after the count don't matter here); past 25 it's refused.
+    await workspaces.updateOne({ _id: wsId }, { $set: { "billing.freeAi": 24 } });
+    await agent.post(`${ws}/billing/ai-use`).expect(200);
+    const ai = await agent.post(`${ws}/billing/ai-use`);
+    expect([ai.status, ai.body.error?.code]).toEqual([402, "upgrade"]);
+    expect(ai.body.error.message).toMatch(/25 AI builds/);
+    // Browser test calls up to 30 minutes in all.
+    await calls.create({ workspaceId: wsId, agentId: new Types.ObjectId(made1.id), direction: "outbound", live: false, test: true, startedAt: new Date(), durationSec: 30 * 60 });
+    expect((await agent.get(`${ws}/billing`)).body.free.testSecondsUsed).toBe(30 * 60);
+    const test = await agent.post(`${ws}/agents/${made1.id}/test-call`).send({});
+    expect([test.status, test.body.error?.code]).toEqual([402, "upgrade"]);
+    expect(test.body.error.message).toMatch(/30 minutes of test calls/);
+    // A member can't pay: they ask the owners (once a day).
+    expect((await agent.post(`${ws}/billing/ask-owners`).send({ what: "put Front desk live" }).expect(200)).body).toEqual({ asked: true });
+    expect((await agent.post(`${ws}/billing/ask-owners`).send({}).expect(200)).body).toEqual({ asked: false });
+  });
+
+  it("Checkout comes back where they were: the agent they were putting live (owner 2026-12-03)", async () => {
+    const { agent, ws } = await withWorkspace(app, "next@example.com");
+    await agent.post(`${ws}/billing/checkout`).send({ next: "/agents/abc123?golive=1" }).expect(201);
+    expect(made.sessions.at(-1)).toMatchObject({ success_url: expect.stringContaining("&next=%2Fagents%2Fabc123%3Fgolive%3D1"), cancel_url: expect.stringMatching(/\/agents\/abc123$/) });
+    expect((await agent.post(`${ws}/billing/checkout`).send({ next: "//evil.com" })).status).toBe(422);
   });
 
   it("checkout is in the workspace's currency, makes one Stripe customer, and only owners/admins can start it", async () => {

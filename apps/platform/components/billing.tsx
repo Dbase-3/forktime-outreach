@@ -3,18 +3,21 @@
 // The Lisna subscription on screen (owner 2026-12-02: one plan, 200 a month in USD/AUD/CAD, 250 call
 // minutes, one number included, extra numbers 10 a month, no top-ups). The rules are in
 // @outreach/core/billing; Stripe does the paying (Checkout) and the managing (its portal).
+// Free plan (owner 2026-12-03): nobody is locked out. A new workspace builds and tests for free (one agent, a test
+// and AI allowance) and meets the plan at the point of going live: the upgrade sheet (`UpgradeSheet`, opened with
+// lib/upgrade.ts) takes them to Checkout and back to what they were doing.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Check, Loader2 } from "lucide-react";
+import { Check, Loader2, Sparkles } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { PLAN, callBlock, minutesLeft, minutesOf, minutesState, money, type BillingInfo, type MinutesState } from "@outreach/core/billing";
+import { FREE_PLAN, PLAN, callBlock, minutesLeft, minutesOf, minutesState, money, onFreePlan, stageOf, type BillingInfo, type MinutesState } from "@outreach/core/billing";
+import { closeUpgrade, openUpgrade, useUpgradeAsk } from "@/lib/upgrade";
 import { ApiError, ws } from "@/lib/api";
-import { askToPickNumber } from "@/lib/pick-number";
+import { askToPickNumber, resumeGoLiveFrom } from "@/lib/pick-number";
 import { getState, useApp } from "@/lib/store";
-import { LisnaLogo } from "./brand";
-import { Badge, type Tone } from "./ui";
+import { Badge, Sheet, type Tone } from "./ui";
 import Link from "next/link";
 
 export function useBilling() {
@@ -28,11 +31,11 @@ const day = (iso: string) => new Intl.DateTimeFormat(undefined, { day: "numeric"
 function useGoToStripe() {
   const [busy, setBusy] = useState<"checkout" | "portal" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const go = async (to: "checkout" | "portal") => {
+  const go = async (to: "checkout" | "portal", next?: string) => {
     setBusy(to);
     setError(null);
     try {
-      const { url } = await ws<{ url: string }>(`/billing/${to}`, { method: "POST" });
+      const { url } = await ws<{ url: string }>(`/billing/${to}`, to === "checkout" ? { body: { next: next ?? null } } : { method: "POST" });
       window.location.assign(url);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Stripe couldn't be reached. Try again.");
@@ -55,6 +58,7 @@ function useCheckoutReturn() {
   const queries = useQueryClient();
   const app = useApp();
   const session = params.get("checkout");
+  const back = params.get("next"); // where they were when they chose to upgrade (the agent going live…)
   const done = useRef(false);
   const [waiting, setWaiting] = useState(false);
   useEffect(() => {
@@ -65,7 +69,9 @@ function useCheckoutReturn() {
     ws<BillingInfo>("/billing/after-checkout", { body: { sessionId: session } })
       .then((info) => {
         queries.setQueryData(["billing", app.workspace.id], info);
-        if (info.required && info.active && info.canManage && !getState()?.numbers.some((n) => n.real)) {
+        // Back to what they were doing (it carries on: e.g. ?golive=1 picks the number and puts the agent live).
+        if (info.active && back && back.startsWith("/") && !back.startsWith("//")) next = resumeGoLiveFrom(back) ?? back;
+        else if (info.required && info.active && info.canManage && !getState()?.numbers.some((n) => n.real)) {
           askToPickNumber();
           next = "/numbers";
         }
@@ -75,29 +81,50 @@ function useCheckoutReturn() {
         setWaiting(false);
         router.replace(next);
       });
-  }, [session, queries, app.workspace.id, router, pathname]);
+  }, [session, back, queries, app.workspace.id, router, pathname]);
   return waiting;
 }
 
-/** Around every page: the subscribe screen when the workspace must pay and doesn't, a banner when calls are held. */
+/**
+ * Around every page: never a lock (owner 2026-12-03: free workspaces use the app). Banners when something is held
+ * (a payment failing, the plan ended, minutes used up) and the upgrade sheet, opened from anywhere.
+ */
 export function BillingGate({ children }: { children: ReactNode }) {
   const { data } = useBilling();
   const finishing = useCheckoutReturn();
   if (finishing) {
     return (
       <div className="flex items-center justify-center gap-2 py-24 text-sm text-fg-3">
-        <Loader2 size={16} className="animate-spin" /> Setting up your subscription…
+        <Loader2 size={16} className="animate-spin" /> Setting up your plan…
       </div>
     );
   }
-  // While it loads, the page shows: paying workspaces never wait on this, and the server refuses paid work anyway.
-  if (data && data.required && !data.active) return <SubscribeScreen info={data} />;
   return (
     <>
       {data && <PaymentFailingBanner info={data} />}
+      {data && <PlanEndedBanner info={data} />}
       {data && <CallsHeldBanner info={data} />}
       {children}
+      {data && <UpgradeSheet info={data} />}
     </>
+  );
+}
+
+/** The plan ended (cancelled, or the card failed for good): the app still opens; nothing is live until they renew. */
+function PlanEndedBanner({ info }: { info: BillingInfo }) {
+  const pathname = usePathname();
+  if (stageOf(info) !== "ended" || info.status === "past_due" || pathname === "/settings/billing") return null;
+  const failed = info.status === "unpaid";
+  return (
+    <div role="status" className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-900 dark:text-amber-300">
+      <span className="flex-1">
+        {failed ? "Your last payment didn't go through, so your plan has stopped." : "Your plan has ended."} Your agents aren&apos;t taking calls and campaigns are paused; everything you built is still here.
+        {info.numbersKeptUntil ? ` Your numbers are kept until ${day(info.numbersKeptUntil)}.` : ""}
+      </span>
+      <button type="button" className="font-medium underline underline-offset-2" onClick={() => openUpgrade({ title: failed ? "Update your card" : "Renew Lisna" })}>
+        {failed ? "Update card" : "Renew"}
+      </button>
+    </div>
   );
 }
 
@@ -124,7 +151,8 @@ function PaymentFailingBanner({ info }: { info: BillingInfo }) {
 }
 
 function CallsHeldBanner({ info }: { info: BillingInfo }) {
-  const why = callBlock(info);
+  // Only for a paying workspace (minutes used up): a free one isn't "held", it hasn't gone live yet.
+  const why = stageOf(info) === "active" ? callBlock(info) : null;
   const pathname = usePathname();
   if (!why || pathname === "/settings/billing") return null;
   return (
@@ -149,7 +177,28 @@ const MINUTES_TONE: Record<MinutesState, { text: string; dot: string; bar: strin
  */
 export function MinutesLeft({ compact = false }: { compact?: boolean }) {
   const { data } = useBilling();
-  if (!data || !data.required || !data.active) return null;
+  if (!data || !data.required) return null;
+  // Not paying: where the minutes would be, the plan they're on and the way up (owner 2026-12-03).
+  if (onFreePlan(data)) {
+    const ended = stageOf(data) === "ended";
+    const chip = (
+      <button
+        type="button"
+        onClick={() => openUpgrade(ended ? { title: "Renew Lisna" } : {})}
+        className={clsx("flex items-center gap-1.5 rounded font-mono text-2xs font-medium uppercase tracking-[0.08em] text-accent transition-opacity hover:opacity-80", compact && "px-2")}
+      >
+        <Sparkles size={12} aria-hidden />
+        {compact ? (ended ? "Renew" : "Upgrade") : ended ? "Plan ended · Renew" : "Free plan · Upgrade"}
+      </button>
+    );
+    return compact ? chip : (
+      <>
+        {chip}
+        <span className="h-3 w-px bg-line" aria-hidden />
+      </>
+    );
+  }
+  if (!data.active) return null;
   const left = minutesLeft(data);
   const tone = MINUTES_TONE[minutesState(data)];
   const label = `${left} of ${PLAN.minutes} call minutes left this month`;
@@ -188,20 +237,44 @@ function PlanPoints({ info }: { info: BillingInfo }) {
   );
 }
 
-/** Shown instead of the app until the workspace subscribes. */
-export function SubscribeScreen({ info }: { info: BillingInfo }) {
+/**
+ * The upgrade sheet (owner 2026-12-03): what they were doing and why it needs the plan, the plan, and one button to
+ * Checkout that comes back to where they were. Members can't pay: they ask the owners (an email). A failed payment
+ * goes to Stripe's portal to fix the card instead.
+ */
+export function UpgradeSheet({ info }: { info: BillingInfo }) {
+  const ask = useUpgradeAsk();
   const app = useApp();
   const { go, busy, error } = useGoToStripe();
-  const failed = info.status === "past_due" || info.status === "unpaid";
+  const [asked, setAsked] = useState<"idle" | "busy" | "sent" | "already">("idle");
+  const [askProblem, setAskProblem] = useState<string | null>(null);
+  const stage = stageOf(info);
+  const failed = info.status === "unpaid" || info.status === "past_due";
+  const ended = stage === "ended";
+  const open = Boolean(ask) && (onFreePlan(info) || info.status === "past_due");
+  const price = `${money(PLAN.monthly, info.currency)} a month`;
+  const title = ask?.title ?? (failed ? "Update your card" : ended ? "Renew Lisna" : "Upgrade to go live");
+  const askOwners = async () => {
+    setAsked("busy");
+    setAskProblem(null);
+    try {
+      const res = await ws<{ asked: boolean }>("/billing/ask-owners", { body: { what: ask?.what ?? "go live" } });
+      setAsked(res.asked ? "sent" : "already");
+    } catch (err) {
+      setAsked("idle");
+      setAskProblem(err instanceof Error ? err.message : "Couldn't send that. Try again.");
+    }
+  };
+  const close = () => {
+    closeUpgrade();
+    setAsked("idle");
+  };
   return (
-    <div className="mx-auto max-w-md py-10 sm:py-16">
-      <LisnaLogo size={28} />
-      <h1 className="mt-6 text-xl font-semibold tracking-[-0.02em]">{failed ? "Your payment didn't go through" : "Subscribe to start calling"}</h1>
-      <p className="mt-1 text-sm text-fg-3">
-        {failed ? `Update your card to keep using ${app.workspace.name}.` : `${app.workspace.name} needs a Lisna subscription to build agents and make calls.`}
-      </p>
-      <div className="mt-6 rounded-xl border border-line bg-surface p-5">
-        <div className="flex items-baseline gap-1.5">
+    <Sheet open={open} onClose={close} title={title}>
+      {ask?.reason && <p className="mb-4 rounded-lg bg-subtle px-3.5 py-2.5 text-sm text-fg-2">{ask.reason}</p>}
+      <div className="rounded-xl border border-line bg-surface p-5">
+        <div className="metric-label">The Lisna plan</div>
+        <div className="mt-1.5 flex items-baseline gap-1.5">
           <span className="text-3xl font-semibold tracking-[-0.02em]">{money(PLAN.monthly, info.currency)}</span>
           <span className="text-sm text-fg-3">a month</span>
         </div>
@@ -209,13 +282,24 @@ export function SubscribeScreen({ info }: { info: BillingInfo }) {
           <PlanPoints info={info} />
         </div>
         {info.canManage ? (
-          <button type="button" className="btn-primary mt-5 w-full justify-center" disabled={busy !== null} onClick={() => void go(failed ? "portal" : "checkout")}>
-            {busy && <Loader2 size={14} className="animate-spin" />} {failed ? "Update card" : "Subscribe"}
+          <button type="button" className="btn-primary mt-5 w-full justify-center" disabled={busy !== null} onClick={() => void go(failed ? "portal" : "checkout", ask?.next)}>
+            {busy && <Loader2 size={14} className="animate-spin" />} {failed ? "Update card" : `${ended ? "Renew" : "Upgrade"} · ${price}`}
           </button>
         ) : (
-          <p className="mt-5 text-sm text-fg-2">Ask an owner or admin of {app.workspace.name} to subscribe.</p>
+          <div className="mt-5 space-y-2">
+            <p className="text-sm text-fg-2">Only owners and admins of {app.workspace.name} can {ended ? "renew" : "upgrade"}.</p>
+            {asked === "sent" ? (
+              <p className="text-sm text-emerald-700 dark:text-emerald-400" role="status">We&apos;ve emailed them that you&apos;re ready.</p>
+            ) : asked === "already" ? (
+              <p className="text-sm text-fg-2" role="status">They were asked today already.</p>
+            ) : (
+              <button type="button" className="btn-secondary w-full justify-center" disabled={asked === "busy"} onClick={() => void askOwners()}>
+                {asked === "busy" && <Loader2 size={14} className="animate-spin" />} Ask them to {ended ? "renew" : "upgrade"}
+              </button>
+            )}
+            {askProblem && <p className="text-sm text-rose-700 dark:text-rose-400">{askProblem}</p>}
+          </div>
         )}
-        {/* An ended subscription can still see its invoices (review 2026-12-02: it was locked out of everything). */}
         {info.canManage && info.hasBillingAccount && !failed && (
           <button type="button" className="btn-ghost mt-2 w-full justify-center" disabled={busy !== null} onClick={() => void go("portal")}>
             Invoices and billing
@@ -225,21 +309,74 @@ export function SubscribeScreen({ info }: { info: BillingInfo }) {
       </div>
       {info.numbersKeptUntil && (
         <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-900 dark:text-amber-300">
-          Your phone numbers are kept until {day(info.numbersKeptUntil)}. Subscribe again before then to keep them; after that they go back to the phone company.
+          Your phone numbers are kept until {day(info.numbersKeptUntil)}. Renew before then to keep them; after that they go back to the phone company.
         </p>
       )}
-      <p className="mt-3 text-xs text-fg-3">Payments are handled by Stripe. Minutes count phone-call talk time; trying an agent in the browser is free.</p>
+      <p className="mt-4 text-sm text-fg-2">
+        Everything you&apos;ve built stays as it is.{" "}
+        {ask?.next?.includes("golive") ? "After paying you'll pick your phone number and the agent goes live." : stage === "free" ? "After paying you'll pick the phone number that comes with it." : ""}
+      </p>
+      <p className="mt-2 text-xs text-fg-3">Payments are handled by Stripe. Cancel any time from Settings → Billing.</p>
+    </Sheet>
+  );
+}
+
+/** Home on the free plan: how it works, what's left, and the way up (owner 2026-12-03). */
+export function FreePlanCard() {
+  const { data } = useBilling();
+  if (!data || stageOf(data) !== "free" || !data.free) return null;
+  return (
+    <div className="grid gap-5 rounded-xl border border-line bg-surface p-5 sm:grid-cols-[minmax(0,1fr)_260px]">
+      <div className="min-w-0">
+        <div className="metric-label">Free plan</div>
+        <h2 className="mt-1.5 text-base font-semibold">Build your agent and try it here</h2>
+        <p className="mt-1 text-sm text-fg-2">Write it with AI, give it your knowledge and talk to it in the browser. When it&apos;s ready, press Go live: the plan comes with its phone number and {PLAN.minutes} call minutes a month.</p>
+        <button type="button" className="btn-secondary mt-4" onClick={() => openUpgrade({})}>
+          <Sparkles size={14} /> See the plan
+        </button>
+      </div>
+      <FreePlanUsage info={data} />
     </div>
+  );
+}
+
+/** What's left of the free plan (Billing, Home). */
+export function FreePlanUsage({ info }: { info: BillingInfo }) {
+  if (!info.free) return null;
+  const rows = [
+    { label: "Agents", used: info.free.agents, of: FREE_PLAN.agents, unit: "" },
+    { label: "Browser test calls", used: Math.ceil(info.free.testSecondsUsed / 60), of: FREE_PLAN.testMinutes, unit: " min" },
+    { label: "AI builds", used: info.free.aiUsed, of: FREE_PLAN.aiUses, unit: "" },
+  ];
+  return (
+    <ul className="space-y-2.5">
+      {rows.map((r) => (
+        <li key={r.label}>
+          <div className="flex items-baseline justify-between gap-2 text-sm">
+            <span className="text-fg-2">{r.label}</span>
+            <span className="font-mono text-xs text-fg-2">
+              {Math.min(r.used, r.of)}
+              {r.unit} / {r.of}
+              {r.unit}
+            </span>
+          </div>
+          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
+            <div className={clsx("h-full rounded-full", r.used >= r.of ? "bg-amber-500" : "bg-accent")} style={{ width: `${Math.min(100, Math.round((r.used / r.of) * 100))}%` }} />
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
 function statusOf(info: BillingInfo): { label: string; tone: Tone } {
   if (!info.required) return { label: info.exempt ? "Included" : "Not charged here", tone: "gray" };
+  if (stageOf(info) === "free") return { label: "Free plan", tone: "gray" };
   if (info.status === "past_due") return { label: "Payment failed, retrying", tone: "amber" };
   if (info.status === "unpaid") return { label: "Payment failed", tone: "red" };
   if (info.active && info.cancelAtPeriodEnd) return { label: `Ends ${day(info.periodEnd)}`, tone: "amber" };
   if (info.active) return { label: "Active", tone: "green" };
-  return { label: "Not subscribed", tone: "gray" };
+  return { label: "Ended", tone: "amber" };
 }
 
 /** Settings → Billing. */
@@ -270,15 +407,19 @@ export function BillingPanel() {
           <p className="mt-2 text-sm text-fg-3">{info.cancelAtPeriodEnd ? `Cancelled: it stops on ${day(info.periodEnd)}.` : `Renews on ${day(info.periodEnd)}.`}</p>
         )}
         {!info.required && <p className="mt-2 text-sm text-fg-3">{info.exempt ? "This workspace doesn't pay: it was set up before subscriptions started." : "Billing isn't switched on for this server."}</p>}
-        {info.canManage && info.required && (
+        {stageOf(info) === "free" && <p className="mt-2 text-sm text-fg-2">You&apos;re on the free plan: build and test in the browser. Upgrade when you&apos;re ready to go live; your phone number comes with it.</p>}
+        {stageOf(info) === "ended" && <p className="mt-2 text-sm text-fg-2">Your plan has ended: agents aren&apos;t taking calls and campaigns are paused. Renew to go live again.</p>}
+        {info.required && (
           <div className="mt-4 flex flex-wrap gap-2">
-            {info.active || info.status === "past_due" || info.status === "unpaid" ? (
-              <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => void go("portal")}>
-                {busy === "portal" && <Loader2 size={14} className="animate-spin" />} Manage billing
-              </button>
+            {info.active || info.status === "unpaid" ? (
+              info.canManage && (
+                <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => void go("portal")}>
+                  {busy === "portal" && <Loader2 size={14} className="animate-spin" />} Manage billing
+                </button>
+              )
             ) : (
-              <button type="button" className="btn-primary" disabled={busy !== null} onClick={() => void go("checkout")}>
-                {busy === "checkout" && <Loader2 size={14} className="animate-spin" />} Subscribe
+              <button type="button" className="btn-primary" onClick={() => openUpgrade(stageOf(info) === "ended" ? { title: "Renew Lisna" } : {})}>
+                <Sparkles size={14} /> {stageOf(info) === "ended" ? "Renew" : "Upgrade"}
               </button>
             )}
           </div>
@@ -287,6 +428,15 @@ export function BillingPanel() {
         {error && <p className="mt-3 text-sm text-rose-700 dark:text-rose-400">{error}</p>}
       </section>
 
+      {info.free && (
+        <section className="rounded-xl border border-line bg-surface p-5">
+          <div className="metric-label mb-3">Free plan</div>
+          <FreePlanUsage info={info} />
+          <p className="mt-3 text-sm text-fg-3">Browser test calls and AI building are free up to these. Phone calls, your own number and campaigns come with the plan.</p>
+        </section>
+      )}
+
+      {!onFreePlan(info) && (
       <section className="rounded-xl border border-line bg-surface p-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div className="metric-label">Minutes this month</div>
@@ -300,6 +450,7 @@ export function BillingPanel() {
         </div>
         <p className="mt-3 text-sm text-fg-3">Phone-call talk time, from when they pick up. Trying an agent in the browser doesn&apos;t count. When the minutes are used up, phone calls and campaigns wait until it resets.</p>
       </section>
+      )}
 
       <section className="rounded-xl border border-line bg-surface p-5">
         <div className="metric-label">Phone numbers</div>

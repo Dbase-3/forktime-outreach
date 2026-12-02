@@ -7,7 +7,8 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Types } from "mongoose";
 import Stripe from "stripe";
-import { CURRENCIES, NUMBERS_GRACE_DAYS, PLAN, PRICE_KEYS, WORKING_STATUSES, calendarMonth, currentPeriod, callBlock, currencyOf, subscribeBlock, type BillingInfo, type Currency, type SubscriptionStatus } from "@outreach/core/billing";
+import { CURRENCIES, FREE_PLAN, NUMBERS_GRACE_DAYS, PLAN, PRICE_KEYS, WORKING_STATUSES, calendarMonth, currentPeriod, callBlock, currencyOf, freeLimitBlock, freeTestSecondsLeft, goLiveBlock, onFreePlan, subscribeBlock, type BillingInfo, type BillingStage, type Currency, type FreeUsage, type SubscriptionStatus } from "@outreach/core/billing";
+import { Mailer } from "../auth/mailer";
 import { countryOfZone } from "@outreach/core/phone";
 import { ENV, type Env } from "../../config/env";
 import { ApiError, conflict, notFound } from "../../common/errors";
@@ -21,7 +22,8 @@ export const BILLABLE_CALL = { $or: [{ toNumber: { $type: "string" } }, { fromNu
 type WorkspaceRow = Row<"Workspace">;
 type Prices = { plan: Stripe.Price; extraNumber: Stripe.Price };
 
-const payment = (message: string) => new ApiError(402, "subscribe", message);
+// "upgrade": the web app opens the upgrade sheet with this message (owner 2026-12-03).
+const payment = (message: string) => new ApiError(402, "upgrade", message);
 
 @Injectable()
 export class BillingService {
@@ -36,6 +38,10 @@ export class BillingService {
     @InjectModel("Workspace") private readonly workspaces: M<"Workspace">,
     @InjectModel("Call") private readonly calls: M<"Call">,
     @InjectModel("PhoneNumber") private readonly numbers: M<"PhoneNumber">,
+    @InjectModel("Agent") private readonly agents: M<"Agent">,
+    @InjectModel("Membership") private readonly members: M<"Membership">,
+    @InjectModel("User") private readonly users: M<"User">,
+    private readonly mailer: Mailer,
   ) {}
 
   /** This server charges (Stripe is set up). */
@@ -93,11 +99,16 @@ export class BillingService {
     ]);
     const liveSeconds = live.reduce((n, c) => n + Math.min(MAX_CALL_SECONDS, Math.max(0, (now.getTime() - new Date(c.answeredAt as Date).getTime()) / 1000)), 0);
     const currency = (CURRENCIES as readonly string[]).includes(b.currency ?? "") ? (b.currency as Currency) : currencyOf(countryOfZone(w.settings?.timezone ?? "UTC"));
+    const isActive = !required || (WORKING_STATUSES as readonly string[]).includes(status);
+    const stage: BillingStage = !required ? "unlimited" : isActive ? "active" : b.subscriptionId || b.endedAt ? "ended" : "free";
+    const free = stage === "free" || stage === "ended" ? await this.freeUsage(ws, b.freeAi ?? 0) : null;
     return {
       required,
       exempt,
       status,
-      active: !required || (WORKING_STATUSES as readonly string[]).includes(status),
+      stage,
+      free,
+      active: isActive,
       currency,
       periodStart: start.toISOString(),
       periodEnd: end.toISOString(),
@@ -143,21 +154,69 @@ export class BillingService {
   /** Refuse (402) a phone call the workspace can't make now. */
   async assertCanCall(ws: Types.ObjectId): Promise<void> {
     if (!this.on) return;
-    const why = callBlock(await this.info(ws));
+    const info = await this.info(ws);
+    const plan = goLiveBlock(info);
+    if (plan) throw payment(plan);
+    // Paying, minutes used up: not an upgrade (there's one plan), so its own code: the screen shows the reason.
+    const why = callBlock(info);
+    if (why) throw new ApiError(402, "minutes", why);
+  }
+
+  /** Refuse (402) what needs a paying workspace: going live, campaigns, numbers. */
+  async assertSubscribed(ws: Types.ObjectId): Promise<void> {
+    if (!this.on) return;
+    const why = goLiveBlock(await this.info(ws));
     if (why) throw payment(why);
   }
 
-  /** Refuse (402) paid work (test calls, AI writing) without a subscription. */
-  async assertSubscribed(ws: Types.ObjectId): Promise<void> {
+  /** What a free workspace has used: agents, browser test-call time, AI builds. */
+  private async freeUsage(ws: Types.ObjectId, aiUsed: number): Promise<FreeUsage> {
+    const [agents, [tests], live] = await Promise.all([
+      this.agents.countDocuments({ workspaceId: ws, deletedAt: null }),
+      this.calls.aggregate<{ s: number }>([{ $match: { workspaceId: ws, test: true, toNumber: { $exists: false }, fromNumber: { $exists: false } } }, { $group: { _id: null, s: { $sum: { $ifNull: ["$durationSec", 0] } } } }]),
+      this.calls.find({ workspaceId: ws, test: true, live: true, toNumber: { $exists: false }, answeredAt: { $type: "date" } }, { answeredAt: 1 }).lean(),
+    ]);
+    const now = Date.now();
+    const liveSeconds = live.reduce((n, c) => n + Math.min(MAX_CALL_SECONDS, Math.max(0, (now - new Date(c.answeredAt as Date).getTime()) / 1000)), 0);
+    return { agents, testSecondsUsed: Math.round((tests?.s ?? 0) + liveSeconds), aiUsed };
+  }
+
+  /** Refuse (402) one more of something the free plan limits (an agent, a test call). */
+  async assertFree(ws: Types.ObjectId, what: "agent" | "test_call"): Promise<void> {
     if (!this.on) return;
-    const why = subscribeBlock(await this.cached(ws));
+    const why = freeLimitBlock(await this.info(ws), what);
     if (why) throw payment(why);
+  }
+
+  /** Browser test-call seconds a free workspace has left (null = no limit). */
+  async testSecondsLeft(ws: Types.ObjectId): Promise<number | null> {
+    if (!this.on) return null;
+    return freeTestSecondsLeft(await this.info(ws));
+  }
+
+  /** One AI build (Write with AI, Change with AI, translating): counted on the free plan, refused past its allowance. */
+  async useAi(ws: Types.ObjectId): Promise<void> {
+    if (!this.on) return;
+    const info = await this.info(ws);
+    if (!onFreePlan(info)) return;
+    const res = await this.workspaces.updateOne({ _id: ws, $or: [{ "billing.freeAi": { $lt: FREE_PLAN.aiUses } }, { "billing.freeAi": { $exists: false } }] }, { $inc: { "billing.freeAi": 1 } });
+    if (!res.modifiedCount) throw payment(freeLimitBlock({ ...info, free: { ...info.free!, aiUsed: FREE_PLAN.aiUses } }, "ai")!);
+  }
+
+  /** A member can't pay: email the owners and admins that they'd like to go live (once a day per workspace). */
+  async askOwners(ws: Types.ObjectId, by: { email: string }, what: string): Promise<{ asked: boolean }> {
+    const claim = await this.workspaces.findOneAndUpdate({ _id: ws, $or: [{ "billing.askedOwnersAt": { $lt: new Date(Date.now() - 86_400_000) } }, { "billing.askedOwnersAt": { $exists: false } }, { "billing.askedOwnersAt": null }] }, { $set: { "billing.askedOwnersAt": new Date() } }, { new: true, projection: { name: 1 } }).lean();
+    if (!claim) return { asked: false };
+    const people = await this.members.find({ workspaceId: ws, role: { $in: ["owner", "admin"] } }, { userId: 1 }).lean();
+    const emails = (await this.users.find({ _id: { $in: people.map((m) => m.userId) } }, { email: 1 }).lean()).map((u) => u.email);
+    await this.mailer.sendUpgradeAsk(emails, { workspace: claim.name as string, by: by.email, what });
+    return { asked: true };
   }
 
   // ---- subscribing and managing ----
 
   /** A Stripe Checkout page for the plan, in the workspace's currency. */
-  async checkout(ws: Types.ObjectId, user: { email: string }): Promise<{ url: string }> {
+  async checkout(ws: Types.ObjectId, user: { email: string }, next: string | null = null): Promise<{ url: string }> {
     const info = await this.info(ws);
     if (!info.required) throw conflict(info.exempt ? "This workspace doesn't need a subscription." : "Billing isn't set up on this server.");
     if (info.active) throw conflict("This workspace is already subscribed.");
@@ -190,8 +249,9 @@ export class BillingService {
       subscription_data: { metadata: { workspaceId: String(ws) } },
       metadata: { workspaceId: String(ws) },
       allow_promotion_codes: true,
-      success_url: `${app}/settings/billing?checkout={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${app}/settings/billing`,
+      // Back where they were (owner 2026-12-03: "Go live" → pay → that agent, carrying on), else Billing.
+      success_url: `${app}/settings/billing?checkout={CHECKOUT_SESSION_ID}${next ? `&next=${encodeURIComponent(next)}` : ""}`,
+      cancel_url: `${app}${next ? next.split("?")[0] : "/settings/billing"}`,
     });
     if (!session.url) throw new ApiError(502, "stripe", "Stripe didn't return a checkout page. Try again.");
     return { url: session.url };

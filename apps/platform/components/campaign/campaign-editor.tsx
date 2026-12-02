@@ -7,14 +7,15 @@
 
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ArrowLeft, ArrowRight, Lock, Pause, Play, Plus, Trash2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Lock, Pause, Play, Plus, Sparkles, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { Confirm } from "../confirm";
 import { dataSchema } from "@outreach/core/agent-data";
 import { daysLabel } from "@outreach/core/automation";
-import { callBlock } from "@outreach/core/billing";
+import { callBlock, goLiveBlock, onFreePlan, stageOf } from "@outreach/core/billing";
+import { openUpgrade } from "@/lib/upgrade";
 import { campaignSummary, daysWords } from "@outreach/core/campaign";
 import { ApiError, ws } from "@/lib/api";
 import { addField, deleteCampaign, pauseCampaign, startCampaign } from "@/lib/actions";
@@ -26,7 +27,7 @@ import { WEEKDAYS, dayLabel, hourLabel, humanize } from "@outreach/core/format";
 import { integrationInfo } from "@outreach/core/integrations";
 import { contactLists } from "@/lib/contacts-api";
 import { update, useApp, useCanManage, type Loaded } from "@/lib/store";
-import type { AppState, Campaign, FollowUp, Trigger, WriteBack } from "@outreach/core/types";
+import type { AppState, Campaign, Flow, FollowUp, Trigger, WriteBack } from "@outreach/core/types";
 import { useBilling } from "../billing";
 import { IntegrationLogo } from "../integrations";
 import { RulesEditor } from "../rules-editor";
@@ -57,7 +58,7 @@ export function CampaignEditor({ id }: { id: string }) {
   const edit = (fn: (c: Campaign) => Campaign) => save(c.id, fn);
   // Running but nothing dials (minutes used up, no subscription): the runner holds every call, so say why here,
   // not only in the banner at the top of the app (review W7).
-  const held = c.status === "running" && billing.data ? callBlock(billing.data) : null;
+  const held = c.status === "running" && billing.data && stageOf(billing.data) === "active" ? callBlock(billing.data) : null;
   const badge = held ? { label: "On hold", tone: "amber" as const } : STATUS[c.status];
   const count = check.data?.audienceCount ?? 0;
   const skipped = check.data?.skipped ?? { doNotCall: 0, badPhone: 0 };
@@ -79,6 +80,13 @@ export function CampaignEditor({ id }: { id: string }) {
     router.push("/campaigns");
   });
   const agent = app.flows.find((f) => f.id === c.agentId);
+  /** Its agent isn't live: the plan first when they don't have it, then the agent's go-live path, then back here. */
+  const goLiveFirst = (a: Flow) => {
+    const next = `/agents/${a.id}?golive=1&back=${encodeURIComponent(`/campaigns/${c.id}`)}`;
+    const name = a.name.trim() || "the agent";
+    if (billing.data && onFreePlan(billing.data)) openUpgrade({ title: `Put ${name} live`, reason: `This campaign calls with ${name}, which isn't live yet. ${goLiveBlock(billing.data) ?? ""}`.trim(), next, what: `start the campaign “${c.name}”` });
+    else router.push(next);
+  };
   // The agent's own number, else the shared Lisna line (what the runner dials from).
   const own = app.numbers.find((n) => n.id === agent?.numberId && n.real);
   const line = own ?? app.numbers.find((n) => n.shared);
@@ -96,7 +104,13 @@ export function CampaignEditor({ id }: { id: string }) {
         <Badge tone={badge.tone} dot>{badge.label}</Badge>
         {c.status === "running" ? (
           <button type="button" className="btn-secondary" disabled={busy} onClick={() => void run(() => pauseCampaign(c.id))}><Pause size={15} /> Pause</button>
-        ) : c.status === "done" ? null : (
+        ) : c.status === "done" ? null : agent && agent.status !== "live" ? (
+          // Its agent isn't live yet (owner 2026-12-03): the way forward is putting it live (the upgrade, the number),
+          // and back here to start.
+          <button type="button" className="btn-primary" onClick={() => goLiveFirst(agent)}>
+            {billing.data && onFreePlan(billing.data) ? <Sparkles size={15} /> : <Play size={15} />} Put {agent.name.trim() || "the agent"} live
+          </button>
+        ) : (
           <Confirm
             title={c.status === "paused" ? "Resume calling?" : "Start calling?"}
             body={startBody}

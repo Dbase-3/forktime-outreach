@@ -6,13 +6,16 @@
 // Workflow tab and what it saves fills in below, read from the call record.
 
 import clsx from "clsx";
-import { Mic, MicOff, Phone, PhoneOff } from "lucide-react";
+import { Mic, MicOff, Phone, PhoneOff, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { humanize } from "@outreach/core/format";
 import { PROVIDER_LABEL, voiceById } from "@outreach/core/voices";
 import type { Flow } from "@outreach/core/types";
 import { useApp } from "@/lib/store";
+import { openUpgrade } from "@/lib/upgrade";
+import { FREE_PLAN, freeLimitBlock, freeTestSecondsLeft, onFreePlan } from "@outreach/core/billing";
+import { useBilling } from "../billing";
 import { useVoiceCall, type VoicePhase } from "@/lib/voice-call";
 
 const LAST_NUMBER = "lisna.phone-call.to";
@@ -56,6 +59,11 @@ export function LiveVoice({ flow, contactId, onActiveStep, onSaved }: { flow: Fl
   };
   const voice = voiceById(flow.agent.voiceId);
   const inCall = v.phase !== "idle" && v.phase !== "ended";
+  // The free plan (owner 2026-12-03): browser test calls up to its minutes; calling a phone comes with the plan.
+  const { data: billing } = useBilling();
+  const free = billing ? onFreePlan(billing) : false;
+  const testLeft = billing ? freeTestSecondsLeft(billing) : null;
+  const testsUsedUp = testLeft !== null && testLeft <= 0;
   const call = v.call;
 
   useEffect(() => {
@@ -108,18 +116,32 @@ export function LiveVoice({ flow, contactId, onActiveStep, onSaved }: { flow: Fl
               </button>
             </>
           ) : (
-            <button type="button" onClick={() => void v.start(contactId)} className="flex h-12 items-center gap-2 rounded-full bg-fg px-6 text-sm font-medium text-background transition-opacity hover:opacity-90">
-              <Phone size={17} /> {v.phase === "ended" ? "Call again" : `Talk to ${flow.agent.name}`}
-            </button>
+            testsUsedUp ? (
+              <button type="button" onClick={() => openUpgrade({ title: "Keep testing", reason: billing ? freeLimitBlock(billing, "test_call") ?? undefined : undefined, what: "keep testing agents" })} className="flex h-12 items-center gap-2 rounded-full bg-fg px-6 text-sm font-medium text-background transition-opacity hover:opacity-90">
+                <Sparkles size={17} /> Upgrade to keep testing
+              </button>
+            ) : (
+              <button type="button" onClick={() => void v.start(contactId)} className="flex h-12 items-center gap-2 rounded-full bg-fg px-6 text-sm font-medium text-background transition-opacity hover:opacity-90">
+                <Phone size={17} /> {v.phase === "ended" ? "Call again" : `Talk to ${flow.agent.name}`}
+              </button>
+            )
           )}
         </div>
+        {!inCall && testLeft !== null && !testsUsedUp && (
+          <p className="mt-3 text-xs text-fg-3">{Math.max(1, Math.floor(testLeft / 60))} of {FREE_PLAN.testMinutes} free test minutes left</p>
+        )}
 
         {v.phoneTo && inCall && <p className="mt-3 font-mono text-xs text-fg-3">Calling {v.phoneTo} from {line?.real ? line.display : "the Lisna line"} · the call is on the phone only; captions show here</p>}
 
         {!inCall && (
           <div className="mt-6 w-full border-t border-line pt-4 text-left">
             <div className="mb-1.5 text-xs font-medium text-fg-2">Or call a phone</div>
-            {line ? (
+            {free ? (
+              <p className="text-xs text-fg-3">
+                Calling a real phone comes with the plan, with {flow.agent.name}&apos;s own number.{" "}
+                <button type="button" className="font-medium text-accent hover:underline" onClick={() => openUpgrade({ title: "Call a real phone", what: "call a real phone" })}>Upgrade</button>
+              </p>
+            ) : line ? (
               <form
                 className="flex gap-2"
                 onSubmit={(e) => {
@@ -135,7 +157,7 @@ export function LiveVoice({ flow, contactId, onActiveStep, onSaved }: { flow: Fl
             ) : (
               <p className="text-xs text-fg-3">To ring a real phone, give {flow.agent.name} {app.numbers.some((n) => n.shared) ? "a real number (yours, or the Lisna line)" : "your own number (get one on Numbers)"} in Config → Number.</p>
             )}
-            {line && <p className="mt-1.5 text-xs text-fg-3">{flow.agent.name} calls from {line.display}. The conversation happens on that phone only; this page shows its progress and captions. Include the country code.</p>}
+            {line && !free && <p className="mt-1.5 text-xs text-fg-3">{flow.agent.name} calls from {line.display}. The conversation happens on that phone only; this page shows its progress and captions. Include the country code.</p>}
           </div>
         )}
 

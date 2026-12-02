@@ -4,6 +4,7 @@
 // is a database rule; a live agent can't drop its number; an agent a running
 // campaign uses can't be unpublished or deleted.
 
+import { BillingService } from "../billing/billing.service";
 import { draftHash } from "../../common/draft-hash";
 import { Injectable, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
@@ -27,6 +28,7 @@ export class AgentsService implements OnModuleInit {
     @InjectModel("Campaign") private readonly campaigns: M<"Campaign">,
     @InjectModel("Knowledge") private readonly knowledge: M<"Knowledge">,
     private readonly data: WorkspaceData,
+    private readonly billing: BillingService,
   ) {}
 
   /** Agents published before fingerprints existed (2026-12-01): fingerprint their live version, so unpublished edits show. */
@@ -54,6 +56,7 @@ export class AgentsService implements OnModuleInit {
   async create(ws: Types.ObjectId, input: { templateId?: string | null; name: string; numberId?: string | null }) {
     const template = input.templateId ? TEMPLATES.find((t) => t.id === input.templateId) ?? null : null;
     if (input.templateId && !template) throw unprocessable("That template doesn't exist.");
+    await this.billing.assertFree(ws, "agent"); // the free plan has one agent (owner 2026-12-03)
     const settings = await this.data.settings(ws);
     const { id: _id, status: _s, numberId: _n, updatedAt: _u, ...draft } = flowFromTemplate(template, new Date(), settings.timezone);
     const numberId = input.numberId ? await this.freeNumber(ws, input.numberId, null) : null;
@@ -86,6 +89,8 @@ export class AgentsService implements OnModuleInit {
     const current = await this.agents.findOne({ _id: id, workspaceId: ws, deletedAt: null }).lean();
     if (!current) throw notFound("That agent");
     if (current.version !== version) throw stale(agentOut(current));
+    // Going live needs the plan (owner 2026-12-03: build and test free, pay to go live).
+    await this.billing.assertSubscribed(ws);
     const flow = agentOut(current);
     const issues = flowIssues(flow, await this.data.knownFields(ws), await this.data.connected(ws)).map((i) => i.message);
     if (!current.numberId) issues.unshift("Pick a phone number for it to call from and answer on.");
@@ -109,6 +114,7 @@ export class AgentsService implements OnModuleInit {
   async duplicate(ws: Types.ObjectId, id: Types.ObjectId) {
     const source = await this.agents.findOne({ _id: id, workspaceId: ws, deletedAt: null }).lean();
     if (!source) throw notFound("That agent");
+    await this.billing.assertFree(ws, "agent");
     const names = new Set((await this.agents.find({ workspaceId: ws, deletedAt: null }, { "draft.name": 1 }).lean()).map((a) => (a.draft as AgentDraft).name));
     const base = (source.draft as AgentDraft).name;
     let name = `${base} copy`;

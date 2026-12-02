@@ -151,6 +151,24 @@ export function callBackEmail(o: { to: string; workspace: string; agent: string;
   };
 }
 
+/** A member wants to go live, but only owners and admins can pay (owner 2026-12-03: free plan). */
+export function upgradeAskEmail(o: { to: string; workspace: string; by: string; what: string; appUrl: string }): Email {
+  const url = `${o.appUrl.replace(/\/$/, "")}/settings/billing`;
+  const line = `${o.by} would like to ${o.what} in ${o.workspace}. That needs the Lisna plan, and only owners and admins can start it.`;
+  const body = [
+    p(esc(line)),
+    `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px;"><tr>
+      <td style="background:${C.fg};border-radius:10px;"><a href="${url}" style="display:inline-block;padding:12px 20px;font-family:${SANS};font-size:14px;line-height:20px;font-weight:500;color:#ffffff;text-decoration:none;">See the plan</a></td>
+    </tr></table>`,
+    small("The plan comes with a phone number and call minutes; everything built on the free plan carries over."),
+  ].join("\n");
+  return {
+    subject: `${o.workspace}: ${o.by} would like to go live`,
+    html: layout({ appUrl: o.appUrl, preheader: line, label: "Upgrade", title: "Ready to go live", body, to: o.to }),
+    text: `${line}\n\nThe plan: ${url}\n\nLisna · AI phone agents that answer and call for your business.`,
+  };
+}
+
 /** A number the team set up by hand (countries that need documents) is in the workspace. */
 export function numberReadyEmail(o: { to: string; workspace: string; display: string; country: string; appUrl: string }): Email {
   const url = `${o.appUrl.replace(/\/$/, "")}/numbers`;

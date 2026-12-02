@@ -2,6 +2,8 @@
 // { error: { code, message, details } } and are thrown as ApiError, whose
 // message can be shown as it is.
 
+import { openUpgrade } from "./upgrade";
+
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: unknown) {
     super(message);
@@ -29,6 +31,8 @@ export async function request<T>(path: string, init: { method?: string; body?: u
   const body = text ? (JSON.parse(text) as unknown) : null;
   if (!res.ok) {
     const e = (body as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
+    // Needs the plan (free workspace): the upgrade sheet opens with the reason, wherever it came from.
+    if (res.status === 402 && e?.code === "upgrade" && typeof window !== "undefined") openUpgrade({ reason: e.message });
     throw new ApiError(res.status, e?.code ?? "error", e?.message ?? "Something went wrong. Try again.", e?.details);
   }
   return body as T;

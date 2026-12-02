@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, FilePlus2, Plus, Search, Workflow } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, FilePlus2, Plus, Search, Sparkles, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -14,6 +14,10 @@ import type { Direction } from "@outreach/core/types";
 import { Avatar, Badge, EmptyState, PageHeader, Sheet } from "@/components/ui";
 import { CreateAgentModal } from "@/components/agent/create-agent-modal";
 import { createAgent } from "@/lib/actions";
+import { ApiError } from "@/lib/api";
+import { openUpgrade } from "@/lib/upgrade";
+import { useBilling } from "@/components/billing";
+import { freeLimitBlock } from "@outreach/core/billing";
 import { randomAgentName } from "@outreach/core/numbers";
 import { AgentMenu } from "@/components/agent/agent-menu";
 
@@ -31,6 +35,11 @@ export default function AgentsPage() {
   const [query, setQuery] = useState("");
   const now = new Date();
 
+  // The free plan has one agent (owner 2026-12-03): past it, "New agent" (and templates) open the upgrade sheet.
+  const { data: billing } = useBilling();
+  const agentLimit = billing ? freeLimitBlock(billing, "agent") : null;
+  const startNew = () => (agentLimit ? openUpgrade({ title: "Make another agent", reason: agentLimit, what: "make another agent" }) : setPicking(true));
+
   // Home's "Create an agent" links here with ?new=1.
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("new") === "1") setPicking(true);
@@ -43,20 +52,22 @@ export default function AgentsPage() {
   const create = async (template: FlowTemplate | null) => {
     setPicking(false);
     setProblem(null);
+    if (agentLimit) return openUpgrade({ title: "Make another agent", reason: agentLimit, what: "make another agent" });
     if (!template) return setDescribing(true);
     try {
       const taken = flows.map((f) => f.name);
       const flow = await createAgent({ templateId: template.id, name: taken.includes(template.name) ? randomAgentName(taken) : template.name });
       router.push(`/agents/${flow.id}`);
     } catch (err) {
+      if (err instanceof ApiError && err.code === "upgrade") return; // the upgrade sheet says why
       setProblem(err instanceof Error ? err.message : "Couldn't create the agent.");
     }
   };
   const q = query.trim().toLowerCase();
   const shown = flows.filter((f) => !q || `${f.name} ${f.description} ${f.agent.name}`.toLowerCase().includes(q));
   const newButton = (
-    <button type="button" className="btn-primary" onClick={() => setPicking(true)}>
-      <Plus size={15} /> New agent
+    <button type="button" className="btn-primary" onClick={startNew}>
+      {agentLimit ? <Sparkles size={15} /> : <Plus size={15} />} New agent
     </button>
   );
 
@@ -68,7 +79,7 @@ export default function AgentsPage() {
       <div className="mb-5 rounded-xl border border-line bg-surface p-4">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-medium">Start from a template</h2>
-          <button type="button" className="flex items-center gap-1 text-xs text-fg-3 hover:text-fg" onClick={() => setPicking(true)}>All templates <ArrowRight size={12} /></button>
+          <button type="button" className="flex items-center gap-1 text-xs text-fg-3 hover:text-fg" onClick={startNew}>All templates <ArrowRight size={12} /></button>
         </div>
         <div className="grid gap-2 sm:grid-cols-3">
           {TEMPLATES.slice(0, 3).map((t) => (

@@ -444,8 +444,10 @@ describe("numbers bought by hand for a request (countries that need documents)",
   });
 
   it("a workspace without a subscription can't be given one; a request can be closed without a number", async () => {
-    const w = await withWorkspace(app, "au-nosub@example.com", { sample: true });
+    // Asked while subscribed (asking needs the plan), and the plan ended before the team got to it.
+    const w = await subscribed("au-nosub@example.com");
     const id = await asked(w, { country: "AU", kind: "mobile" });
+    await workspaces.updateOne({ _id: new Types.ObjectId(w.id) }, { $set: { "billing.status": "canceled" } });
     const team = await signIn(app, "team@example.com");
     expect((await team.get("/team/number-requests")).body.find((r: { id: string }) => r.id === id).workspace.subscribed).toBe(false);
     telnyx.account.set("+61400111222", { id: "pn_mob", connectionId: null, status: "active" });

@@ -145,8 +145,12 @@ export function specBrief(spec: AgentSpecT): string {
 }
 
 /** The knowledge document made from the spec: what the agent looks up mid-call. */
+/** In every call guide: a document's reply often ends "I can have that emailed to you" or "I'll put you through". */
+export const CANT_DO_YET = "WHAT A CALL CAN'T DO YET: put the caller through to a person, send a text, or send an email (a calendar booking sends its own confirmation). Where a reply below offers one of those, leave that offer out and say the team will follow up.";
+
 export function guideText(spec: AgentSpecT): string {
   const parts = [`${spec.company || "The business"}: call guide for ${spec.name}`, "", `What the calls are for: ${spec.goal}`];
+  parts.push("", CANT_DO_YET);
   if (spec.objections.length) parts.push("", "OBJECTIONS AND QUESTIONS: answer once, briefly, then go back to the call.", ...spec.objections.map((o) => `When they say: ${o.when}\nReply: ${o.answer}`));
   if (spec.rules.length) parts.push("", "RULES", ...spec.rules.map((r) => `- ${r}`));
   const known = spec.facts.filter((f) => f.value.trim());

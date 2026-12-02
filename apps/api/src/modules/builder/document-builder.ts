@@ -24,7 +24,7 @@ import { businessOf } from "@outreach/core/variables";
 import { AgentDraftSchema, type AgentDraft } from "@outreach/core/schemas";
 import { flowFromTemplate } from "@outreach/core/templates";
 import { PICKABLE_VOICES, voiceById, voiceFor, speaks } from "@outreach/core/voices";
-import { ApiError, notFound, unprocessable } from "../../common/errors";
+import { ApiError, notFound, tooMany, unprocessable } from "../../common/errors";
 import { KnowledgeIndex } from "../../common/knowledge-index";
 import { WorkspaceData } from "../../common/workspace-data";
 import { ENV, type Env } from "../../config/env";
@@ -39,6 +39,11 @@ import { todayIn, validZone } from "../voice/voice.service";
 const factKey = (raw: string) => fieldKey(raw).slice(0, 60).replace(/_+$/, "") || "fact";
 
 const PRACTICE_CALLS = 10;
+/** Document builds and practice runs a workspace may start in any 24 hours (each costs about $2 of AI). */
+export const BUILDS_PER_DAY = 10;
+/** The fixer's message: the problems first (never cut by the material), then the business's own material. */
+const FIX_PROBLEMS_MAX = 9000;
+const FIX_MATERIAL_MAX = 12000;
 
 // The review of the document against the built agent (checking): what the agent won't do, or says differently.
 const Review = z.object({ gaps: z.array(z.object({ what: z.string().describe("what in the document the agent misses or gets wrong"), fix: z.string().describe("the change to make, in plain words") })) });
@@ -92,6 +97,7 @@ export class DocumentBuilder implements OnModuleInit {
     const text = o.text.replace(/\r\n/g, "\n").trim();
     if (text.length < 200) throw unprocessable("That document is too short to build an agent from. Paste the whole call script, or upload the file.");
     this.client(); // AI not set up here: say so now, not after the upload
+    await this.capBuilds(ws);
     await this.billing.assertFree(ws, "agent");
     await this.billing.useAi(ws, DOCUMENT_BUILD_AI_USES);
     const b = await this.builds.create({ workspaceId: ws, createdBy: userId, kind: "document", fileName: o.fileName, text, status: "reading" });
@@ -100,10 +106,17 @@ export class DocumentBuilder implements OnModuleInit {
   }
 
   /** "Run practice calls again" on an agent that exists: checks, practice calls, fixes. */
+  /** A build is about ten minutes of AI work that we pay for: at most BUILDS_PER_DAY per workspace in any 24 hours. */
+  private async capBuilds(ws: Types.ObjectId): Promise<void> {
+    const recent = await this.builds.countDocuments({ workspaceId: ws, createdAt: { $gte: new Date(Date.now() - 24 * 3600_000) } });
+    if (recent >= BUILDS_PER_DAY) throw tooMany(`That's ${BUILDS_PER_DAY} builds and practice runs in a day, the most a workspace can run. Try again tomorrow.`);
+  }
+
   async practiceAgain(ws: Types.ObjectId, userId: Types.ObjectId, agentId: Types.ObjectId): Promise<{ buildId: string }> {
     const agent = await this.agents.exists({ _id: agentId, workspaceId: ws, deletedAt: null });
     if (!agent) throw notFound("That agent");
     this.client();
+    await this.capBuilds(ws);
     await this.billing.useAi(ws, DOCUMENT_BUILD_AI_USES);
     const last = await this.builds.findOne({ workspaceId: ws, agentId, spec: { $ne: null } }, { spec: 1 }).sort({ createdAt: -1 }).lean();
     const b = await this.builds.create({ workspaceId: ws, createdBy: userId, kind: "practice", agentId, spec: last?.spec ?? null, status: "checking" });
@@ -181,23 +194,36 @@ export class DocumentBuilder implements OnModuleInit {
     // Checking: the deterministic advice, and the document read against the agent; one round of fixes for both.
     await this.stage(b._id, "checking", null, { report });
     const gaps = await this.review(ws, agentId, spec);
-    if (gaps.length) report.fixed.push(...(await this.fix(ws, agentId, gaps.map((g) => `${g.what} → ${g.fix}`), "checking")));
+    if (gaps.length) report.fixed.push(...(await this.fix(ws, agentId, gaps.map((g) => `${g.what} → ${g.fix}`), "checking", await this.material(ws, agentId, spec))));
     if (!report.summary) report.summary = `Checked ${(await this.draftOf(ws, agentId)).name} with practice calls.`;
 
-    // Practice calls, then fixes for what failed, then those calls again.
+    // Practice calls, then fixes for what failed, then EVERY call again: the fixes stay only if the agent got better.
     await this.stage(b._id, "practising", `Practice call 1 of ${PRACTICE_CALLS}`, { report });
     const first = await this.practice(b._id, ws, agentId, spec, 1);
     let results: PracticeResult[] = first.results;
+    let before: number | undefined;
     // A call the AI service couldn't run isn't the agent's fault: not "fixed", just reported.
     const failed = first.results.filter((r) => !r.passed && !r.problems.some((p) => p.startsWith(PRACTICE_FAILED)));
     if (failed.length) {
       await this.stage(b._id, "fixing", `Fixing what ${failed.length} practice ${failed.length === 1 ? "call" : "calls"} found`, { report });
       const problems = failed.flatMap((r) => r.problems.map((p) => `In "${r.title}": ${p}`));
-      report.fixed.push(...(await this.fix(ws, agentId, problems, "practice")));
-      const again = await this.practice(b._id, ws, agentId, spec, 2, first.scenarios.filter((s) => failed.some((f) => f.id === s.id)));
-      results = [...first.results.filter((r) => !failed.includes(r)), ...again.results];
+      const asWas = await this.draftOf(ws, agentId);
+      const fixes = await this.fix(ws, agentId, problems, "practice", await this.material(ws, agentId, spec));
+      if (fixes.length) {
+        // All of them, not just the ones that failed: a fix for one call can break another (2026-12-03: a fix
+        // forbade the document's own price answer). Better = more calls pass, or as many with fewer problems.
+        const again = await this.practice(b._id, ws, agentId, spec, 2, first.scenarios);
+        if (betterThan(again.results, first.results)) {
+          before = first.results.filter((r) => r.passed).length;
+          results = again.results;
+          report.fixed.push(...fixes);
+        } else {
+          await this.agents.updateOne({ _id: agentId, workspaceId: ws }, { $set: { draft: asWas }, $inc: { version: 1 } });
+          this.log.log(`build ${String(b._id)}: the practice fixes didn't help (${again.results.filter((r) => r.passed).length} vs ${first.results.filter((r) => r.passed).length} passed), undone`);
+        }
+      }
     }
-    report.practice = { passed: results.filter((r) => r.passed).length, total: results.length, results };
+    report.practice = { passed: results.filter((r) => r.passed).length, total: results.length, results, ...(before !== undefined ? { before } : {}) };
     await this.stage(b._id, "done", null, { report });
     this.log.log(`build ${String(b._id)} done: ${report.practice.passed}/${report.practice.total} practice calls passed, ${report.fixed.length} fixes`);
   }
@@ -311,6 +337,17 @@ export class DocumentBuilder implements OnModuleInit {
     return spec.facts.filter((f) => !f.value.trim()).map((f) => ({ key: factKey(f.key), label: f.label, why: f.why }));
   }
 
+  /** The agent's attached knowledge as one text (what a call can read). */
+  private async knowledgeText(ws: Types.ObjectId, draft: AgentDraft): Promise<string> {
+    const docs = draft.knowledgeIds.length ? await this.knowledge.find({ _id: { $in: draft.knowledgeIds.filter((x) => Types.ObjectId.isValid(x)).map((x) => new Types.ObjectId(x)) }, workspaceId: ws, deletedAt: null }, { name: 1, content: 1 }).lean() : [];
+    return docs.map((d) => `# ${d.name}\n${d.content ?? ""}`).join("\n\n").slice(0, 24000);
+  }
+
+  /** What the business itself says, for the fixer: the document's call guide, or (no document) the agent's knowledge. */
+  private async material(ws: Types.ObjectId, agentId: Types.ObjectId, spec: AgentSpecT | null): Promise<string> {
+    return spec ? guideText(spec) : this.knowledgeText(ws, await this.draftOf(ws, agentId));
+  }
+
   private async draftOf(ws: Types.ObjectId, agentId: Types.ObjectId): Promise<AgentDraft> {
     const row = await this.agents.findOne({ _id: agentId, workspaceId: ws, deletedAt: null }).lean();
     if (!row) throw notFound("That agent");
@@ -339,11 +376,23 @@ export class DocumentBuilder implements OnModuleInit {
   }
 
   /** Change with AI on a list of problems; the new draft is saved. Returns what changed, in plain words. */
-  private async fix(ws: Types.ObjectId, agentId: Types.ObjectId, problems: string[], from: "checking" | "practice"): Promise<string[]> {
+  /** Change with AI on what the checks or the practice calls found. `material` is what the business itself says
+   * (the call guide: its replies, rules and details): the fixer may not contradict it. */
+  private async fix(ws: Types.ObjectId, agentId: Types.ObjectId, problems: string[], from: "checking" | "practice", material: string): Promise<string[]> {
     if (!problems.length) return [];
-    const message = `${from === "practice" ? "Practice calls with this agent went wrong in these ways." : "A check of this agent against its specification found these gaps."} Fix each one in the agent's workflow, instructions, welcome or data fields, keeping everything that works. Don't add tools, integrations, webhooks or after-call actions, and don't remove the business facts or contact details ({variables}). Calls can't be put through to a person or send texts yet: where a problem is about a transfer, take the details, say it's flagged as urgent and they'll call back, and never say \"I'll put you through\".\n${problems.map((p) => `- ${p}`).join("\n")}`;
+    const message = [
+      `${from === "practice" ? "Practice calls with this agent went wrong in these ways." : "A check of this agent against its specification found these gaps."} Fix each one, keeping everything that works.`,
+      "How to fix:",
+      "- The business's own material (at the end) is the authority. Never write a rule that forbids something the material tells the agent to say or do, and never drop it from a line. When the agent went beyond the material (a promise, a claim, an extra question of its own), the fix is to say what the material says and no more: e.g. if the material answers a price worry with tax credits and the agent added \"you'll pay less\", keep the tax credits and stop the added claim.",
+      "- Fix the thing itself where you can: a workflow line, a step, the order, a missing branch, a variable. Change the instructions only for how the agent behaves in general, and then reword or replace a rule that's already there; add at most three short new rules in all, and keep the instructions under 350 words.",
+      "- A problem that conflicts with the material isn't fixed: leave that part as the material has it.",
+      "- Don't add tools, integrations, webhooks or after-call actions, and don't remove the business facts or contact details ({variables}). Calls can't be put through to a person or send texts yet: where a problem is about a transfer, take the details, say it's flagged as urgent and they'll call back, and never say \"I'll put you through\".",
+      "",
+      "Problems:",
+      ...problems.map((p) => `- ${p}`),
+    ].join("\n").slice(0, FIX_PROBLEMS_MAX) + (material.trim() ? `\n\nThe business's own material:\n${material.trim().slice(0, FIX_MATERIAL_MAX)}` : "");
     try {
-      const out = await this.builder.change(ws, agentId, { message: message.slice(0, 7900), history: [] });
+      const out = await this.builder.change(ws, agentId, { message, history: [] });
       if (!out.changes.length) return [];
       const row = await this.agents.findOne({ _id: agentId, workspaceId: ws }).lean();
       await this.agents.updateOne({ _id: agentId, workspaceId: ws }, { $set: { draft: { ...(row!.draft as AgentDraft), ...out.draft } }, $inc: { version: 1 } });
@@ -359,8 +408,7 @@ export class DocumentBuilder implements OnModuleInit {
     const draft = await this.draftOf(ws, agentId);
     const settings = await this.data.settings(ws);
     const business = businessOf(draft as never, settings.businessName) || "the business";
-    const docs = draft.knowledgeIds.length ? await this.knowledge.find({ _id: { $in: draft.knowledgeIds.filter((x) => Types.ObjectId.isValid(x)).map((x) => new Types.ObjectId(x)) }, workspaceId: ws, deletedAt: null }, { name: 1, content: 1 }).lean() : [];
-    const knowledge = docs.map((d) => `# ${d.name}\n${d.content ?? ""}`).join("\n\n").slice(0, 24000);
+    const knowledge = await this.knowledgeText(ws, draft);
     const values: Record<string, string> = { agent: draft.agent.name, business, today: todayIn(validZone(draft.timezone) || settings.timezone), ...Object.fromEntries((draft.facts ?? []).map((f) => [f.key, f.value || `[${f.label}]`])) };
     return practise(this.client(), this.models, {
       spec,
@@ -382,4 +430,12 @@ export function tidyChanges(changes: string[]): string[] {
   const rest = [...new Set(changes.filter((c) => !steps.includes(c)))];
   if (steps.length <= 4) return [...new Set(changes)];
   return [`Reworked the workflow (${steps.length} step changes)`, ...rest];
+}
+
+
+/** Whether practice results after a fix beat the ones before: more calls pass, or as many with fewer problems. Pure. */
+export function betterThan(after: PracticeResult[], before: PracticeResult[]): boolean {
+  const passed = (r: PracticeResult[]) => r.filter((x) => x.passed).length;
+  const problems = (r: PracticeResult[]) => r.reduce((n, x) => n + x.problems.length, 0);
+  return passed(after) > passed(before) || (passed(after) === passed(before) && problems(after) < problems(before));
 }

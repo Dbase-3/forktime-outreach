@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { Types, type Model } from "mongoose";
 import type { AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentBuildOut } from "@outreach/core/agent-build";
-import { DocumentBuilder, tidyChanges } from "../src/modules/builder/document-builder";
+import { BUILDS_PER_DAY, DocumentBuilder, betterThan, tidyChanges } from "../src/modules/builder/document-builder";
+import { practise } from "../src/modules/builder/practice";
 import { BuilderService } from "../src/modules/builder/builder.service";
 import { startApp, withWorkspace } from "./helpers";
 
@@ -104,11 +105,14 @@ describe("start from a document (owner 2026-12-03)", () => {
     expect(report.fillIn).toEqual([{ key: "license_number", label: "ROC license number", why: "when asked for the license" }]);
     expect(report.toConfirm).toEqual(["Whether calls are recorded"]);
     expect(report.notSupported).toEqual(["Checking numbers against a national do-not-call register: wash your list before importing it."]);
-    // Fixed after the review, then after the failed practice call; only that call ran again.
+    // Fixed after the review, then after the failed practice call; every call ran again and the fixes were kept (better).
     expect(report.fixed).toEqual(["Added the not-the-owner branch", "Said the advisor works out the price"]);
     expect(changes[1]).toMatch(/In "Asks for the price": Quoted a price of \$15,000\./);
-    expect(report.practice).toMatchObject({ passed: 2, total: 2 });
-    expect(report.practice!.results.map((r) => [r.id, r.round, r.passed])).toEqual([["p1", 1, true], ["p2", 2, true]]);
+    // The fixer is given the business's own material as the authority, so it can't forbid the document's own replies.
+    expect(changes[1]).toMatch(/Never write a rule that forbids something the material tells the agent to say/);
+    expect(changes[1]).toMatch(/The business's own material:[\s\S]*When they say: Too expensive\nReply: Tax credits and \$0 down\./);
+    expect(report.practice).toMatchObject({ passed: 2, total: 2, before: 1 });
+    expect(report.practice!.results.map((r) => [r.id, r.round, r.passed])).toEqual([["p1", 2, true], ["p2", 2, true]]);
     // The document's text isn't kept once read.
     expect((await builds.findById(b.id).select("+text").lean())!.text).toBeUndefined();
     // The editor finds it from the agent.
@@ -124,6 +128,14 @@ describe("start from a document (owner 2026-12-03)", () => {
     expect((await builds.findById(b._id).lean())!).toMatchObject({ status: "failed", error: expect.stringMatching(/interrupted/) });
   });
 
+  it("a workspace can start only so many builds in a day (each one is real AI spend)", async () => {
+    const { agent, ws, id } = await withWorkspace(app, "doc-cap@example.com");
+    await builds.insertMany(Array.from({ length: BUILDS_PER_DAY }, () => ({ workspaceId: new Types.ObjectId(id), kind: "practice", status: "done", startedAt: new Date() })));
+    const res = await agent.post(`${ws}/agents/from-document`).send({ text: doc });
+    expect([res.status, res.body.error.code]).toEqual([429, "slow_down"]);
+    expect(await builds.countDocuments({ workspaceId: new Types.ObjectId(id) })).toBe(BUILDS_PER_DAY);
+  });
+
   it("a .txt upload works like pasted text", async () => {
     const { agent, ws } = await withWorkspace(app, "doc-upload@example.com");
     const res = await agent.post(`${ws}/agents/from-document`).attach("file", Buffer.from(doc), "solar-brief.txt").expect(202);
@@ -137,5 +149,40 @@ describe("the report's list of fixes", () => {
     const steps = ["Removed a step: Ask “Name?”", "Added a step: Ask “Name?”", "Removed a step: End", "Added a step: End", "Changed a step: Say “Hi”"];
     expect(tidyChanges([...steps, "Updated the instructions", "Updated the instructions"])).toEqual(["Reworked the workflow (5 step changes)", "Updated the instructions"]);
     expect(tidyChanges(["Added a step: End", "Updated the instructions"])).toEqual(["Added a step: End", "Updated the instructions"]);
+  });
+});
+
+describe("fixes are kept only when the practice calls got better (2026-12-03: a fix forbade the document's own price answer)", () => {
+  const r = (passed: boolean, problems: string[] = []) => ({ id: "x", title: "t", caller: "c", passed, round: 1 as const, problems, transcript: [], outcome: null });
+  it("better = more calls pass, or as many with fewer problems", () => {
+    expect(betterThan([r(true), r(true)], [r(true), r(false, ["a"])])).toBe(true);
+    expect(betterThan([r(true), r(false, ["a"])], [r(true), r(false, ["a", "b"])])).toBe(true);
+    expect(betterThan([r(true), r(false, ["a"])], [r(true), r(false, ["a"])])).toBe(false);
+    expect(betterThan([r(false, ["a"]), r(false, ["b"])], [r(true), r(false, ["a", "b", "c"])])).toBe(false);
+  });
+
+  it("a fix that didn't help is undone: the agent goes back as it was and the report shows the first run", async () => {
+    const { agent, ws } = await withWorkspace(app, "doc-nofix@example.com");
+    const mock = practise as unknown as jest.Mock;
+    const usual = mock.getMockImplementation()!;
+    // The price call fails before and after the fix.
+    mock.mockImplementation(async (c: unknown, m: unknown, o: { round: 1 | 2 }) => {
+      const out = await usual(c, m, { ...o, round: 1 });
+      return { ...out, results: out.results.map((x: { round: number }) => ({ ...x, round: o.round })) };
+    });
+    const change = jest.spyOn(app.get(BuilderService), "change").mockImplementation(async (_ws, _id, turn) => ({ draft: (/Practice calls/.test(turn.message) ? { prompt: "A WORSE PROMPT" } : {}) as never, changes: ["Updated the instructions"], reply: "Done.", needs: [] }));
+    try {
+      const res = await agent.post(`${ws}/agents/from-document`).send({ text: doc }).expect(202);
+      const b = await finished(agent as never, ws, res.body.buildId);
+      expect(b.status).toBe("done");
+      expect(b.report!.fixed).toEqual(["Updated the instructions"]); // the checking fix only
+      expect(b.report!.practice).toMatchObject({ passed: 1, total: 2 });
+      expect(b.report!.practice!.before).toBeUndefined();
+      expect(b.report!.practice!.results.map((x) => x.round)).toEqual([1, 1]);
+      expect(((await agents.findById(b.report!.agentId).lean()) as unknown as { draft: { prompt: string } }).draft.prompt).not.toBe("A WORSE PROMPT");
+    } finally {
+      mock.mockImplementation(usual);
+      change.mockRestore();
+    }
   });
 });

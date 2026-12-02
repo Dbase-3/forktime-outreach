@@ -62,6 +62,8 @@ describe("reading a document into an agent", () => {
     expect(guide).toMatch(/Phone: \(480\) 555-0100/);
     // Not the document's call flow: it held what calls can't do ("I'll put you through"), and agents said it.
     expect(guide).not.toMatch(/STAGE BY STAGE/);
+    // …and it says what a call can't do, so a reply's "I can have that emailed to you" isn't promised.
+    expect(guide).toMatch(/WHAT A CALL CAN'T DO YET: put the caller through to a person, send a text, or send an email/);
     expect(notSupportedOf(spec)).toEqual(["Sending texts (confirmations, reminders): not available yet.", "Checking numbers against a national do-not-call register: wash your list before importing it."]);
   });
 });

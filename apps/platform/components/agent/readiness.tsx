@@ -138,7 +138,7 @@ function Practice({ practice }: { practice: NonNullable<BuildReport["practice"]>
   const rounds = practiceRounds(practice.results);
   return (
     <section>
-      <Heading title={`${practice.passed} of ${practice.total} practice calls passed`} sub="Practice callers played from the document, each call judged. Open one to read it." />
+      <Heading title={`${practice.passed} of ${practice.total} practice calls passed`} sub={`Practice callers played from the document, each call judged. Open one to read it.${practice.before !== undefined ? ` Before the fixes, ${practice.before} of ${practice.total} passed.` : ""}`} />
       <div className="mb-4 h-1.5 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${pct}% passed`}>
         <div className={clsx("h-full rounded-full", practice.passed >= practice.total ? "bg-emerald-500" : "bg-amber-500")} style={{ width: `${pct}%` }} />
       </div>

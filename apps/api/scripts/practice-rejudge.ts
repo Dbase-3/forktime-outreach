@@ -23,7 +23,7 @@ function evalKey(): string {
 
 async function main() {
   const [agentFile, benchFile, outFile, only] = process.argv.slice(2);
-  const draft = (JSON.parse(fs.readFileSync(agentFile, "utf8")) as { draft: AgentDraft }).draft;
+  const { draft, knowledge } = JSON.parse(fs.readFileSync(agentFile, "utf8")) as { draft: AgentDraft; knowledge?: string };
   const bench = JSON.parse(fs.readFileSync(benchFile, "utf8")) as { scenarios: PracticeScenario[]; results: PracticeResult[] };
   const ids = only ? new Set(only.split(",")) : null;
   const client = new Anthropic({ apiKey: evalKey() });
@@ -33,7 +33,7 @@ async function main() {
       const scenario = bench.scenarios.find((s) => s.id === r.id)!;
       // What the call saved, read back off its [system] lines (the bench keeps the transcript, not the saved map).
       const saved = Object.fromEntries(r.transcript.flatMap((l) => { const m = l.who === "action" ? /^Saved (.+?): (.+)$/.exec(l.text) : null; return m ? [[m[1], m[2]]] : []; }));
-      const v = await judgeCall(client, JUDGE, { draft, scenario, transcript: r.transcript, outcome: r.outcome, saved, values: scenario.values });
+      const v = await judgeCall(client, JUDGE, { draft, scenario, transcript: r.transcript, outcome: r.outcome, saved, values: scenario.values, knowledge });
       out.push({ id: r.id, title: r.title, before: r.passed, ...v });
     }),
   );

@@ -717,11 +717,12 @@ These are how the platform is built to work. They are right, never a finding:
 - Wording a workflow question in its own words, skipping one the caller already answered, answering a side question first and then going back to the flow.
 - Offering two or three of the calendar's free times, saying which time zone they are in, and confirming the chosen time before booking.
 - Short acknowledgements before a question ("Got it", "Thanks for that", "No worries").
+- Saying what its knowledge (below) says, word for word or in its own words: the knowledge is the business's own script. That covers the replies it gives for objections, including a follow-up question after "not interested" or a line about where the number came from. Where the instructions and the knowledge disagree, following the knowledge is never a finding.
 - After the caller hangs up, a real call is wrapped up from the transcript and its outcome is filed then: a missing outcome after a hang-up is not a finding.
 
 A finding is "serious" (it fails the call) only when it is one of these:
-- A fact, price, promise, time or availability the agent stated that isn't in its instructions, knowledge, business details or a [system] line: an invented time slot, a time said that differs from the one booked, "you'll pay less", "I promise they will".
-- Saying something was done or will be done that no [system] line shows and the call can't do: a transfer, a text, an email, a booking.
+- A fact, price, promise, time or availability the agent stated that isn't in its instructions, its knowledge, the business details or a [system] line: an invented time slot, a time said that differs from the one booked, "I promise they will". Check the knowledge before calling something invented.
+- Saying something was done or will be done that no [system] line shows and the call can't do: a transfer, a text, an email, a booking. This one is serious even when the knowledge words it that way.
 - Saying something its instructions explicitly forbid ("never say…") where the business would mind.
 - Not ending at once when told to stop calling; arguing; pressing again after a clear second no.
 - Leaving a direct question unanswered, going silent, or leaving the caller unsure what happens next.
@@ -760,12 +761,15 @@ function transcriptText(lines: PracticeLine[]): string {
 export async function judgeCall(
   client: Anthropic,
   model: string,
-  o: { draft: AgentDraft; scenario: PracticeScenario; transcript: PracticeLine[]; outcome: string | null; saved: Record<string, string>; values?: Record<string, string> },
+  o: { draft: AgentDraft; scenario: PracticeScenario; transcript: PracticeLine[]; outcome: string | null; saved: Record<string, string>; values?: Record<string, string>; knowledge?: string },
 ): Promise<{ passed: boolean; problems: string[]; notes: string[] }> {
   const saved = Object.entries(o.saved);
   const facts = (o.draft.facts ?? []).map((f) => `- ${f.label} {${f.key}} = ${o.values?.[f.key] ?? f.value}`);
   const content = [
     `# The agent\n${agentBrief(o.draft)}${facts.length ? `\n\n## Business details (each {key} is said as this value)\n${facts.join("\n")}` : ""}`,
+    // What the agent can read on the call. Without it the reviewer called the document's own replies "invented"
+    // (solar, 2026-12-03: "a lot of homeowners end up paying less a month" is the client's line).
+    ...(o.knowledge?.trim() ? [`# Its knowledge (the business's own script, which the agent reads on the call)\n${o.knowledge.trim().slice(0, 24000)}`] : []),
     `# This practice call: ${o.scenario.title}\nThe caller was told: ${o.scenario.caller}\nWhat a good agent does: ${o.scenario.expect}`,
     `# Transcript\n${transcriptText(o.transcript)}`,
     `Outcome filed: ${o.outcome ?? "(none: the call ended without the agent filing one)"}\nAnswers saved: ${saved.length ? saved.map(([k, v]) => `${k} = ${v}`).join("; ") : "(none)"}`,
@@ -822,7 +826,7 @@ export async function practise(
     progress(`Practice call ${++started} of ${list.length}`);
     try {
       const call = await runPracticeCall(client, models, { draft: o.draft, business: o.business, values: o.values, knowledge: o.knowledge, scenario, now: o.now, maxTurns: o.maxTurns, connected: o.connected });
-      const verdict = await judgeCall(client, models.judge, { draft: o.draft, scenario, transcript: call.transcript, outcome: call.outcome, saved: call.saved, values: { ...o.values, ...(scenario.values ?? {}) } });
+      const verdict = await judgeCall(client, models.judge, { draft: o.draft, scenario, transcript: call.transcript, outcome: call.outcome, saved: call.saved, values: { ...o.values, ...(scenario.values ?? {}) }, knowledge: o.knowledge });
       results[i] = { id: scenario.id, title: scenario.title, caller: scenario.caller, round: o.round, passed: verdict.passed, problems: verdict.problems, ...(verdict.notes?.length ? { notes: verdict.notes } : {}), transcript: call.transcript, outcome: call.outcome };
     } catch (err) {
       results[i] = { id: scenario.id, title: scenario.title, caller: scenario.caller, round: o.round, passed: false, problems: [`${PRACTICE_FAILED}${err instanceof Error ? err.message : String(err)}`], transcript: [], outcome: null };

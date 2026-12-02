@@ -29,7 +29,7 @@ export interface PracticeResult {
   /** Who the practice caller was told to be. */
   caller: string;
   passed: boolean;
-  /** 1 = first run; 2 = run again after the fixes. */
+  /** 1 = first run; 2 = run again after the fixes (every call is, when the fixes were kept). */
   round: 1 | 2;
   /** What went wrong, in plain words (empty when it passed): each one fails the call. */
   problems: string[];
@@ -65,7 +65,8 @@ export interface BuildReport {
   toConfirm: string[];
   /** What the document asks for that Lisna can't do yet (texts, a do-not-call register check…). */
   notSupported: string[];
-  practice: { passed: number; total: number; results: PracticeResult[] } | null;
+  /** `before`: how many passed in the first run, when fixes were made and kept (every call was then run again). */
+  practice: { passed: number; total: number; results: PracticeResult[]; before?: number } | null;
 }
 
 export interface AgentBuildOut {

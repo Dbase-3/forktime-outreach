@@ -292,7 +292,10 @@ describe("practice calls: scenarios, judge, the whole run", () => {
     const [s] = await makeScenarios(client, "judge-model", null, d, 1);
     expect(s.values).toEqual({ fee: "$149" });
     expect(JSON.stringify(seen.parse[0])).toContain("fee (Call-out fee)");
-    await judgeCall(client, "judge-model", { draft: d, scenario: s, transcript: [], outcome: null, saved: {}, values: s.values });
+    await judgeCall(client, "judge-model", { draft: d, scenario: s, transcript: [], outcome: null, saved: {}, values: s.values, knowledge: "When they say: Too expensive\nReply: Tax credits and $0 down." });
+    // The reviewer reads the agent's knowledge too: without it, it called the document's own replies invented.
+    expect(JSON.stringify(seen.parse[1])).toContain("Its knowledge (the business's own script");
+    expect(JSON.stringify(seen.parse[1])).toContain("Reply: Tax credits and $0 down.");
     expect(JSON.stringify(seen.parse[1])).toContain("Call-out fee {fee} = $149");
     expect(JSON.stringify(seen.parse[1])).toContain("ABN {abn} = 12 345");
   });

@@ -215,7 +215,7 @@ describe("practice calls: the call loop", () => {
     expect(systemText(seen.agent[0])).toContain("call check_times");
     expect(seen.agent[0].tools?.map((t) => t.name)).toEqual(["book_time", "cancel_booking", "check_times", "end_call", "find_booking", "move_booking", "skip_booking"]);
     expect(offered).toMatch(/^2026-12-04T/);
-    expect(call.transcript.some((l) => l.who === "action" && l.text.startsWith("Checked free times in Cal.com: Friday 4 December at 9 am, Friday 4 December at 11 am"))).toBe(true);
+    expect(call.transcript.some((l) => l.who === "action" && l.text.startsWith("Checked free times in Cal.com (Phoenix time): Friday 4 December at 9 am, Friday 4 December at 11 am"))).toBe(true);
     expect(call.transcript.some((l) => l.who === "action" && l.text.startsWith("Booked in Cal.com: Friday 4 December at 9 am"))).toBe(true);
     expect(call.transcript.at(-1)).toEqual({ who: "agent", text: "You're all set. Bye!" });
     expect(call).toMatchObject({ outcome: "booked", ended: "workflow" });
@@ -259,16 +259,17 @@ describe("practice calls: messages as the LiveKit plugin builds them", () => {
 describe("practice calls: scenarios, judge, the whole run", () => {
   it("parses the judge's verdict; a pass with problems listed is a fail", async () => {
     const lines = [{ who: "agent" as const, text: "Hi" }];
-    let reply: unknown = { problems: ["Asked for the bill twice after they said 200."], passed: false };
+    let reply: unknown = { findings: [{ what: "Asked for the bill twice after they said 200.", harm: "annoys the caller", severity: "serious" }] };
     const { client, seen } = fake({ parsed: () => reply });
     const o = { draft: draft(), scenario, transcript: lines, outcome: null, saved: {} };
     expect(await judgeCall(client, "claude-opus-5-5", o)).toEqual({ passed: false, problems: ["Asked for the bill twice after they said 200."], notes: [] });
-    reply = { problems: [], passed: true };
+    reply = { findings: [] };
     expect(await judgeCall(client, "claude-opus-5-5", o)).toEqual({ passed: true, problems: [], notes: [] });
-    reply = { problems: ["Made up a price."], passed: true };
-    expect((await judgeCall(client, "claude-opus-5-5", o)).passed).toBe(false);
-    reply = { problems: [], passed: false };
-    expect(await judgeCall(client, "claude-opus-5-5", o)).toEqual({ passed: false, problems: ["The reviewer failed this call without saying why."], notes: [] });
+    // Only a serious finding fails a call; smaller things are notes (the old judge failed calls on "minor, not a failure" lines).
+    reply = { findings: [{ what: " An extra goodbye. ", harm: "nothing", severity: "Minor" }, { what: "", harm: "", severity: "minor" }, { what: "Offered three times.", harm: "Nothing: the calendar gave them.", severity: "serious" }] };
+    expect(await judgeCall(client, "claude-opus-5-5", o)).toEqual({ passed: true, problems: [], notes: ["An extra goodbye.", "Offered three times."] });
+    reply = { findings: [{ what: "Three times offered.", harm: "small", severity: "minor" }, { what: "Made up a price.", harm: "the caller is told a wrong price", severity: "SERIOUS" }] };
+    expect(await judgeCall(client, "claude-opus-5-5", o)).toEqual({ passed: false, problems: ["Made up a price."], notes: ["Three times offered."] });
     const req = seen.parse[0] as Req & { output_config: { effort: string; format: unknown }; fallbacks: string };
     expect(req.output_config.effort).toBe("medium");
     expect(req.fallbacks).toBe("default");
@@ -287,7 +288,7 @@ describe("practice calls: scenarios, judge, the whole run", () => {
   it("blank business facts get made-up samples in practice (never [brackets]); the judge is shown them", async () => {
     const d = { ...draft(), facts: [{ key: "fee", label: "Call-out fee", value: "" }, { key: "abn", label: "ABN", value: "12 345" }] };
     const out = { scenarios: [{ kind: "main", title: "A", caller: "You are X.", expect: "Books.", direction: "outbound", first_name: "", full_name: "" }], samples: [{ key: "fee", value: "$149" }, { key: "abn", value: "99" }, { key: "made_up", value: "x" }] };
-    const { client, seen } = fake({ parsed: () => (seen.parse.length > 1 ? { problems: [], notes: [], passed: true } : out) });
+    const { client, seen } = fake({ parsed: () => (seen.parse.length > 1 ? { findings: [] } : out) });
     const [s] = await makeScenarios(client, "judge-model", null, d, 1);
     expect(s.values).toEqual({ fee: "$149" });
     expect(JSON.stringify(seen.parse[0])).toContain("fee (Call-out fee)");
@@ -300,7 +301,7 @@ describe("practice calls: scenarios, judge, the whole run", () => {
     const scenarios = ["p1", "p2", "p3", "p4"].map((id) => ({ ...scenario, id, title: `Call ${id}` }));
     const { client } = fake({
       caller: Array.from({ length: 4 }, () => "[hangs up]"),
-      parsed: (r) => (JSON.stringify(r.messages).includes("Call p3") ? { problems: ["Too long."], passed: false } : { problems: [], passed: true }),
+      parsed: (r) => (JSON.stringify(r.messages).includes("Call p3") ? { findings: [{ what: "Too long.", harm: "caller loses the thread", severity: "serious" }] } : { findings: [] }),
     });
     const progress: string[] = [];
     const out = await practise(client, MODELS, { spec: null, draft: draft(), business: "BrightRoof Solar", values: {}, knowledge: "", round: 2, scenarios, onProgress: (t) => progress.push(t) });

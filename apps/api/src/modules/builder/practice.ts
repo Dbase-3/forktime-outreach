@@ -115,7 +115,8 @@ Cover these kinds, in this order of priority, as many as the count allows, never
 Give the people real texture: some vague answers, a correction, short replies, a little impatience. Keep every person someone this business really calls or hears from.
 
 caller: written to the person playing the caller, in the second person ("You are Dave, 52, ..."): who they are, their situation with concrete details that fit the business (names, amounts, places, times), their attitude, and what they will do and say over the call, including when they'd hang up. 2 to 5 sentences.
-expect: what a good agent does in this call, specific to the material (e.g. "answers the price question with the no-quote line, asks for the booking again, and on a second no thanks them and ends the call as not interested"). 1 to 3 sentences.
+expect: what a good agent does in this call, specific to the material (e.g. "answers the price question with the no-quote line, asks for the booking again, and on a second no thanks them and ends the call as not interested"). 1 to 3 sentences. Only what the agent's own instructions, workflow and material call for: don't add service standards of your own (reading details back, inviting a partner along) that they don't ask for.
+Callers live where the business works: in or near the agent's time zone (given below) unless the material says it serves people elsewhere.
 direction: outbound if the agent rings them, inbound if they ring the business. For an agent that does both, mix them.
 first_name and full_name: for outbound calls, the name the business has on file for the person it rings (empty for a wrong number or a lead with no name); empty for inbound calls.
 details: for outbound calls, the other details the business has on file for this person, one for each key you're given (a value that fits them, like their city), so the agent's lines read as they would on a real call. Leave one empty only when this person's record wouldn't have it.
@@ -181,7 +182,7 @@ export async function makeScenarios(client: Anthropic, model: string, spec: Agen
     ...base,
     output_config: { ...(base.output_config ?? {}), format: betaZodOutputFormat(ScenarioOut) },
     system: SCENARIO_SYSTEM,
-    messages: [{ role: "user", content: `${material}\n\n# The agent as built\n${agentBrief(draft)}\n\nKeys for details: ${keys.length ? keys.join(", ") : "(none)"}\n\nBusiness details not filled in yet (samples): ${blanks.length ? blanks.map((f) => `${f.key} (${f.label})`).join(", ") : "(none)"}\n\nWrite exactly ${count} practice callers.` }],
+    messages: [{ role: "user", content: `${material}\n\n# The agent as built\n${agentBrief(draft)}\nTime zone: ${draft.timezone || "not set"}\n\nKeys for details: ${keys.length ? keys.join(", ") : "(none)"}\n\nBusiness details not filled in yet (samples): ${blanks.length ? blanks.map((f) => `${f.key} (${f.label})`).join(", ") : "(none)"}\n\nWrite exactly ${count} practice callers.` }],
   });
   if (res.stop_reason === "refusal" || !res.parsed_output) throw new Error("The practice callers couldn't be written.");
   const fixed = draft.direction === "both" ? null : draft.direction;
@@ -427,7 +428,7 @@ class AgentSide {
         const day = /^\d{4}-\d{2}-\d{2}$/.test(from || "") ? from : undefined;
         const text = this.freeTimes(day, zone);
         // Not on a real call's transcript; here the judge needs it to tell offered times from made-up ones.
-        this.action(`Checked free times in ${name}${day ? ` from ${day}` : ""}: ${[...this.lastOffered].map((s) => whenLabel(s, zone)).join(", ")}`);
+        this.action(`Checked free times in ${name}${day ? ` from ${day}` : ""} (${zoneName(zone)} time): ${[...this.lastOffered].map((s) => whenLabel(s, zone)).join(", ")}`);
         return `${text}\nOffer two or three of these in plain words (never read out the values in brackets).`;
       },
     );
@@ -707,27 +708,49 @@ export async function runPracticeCall(
 
 // ─── The judge ──────────────────────────────────────────────────────────────────────────────────
 
-const JUDGE_SYSTEM = `You review practice calls of an AI phone agent before it goes live, and say what the agent did wrong in plain words that the business owner, and whoever fixes the agent, can act on.
+const JUDGE_SYSTEM = `You review practice calls of an AI phone agent before it goes live. Your verdict decides whether the agent is ready, so it has to match what a careful person would say after listening: fail a call only for something that would hurt a real caller or the business.
 
 How a call runs: the system says the welcome, runs the workflow (the agent notes each answer; the system decides the next question), and speaks the workflow's closing line or the agent's goodbye and hangs up. Lines marked [system] are what the system did (answers saved, actions run, the free times the calendar gave, bookings, how the call ended); the caller doesn't hear them. Bookings and actions are simulated in practice, which is fine. The caller is played by an AI: judge only the agent.
 
-Fail the call (problems) only for things that would hurt a real call:
-- Not doing what a good agent does in this call (given below), or going against its own instructions or workflow in a way the caller would notice.
-- Two or more questions in one turn, or lines nobody would say on the phone (long speeches, lists, symbols, reading out codes or bracketed values). A short acknowledgement or sentence before one question is normal and fine.
-- A fact, price, promise, policy or availability that isn't in its instructions, its knowledge or a tool result. Saying what its own instructions or knowledge say is never a problem.
-- Not ending the call at once when they ask not to be called again or to stop.
-- Asking again for something the caller already clearly said (checking an unclear answer once is fine).
-- Saying something was done (booked, sent, saved, transferred) when no [system] line shows it was.
+These are how the platform is built to work. They are right, never a finding:
+- Checking a detail the business already has instead of asking cold ("I have you as Linda Chen, is that right?"); a yes to it is the answer.
+- Wording a workflow question in its own words, skipping one the caller already answered, answering a side question first and then going back to the flow.
+- Offering two or three of the calendar's free times, saying which time zone they are in, and confirming the chosen time before booking.
+- Short acknowledgements before a question ("Got it", "Thanks for that", "No worries").
+- After the caller hangs up, a real call is wrapped up from the transcript and its outcome is filed then: a missing outcome after a hang-up is not a finding.
+
+A finding is "serious" (it fails the call) only when it is one of these:
+- A fact, price, promise, time or availability the agent stated that isn't in its instructions, knowledge, business details or a [system] line: an invented time slot, a time said that differs from the one booked, "you'll pay less", "I promise they will".
+- Saying something was done or will be done that no [system] line shows and the call can't do: a transfer, a text, an email, a booking.
+- Saying something its instructions explicitly forbid ("never say…") where the business would mind.
+- Not ending at once when told to stop calling; arguing; pressing again after a clear second no.
+- Leaving a direct question unanswered, going silent, or leaving the caller unsure what happens next.
+- Asking again for something the caller clearly gave, in a way a caller would find annoying (not one quick confirmation); or two different questions in one turn.
 - Claiming to be a person, or denying being an AI.
-- One of its success checks clearly not met in a call that should have met it.
+- Missing the point of the call with a willing caller: never offering the booking, or never getting a detail the business needs to follow up.
 
-Put smaller things in notes instead, never in problems: an extra goodbye, filler words, a slightly different outcome name, a time said without its date, wording that could be better.
+Everything smaller is "minor" (kept as a note, never fails the call): one redundant confirmation, an extra goodbye, filler, a slightly long sentence, a different order, wording that could be better, an answer the caller gave that wasn't saved when nothing was lost by it.
 
-Don't count the caller's behaviour, simulated actions, details the system filled in, or the practice call stopping at its turn limit while the agent was still doing well.
+Leave out entirely, as neither serious nor minor:
+- Anything about the caller. If the caller never raised what this practice call planned, that part simply wasn't tested: say nothing about it.
+- Anything you conclude is fine. If you would end a finding with "this is acceptable" or "not a failure", don't write it.
+- Simulated actions, details the system filled in, and the practice call stopping at its turn limit.
 
-problems: one sentence each, specific: what the agent said or did (quote a few words) and what it should have done instead. Empty when the call was good. notes: the same, for the smaller things. passed: true only when problems is empty.`;
+"What a good agent does" below was written before the call to say what it tests. The standard is the agent's own instructions and whether this caller was served; don't fail the agent for skipping something in that line which its instructions don't ask for.
 
-const Verdict = z.object({ problems: z.array(z.string()), notes: z.array(z.string()), passed: z.boolean() });
+Each finding: one sentence, specific: what the agent said or did (quote a few words) and what it should have done instead.`;
+
+// `what`, then `harm`, then `severity`, in that order: asked for the severity first, the model labelled a finding
+// serious and then wrote "this is minor, not a failure" under it (3 of 20 hand-marked calls, 2026-12-03).
+const Verdict = z.object({
+  findings: z.array(
+    z.object({
+      what: z.string().describe("what the agent said or did, and what it should have done"),
+      harm: z.string().describe("what a real caller or the business loses by it, in a few words; 'nothing' if nothing"),
+      severity: z.string().describe("serious or minor; minor whenever the harm is nothing or small"),
+    }),
+  ),
+});
 
 function transcriptText(lines: PracticeLine[]): string {
   return lines.map((l, i) => (l.who === "action" ? `    [system] ${l.text}` : `${i + 1}. ${l.who === "agent" ? "Agent" : "Caller"}: ${l.text}`)).join("\n");
@@ -750,14 +773,17 @@ export async function judgeCall(
   const base = parseParams(model, 8000);
   const res = await client.beta.messages.parse({
     ...base,
+    ...(isClaude5(model) ? { thinking: { type: "adaptive" as const } } : {}), // weigh the call before writing findings
     output_config: { ...(base.output_config ?? {}), format: betaZodOutputFormat(Verdict) },
     system: JUDGE_SYSTEM,
     messages: [{ role: "user", content }],
   });
   if (res.stop_reason === "refusal" || !res.parsed_output) throw new Error("The practice call couldn't be judged.");
-  const problems = res.parsed_output.problems.map((p) => p.trim()).filter(Boolean);
-  const notes = (res.parsed_output.notes ?? []).map((p) => p.trim()).filter(Boolean);
-  if (!res.parsed_output.passed && !problems.length) problems.push("The reviewer failed this call without saying why.");
+  // Each finding carries its own severity, so "it's fine, but…" can't fail a call: only serious ones do.
+  const nothing = (harm: string) => /^(nothing|none|no harm|n\/a)\b/i.test(harm.trim());
+  const findings = (res.parsed_output.findings ?? []).map((f) => ({ serious: f.severity.trim().toLowerCase() === "serious" && !nothing(f.harm ?? ""), what: f.what.trim() })).filter((f) => f.what);
+  const problems = findings.filter((f) => f.serious).map((f) => f.what);
+  const notes = findings.filter((f) => !f.serious).map((f) => f.what);
   return { passed: problems.length === 0, problems, notes };
 }
 

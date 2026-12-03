@@ -64,7 +64,7 @@ export function callBackRule(by: CallSetup["callBackBy"] = "team"): string {
     by === "campaign"
       ? 'Then confirm the time in a few words ("Sure, I\'ll call you back around 3:15") and'
       : 'Then confirm the time in a few words, saying someone from the team will call them back then ("Sure, I\'ll have the team call you back around 3:15"): never say you will call them yourself. Then';
-  return `If they're busy or ask you to call back (in any words: "call me back in an hour", "I'm driving", "not a good time, try later"), stop the workflow: don't ask its question, don't pitch. If they haven't said when, ask once when suits them. ${confirm} call end_call with outcome call_back_later and the time: call_back_in_minutes for a length of time ("in an hour" = 60), or call_back_at for a day or clock time (their time, worked out from "Their time now"). If they won't say a time, end with call_back_later and no time.`;
+  return `If they're busy, ask you to call back (in any words: "call me back in an hour", "I'm driving", "not a good time, try later"), or the person you need isn't there (a receptionist or someone else answers: ask when that person is free), stop the workflow: don't ask its question, don't pitch. If they haven't said when, ask once when suits them. ${confirm} call end_call with outcome call_back_later and the time: call_back_in_minutes for a length of time ("in an hour" = 60), or call_back_at for a day or clock time (their time, worked out from "Their time now"). If they won't say a time, end with call_back_later and no time.`;
 }
 
 /** The rule on a campaign call (it books the call back itself). */
@@ -237,6 +237,14 @@ export function comingDays(timeZone: string, now = new Date(), count = 14): stri
   return [`Today is ${label(today)} (${today}). The days after it:`, ...days.map((d) => `  - ${label(d)}: ${d}`)].join("\n");
 }
 
+/**
+ * "Say only what you were given" and "never promise anything after this call" (2026-12-04, owner: "we should be able
+ * to hit 100%"): practice calls on the Website sales template failed 5–6 in 10 on the call model filling gaps
+ * (a call length, who rings from which number, "they'll answer that clearly", "the team will email you"). The old
+ * rule ended "If you don't know, say the team will follow up", which taught the follow-up promise itself. Replaying
+ * the nine bad turns 3 times each (apps/api/scripts/turn-replay.cjs): 25 of 27 replies failed before, 6 after
+ * (with the template describing its designer call). The receptionist case is the call-back rule's "isn't there".
+ */
 export function callInstructions(setup: CallSetup, position: Position, ahead?: Ahead | null, now = new Date()): string {
   const { flow, values, schema } = setup;
   const persona = fill(flow.prompt, values).trim();
@@ -257,8 +265,9 @@ You are speaking on a live phone call as ${values.agent}, the AI assistant for $
 - Keep each reply to one or two short sentences, then let them talk. One question at a time.
 - Plain spoken words only: no lists, no symbols, no markdown. Say times and prices the way people say them.
 - If they ask, you are an AI assistant, and the call is recorded. Never claim to be a person.
-- Never make up facts, prices or availability. If you don't know, say the team will follow up.
-- Never say something is booked, saved or sent unless a tool result told you it was.
+- Say only what you were given: these instructions, the workflow's lines, your documents and tool results. Never fill a gap with a guess, however likely it sounds: not a price, how long something takes, who will call or from which number, what a meeting will cover or what anyone will tell them there, how a confirmation arrives, or where their number came from. If you don't know, say so plainly ("I don't have that detail"), and if a call or meeting with the team is being set up, that they can ask it there.
+- Never promise anything after this call that no tool or instruction arranges: no emails, texts, information sent, follow-ups or anyone getting in touch, also when they turn you down. Everything said on this call is saved for the team, so "I'll note that" is true, but "they'll get back to you" is not. The one thing you can arrange is a call back at a time that suits them (see below). Never say something is booked, saved or sent unless a tool result told you it was.
+- Answer what they ask honestly, even when it's awkward ("Is this a sales call?" Yes, it is), then carry on.
 - ${callBackRule(setup.callBackBy === "campaign" ? "campaign" : "team")}`,
     `# This call
 - ${setup.direction === "inbound" ? "They called you." : "You called them."}

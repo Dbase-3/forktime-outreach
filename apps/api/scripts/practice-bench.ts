@@ -51,12 +51,17 @@ async function main() {
   const real = new Anthropic({ apiKey: evalKey() });
   // How long the agent's model takes per round (text only: no speech in or out), for a rough speed comparison.
   const agentMs: number[] = [];
+  // Every request the agent's side made and what came back (CAPTURE=1): replay one with new wording (scripts/turn-replay.cjs).
+  const requests: { params: unknown; content: unknown }[] = [];
   const client = {
     messages: {
       create: async (p: Anthropic.MessageCreateParamsNonStreaming, opts?: Anthropic.RequestOptions) => {
         const t = Date.now();
         const r = await real.messages.create(p, opts);
-        if (p.model === agentModel && p.tools?.length) agentMs.push(Date.now() - t);
+        if (p.model === agentModel && p.tools?.length) {
+          agentMs.push(Date.now() - t);
+          if (process.env.CAPTURE) requests.push({ params: p, content: r.content });
+        }
         track(p.model, r.usage);
         return r;
       },
@@ -99,7 +104,7 @@ async function main() {
     return r ? sum + (u.input * r[0] + u.output * r[1] + u.cacheWrite * r[2] + u.cacheRead * r[3]) / 1e6 : sum;
   }, 0);
   console.log(`cost about $${usd.toFixed(3)}${Object.keys(used).some((m) => !RATES[m]) ? " (some models have no rate here)" : ""}`);
-  fs.writeFileSync(outFile, JSON.stringify({ agentModel, passed, total: out.results.length, speed, used, ...out }, null, 2));
+  fs.writeFileSync(outFile, JSON.stringify({ agentModel, passed, total: out.results.length, speed, used, ...out, ...(requests.length ? { requests } : {}) }, null, 2));
 }
 
 main().catch((err) => {

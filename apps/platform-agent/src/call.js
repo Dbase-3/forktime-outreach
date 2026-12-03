@@ -667,7 +667,7 @@ class PlatformCall {
         execute: async ({ from }) => {
           try {
             const { text } = await this.api.freeTimes(/^\d{4}-\d{2}-\d{2}$/.test(from || "") ? from : undefined);
-            return `${text}\nOffer two or three of these in plain words (never read out the values in brackets).`;
+            return `${text}\nOffer two or three of these in plain words, each as a day and a time from this list ("Monday at 9 or Tuesday at 11"). Only days listed here are free: never offer another day, and never sum them up as a pattern of days and hours. Never read out the values in brackets.`;
           } catch (err) {
             this.log.warn(`[Call] check_times failed: ${err.message}`);
             return "The calendar can't be checked right now. Say the team will confirm a time with them.";

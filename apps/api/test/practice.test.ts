@@ -215,7 +215,7 @@ describe("practice calls: the call loop", () => {
     expect(systemText(seen.agent[0])).toContain("call check_times");
     expect(seen.agent[0].tools?.map((t) => t.name)).toEqual(["book_time", "cancel_booking", "check_times", "end_call", "find_booking", "move_booking", "skip_booking"]);
     expect(offered).toMatch(/^2026-12-04T/);
-    expect(call.transcript.some((l) => l.who === "action" && l.text.startsWith("Checked free times in Cal.com (Phoenix time): Friday 4 December at 9 am, Friday 4 December at 11 am"))).toBe(true);
+    expect(call.transcript.some((l) => l.who === "action" && /^Checked free times in Cal\.com \(Phoenix time(, \d+ minutes each)?\): Friday 4 December at 9 am, Friday 4 December at 11 am/.test(l.text))).toBe(true);
     expect(call.transcript.some((l) => l.who === "action" && l.text.startsWith("Booked in Cal.com: Friday 4 December at 9 am"))).toBe(true);
     expect(call.transcript.at(-1)).toEqual({ who: "agent", text: "You're all set. Bye!" });
     expect(call).toMatchObject({ outcome: "booked", ended: "workflow" });

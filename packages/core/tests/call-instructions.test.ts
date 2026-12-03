@@ -89,7 +89,8 @@ describe("the list of days uses the zone `today` was worked out in (review 2026-
 
 describe("who calls back when they ask (review 2026-12-02: only campaign calls book a call back)", () => {
   const OLD_RULE =
-    "If they're busy or ask you to call back (in any words: \"call me back in an hour\", \"I'm driving\", \"not a good time, try later\"), stop the workflow: don't ask its question, don't pitch. If they haven't said when, ask once when suits them. Then confirm the time in a few words (\"Sure, I'll call you back around 3:15\") and call end_call with outcome call_back_later and the time: call_back_in_minutes for a length of time (\"in an hour\" = 60), or call_back_at for a day or clock time (their time, worked out from \"Their time now\"). If they won't say a time, end with call_back_later and no time.";
+    // 2026-12-04: "or the person you need isn't there" added (a receptionist was promised the team would reach out).
+    "If they're busy, ask you to call back (in any words: \"call me back in an hour\", \"I'm driving\", \"not a good time, try later\"), or the person you need isn't there (a receptionist or someone else answers: ask when that person is free), stop the workflow: don't ask its question, don't pitch. If they haven't said when, ask once when suits them. Then confirm the time in a few words (\"Sure, I'll call you back around 3:15\") and call end_call with outcome call_back_later and the time: call_back_in_minutes for a length of time (\"in an hour\" = 60), or call_back_at for a day or clock time (their time, worked out from \"Their time now\"). If they won't say a time, end with call_back_later and no time.";
 
   it("a campaign call keeps the rule word for word: \"I'll call you back\"", () => {
     expect(CALL_BACK_RULE).toBe(OLD_RULE);

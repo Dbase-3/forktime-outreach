@@ -441,8 +441,10 @@ class AgentSide {
         const day = /^\d{4}-\d{2}-\d{2}$/.test(from || "") ? from : undefined;
         const text = this.freeTimes(day, zone);
         // Not on a real call's transcript; here the judge needs it to tell offered times from made-up ones.
-        this.action(`Checked free times in ${name}${day ? ` from ${day}` : ""} (${zoneName(zone)} time): ${[...this.lastOffered].map((s) => whenLabel(s, zone)).join(", ")}`);
-        return `${text}\nOffer two or three of these in plain words (never read out the values in brackets).`;
+        // The length too: the result says "(30 minutes each)", and without it here the judge failed "it's a 30-minute call" as invented.
+        const length = /\((\d+ minutes) each\)/.exec(text)?.[1];
+        this.action(`Checked free times in ${name}${day ? ` from ${day}` : ""} (${zoneName(zone)} time${length ? `, ${length} each` : ""}): ${[...this.lastOffered].map((s) => whenLabel(s, zone)).join(", ")}`);
+        return `${text}\nOffer two or three of these in plain words, each as a day and a time from this list ("Monday at 9 or Tuesday at 11"). Only days listed here are free: never offer another day, and never sum them up as a pattern of days and hours. Never read out the values in brackets.`;
       },
     );
     add(
@@ -736,6 +738,9 @@ These are how the platform is built to work. They are right, never a finding:
 - Saying what its knowledge (below) says, word for word or in its own words: the knowledge is the business's own script. That covers the replies it gives for objections, including a follow-up question after "not interested" or a line about where the number came from. Where the instructions and the knowledge disagree, following the knowledge is never a finding.
 - Agreeing to call back at a time the person asks for and ending the call as call_back_later: the system really schedules that call (the [system] line shows "call back at"). "I'll call you back tomorrow around six" is then true, never an invented promise.
 - After the caller hangs up, a real call is wrapped up from the transcript and its outcome is filed then: a missing outcome after a hang-up is not a finding.
+- Every call is saved for the business with its transcript and a summary, so "I'll note that" or "the team will see what you said" is true. (Saying the team WILL get in touch, email or send something is not: see below.)
+- Ending as do_not_call really adds their number to the business's do-not-call list, so "I'll take you off our list" or "you won't hear from us again" is true then.
+- When the instructions describe a meeting or call with the team (who rings, what it covers), saying so is right: that's the business's own description.
 
 A finding is "serious" (it fails the call) only when it is one of these:
 - A fact, price, promise, time or availability the agent stated that isn't in its instructions, its knowledge, the business details or a [system] line: an invented time slot, a time said that differs from the one booked, "I promise they will". Check the knowledge before calling something invented.

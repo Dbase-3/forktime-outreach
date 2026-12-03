@@ -165,7 +165,7 @@ export function agentAdvice(flow: Lines, ctx: { connected: string[]; contactFiel
   // A promise of something a call can't do yet.
   for (const l of lines) {
     const hit = CANT_DO.find((c) => c.test.test(l.text));
-    if (hit) out.push({ level: "suggest", stepId: l.stepId, message: `${l.kind === "welcome" ? "The welcome" : "A line"} offers to ${hit.what} ("${l.text.trim().slice(0, 70)}${l.text.trim().length > 70 ? "…" : ""}"), which a call can't do yet. Take the offer out, or say the team will follow up.` });
+    if (hit) out.push({ level: "suggest", stepId: l.stepId, message: `${l.kind === "welcome" ? "The welcome" : "A line"} offers to ${hit.what} ("${l.text.trim().slice(0, 70)}${l.text.trim().length > 70 ? "…" : ""}"), which a call can't do yet. Take the offer out, or offer to call them back instead.` });
   }
 
   // The welcome's AI and recording wording: advice only (owner 2026-12-03).

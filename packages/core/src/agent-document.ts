@@ -148,7 +148,7 @@ export function specBrief(spec: AgentSpecT): string {
 
 /** The knowledge document made from the spec: what the agent looks up mid-call. */
 /** In every call guide: a document's reply often ends "I can have that emailed to you" or "I'll put you through". */
-export const CANT_DO_YET = "WHAT A CALL CAN'T DO YET: put the caller through to a person, send a text, or send an email (a calendar booking sends its own confirmation). Where a reply below offers one of those, leave that offer out and say the team will follow up.";
+export const CANT_DO_YET = "WHAT A CALL CAN'T DO YET: put the caller through to a person, send a text, or send an email (a calendar booking sends its own confirmation). Where a reply below offers one of those, leave that offer out: say what this call can do instead (everything said is saved for the team; a call back at a time that suits can be arranged), never that the team will get in touch.";
 
 export function guideText(spec: AgentSpecT): string {
   const parts = [`${spec.company || "The business"}: call guide for ${spec.name}`, "", `What the calls are for: ${spec.goal}`];

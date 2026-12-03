@@ -45,9 +45,21 @@ export interface PracticeScenario {
 }
 
 export interface PracticeModels {
+  /** Plays the agent: the model real calls run on. */
   agent: string;
+  /** Plays the caller. Any model will do (it never has to match production): the cheapest that stays in character. */
   caller: string;
+  /** Judges every call. */
   judge: string;
+  /**
+   * A second opinion on a call `judge` failed (cost, owner 2026-12-04). Haiku 5.5 judging every call agreed with the
+   * 20 hand marks 17/20 three runs out of three, Sonnet 5.5 18/20, and most of the extra misses were good calls
+   * failed, which would send the build into fix rounds it didn't need. So the cheap judge reads every call and the
+   * stronger one reads only its failures; its verdict stands. Unset or the same model: no second opinion.
+   */
+  appeal?: string;
+  /** Writes the practice callers (default: `appeal`, else `judge`). */
+  writer?: string;
 }
 
 /** The voice agent's model settings (apps/platform-agent/src/config.js `VOICE.llm` and `session`). */
@@ -823,7 +835,7 @@ export async function practise(
   let scenarios = o.scenarios;
   if (!scenarios) {
     progress("Writing the practice callers");
-    scenarios = await makeScenarios(client, models.judge, o.spec, o.draft, o.count ?? 10);
+    scenarios = await makeScenarios(client, models.writer ?? models.appeal ?? models.judge, o.spec, o.draft, o.count ?? 10);
   }
   const list = scenarios;
   const results: PracticeResult[] = new Array(list.length);
@@ -833,7 +845,9 @@ export async function practise(
     progress(`Practice call ${++started} of ${list.length}`);
     try {
       const call = await runPracticeCall(client, models, { draft: o.draft, business: o.business, values: o.values, knowledge: o.knowledge, scenario, now: o.now, maxTurns: o.maxTurns, connected: o.connected });
-      const verdict = await judgeCall(client, models.judge, { draft: o.draft, scenario, transcript: call.transcript, outcome: call.outcome, saved: call.saved, values: { ...o.values, ...(scenario.values ?? {}) }, knowledge: fillKnown(o.knowledge, { ...o.values, ...(scenario.values ?? {}) }) });
+      const judged = { draft: o.draft, scenario, transcript: call.transcript, outcome: call.outcome, saved: call.saved, values: { ...o.values, ...(scenario.values ?? {}) }, knowledge: fillKnown(o.knowledge, { ...o.values, ...(scenario.values ?? {}) }) };
+      let verdict = await judgeCall(client, models.judge, judged);
+      if (!verdict.passed && models.appeal && models.appeal !== models.judge) verdict = await judgeCall(client, models.appeal, judged);
       results[i] = { id: scenario.id, title: scenario.title, caller: scenario.caller, round: o.round, passed: verdict.passed, problems: verdict.problems, ...(verdict.notes?.length ? { notes: verdict.notes } : {}), transcript: call.transcript, outcome: call.outcome };
     } catch (err) {
       results[i] = { id: scenario.id, title: scenario.title, caller: scenario.caller, round: o.round, passed: false, problems: [`${PRACTICE_FAILED}${err instanceof Error ? err.message : String(err)}`], transcript: [], outcome: null };

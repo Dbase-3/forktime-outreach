@@ -24,6 +24,9 @@ const EnvSchema = z.object({
   DOCUMENT_MODEL: z.string().default("claude-opus-5-5"),
   /** The agent's side of practice calls: the model real calls run on (apps/platform-agent config). */
   PRACTICE_AGENT_MODEL: z.string().default("claude-haiku-4-5"),
+  /** Practice callers and the first judge (cost, 2026-12-04: a tenth of Haiku 4.5's price); BUILDER_MODEL re-checks the calls it fails. */
+  PRACTICE_CALLER_MODEL: z.string().default("claude-haiku-5-5"),
+  PRACTICE_JUDGE_MODEL: z.string().default("claude-haiku-5-5"),
   /** Document builds and practice runs a workspace may start in any 24 hours (each is about $2 of AI). */
   BUILDS_PER_DAY: z.coerce.number().int().min(1).default(10),
   BUILDER_MODEL: z.string().default("claude-sonnet-5-5"), // matched Opus on real edits at half the price (2026-11-27); Haiku missed workflow logic

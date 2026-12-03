@@ -108,7 +108,7 @@ export class DocumentBuilder implements OnModuleInit {
   }
 
   private get models(): PracticeModels {
-    return { agent: this.env.PRACTICE_AGENT_MODEL, caller: this.env.PRACTICE_AGENT_MODEL, judge: this.env.BUILDER_MODEL };
+    return { agent: this.env.PRACTICE_AGENT_MODEL, caller: this.env.PRACTICE_CALLER_MODEL, judge: this.env.PRACTICE_JUDGE_MODEL, appeal: this.env.BUILDER_MODEL, writer: this.env.BUILDER_MODEL };
   }
 
   /** A document's text → a build (the job does the rest). Counts as several AI builds on the free plan. */

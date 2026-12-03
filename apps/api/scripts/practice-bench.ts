@@ -18,8 +18,10 @@ import { businessOf } from "@outreach/core/variables";
 import { practise, type PracticeScenario } from "../src/modules/builder/practice";
 
 const API_DIR = path.resolve(process.env.API_DIR || process.cwd());
-const CALLER = "claude-haiku-4-5";
-const JUDGE = "claude-sonnet-5-5"; // the builds' judge (BUILDER_MODEL)
+// The builds' defaults (env.ts): callers and first judge on Haiku 5.5, Sonnet 5.5 re-checking failures and writing callers.
+const CALLER = process.env.CALLER_MODEL || "claude-haiku-5-5";
+const JUDGE = process.env.JUDGE_MODEL || "claude-haiku-5-5";
+const APPEAL = process.env.APPEAL_MODEL ?? "claude-sonnet-5-5"; // "" = no second opinion
 
 function evalKey(): string {
   const line = fs.readFileSync(path.join(API_DIR, ".env"), "utf8").split("\n").find((l) => l.startsWith("ANTHROPIC_API_KEY_EVAL="));
@@ -68,7 +70,7 @@ async function main() {
   const today = new Intl.DateTimeFormat("en-AU", { timeZone: zone, weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date()).replace(",", "");
   const values: Record<string, string> = { agent: draft.agent.name, business, today, ...Object.fromEntries((draft.facts ?? []).map((f) => [f.key, f.value || `[${f.label}]`])) };
   const t0 = Date.now();
-  const out = await practise(client, { agent: agentModel, caller: CALLER, judge: JUDGE }, {
+  const out = await practise(client, { agent: agentModel, caller: CALLER, judge: JUDGE, appeal: APPEAL || undefined, writer: "claude-sonnet-5-5" }, {
     spec: input.spec ?? null,
     draft,
     business,
@@ -86,6 +88,17 @@ async function main() {
   for (const r of out.results) console.log(`- ${r.id} ${r.passed ? "PASS" : "FAIL"} ${r.title} (outcome ${r.outcome ?? "none"})${r.problems.map((p) => `\n    * ${p}`).join("")}`);
   console.log(`\n${agentModel}: ${passed} of ${out.results.length} passed · ${((Date.now() - t0) / 1000).toFixed(0)} s · agent model round: median ${speed.medianMs} ms, p90 ${speed.p90Ms} ms`);
   console.log(JSON.stringify(used));
+  // Standard rates per million tokens (platform.claude.com pricing, read 2026-12-04; Haiku 5.5 = prompts under 100k).
+  const RATES: Record<string, [number, number, number, number]> = {
+    "claude-haiku-4-5": [1, 5, 1.25, 0.1],
+    "claude-haiku-5-5": [0.1, 0.5, 0.125, 0.01],
+    "claude-sonnet-5-5": [2, 10, 2.5, 0.1],
+  };
+  const usd = Object.entries(used).reduce((sum, [m, u]) => {
+    const r = RATES[m];
+    return r ? sum + (u.input * r[0] + u.output * r[1] + u.cacheWrite * r[2] + u.cacheRead * r[3]) / 1e6 : sum;
+  }, 0);
+  console.log(`cost about $${usd.toFixed(3)}${Object.keys(used).some((m) => !RATES[m]) ? " (some models have no rate here)" : ""}`);
   fs.writeFileSync(outFile, JSON.stringify({ agentModel, passed, total: out.results.length, speed, used, ...out }, null, 2));
 }
 

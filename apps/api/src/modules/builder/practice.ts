@@ -524,12 +524,15 @@ class AgentSide {
     this.saved[field] = checked.value;
     this.values[field] = checked.value;
     this.action(`Saved ${def.label.toLowerCase() || field}: ${checked.value}`);
-    if (def.from !== "step") return `Saved ${field}. Carry on where you were.`;
+    // As on a real call (call.js `note`): one question, then wait. A reply that has already asked the caller
+    // something gets no second round.
+    const asked = /[?？؟]/.test(this.replyText);
+    if (def.from !== "step") return asked ? undefined : `Saved ${field}. Carry on where you were.`;
     const ahead = this.ahead;
     const result = this.advance(`Saved ${field} = ${checked.value}.`);
     const known = ahead && ahead.field === field ? ahead.cases.find((c) => c.when === checked.value || c.when === "any answer") : undefined;
     const oneRound = result !== undefined && known && known.then.kind === "ask" && askedInReply(this.replyText, known.then.question);
-    return oneRound ? undefined : result;
+    return oneRound || asked ? undefined : result;
   }
 
   /** Walk the workflow on from here: run actions in code, stop at a question or the ending (call.js `advance`). */

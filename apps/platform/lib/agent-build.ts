@@ -167,13 +167,13 @@ export function fixAllText(results: PracticeResult[]): string {
   return [head, ...failed.map((r, i) => clip(`${i + 1}. "${callName(r)}": ${wentWrong(r)}`, each))].join("\n");
 }
 
-export type GoLiveStep = { id: "details" | "practice" | "campaign" | "live"; title: string; detail: string; done: boolean };
+export type GoLiveStep = { id: "details" | "connect" | "practice" | "campaign" | "live"; title: string; detail: string; done: boolean };
 
 /**
  * "Steps to go live": what's left between this report and a live agent. A step that doesn't apply isn't listed
  * (no blanks, no practice calls, an agent that only answers calls).
  */
-export function goLiveSteps(input: { report: BuildReport; facts: AgentFact[] | undefined; makesCalls: boolean; campaignStarted: boolean; live: boolean }): GoLiveStep[] {
+export function goLiveSteps(input: { report: BuildReport; facts: AgentFact[] | undefined; makesCalls: boolean; campaignStarted: boolean; live: boolean; notConnected?: string[] }): GoLiveStep[] {
   const { report } = input;
   const steps: GoLiveStep[] = [];
   if (report.fillIn.length > 0) {
@@ -182,6 +182,9 @@ export function goLiveSteps(input: { report: BuildReport; facts: AgentFact[] | u
     const detail = left.length === 0 ? "All filled in" : needed > 0 && needed < left.length ? `${left.length} left, ${needed} needed to go live` : `${left.length} left`;
     steps.push({ id: "details", title: "Fill in your details", detail, done: left.length === 0 });
   }
+  // A tool the agent uses that isn't connected (a calendar for its booking step): until it is, calls skip that part.
+  const tools = [...new Set(input.notConnected ?? [])];
+  if (tools.length) steps.push({ id: "connect", title: `Connect ${tools.join(" and ")}`, detail: "The agent uses it on calls. Until it's connected, calls skip that part (a booking isn't made).", done: false });
   if (report.practice && report.practice.total > 0) {
     const failed = finalCalls(report.practice.results).failed.length;
     steps.push({ id: "practice", title: "Look at the practice calls", detail: failed ? `${failed} to look at` : "All of them went well", done: failed === 0 });

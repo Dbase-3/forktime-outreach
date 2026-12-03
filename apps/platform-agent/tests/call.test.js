@@ -59,6 +59,26 @@ describe("the workflow on a call", () => {
     expect(call.note("mood", "Pretty happy")).toBe("Saved mood. Carry on where you were.");
     expect(call.position.next.kind).toBe("ask");
   });
+
+  // Owner's test call 2026-12-03: "…Have you got thirty seconds?" and, at once, "Let me ask that properly: are you
+  // the owner?" The second line was a second model round, started by the result of noting something overheard.
+  it("one question, then wait: a reply that already asked something gets no second round", () => {
+    const { call, reports } = makeCall();
+    // Something overheard, noted in a reply that asked the next question: nothing comes back, the call waits.
+    call.replyText = "Great. All good so far?";
+    expect(call.note("mood", "Pretty happy")).toBeUndefined();
+    expect(reports).toContainEqual({ type: "saved", field: "mood", value: "Pretty happy" });
+    // The same when it noted a workflow answer but asked something of its own (a confirmation): they answer that
+    // first. The workflow has still moved on, so the next turn's instructions hold the next line.
+    call.replyText = "Oh no. So something's not right with it?";
+    expect(call.note("all_good", "nah not really")).toBeUndefined();
+    expect(call.instructions()).toMatch(/Right now: Ask: "What's wrong\?"/);
+    // A reply that only acknowledged (or said nothing) still gets its next line.
+    const quiet = makeCall().call;
+    quiet.replyText = "Got it.";
+    expect(quiet.note("mood", "Pretty happy")).toBe("Saved mood. Carry on where you were.");
+    expect(quiet.note("all_good", "no")).toMatch(/^Saved all_good = No\. Then ask: "What's wrong\?"/);
+  });
 });
 
 describe("integrations that aren't connected", () => {

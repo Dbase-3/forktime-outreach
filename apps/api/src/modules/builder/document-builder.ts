@@ -13,7 +13,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { Types } from "mongoose";
 import { z } from "zod";
-import { agentAdvice, factKeysUsed } from "@outreach/core/agent-advice";
+import { agentAdvice, factKeysUsed, unaskedDecisions } from "@outreach/core/agent-advice";
 import { builderContext } from "@outreach/core/agent-builder";
 import { DOCUMENT_BUILD_AI_USES, type AgentBuildOut, type BuildReport, type BuildStage, type FillIn, type PracticeResult } from "@outreach/core/agent-build";
 import { AgentDraft as DraftShape, DRAFT_SYSTEM, applyDraft, draftUserMessage, fieldKey } from "@outreach/core/agent-draft";
@@ -389,6 +389,9 @@ export class DocumentBuilder implements OnModuleInit {
     // Advice the AI can act on (not filling in facts: that's the owner's).
     for (const a of agentAdvice(draft, { connected, contactFields: defs.map((d) => d.key) })) if (!/^Fill in /.test(a.message) && !/welcome doesn't say/.test(a.message)) gaps.push({ what: a.message, fix: "Change it as the message says." });
     for (const i of flowIssues(draft, [...defs.map((d) => ({ key: d.key, type: d.type })), "name", "phone"], connected)) if (!/^Connect /.test(i.message)) gaps.push({ what: i.message, fix: "Fix the workflow." });
+    // A decision on something only listened for never fires (the answer comes as the reply to the welcome's own
+    // question, which nothing ties to that field).
+    for (const field of unaskedDecisions(draft, defs.map((d) => d.key))) gaps.push({ what: `The workflow decides on "${field}", but no step asks for it, so that decision can't work.`, fix: `Add an Ask step for it right before the decision, with its own field "${field}" (a choice with the values the decisions check). If the welcome already ends with that question, keep the welcome and word the Ask the same way, so the reply to the welcome is saved as its answer.` });
     if (spec) {
       const res = await this.client().beta.messages.parse({
         model: this.env.BUILDER_MODEL,

@@ -42,6 +42,27 @@ export function factKeysUsed(flow: Lines, alsoIn: string[] = []): Set<string> {
   return used;
 }
 
+/**
+ * Decisions that check a field no Ask step saves (it is only "listened for"): the answer usually comes as the reply
+ * to the welcome's own question, which nothing ties to that field, so the decision never fires (owner's test call
+ * 2026-12-03: the flow branched on person_reached, the model saved "role", and the gatekeeper branch was dead).
+ */
+export function unaskedDecisions(flow: Pick<Flow, "steps">, known: string[] = []): string[] {
+  const asked = new Set<string>(["booked", "booked_time", ...known]);
+  const decided = new Set<string>();
+  const walk = (steps: Step[]) =>
+    steps.forEach((s) => {
+      if (s.kind === "ask" && s.field) asked.add(s.field);
+      if (s.kind === "branch") {
+        if (s.condition?.field) decided.add(s.condition.field);
+        walk(s.yes);
+        walk(s.no);
+      }
+    });
+  walk(flow.steps);
+  return [...decided].filter((f) => !asked.has(f));
+}
+
 // A line that promises what a call can't do yet (2026-12-03: a built agent asked "Is it OK if we text you a
 // confirmation?"). Emails are only caught as a promise to send one: asking for an email for a booking is fine.
 const CANT_DO: { what: string; test: RegExp }[] = [
@@ -53,6 +74,36 @@ const CANT_DO: { what: string; test: RegExp }[] = [
 const words = (t: string) => t.trim().split(/\s+/).filter(Boolean).length;
 // About 2.6 spoken words a second: 60 words is a little over 20 seconds without a pause.
 const LONG_LINE_WORDS = 60;
+// Say, Say, Ask in a row is heard as one turn: over about 30 seconds the person has stopped listening.
+const LONG_RUN_WORDS = 75;
+
+/** Runs of lines said in one go: consecutive Say steps and the Ask (or End) that follows them. */
+function spokenRuns(steps: Step[]): { text: string; stepId: string }[][] {
+  const runs: { text: string; stepId: string }[][] = [];
+  const walk = (list: Step[]) => {
+    let run: { text: string; stepId: string }[] = [];
+    const close = () => {
+      if (run.length) runs.push(run);
+      run = [];
+    };
+    for (const s of list) {
+      if (s.kind === "say") run.push({ text: s.text, stepId: s.id });
+      else if (s.kind === "ask" || s.kind === "end") {
+        run.push({ text: s.kind === "ask" ? s.question : s.text, stepId: s.id });
+        close();
+      } else {
+        close();
+        if (s.kind === "branch") {
+          walk(s.yes);
+          walk(s.no);
+        }
+      }
+    }
+    close();
+  };
+  walk(steps);
+  return runs;
+}
 const CLAIMS_BOOKED = /\b(you'?re|you are|you'?ve been|we'?ve|i'?ve|it'?s|that'?s|all)\s+(now\s+)?(booked|scheduled|confirmed)\b|\bbooking (is )?confirmed\b/i;
 
 function hasBookStep(steps: Step[], connected: Set<string>): { any: boolean; live: boolean } {
@@ -97,6 +148,13 @@ export function agentAdvice(flow: Lines, ctx: { connected: string[]; contactFiel
 
   // Long lines: callers drift off or talk over them.
   for (const l of lines) if (words(l.text) > LONG_LINE_WORDS) out.push({ level: "suggest", stepId: l.stepId, message: `${l.kind === "welcome" ? "The welcome" : "A line"} runs about ${Math.round(words(l.text) / 2.6)} seconds. Split it, or leave a question for them halfway.` });
+
+  // Lines said one after another with no question between: together they are one long speech.
+  for (const run of spokenRuns(flow.steps)) {
+    const total = run.reduce((n, s) => n + words(s.text), 0);
+    if (run.length > 1 && total > LONG_RUN_WORDS && !run.some((s) => words(s.text) > LONG_LINE_WORDS))
+      out.push({ level: "suggest", stepId: run[0].stepId, message: `${run.length} lines are said one after another with no pause for the person (about ${Math.round(total / 2.6)} seconds: "${run[0].text.trim().slice(0, 50)}…"). Shorten them, or put a question between so they can answer.` });
+  }
 
   // "You're booked" with no booking that can really happen.
   const book = hasBookStep(flow.steps, new Set(ctx.connected));

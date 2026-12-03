@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentAdvice, factKeysUsed } from "../src/agent-advice";
+import { agentAdvice, factKeysUsed, unaskedDecisions } from "../src/agent-advice";
 import { specBrief, guideText, notSupportedOf, insteadOf, campaignRulesOf, withFactKeys, type AgentSpecT } from "../src/agent-document";
 import { fill, fillKnown, FACT_NOT_SET } from "../src/variables";
 import type { Step } from "../src/types";
@@ -145,5 +145,29 @@ describe("from the first production build (2026-12-03)", () => {
     expect(s.facts.map((f) => f.key)).toEqual(["voucher_type"]);
     expect(s.objections[0].answer).toBe("A {voucher_type} within a week, or a {voucher_type}.");
     expect([...factKeysUsed({ greeting: "Hi", prompt: "", steps: [], facts: [{ key: "voucher_type", label: "V", value: "" }] }, [guideText(s)])]).toEqual(["voucher_type"]);
+  });
+});
+
+describe("from the owner's first test call on a built agent (2026-12-03)", () => {
+  it("a decision on something no step asks is found (it can never fire)", () => {
+    const steps = [
+      { id: "b1", kind: "branch", condition: { field: "person_reached", op: "any_of", value: "Someone else does" }, yes: [{ id: "a1", kind: "ask", field: "contact_name", question: "Who looks after it?", answerType: "text" }], no: [] },
+      { id: "a2", kind: "ask", field: "good_time", question: "Have you got thirty seconds?", answerType: "yesno" },
+      { id: "b2", kind: "branch", condition: { field: "good_time", op: "is_no" }, yes: [], no: [] },
+      { id: "k", kind: "action", action: "book", detail: "" },
+      { id: "b3", kind: "branch", condition: { field: "booked", op: "is_yes" }, yes: [], no: [] },
+      { id: "b4", kind: "branch", condition: { field: "city", op: "is", value: "Mesa" }, yes: [], no: [] },
+    ] as unknown as Step[];
+    expect(unaskedDecisions({ steps }, ["city"])).toEqual(["person_reached"]);
+  });
+
+  it("lines said back to back with no question between are flagged as one long speech", () => {
+    const long = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join(" ");
+    const flow = (steps: Step[]) => ({ greeting: "Hi, I'm an AI assistant. This call is recorded.", prompt: "", steps });
+    const run = [{ id: "s1", kind: "say", text: long(40) }, { id: "s2", kind: "say", text: long(40) }, { id: "q", kind: "ask", field: "x", question: "Who are you with?", answerType: "text" }] as unknown as Step[];
+    const hits = agentAdvice(flow(run), { connected: [], contactFields: [] }).filter((a) => /one after another/.test(a.message));
+    expect(hits.map((h) => [h.stepId, /3 lines/.test(h.message)])).toEqual([["s1", true]]);
+    const fine = [{ id: "s1", kind: "say", text: long(30) }, { id: "q", kind: "ask", field: "x", question: "Who are you with?", answerType: "text" }, { id: "s2", kind: "say", text: long(40) }, { id: "q2", kind: "ask", field: "y", question: "OK?", answerType: "yesno" }] as unknown as Step[];
+    expect(agentAdvice(flow(fine), { connected: [], contactFields: [] }).some((a) => /one after another/.test(a.message))).toBe(false);
   });
 });

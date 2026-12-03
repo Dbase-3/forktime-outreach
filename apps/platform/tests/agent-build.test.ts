@@ -208,6 +208,11 @@ describe("the finished report", () => {
     expect(done.map((s) => s.detail)).toEqual(["All filled in", "All of them went well", "The campaign has started", "It's live"]);
   });
 
+  it("asks to connect a tool the agent uses (the booking was skipped on the owner's test call: Cal.com wasn't connected)", () => {
+    const steps = goLiveSteps({ report: report(), facts: [], makesCalls: false, campaignStarted: false, live: false, notConnected: ["Cal.com", "Cal.com"] });
+    expect(steps.map((s) => [s.id, s.title, s.done])).toEqual([["connect", "Connect Cal.com", false], ["live", "Go live", false]]);
+  });
+
   it("leaves out steps that don't apply (no blanks, no practice calls, an agent that only answers)", () => {
     expect(goLiveSteps({ report: report(), facts: [], makesCalls: false, campaignStarted: false, live: false }).map((s) => s.id)).toEqual(["live"]);
     expect(goLiveSteps({ report: report({ fillIn: [{ key: "abn", label: "ABN", why: "" }] }), facts: [fact("abn")], makesCalls: false, campaignStarted: false, live: false }).map((s) => [s.id, s.detail])).toEqual([["details", "1 left"], ["live", "Give it a phone number and put it live"]]);

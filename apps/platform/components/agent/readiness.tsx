@@ -13,7 +13,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClipboardCheck, Loader2, Play } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BUILDING_MESSAGE, type BuildReport } from "@outreach/core/agent-build";
+import { missingIntegrations } from "@outreach/core/connections";
 import type { Flow } from "@outreach/core/types";
+import { useRouter } from "next/navigation";
 import { practiseAgent, refreshAgent } from "@/lib/actions";
 import { buildFinished, goLiveSteps, type GoLiveStep } from "@/lib/agent-build";
 import { ApiError } from "@/lib/api";
@@ -47,9 +49,12 @@ export function ReadinessReport({ report, flow, layout, locked, onFix, onGoLive,
   const doc = report.knowledgeId ? app.knowledge.find((d) => d.id === report.knowledgeId) : undefined;
   const campaign = report.campaignId ? app.campaigns.find((c) => c.id === report.campaignId) : undefined;
   const makesCalls = Boolean(report.campaignId || report.campaign); // the build makes a campaign for agents that make calls
-  const steps = goLiveSteps({ report, facts: flow?.facts, makesCalls, campaignStarted: Boolean(campaign && campaign.status !== "draft"), live: flow?.status === "live" });
+  const notConnected = flow ? missingIntegrations(flow, app.integrations.filter((i) => i.connected).map((i) => i.id)).map((m) => m.name) : [];
+  const steps = goLiveSteps({ report, facts: flow?.facts, makesCalls, campaignStarted: Boolean(campaign && campaign.status !== "draft"), live: flow?.status === "live", notConnected });
+  const router = useRouter();
   const onStep = (id: GoLiveStep["id"]) => {
     if (id === "live") return onGoLive();
+    if (id === "connect") return router.push("/integrations");
     document.getElementById(`report-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 

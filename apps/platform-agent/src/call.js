@@ -24,6 +24,11 @@ const { wrapUp, callBackOf } = require("./wrapup");
 const { asksForPhoneNumber, isIncompletePhoneReply } = require("./phone-input");
 const { troubleLines } = require("./model-trouble");
 
+/** Whether what the agent has said in this reply already asks the caller something (any script's question mark). Pure. */
+function alreadyAsked(reply) {
+  return /[?？؟]/.test(reply || "");
+}
+
 /** Whether `identity` is still in the room (a room without a participant list, as in tests, counts as yes). Pure. */
 function stillInRoom(room, identity) {
   const people = room && room.remoteParticipants;
@@ -729,15 +734,22 @@ class PlatformCall {
     this.values[field] = checked.value;
     this.api.report({ type: "saved", field, value: checked.value });
     const isWorkflowField = def.from === "step";
-    if (!isWorkflowField) return `Saved ${field}. Carry on where you were.`;
+    // One question, then wait (owner's test call 2026-12-03: "the agent asks something and then continues speaking").
+    // A tool result makes the model speak again. If this reply has already asked the caller something, a second
+    // round would talk over their chance to answer ("…Have you got thirty seconds?" then at once "Let me ask that
+    // properly: are you the owner?"), so nothing comes back and the call waits for them.
+    const asked = alreadyAsked(this.replyText);
+    if (!isWorkflowField) return asked ? undefined : `Saved ${field}. Carry on where you were.`;
     const ahead = this.ahead;
     const result = this.advance(`Saved ${field} = ${checked.value}.`);
     // The model already asked the next question in this reply (it was shown ahead): nothing more to say,
     // so no second model round. If it only noted, the result tells it what to say, as before.
     const known = ahead && ahead.field === field && ahead.cases.find((c) => c.when === checked.value || c.when === "any answer");
     const oneRound = result !== undefined && known && known.then.kind === "ask" && askedInReply(this.replyText, known.then.question);
-    if (process.env.PLATFORM_METRICS) this.log.log(`[Note] ${field}=${checked.value} ${oneRound ? "one round" : result === undefined ? "ending" : "second round"} (said: ${JSON.stringify(this.replyText.slice(0, 80))})`);
-    return oneRound ? undefined : result;
+    if (process.env.PLATFORM_METRICS) this.log.log(`[Note] ${field}=${checked.value} ${oneRound ? "one round" : result === undefined ? "ending" : asked ? "waits (already asked something)" : "second round"} (said: ${JSON.stringify(this.replyText.slice(0, 80))})`);
+    // The same when it asked something other than the next workflow question (a confirmation, its own wording the
+    // check above didn't recognise): they answer that first; the next turn's instructions hold the workflow's line.
+    return oneRound || asked ? undefined : result;
   }
 
   /** Walk the workflow on from here: run actions in code, stop at a question or the ending. */

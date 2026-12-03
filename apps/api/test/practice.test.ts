@@ -209,6 +209,12 @@ describe("practice calls: the call loop", () => {
           return [say("I've got a few times. Does Thursday at 9 suit?")];
         },
         () => [tool("book_time", { start: offered, name: "Sam Lee" })],
+        // The one reply between the booking and the closing line (no tools): here, nothing left to answer.
+        (r) => {
+          expect(r.tool_choice).toEqual({ type: "none" });
+          expect(String(toolResults(r).at(-1)?.content)).toMatch(/The system says the goodbye next/);
+          return [];
+        },
       ],
     });
     const call = await runPracticeCall(client, MODELS, { draft: draft({ steps }), ...base });

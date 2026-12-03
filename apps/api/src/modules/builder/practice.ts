@@ -21,7 +21,7 @@ import type { PracticeLine, PracticeResult } from "@outreach/core/agent-build";
 import { specBrief, type AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { dataSchema, type SchemaField } from "@outreach/core/agent-data";
-import { BOOK_NOW, callInstructions, callOutcomes, knownDetailsCheck, noteValue, type CallSetup } from "@outreach/core/call-instructions";
+import { ANSWER_AFTER_BOOKING, BOOK_NOW, callInstructions, callOutcomes, knownDetailsCheck, noteValue, type CallSetup } from "@outreach/core/call-instructions";
 import { answerFormat, askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
 import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
@@ -282,7 +282,7 @@ function namedIntegrations(draft: AgentDraft): string[] {
 }
 
 type Outcome = { outcome: string; summary: string | null };
-type Pending = { goodbye: string; how: "workflow" | "end_call" };
+type Pending = { goodbye: string; how: "workflow" | "end_call"; afterReply?: boolean };
 export type PracticeEnd = "workflow" | "end_call" | "hung_up" | "turn_cap";
 
 interface CallOptions {
@@ -461,7 +461,11 @@ class AgentSide {
         const when = whenLabel(start, zone);
         this.action(`Booked in ${name}: ${when} (${PRACTICE_NOTE})`);
         const then = this.finishBookingStep(`Booked: ${when}.`, true, when);
-        if (then === undefined) return undefined; // the workflow ends: its closing line is spoken for you
+        if (then === undefined) {
+          // The workflow ends: one reply first (anything they asked), then the closing line (call.js does the same).
+          if (this.pending) this.pending.afterReply = true;
+          return ANSWER_AFTER_BOOKING;
+        }
         return then || `Booked: ${when}. Tell them it's booked, in a few words, then carry on.`;
       },
     );
@@ -602,8 +606,9 @@ class AgentSide {
   async turn(): Promise<void> {
     const { defs, run } = this.tools();
     const system = this.current; // the turn's instructions: a later round in the same turn still sees these
+    let answering = false; // the one reply between a booking and the closing line: no tools, then the goodbye
     for (let step = 1; ; step++) {
-      const lastRound = step > MAX_TOOL_STEPS + 1;
+      const lastRound = step > MAX_TOOL_STEPS + 1 || answering;
       // Older models get temperature 0.4, as on calls. The call's LiveKit plugin (SDK 0.33) sends API version
       // 2023-06-01; this SDK sends 2026-10-21, which refuses temperature on every model: so this request keeps 2023-06-01.
       const sampled = !isClaude5(this.model);
@@ -626,6 +631,7 @@ class AgentSide {
         this.items.push({ type: "message", role: "assistant", text });
       }
       const uses = res.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
+      if (answering) return this.hangUp();
       if (!uses.length) return;
       const outputs: { id: string; output: string | undefined; isError: boolean }[] = [];
       for (const use of uses) {
@@ -639,6 +645,10 @@ class AgentSide {
       }
       for (const use of uses) this.items.push({ type: "call", id: use.id || `t${++this.toolCount}`, name: use.name, input: use.input });
       for (const o of outputs) this.items.push({ type: "output", id: o.id, output: o.output === undefined ? "" : JSON.stringify(o.output), isError: o.isError });
+      if (this.pending?.afterReply) {
+        answering = true;
+        continue;
+      }
       if (this.pending) return this.hangUp();
       if (outputs.every((o) => o.output === undefined)) return; // nothing returned: no second round
       if (lastRound) return;

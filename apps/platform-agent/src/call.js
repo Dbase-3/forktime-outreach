@@ -9,7 +9,7 @@ const fishaudio = require("@livekit/agents-plugin-fishaudio");
 const soniox = require("@livekit/agents-plugin-soniox");
 const { z } = require("zod");
 const { nextStep, answerFormat, lookahead, askedInReply } = require("@outreach/core/workflow-run");
-const { callInstructions, noteValue, BOOK_NOW, knownDetailsCheck } = require("@outreach/core/call-instructions");
+const { callInstructions, noteValue, BOOK_NOW, ANSWER_AFTER_BOOKING, knownDetailsCheck } = require("@outreach/core/call-instructions");
 const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
@@ -696,7 +696,12 @@ class PlatformCall {
               this.api.report({ type: "line", line: { who: "action", text: `Booked in ${name}: ${res.when}${cfg.test ? " (test call, really booked)" : ""}`, at: Math.round(this.secondsIn()) } });
               this.api.report({ type: "action", action: "booked" });
               const then = this.finishBookingStep(`Booked: ${res.when}.`, true, res.when);
-              if (then === undefined) return undefined; // the workflow ends: its closing line is spoken for you
+              if (then === undefined) {
+                // The workflow ends. One reply first, for anything they asked while agreeing the time (owner
+                // 2026-12-04: it was never answered), then runPending says the closing line.
+                if (this.pending) this.pending.afterReply = true;
+                return ANSWER_AFTER_BOOKING;
+              }
               return then || `Booked: ${res.when}. Tell them it's booked, in a few words, then carry on.`;
             })(),
           ),
@@ -820,6 +825,13 @@ class PlatformCall {
     const action = this.pending;
     if (!action || action.running || this.ended) return;
     action.running = true;
+    if (action.afterReply) {
+      // book_time's result gave the model one more reply (an answer to anything they asked): let it be thought of
+      // and spoken before the closing line. What they say meanwhile goes on the transcript unanswered.
+      this.hangingUp = true;
+      await sleep(400);
+      for (let waited = 0; this.agentState !== "listening" && waited < 15_000; waited += 100) await sleep(100);
+    }
     await sleep(200);
     for (let waited = 0; this.agentState === "speaking" && waited < 10_000; waited += 100) await sleep(100);
     if (this.ended) return;

@@ -142,11 +142,32 @@ describe("booking into a connected calendar", () => {
     const { call, reports } = calendarCall(async (b) => ({ ok: true, when: "Wednesday 2 December at 9 am", text: "Booked", got: b }));
     call.note("wants", "yes");
     const out = await call.calendarTools().book_time.execute({ start: "2026-12-02T09:00:00.000+11:00", name: "Ann Lee" }, {});
-    expect(out).toBeUndefined();
-    expect(call.pending).toEqual({ type: "end", goodbye: "All set, bye!" });
+    // One reply before the closing line (owner 2026-12-04): for anything they asked while agreeing the time.
+    expect(out).toMatch(/^Booked\. The system says the goodbye next/);
+    expect(call.pending).toEqual({ type: "end", goodbye: "All set, bye!", afterReply: true });
     expect(reports).toContainEqual({ type: "action", action: "booked" });
     expect(reports.find((r) => r.type === "line" && r.line.who === "action").line.text).toBe("Booked in Cal.com: Wednesday 2 December at 9 am (test call, really booked)");    // {booked_time} for the confirmation line (2026-12-03: "you're all set for {appointment_time}" was said as "for.").
     expect(call.values.booked_time).toBe("Wednesday 2 December at 9 am");
+  });
+
+  it("after a booking, the closing line waits for that one reply to be thought of and spoken", async () => {
+    const { call } = calendarCall(async () => ({ ok: true, when: "Wednesday 2 December at 9 am", text: "Booked" }));
+    call.note("wants", "yes");
+    await call.calendarTools().book_time.execute({ start: "2026-12-02T09:00:00.000+11:00", name: "Ann Lee" }, {});
+    const said = [];
+    call.session = { say: (text) => (said.push(text), { waitForPlayout: async () => undefined }) };
+    call.finalize = async () => "ended";
+    call.agentState = "thinking";
+    const done = call.runPending();
+    await new Promise((r) => setTimeout(r, 700));
+    expect(call.hangingUp).toBe(true); // what they say now is transcribed, not answered
+    expect(said).toEqual([]); // still waiting for the model's reply
+    call.agentState = "speaking";
+    await new Promise((r) => setTimeout(r, 300));
+    expect(said).toEqual([]);
+    call.agentState = "listening";
+    await done;
+    expect(said).toEqual(["All set, bye!"]);
   });
 
   it("a refused booking keeps the step waiting and tells the model why", async () => {

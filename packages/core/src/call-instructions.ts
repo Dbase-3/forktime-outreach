@@ -136,6 +136,18 @@ export function speakLine(language: string | undefined, gender?: "female" | "mal
 export const BOOK_NOW =
   "Book a time with them now. Say a few words (like \"Let me check what's free\") and call check_times. Offer two or three of the times it returns, never any other. When they pick one, repeat that exact day and time back and wait for their yes; call book_time only once they've agreed to it. If what they asked for isn't one of the free times, say so and offer the nearest ones instead. If they don't want to book, call skip_booking.";
 
+/**
+ * The one turn between a booking and the closing line (owner 2026-12-04, "add the answer before goodbye turn"). A
+ * booking that ends the workflow went straight to the closing line, so a question asked in the same breath as "yes,
+ * book it" ("…what email does the confirmation go to?") was never answered: Haiku 4.5 calls book_time without a word
+ * (6 of 6 replays, whatever the instructions or the tool's description said). Now book_time's RESULT says this, the
+ * model gets that one reply (no tools), and then the call says the closing line. Where it's said matters, measured on
+ * four captured booking moments: at the end of the instructions it answered the question 0–1 times in 4 (and, shown
+ * the closing line, said it word for word); in the tool result, 4 of 4, and 12 of 12 plain yeses stayed silent.
+ */
+export const ANSWER_AFTER_BOOKING =
+  "Booked. The system says the goodbye next and the call ends. If their last words asked something you haven't answered, answer it now in one short sentence, from what you know (or say plainly that you don't know). Otherwise say nothing. Don't repeat the booking, don't say goodbye.";
+
 /** Where the call is, in words: the workflow's position, or the booking it's waiting on. */
 function rightNow(setup: CallSetup, position: Position): string {
   const next = position.next;

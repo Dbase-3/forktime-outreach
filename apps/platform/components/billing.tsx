@@ -7,6 +7,7 @@
 // and AI allowance) and meets the plan at the point of going live: the upgrade sheet (`UpgradeSheet`, opened with
 // lib/upgrade.ts) takes them to Checkout and back to what they were doing.
 
+import { withAgentCount } from "@/lib/free-plan";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { Check, Loader2, Sparkles } from "lucide-react";
@@ -22,8 +23,18 @@ import Link from "next/link";
 
 export function useBilling() {
   const app = useApp();
-  return useQuery({ queryKey: ["billing", app.workspace.id], queryFn: () => ws<BillingInfo>("/billing"), refetchInterval: 60_000, refetchOnWindowFocus: true });
+  const agents = app.flows.length;
+  return useQuery({
+    queryKey: ["billing", app.workspace.id],
+    queryFn: () => ws<BillingInfo>("/billing"),
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
+    // The free plan's agent count follows the agents on screen, not the last fetch (owner 2026-12-03: deleted his one
+    // agent, pressed New agent and got the upgrade sheet until a refresh: this is fetched once a minute).
+    select: (info) => withAgentCount(info, agents),
+  });
 }
+
 
 const day = (iso: string) => new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long", year: "numeric" }).format(new Date(iso));
 

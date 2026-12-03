@@ -21,6 +21,7 @@ import { useBilling, useLiveHeld } from "@/components/billing";
 import { freeLimitBlock } from "@outreach/core/billing";
 import { randomAgentName } from "@outreach/core/numbers";
 import { AgentMenu } from "@/components/agent/agent-menu";
+import { TemplateIcon } from "@/components/agent/template-icon";
 
 const DIRECTION: Record<Direction, { label: string; icon: typeof ArrowUpRight }> = {
   outbound: { label: "Makes calls", icon: ArrowUpRight },
@@ -101,9 +102,12 @@ export default function AgentsPage() {
         </div>
         <div className="grid gap-2 sm:grid-cols-3">
           {TEMPLATES.slice(0, 3).map((t) => (
-            <button key={t.id} type="button" onClick={() => void create(t)} className="rounded-lg border border-line p-3 text-left transition-colors hover:border-line-strong hover:bg-subtle">
-              <span className="block text-sm font-medium">{t.name}</span>
-              <span className="mt-0.5 line-clamp-2 block text-xs text-fg-3">{t.blurb}</span>
+            <button key={t.id} type="button" onClick={() => void create(t)} className="flex items-start gap-3 rounded-lg border border-line p-3 text-left transition-colors hover:border-line-strong hover:bg-subtle">
+              <TemplateIcon template={t} />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium">{t.name}</span>
+                <span className="mt-0.5 line-clamp-2 block text-xs text-fg-3">{t.blurb}</span>
+              </span>
             </button>
           ))}
         </div>
@@ -187,10 +191,11 @@ export default function AgentsPage() {
             const DirIcon = DIRECTION[t.direction].icon;
             return (
               <button key={t.id} type="button" onClick={() => void create(t)} className={clsx("flex flex-col items-start rounded-xl border border-line p-3.5 text-left transition-colors hover:border-line-strong hover:bg-subtle")}>
-                <span className="flex w-full items-center justify-between gap-2">
-                  <span className="text-sm font-medium">{t.name}</span>
-                  <DirIcon size={13} className="text-fg-4" />
+                <span className="flex w-full items-start justify-between gap-2">
+                  <TemplateIcon template={t} />
+                  <DirIcon size={13} className="text-fg-4" aria-label={DIRECTION[t.direction].label} />
                 </span>
+                <span className="mt-2.5 text-sm font-medium">{t.name}</span>
                 <span className="mt-1 text-xs leading-relaxed text-fg-3">{t.blurb}</span>
                 <span className="mt-2.5"><Badge>{t.category}</Badge></span>
               </button>

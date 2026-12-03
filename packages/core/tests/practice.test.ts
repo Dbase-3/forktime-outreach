@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { answerPractice, fill, startPractice } from "../src/practice";
 import { TEMPLATES, flowFromTemplate } from "../src/templates";
-import { flowIssues } from "../src/flow-tree";
+import { allSteps, flowIssues } from "../src/flow-tree";
+import { agentAdvice } from "../src/agent-advice";
 
 const ctx = { agentName: "Ava", business: "Northside Motors", contactFields: { first_name: "Sarah", car_model: "RAV4" } };
 const serviceFlow = () => flowFromTemplate(TEMPLATES.find((t) => t.id === "service_check") ?? null);
@@ -52,6 +53,21 @@ describe("templates", () => {
   it.each(TEMPLATES.map((t) => [t.id, t] as const))("%s builds a flow with no problems", (_id, template) => {
     const flow = flowFromTemplate(template);
     expect(flowIssues(flow, ["first_name", "car_model"])).toEqual([]);
+  });
+
+  it("the website template books on Cal.com and only says it's booked when it is; Front desk is no longer offered", () => {
+    const flow = flowFromTemplate(TEMPLATES.find((t) => t.id === "website_sales") ?? null);
+    const book = allSteps(flow.steps).find((s) => s.kind === "action" && s.action === "book");
+    expect(book).toMatchObject({ integration: "calcom" });
+    // Not connected: going live asks for Cal.com. Connected: nothing in the way.
+    expect(flowIssues(flow, ["first_name"], []).map((i) => i.message)).toEqual([expect.stringMatching(/^Connect Cal\.com/)]);
+    expect(flowIssues(flow, ["first_name"], ["calcom"])).toEqual([]);
+    const ends = allSteps(flow.steps).filter((s) => s.kind === "end");
+    expect(ends.filter((s) => s.kind === "end" && /all set/.test(s.text)).map((s) => s.kind === "end" && s.outcome)).toEqual(["meeting_booked"]);
+    // Nothing to tidy up with Cal.com connected: no long speeches, no bare contact variables, no unreal promises.
+    expect(agentAdvice(flow, { connected: ["calcom"], contactFields: ["first_name"] })).toEqual([]);
+    expect(TEMPLATES.map((t) => t.id)).not.toContain("front_desk");
+    expect(TEMPLATES.every((t) => t.icon)).toBe(true);
   });
 
   it("every template says it is an AI and that the call is recorded", () => {

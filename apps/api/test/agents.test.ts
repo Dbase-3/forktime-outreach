@@ -16,17 +16,18 @@ async function numberFor(agent: Awaited<ReturnType<typeof withWorkspace>>["agent
 describe("agents", () => {
   it("creates from a template or from scratch, with the workspace's time zone", async () => {
     const { agent, ws } = await withWorkspace(app, "a1@example.com");
-    const fromTemplate = (await agent.post(`${ws}/agents`).send({ templateId: "front_desk", name: "Desk" }).expect(201)).body;
+    const fromTemplate = (await agent.post(`${ws}/agents`).send({ templateId: "appointment_booking", name: "Desk" }).expect(201)).body;
     expect(fromTemplate).toMatchObject({ name: "Desk", status: "draft", timezone: "Australia/Sydney", version: 1 });
     expect(fromTemplate.steps.length).toBeGreaterThan(0);
     const blank = (await agent.post(`${ws}/agents`).send({ name: "Golden Falcon" }).expect(201)).body;
     expect(blank.steps).toEqual([]);
     await agent.post(`${ws}/agents`).send({ templateId: "nope" }).expect(422);
+    await agent.post(`${ws}/agents`).send({ templateId: "front_desk", name: "Desk 2" }).expect(422); // no longer a template
   });
 
   it("goes live only through the same checks as the screen, and needs a number", async () => {
     const { agent, ws } = await withWorkspace(app, "a2@example.com");
-    const a = (await agent.post(`${ws}/agents`).send({ templateId: "front_desk", name: "Desk" })).body;
+    const a = (await agent.post(`${ws}/agents`).send({ templateId: "appointment_booking", name: "Desk" })).body;
     const noNumber = await agent.post(`${ws}/agents/${a.id}/publish`).send({ version: a.version }).expect(422);
     expect(noNumber.body.error.details.issues[0]).toMatch(/phone number/);
     const n = await numberFor(agent, ws);
@@ -48,7 +49,7 @@ describe("agents", () => {
   it("one agent per number, enforced by the database, and a live agent keeps its number", async () => {
     const { agent, ws } = await withWorkspace(app, "a3@example.com");
     const n = await numberFor(agent, ws);
-    const a = (await agent.post(`${ws}/agents`).send({ templateId: "front_desk", name: "Desk", numberId: n.id }).expect(201)).body;
+    const a = (await agent.post(`${ws}/agents`).send({ templateId: "appointment_booking", name: "Desk", numberId: n.id }).expect(201)).body;
     const b = (await agent.post(`${ws}/agents`).send({ name: "Second" }).expect(201)).body;
     const taken = await agent.put(`${ws}/agents/${b.id}/number`).send({ version: b.version, numberId: n.id }).expect(409);
     expect(taken.body.error.message).toMatch(/belongs to Desk/);
@@ -70,7 +71,7 @@ describe("agents", () => {
   it("duplicates as a draft with no number; deleting frees the number but not while a campaign runs", async () => {
     const { agent, ws, id } = await withWorkspace(app, "a5@example.com");
     const n = await numberFor(agent, ws);
-    const a = (await agent.post(`${ws}/agents`).send({ templateId: "front_desk", name: "Desk", numberId: n.id })).body;
+    const a = (await agent.post(`${ws}/agents`).send({ templateId: "appointment_booking", name: "Desk", numberId: n.id })).body;
     const copy = (await agent.post(`${ws}/agents/${a.id}/duplicate`).expect(201)).body;
     expect(copy).toMatchObject({ name: "Desk copy", status: "draft" });
     expect(copy.numberId).toBeUndefined();

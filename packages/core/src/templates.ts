@@ -1,12 +1,16 @@
 // Starter agents. Picking one copies it with fresh ids; the customer edits the copy.
 
-import { newId } from "./flow-tree";
+import { BOOKED_FIELD, BOOKED_TIME, newId } from "./flow-tree";
 import type { AgentVoice, Direction, Flow, Step } from "./types";
+
+/** The picture on a template's card. The web app maps each to an icon (components/agent/template-icon.tsx). */
+export type TemplateIcon = "website" | "service" | "lead" | "calendar" | "invoice" | "feedback" | "desk";
 
 export interface FlowTemplate {
   id: string;
   name: string;
   blurb: string;
+  icon: TemplateIcon;
   direction: Direction;
   category: "Sales" | "Service" | "Front desk" | "Billing";
   build: () => Pick<Flow, "greeting" | "steps" | "prompt">;
@@ -18,7 +22,7 @@ const text = (question: string, field: string): Step => ({ id: newId(), kind: "a
 const date = (question: string, field: string): Step => ({ id: newId(), kind: "ask", question, field, answerType: "date" });
 const choice = (question: string, field: string, choices: string[]): Step => ({ id: newId(), kind: "ask", question, field, answerType: "choice", choices });
 const ifYes = (field: string, yes: Step[], no: Step[]): Step => ({ id: newId(), kind: "branch", condition: { field, op: "is_yes" }, yes, no });
-const book = (detail: string): Step => ({ id: newId(), kind: "action", action: "book", detail });
+const book = (detail: string, integration?: string): Step => ({ id: newId(), kind: "action", action: "book", detail, ...(integration ? { integration } : {}) });
 const transfer = (detail: string): Step => ({ id: newId(), kind: "action", action: "transfer", detail });
 const textMsg = (detail: string): Step => ({ id: newId(), kind: "action", action: "text", detail });
 const crm = (detail: string): Step => ({ id: newId(), kind: "action", action: "crm", detail });
@@ -26,9 +30,54 @@ const end = (outcome: string, line: string): Step => ({ id: newId(), kind: "end"
 
 export const TEMPLATES: FlowTemplate[] = [
   {
+    // Owner 2026-12-04: "a template for selling websites and booking on cal.com". The Book step is on Cal.com, so
+    // the editor asks to connect it and the call finds and agrees the time itself; `booked` decides the goodbye.
+    id: "website_sales",
+    name: "Website sales",
+    blurb: "Calls a business, finds out what they want from a website and books a call with you on Cal.com.",
+    icon: "website",
+    direction: "outbound",
+    category: "Sales",
+    build: () => ({
+      prompt: `You are {agent}, the AI assistant at {business}, calling a business owner about a new website.
+
+Tone: friendly, confident and brief, never pushy. One or two sentences at a time.
+
+Your job: find out whether they have a website and what they want one to do for them, then book a free call with our web designer.
+
+Rules:
+- Don't quote prices or delivery times; the designer covers those on the call.
+- Never run down the website they have; ask what they'd like it to do better.
+- If they're happy with what they have, or not interested, thank them and end the call.
+- If they ask to stop being called, apologise and end the call.`,
+      greeting: "Hi {first_name|there}, this is {agent}, the AI assistant at {business}. This call is recorded. We build websites for businesses like yours. Have you got a minute?",
+      steps: [
+        yesno("Have you got a minute?", "good_time"),
+        ifYes("good_time", [], [end("not_now", "No problem, sorry to catch you at a bad time. Have a great day!")]),
+        yesno("Do you have a website for the business at the moment?", "has_website"),
+        choice("What would you most want a website to do for you: bring in more enquiries, take bookings, or sell online?", "website_goal", ["More enquiries", "Take bookings", "Sell online", "Something else"]),
+        say("That's exactly what we build. We design the site around that, and we look after it for you once it's live."),
+        yesno("Would you be open to a short free call with our web designer, to see some ideas for your business?", "wants_meeting"),
+        ifYes(
+          "wants_meeting",
+          [
+            book("A free website call with the designer", "calcom"),
+            ifYes(
+              BOOKED_FIELD,
+              [end("meeting_booked", `You're all set for {${BOOKED_TIME}}. Talk to you then!`)],
+              [end("no_time_found", "No problem, we'll try you again to find a time. Thanks for chatting!")],
+            ),
+          ],
+          [end("not_interested", "No worries at all. Thanks for your time, and have a great day!")],
+        ),
+      ],
+    }),
+  },
+  {
     id: "service_check",
     name: "Service check-in",
     blurb: "Calls a customer after a purchase, checks all is well and books a service.",
+    icon: "service",
     direction: "outbound",
     category: "Service",
     build: () => ({
@@ -60,6 +109,7 @@ Rules:
     id: "lead_follow_up",
     name: "New lead follow-up",
     blurb: "Rings a new enquiry within a minute, qualifies it and books a meeting.",
+    icon: "lead",
     direction: "outbound",
     category: "Sales",
     build: () => ({
@@ -87,38 +137,10 @@ Rules:
     }),
   },
   {
-    id: "front_desk",
-    name: "Front desk",
-    blurb: "Answers calls, handles common questions and takes a message.",
-    direction: "inbound",
-    category: "Front desk",
-    build: () => ({
-      prompt: `You are {agent}, the AI assistant answering the phone for {business}.
-
-Tone: friendly, calm and helpful. Short answers, plain words.
-
-Your job: find out why they're calling, answer common questions from what you know, and either put them through or take a message.
-
-Rules:
-- Only answer from the business's knowledge; if you don't know, say so and offer to take a message.
-- Never make up opening hours, prices or availability.
-- Anyone upset or asking for a person can be put through straight away.`,
-      greeting: "Thanks for calling {business}, this is {agent}, the AI assistant. This call is recorded. How can I help?",
-      steps: [
-        choice("Is this about a booking, a question, or something else?", "reason", ["Booking", "Question", "Something else"]),
-        yesno("Would you like to speak with someone on the team?", "wants_person"),
-        ifYes(
-          "wants_person",
-          [transfer("Front desk line"), end("transferred", "Putting you through now.")],
-          [text("What message should I pass on?", "message"), textMsg("Text the message to the manager"), end("message_taken", "Got it, someone will get back to you today.")],
-        ),
-      ],
-    }),
-  },
-  {
     id: "appointment_booking",
     name: "Appointment booking",
     blurb: "Books, moves or cancels appointments on your calendar.",
+    icon: "calendar",
     direction: "inbound",
     category: "Front desk",
     build: () => ({
@@ -146,6 +168,7 @@ Rules:
     id: "payment_reminder",
     name: "Payment reminder",
     blurb: "A friendly reminder about an unpaid invoice, with a link by text.",
+    icon: "invoice",
     direction: "outbound",
     category: "Billing",
     build: () => ({
@@ -173,6 +196,7 @@ Rules:
     id: "feedback",
     name: "Feedback after a visit",
     blurb: "Asks how it went, saves a score and passes on any problem.",
+    icon: "feedback",
     direction: "outbound",
     category: "Service",
     build: () => ({
@@ -194,6 +218,41 @@ Rules:
     }),
   },
 ];
+
+/**
+ * The sample workspace's front desk agent (sample.ts). Not a template any more (owner 2026-12-04): it isn't in
+ * TEMPLATES, so it's offered nowhere and creating an agent from "front_desk" is refused.
+ */
+export const SAMPLE_FRONT_DESK: FlowTemplate = {
+  id: "front_desk",
+  name: "Front desk",
+  blurb: "Answers calls, handles common questions and takes a message.",
+  icon: "desk",
+  direction: "inbound",
+  category: "Front desk",
+  build: () => ({
+    prompt: `You are {agent}, the AI assistant answering the phone for {business}.
+
+Tone: friendly, calm and helpful. Short answers, plain words.
+
+Your job: find out why they're calling, answer common questions from what you know, and either put them through or take a message.
+
+Rules:
+- Only answer from the business's knowledge; if you don't know, say so and offer to take a message.
+- Never make up opening hours, prices or availability.
+- Anyone upset or asking for a person can be put through straight away.`,
+    greeting: "Thanks for calling {business}, this is {agent}, the AI assistant. This call is recorded. How can I help?",
+    steps: [
+      choice("Is this about a booking, a question, or something else?", "reason", ["Booking", "Question", "Something else"]),
+      yesno("Would you like to speak with someone on the team?", "wants_person"),
+      ifYes(
+        "wants_person",
+        [transfer("Front desk line"), end("transferred", "Putting you through now.")],
+        [text("What message should I pass on?", "message"), textMsg("Text the message to the manager"), end("message_taken", "Got it, someone will get back to you today.")],
+      ),
+    ],
+  }),
+};
 
 export const DEFAULT_AGENT: AgentVoice = { name: "Ava", voiceId: "el_eryn", personality: "friendly", speed: 1, language: "English" };
 

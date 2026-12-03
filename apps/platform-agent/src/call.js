@@ -24,6 +24,22 @@ const { wrapUp, callBackOf } = require("./wrapup");
 const { asksForPhoneNumber, isIncompletePhoneReply } = require("./phone-input");
 const { troubleLines } = require("./model-trouble");
 
+/**
+ * The conversation without tool calls that have no result yet, and without results whose call isn't there. The SDK
+ * puts a tool call in the history when it starts and its result only once the reply it came with has finished
+ * playing; a caller who speaks in between (an interruption, or one sentence heard as two turns) starts a new model
+ * request on a history with a call and no result, which the model rejects ("tool_use ids were found without
+ * tool_result blocks"). Twice in a row and the call ended with "I'm having a technical problem" (owner's test call,
+ * 2026-12-03). The call's own state already has what the tool did (the answer is saved, the instructions say what
+ * comes next), so leaving the unfinished pair out of ONE request loses nothing. Pure.
+ */
+function settledItems(items) {
+  const list = Array.isArray(items) ? items : [];
+  const results = new Set(list.filter((i) => i && i.type === "function_call_output").map((i) => i.callId));
+  const calls = new Set(list.filter((i) => i && i.type === "function_call").map((i) => i.callId));
+  return list.filter((i) => !i || (i.type === "function_call" ? results.has(i.callId) : i.type === "function_call_output" ? calls.has(i.callId) : true));
+}
+
 /** Whether what the agent has said in this reply already asks the caller something (any script's question mark). Pure. */
 function alreadyAsked(reply) {
   return /[?？؟]/.test(reply || "");
@@ -54,7 +70,19 @@ class PlatformAgent extends voice.Agent {
   }
   /** Keeps what the model says in each reply, so `note` knows whether the next line was already said in it. */
   async llmNode(chatCtx, toolCtx, modelSettings) {
-    const stream = await voice.Agent.default.llmNode(this, chatCtx, toolCtx, modelSettings);
+    // A tool call whose result isn't in the history yet (the reply it belongs to is still being spoken when the
+    // caller talks again) is left out of this request: the model refuses a history with one (see settledItems).
+    let ctx = chatCtx;
+    try {
+      const items = settledItems(chatCtx.items);
+      if (items.length !== chatCtx.items.length) {
+        ctx = chatCtx.copy();
+        ctx.items = items;
+      }
+    } catch {
+      ctx = chatCtx; // never let tidying the history stop a reply
+    }
+    const stream = await voice.Agent.default.llmNode(this, ctx, toolCtx, modelSettings);
     const call = this.call;
     call.replyText = "";
     if (!stream) return stream;
@@ -884,4 +912,4 @@ class PlatformCall {
   }
 }
 
-module.exports = { PlatformCall, PlatformAgent, runAction, screeningIntro };
+module.exports = { PlatformCall, PlatformAgent, runAction, screeningIntro, settledItems };

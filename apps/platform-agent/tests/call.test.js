@@ -611,3 +611,37 @@ describe("they asked not to be called again, then hung up (wrap-up)", () => {
     expect(reports.find((e) => e.type === "ended")).toMatchObject({ doNotCall: true, endReason: "caller_hung_up" });
   });
 });
+
+// Owner's test call 2026-12-03 ended with "I'm having a technical problem": the model refused the request twice,
+// "tool_use ids were found without tool_result blocks". He had spoken while the agent's reply (with a note call) was
+// still finishing, so the history held the call and not yet its result.
+describe("a tool call still in flight is left out of the next model request", () => {
+  const { settledItems, PlatformAgent } = require("../src/call");
+  const msg = (role, text) => ({ type: "message", role, content: [text] });
+  const call = (callId) => ({ type: "function_call", callId, name: "note" });
+  const result = (callId) => ({ type: "function_call_output", callId, output: "" });
+
+  it("keeps finished pairs, drops a call with no result and a result with no call", () => {
+    const items = [msg("assistant", "Who are you with?"), call("a"), result("a"), msg("user", "My bank."), msg("assistant", "Right,"), call("b"), msg("user", "I'm with my bank."), result("z")];
+    expect(settledItems(items)).toEqual([items[0], items[1], items[2], items[3], items[4], items[6]]);
+    const whole = [msg("user", "hi"), call("a"), result("a")];
+    expect(settledItems(whole)).toEqual(whole);
+    expect(settledItems(undefined)).toEqual([]);
+  });
+
+  it("the model is asked with the tidied history; the real one is left as it is", async () => {
+    const items = [msg("user", "My bank."), call("b"), msg("user", "I'm with my bank.")];
+    const chatCtx = { items, copy() { return { items: [...this.items] }; } };
+    const { voice } = require("@livekit/agents");
+    const seen = [];
+    const original = voice.Agent.default.llmNode;
+    voice.Agent.default.llmNode = async (_agent, ctx) => { seen.push(ctx.items); return null; };
+    try {
+      await PlatformAgent.prototype.llmNode.call({ call: {} }, chatCtx, {}, {});
+    } finally {
+      voice.Agent.default.llmNode = original;
+    }
+    expect(seen[0]).toEqual([items[0], items[2]]);
+    expect(chatCtx.items).toBe(items); // untouched: the SDK adds the result when the reply has finished
+  });
+});

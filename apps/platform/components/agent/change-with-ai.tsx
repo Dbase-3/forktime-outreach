@@ -8,6 +8,7 @@
 // written whole from the first message. Building lives on the left; trying
 // the agent lives on the right (Preview), so the two never mix.
 
+import { fixWasSent } from "@/lib/fix-with-ai";
 import clsx from "clsx";
 import { AlertTriangle, ArrowUp, Check, ChevronDown, ChevronUp, Loader2, Sparkles, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -147,7 +148,10 @@ export function ChangeWithAi({
         .slice(-10);
       const res = await ws<Result>(`/agents/${flow.id}/builder`, { body: { message, history } });
       const before = partsOf(flow);
-      if (res.changes.length) onApply(res.draft);
+      if (res.changes.length) {
+        onApply(res.draft);
+        fixWasSent(message); // a "Fix with AI" from the report: those calls now show "Fix sent"
+      }
       setTurns((t) => [...t.map((x) => (x.who === "ai" ? { ...x, undo: null } : x)), { who: "ai", reply: res.reply, changes: res.changes, undo: res.changes.length ? before : null }]);
     } catch (err) {
       setTurns((t) => [...t, { who: "error", text: err instanceof ApiError ? err.message : "Couldn't reach the AI. Try again." }]);

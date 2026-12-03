@@ -225,6 +225,7 @@ export function BuildPage({ id }: { id: string }) {
         report={report}
         flow={flow}
         layout="page"
+        buildId={data.id}
         changed={Boolean(data.agentChanged)}
         practising={practising}
         onPractise={agentId ? () => {

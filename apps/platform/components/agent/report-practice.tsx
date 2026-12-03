@@ -12,13 +12,16 @@ import { useState } from "react";
 import type { BuildReport, PracticeResult } from "@outreach/core/agent-build";
 import { humanize } from "@outreach/core/format";
 import { finalCalls, fixAllText, fixWithAiText, practiceRounds, verdictOf } from "@/lib/agent-build";
+import { offerFix, useFixSent } from "@/lib/fix-with-ai";
 import { Badge } from "../ui";
 import { Heading } from "./report-parts";
 
 const TONE = { good: "green", nearly: "amber", needs: "red" } as const;
 
-export function PracticeSection({ practice, onFix, fixBlocked, changed, onPractise, practising }: {
+export function PracticeSection({ practice, onFix, fixBlocked, changed, onPractise, practising, buildId }: {
   practice: NonNullable<BuildReport["practice"]>;
+  /** The build these calls belong to: "Fix sent" is remembered per build. */
+  buildId?: string;
   /** The agent was changed after these calls were run (by hand or with Fix with AI): they show how it did before. */
   changed?: boolean;
   /** Runs the practice calls again (shown with the note above). */
@@ -30,6 +33,10 @@ export function PracticeSection({ practice, onFix, fixBlocked, changed, onPracti
   fixBlocked?: string | null;
 }) {
   const { failed, passed, firstRun } = finalCalls(practice.results);
+  const sent = useFixSent(buildId);
+  const toFix = failed.filter((r) => !sent.includes(r.id));
+  /** Hands a fix to Change with AI and remembers which calls it is for. */
+  const fix = onFix ? (calls: PracticeResult[], text: string) => { if (buildId) offerFix(buildId, calls.map((c) => c.id), text); onFix(text); } : undefined;
   const verdict = verdictOf(practice.passed, practice.total);
   return (
     <section id="report-practice" className="scroll-mt-20">
@@ -58,15 +65,15 @@ export function PracticeSection({ practice, onFix, fixBlocked, changed, onPracti
         <div>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-sm font-medium text-fg">{failed.length} {changed ? "went wrong before your changes" : "to look at"}</h4>
-            {onFix && failed.length > 1 && !changed && (
-              <button type="button" className="btn-secondary h-8" disabled={Boolean(fixBlocked)} title={fixBlocked ?? "Puts every problem into Change with AI, ready to send"} onClick={() => onFix(fixAllText(failed))}>
-                <Sparkles size={14} className="text-accent" aria-hidden /> Fix all {failed.length} with AI
+            {fix && toFix.length > 1 && (!changed || toFix.length < failed.length) && (
+              <button type="button" className="btn-secondary h-8" disabled={Boolean(fixBlocked)} title={fixBlocked ?? "Puts every problem into Change with AI, ready to send"} onClick={() => fix(toFix, fixAllText(toFix))}>
+                <Sparkles size={14} className="text-accent" aria-hidden /> {toFix.length < failed.length ? `Fix the other ${toFix.length} with AI` : `Fix all ${failed.length} with AI`}
               </button>
             )}
           </div>
           <ul className="space-y-2">
             {failed.map((r) => (
-              <FailedCall key={`${r.round}-${r.id}`} result={r} onFix={onFix} fixBlocked={fixBlocked} tagRound={mixedRounds(practice.results)} />
+              <FailedCall key={`${r.round}-${r.id}`} result={r} onFix={fix ? (text) => fix([r], text) : undefined} fixBlocked={fixBlocked} tagRound={mixedRounds(practice.results)} fixSent={sent.includes(r.id)} />
             ))}
           </ul>
         </div>
@@ -113,7 +120,7 @@ function Folded({ title, icon, children }: { title: string; icon?: React.ReactNo
 }
 
 /** A call that went wrong: what happened, "Fix with AI", and the whole call behind "Read the call". */
-function FailedCall({ result, onFix, fixBlocked, tagRound }: { result: PracticeResult; onFix?: (text: string) => void; fixBlocked?: string | null; tagRound?: boolean }) {
+function FailedCall({ result, onFix, fixBlocked, tagRound, fixSent }: { result: PracticeResult; onFix?: (text: string) => void; fixBlocked?: string | null; tagRound?: boolean; fixSent?: boolean }) {
   const [open, setOpen] = useState(false);
   const more = result.problems.length - 1;
   return (
@@ -135,9 +142,14 @@ function FailedCall({ result, onFix, fixBlocked, tagRound }: { result: PracticeR
           </div>
         </div>
         <div className="mt-3 flex flex-wrap gap-2 pl-[26px]">
+          {onFix && fixSent && (
+            <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-2.5 text-sm font-medium text-emerald-800 dark:text-emerald-300" title="The change was made to the agent. This call shows how it did before; run the practice calls again to check.">
+              <CheckCircle2 size={14} aria-hidden /> Fix sent
+            </span>
+          )}
           {onFix && (
-            <button type="button" className="btn-secondary h-8" disabled={Boolean(fixBlocked)} title={fixBlocked ?? "Puts this problem into Change with AI, ready to send"} onClick={() => onFix(fixWithAiText(result))}>
-              <Sparkles size={14} className="text-accent" aria-hidden /> Fix with AI
+            <button type="button" className={fixSent ? "btn-ghost h-8 px-2.5" : "btn-secondary h-8"} disabled={Boolean(fixBlocked)} title={fixBlocked ?? "Puts this problem into Change with AI, ready to send"} onClick={() => onFix(fixWithAiText(result))}>
+              {!fixSent && <Sparkles size={14} className="text-accent" aria-hidden />} {fixSent ? "Send it again" : "Fix with AI"}
             </button>
           )}
           <button type="button" className="btn-ghost h-8 px-2.5" aria-expanded={open} onClick={() => setOpen((o) => !o)}>

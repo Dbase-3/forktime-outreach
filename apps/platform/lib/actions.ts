@@ -5,7 +5,7 @@
 // server's answer into the store, so the screen shows the truth. Errors are
 // thrown as ApiError with a message ready to show.
 
-import type { FieldDef, FieldType, Flow, KnowledgeDoc, PhoneNumber, Campaign, Integration } from "@outreach/core/types";
+import type { AgentFact, FieldDef, FieldType, Flow, KnowledgeDoc, PhoneNumber, Campaign, Integration } from "@outreach/core/types";
 import type { Offer } from "@outreach/core/numbers";
 import { ws } from "./api";
 import { flush, getState, patchState, type Loaded } from "./store";
@@ -84,6 +84,16 @@ export async function refreshAgent(id: string): Promise<Flow> {
   const a = await ws<V<Flow>>(`/agents/${id}`);
   patchState((s) => ({ ...s, flows: replaceById(s.flows, a) }));
   return a;
+}
+
+/**
+ * Business facts' values (the blanks a document leaves, like the ABN), saved on their own route: the ONE edit the
+ * API takes while the agent is being built. Only facts the agent already has; other keys are ignored by the server.
+ */
+export async function saveFacts(id: string, values: Record<string, string>): Promise<AgentFact[]> {
+  const out = await ws<{ facts: AgentFact[]; version: number }>(`/agents/${id}/facts`, { method: "PUT", body: { values } });
+  patchState((s) => ({ ...s, flows: s.flows.map((f) => (f.id === id ? ({ ...f, facts: out.facts, version: out.version } as Flow) : f)) }));
+  return out.facts;
 }
 
 /** A finished build's agent, campaign and knowledge into the workspace, so the editor and links find them. */

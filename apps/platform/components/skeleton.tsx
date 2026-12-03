@@ -156,18 +156,56 @@ export function FormSkeleton() {
   );
 }
 
-/** A build from a document (/agents/build/<id>): the title, then the stage list. */
+/** A build from a document (/agents/build/<id>): the score and name on top, then the report's sections beside a right rail. */
 export function BuildSkeleton() {
   return (
-    <div className="mx-auto max-w-2xl" aria-busy>
-      <Header action={false} />
-      <div className="card space-y-4 p-4 sm:p-5">
-        {[0, 1, 2, 3, 4, 5].map((i) => (
-          <div key={i} className="flex items-center gap-3">
-            <Skeleton className="h-6 w-6 rounded-full" />
-            <Skeleton className={clsx("h-3.5", ["w-44", "w-64", "w-56", "w-60", "w-48", "w-52"][i])} />
+    <div className="space-y-6" aria-busy>
+      <div className="card flex flex-col gap-5 p-5 sm:p-6 lg:flex-row lg:items-center">
+        <div className="flex flex-1 items-center gap-4 sm:gap-5">
+          <Skeleton className="h-[88px] w-[88px] shrink-0 !rounded-full sm:h-[104px] sm:w-[104px]" />
+          <div className="min-w-0 flex-1 space-y-2.5">
+            <Skeleton className="h-3 w-48 max-w-full" />
+            <Skeleton className="h-6 w-72 max-w-full" />
+            <Skeleton className="h-3.5 w-full max-w-md" />
           </div>
-        ))}
+        </div>
+        <div className="flex gap-2 lg:flex-col">
+          <Skeleton className="h-8 w-36 rounded-lg" />
+          <Skeleton className="h-8 w-28 rounded-lg" />
+        </div>
+      </div>
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start lg:gap-8">
+        <div className="space-y-8">
+          <div className="card divide-y divide-line">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="flex items-center gap-3 px-4 py-3 sm:px-5">
+                <Skeleton className="h-7 w-7 !rounded-full" />
+                <div className="flex-1 space-y-1.5">
+                  <Skeleton className={clsx("h-3.5", ["w-40", "w-52", "w-56", "w-24"][i])} />
+                  <Skeleton className="h-3 w-28" />
+                </div>
+                <Skeleton className="h-5 w-12" />
+              </div>
+            ))}
+          </div>
+          <div className="space-y-3">
+            <Skeleton className="h-5 w-44" />
+            <div className="grid gap-2 sm:grid-cols-2">
+              {[0, 1, 2, 3].map((i) => (
+                <Skeleton key={i} className="h-28 w-full rounded-xl" />
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="card space-y-3 p-4">
+          <Skeleton className="h-2.5 w-24" />
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div key={i} className="space-y-1.5">
+              <Skeleton className="h-3 w-20" />
+              <Skeleton className={clsx("h-3.5", ["w-24", "w-40", "w-16", "w-32", "w-44"][i])} />
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

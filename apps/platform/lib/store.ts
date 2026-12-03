@@ -9,6 +9,7 @@
 // Contacts and calls are not held here: they're paged from the server.
 
 import { useSyncExternalStore } from "react";
+import { BUILDING_CODE } from "@outreach/core/agent-build";
 import { AgentDraftSchema, CampaignInputSchema } from "@outreach/core/schemas";
 import type { AppState, Campaign, Flow, KnowledgeDoc } from "@outreach/core/types";
 import { ApiError, request, setWorkspace, ws } from "./api";
@@ -120,10 +121,34 @@ const CONFIG_KEYS = Object.keys(CampaignInputSchema.shape) as (keyof Campaign)[]
 const pick = <T extends object>(o: T, keys: (keyof T)[]) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+// ---- Agents being built or practised (owner 2026-12-03) ----
+// The build changes the agent's draft on the server and the API refuses edits meanwhile (409 "building"), so the
+// editor locks it (lib/use-agent-build.ts says which, and unlocks on leaving the page). A change to a locked agent's
+// draft is dropped in update(), like a member's settings change: no save that can only fail is ever queued.
+// Filling in business facts is the one edit allowed then, on its own route (saveFacts in lib/actions.ts).
+
+const lockedFlows = new Set<string>();
+const refusedListeners = new Set<(flowId: string) => void>();
+
+export function setFlowLocked(id: string, locked: boolean): void {
+  if (locked) lockedFlows.add(id);
+  else lockedFlows.delete(id);
+}
+
+/** Told when the server refused a save because the agent is being built (a run this tab didn't know about). */
+export function onBuildingRefused(listener: (flowId: string) => void): () => void {
+  refusedListeners.add(listener);
+  return () => refusedListeners.delete(listener);
+}
+
 export function update(fn: (current: Loaded) => Loaded): void {
   if (!state) return;
   const prev = state;
   let next = fn(prev);
+  if (lockedFlows.size && next.flows !== prev.flows) {
+    const kept = next.flows.map((f) => (lockedFlows.has(f.id) ? prev.flows.find((x) => x.id === f.id) ?? f : f));
+    if (kept.some((f, i) => f !== next.flows[i])) next = { ...next, flows: kept };
+  }
   // Workspace settings are saved by owners and admins only (the API answers 403): a member's
   // change is dropped here, so no save that can only fail is ever queued.
   const settingsChanged = !same(prev.settings, next.settings);
@@ -200,9 +225,22 @@ async function save(key: Key): Promise<void> {
     saveProblem = null;
     unsaved.delete(key);
   } catch (err) {
-    if (!(err instanceof ApiError && err.code === "stale")) unsaved.add(key);
+    const code = err instanceof ApiError ? err.code : "";
+    if (kind === "flow" && code === BUILDING_CODE) {
+      // The agent is being built or practised (a run this tab didn't know about): the server keeps its own draft, so
+      // that edit is dropped, the server's copy is shown and the editor is told to lock. Not "stale" (the error
+      // carries nobody's version to take), not "only in this tab" (nothing is kept), and never sent again.
+      unsaved.delete(key);
+      saveProblem = "This agent is still being built, so that change wasn't kept. You can change it when the practice calls finish.";
+      refusedListeners.forEach((l) => l(id));
+      void ws<Flow>(`/agents/${id}`)
+        .then((current) => patchState((s) => ({ ...s, flows: s.flows.map((x) => (x.id === id ? current : x)) })))
+        .catch(() => undefined); // the editor loads the workspace again when the build finishes
+      return;
+    }
+    if (code !== "stale") unsaved.add(key);
     // A rejected save names the part it's about ("Instructions: Too big…"), so the owner knows what to shorten.
-    if (err instanceof ApiError && err.code === "stale") {
+    if (err instanceof ApiError && code === "stale") {
       // Someone else saved first: take theirs.
       const current = (err.details as { current?: unknown } | undefined)?.current;
       if (current) {

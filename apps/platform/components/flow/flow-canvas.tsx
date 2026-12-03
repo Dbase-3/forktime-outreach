@@ -208,7 +208,7 @@ export function FlowCanvas({ steps, greeting, ctx, onAddAt, onEditGreeting }: Pr
         {layout.edges.map((edge, i) => {
           const a = byId.get(edge.from);
           const b = byId.get(edge.to);
-          return a && b ? <EdgeControl key={i} edge={edge} a={a} b={b} onAdd={() => onAddAt(edge.insert)} /> : null;
+          return a && b ? <EdgeControl key={i} edge={edge} a={a} b={b} readOnly={ctx.readOnly} onAdd={() => onAddAt(edge.insert)} /> : null;
         })}
         {layout.nodes.map((node) => (
           <NodeBox key={node.id} node={node} greeting={greeting} ctx={ctx} onEditGreeting={onEditGreeting} onAddAt={onAddAt} />
@@ -256,8 +256,19 @@ function curve(a: LayoutNode, b: LayoutNode) {
   return { d, at };
 }
 
-function EdgeControl({ edge, a, b, onAdd }: { edge: LayoutEdge; a: LayoutNode; b: LayoutNode; onAdd: () => void }) {
+function EdgeControl({ edge, a, b, onAdd, readOnly }: { edge: LayoutEdge; a: LayoutNode; b: LayoutNode; onAdd: () => void; readOnly?: boolean }) {
   const { at } = curve(a, b);
+  // A locked agent (being built): the Yes / No labels stay, as labels; there's nowhere to add a step.
+  if (readOnly) {
+    if (!edge.label) return null;
+    const p = at(0.62);
+    return (
+      <span className="absolute flex h-6 -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-surface px-2 text-2xs font-medium text-fg-2 shadow-pop" style={{ left: p.x, top: p.y }}>
+        <span className={clsx("h-1.5 w-1.5 rounded-full", edge.label === "Yes" ? "bg-emerald-500" : "bg-fg-4")} />
+        {edge.label}
+      </span>
+    );
+  }
   if (edge.label) {
     const p = at(0.62);
     return (
@@ -296,6 +307,9 @@ function NodeBox({ node, greeting, ctx, onEditGreeting, onAddAt }: { node: Layou
         <Play size={13} className="text-emerald-500" /> Start
       </button>
     );
+  }
+  if (node.kind === "empty" && ctx.readOnly) {
+    return <div className="absolute flex items-center justify-center rounded-lg border border-dashed border-line-strong bg-background/60 text-xs text-fg-4" style={style}>No steps here</div>;
   }
   if (node.kind === "empty") {
     return (

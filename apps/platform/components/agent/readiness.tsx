@@ -1,231 +1,93 @@
 "use client";
 
-// The readiness report (owner 2026-12-03: "give them the best agent on their first attempt"): what was built, how the
-// practice calls went (each one with its transcript; calls run again after the fixes are marked), what was fixed,
-// the blanks to fill in before going live (bound to the agent's business facts, saved like any edit), what the
-// document leaves open, and what Lisna can't do yet. Shown on the build page and, for any agent, in the editor's
-// Readiness sheet, which can run the practice calls again.
+// The readiness report (owner 2026-12-03: "give them the best agent on their first attempt"), redesigned the same day
+// after the first production build ("looks shrunk… a linear page", "4 of 10 calls passed: what can the end user do
+// with this?"): a report to act on. The practice score with a plain verdict, a numbered "Steps to go live", then one
+// section per step: the blanks still to fill in (a few at a time), the calls that went wrong with "Fix with AI", the
+// campaign with the rules that stay the owner's, what the agent does instead of what a call can't do, the knowledge
+// document, and the document's open questions. The build page lays it out in two columns (what was built in a
+// sticky right rail); the editor's Readiness panel shows the same sections in one column and can run the practice
+// calls again. The decisions are pure functions in lib/agent-build.ts (tested).
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import clsx from "clsx";
-import { BookOpen, Check, CheckCircle2, ChevronDown, CircleHelp, ClipboardCheck, Loader2, Megaphone, MinusCircle, Play, Wrench, XCircle, Columns3, Info } from "lucide-react";
-import Link from "next/link";
+import { ClipboardCheck, Loader2, Play } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { AgentBuildOut, BuildReport, FillIn, PracticeResult } from "@outreach/core/agent-build";
-import { humanize } from "@outreach/core/format";
+import { BUILDING_MESSAGE, type BuildReport } from "@outreach/core/agent-build";
 import type { Flow } from "@outreach/core/types";
 import { practiseAgent, refreshAgent } from "@/lib/actions";
-import { buildFinished, practiceRounds } from "@/lib/agent-build";
-import { ApiError, ws } from "@/lib/api";
-import { findFact, setFactValue } from "@/lib/facts";
-import { nowIso, update, useApp } from "@/lib/store";
+import { buildFinished, goLiveSteps, type GoLiveStep } from "@/lib/agent-build";
+import { ApiError } from "@/lib/api";
+import { agentBuildsKey, fetchAgentBuilds } from "@/lib/use-agent-build";
+import { useApp } from "@/lib/store";
 import { DocSheet } from "../knowledge/doc-sheet";
 import { Skeleton } from "../skeleton";
 import { Badge, Sheet } from "../ui";
+import { FillInSection } from "./build-fill-in";
 import { BuildStages, useAgentBuild } from "./build-progress";
+import { PracticeSection } from "./report-practice";
+import { BuiltRail, CampaignSection, FixedList, GoLiveSteps, InsteadSection, MadeSection, OpenQuestions, ReportHero } from "./report-sections";
 
-export function ReadinessReport({ report, flow, hideSummary }: { report: BuildReport; flow: Flow | undefined; hideSummary?: boolean }) {
+export function ReadinessReport({ report, flow, layout, locked, onFix, onGoLive, hero, built }: {
+  report: BuildReport;
+  flow: Flow | undefined;
+  /** "page": two columns with what was built in a right rail. "panel": one column (the editor's Readiness). */
+  layout: "page" | "panel";
+  /** The agent is being built or practised: nothing but the blanks can be changed. */
+  locked?: boolean;
+  /** Hands a "Fix with AI" request to Change with AI (the build page opens the agent with it; the editor fills its box). */
+  onFix?: (text: string) => void;
+  /** The checklist's last step. */
+  onGoLive: () => void;
+  /** The build page's own hero: the agent's name, when it was built, its buttons. */
+  hero?: { name: string; eyebrow: string; actions: ReactNode };
+  built?: { fileName: string | null; at: string };
+}) {
   const app = useApp();
   const [docOpen, setDocOpen] = useState(false);
   const doc = report.knowledgeId ? app.knowledge.find((d) => d.id === report.knowledgeId) : undefined;
   const campaign = report.campaignId ? app.campaigns.find((c) => c.id === report.campaignId) : undefined;
+  const makesCalls = Boolean(report.campaignId || report.campaign); // the build makes a campaign for agents that make calls
+  const steps = goLiveSteps({ report, facts: flow?.facts, makesCalls, campaignStarted: Boolean(campaign && campaign.status !== "draft"), live: flow?.status === "live" });
+  const onStep = (id: GoLiveStep["id"]) => {
+    if (id === "live") return onGoLive();
+    document.getElementById(`report-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
-  return (
-    <div className="space-y-7">
-      {!hideSummary && report.summary && <p className="text-sm leading-relaxed text-fg-2">{report.summary}</p>}
-
-      {(report.knowledgeId || report.campaignId) && (
-        <div className="grid gap-2 sm:grid-cols-2">
-          {report.knowledgeId &&
-            (doc ? (
-              <MadeLink icon={<BookOpen size={15} />} title={doc.name} sub="Knowledge: the offer, objection answers and rules" onClick={() => setDocOpen(true)} />
-            ) : (
-              <MadeLink icon={<BookOpen size={15} />} title="Knowledge document" sub="The offer, objection answers and rules" href="/knowledge" />
-            ))}
-          {report.campaignId && <MadeLink icon={<Megaphone size={15} />} title={campaign?.name ?? "Draft campaign"} sub="Calling hours, tries and voicemail from the document" href={`/campaigns/${report.campaignId}`} />}
-        </div>
-      )}
-
-      {report.fillIn.length > 0 && <FillInList items={report.fillIn} flow={flow} />}
-
-      {report.practice && report.practice.total > 0 && <Practice practice={report.practice} />}
-
-      <List title="Fixed automatically" items={report.fixed} icon={<Wrench size={14} className="text-emerald-700 dark:text-emerald-400" />} sub="Changed after the checks and practice calls." />
-      {(report.contactColumns?.length ?? 0) > 0 && (
-        <List
-          title="Columns your contact list needs"
-          items={report.contactColumns!.map((c) => `${c.label} ({${c.key}}), e.g. ${c.example}`)}
-          icon={<Columns3 size={14} className="text-fg-3" />}
-          sub="The agent uses each person's own details. Include these columns when you import your list; a contact without one gets a general wording."
-        />
-      )}
-      <List title="To confirm" items={report.toConfirm} icon={<CircleHelp size={14} className="text-amber-700 dark:text-amber-400" />} sub="The document leaves these open. Check them, then change the agent if needed." />
-      <List title="Not available in Lisna yet" items={report.notSupported} icon={<MinusCircle size={14} className="text-fg-3" />} sub="The document asks for these, but the agent can't do them yet. Handle them another way for now." />
-
-      <DocSheet docId={docOpen && doc ? doc.id : null} onClose={() => setDocOpen(false)} />
-    </div>
-  );
-}
-
-function MadeLink({ icon, title, sub, href, onClick }: { icon: ReactNode; title: string; sub: string; href?: string; onClick?: () => void }) {
-  const inner = (
+  const main = (
     <>
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-fg-2">{icon}</span>
-      <span className="min-w-0">
-        <span className="block truncate text-sm font-medium">{title}</span>
-        <span className="block text-xs text-fg-3">{sub}</span>
-      </span>
+      <GoLiveSteps steps={steps} onStep={onStep} />
+      {report.fillIn.length > 0 && <FillInSection items={report.fillIn} flow={flow} locked={locked} wide={layout === "page"} />}
+      {report.practice && report.practice.total > 0 && <PracticeSection practice={report.practice} onFix={onFix} fixBlocked={locked ? BUILDING_MESSAGE : null} />}
+      <CampaignSection report={report} campaign={campaign} />
+      <InsteadSection report={report} />
+      {report.knowledgeId && <MadeSection doc={doc} onOpenDoc={() => setDocOpen(true)} />}
+      <OpenQuestions items={report.toConfirm} />
     </>
   );
-  const cls = "flex items-center gap-3 rounded-xl border border-line p-3 text-left transition-colors hover:border-line-strong hover:bg-subtle";
-  return href ? <Link href={href} className={cls}>{inner}</Link> : <button type="button" className={cls} onClick={onClick}>{inner}</button>;
-}
+  const docSheet = <DocSheet docId={docOpen && doc ? doc.id : null} onClose={() => setDocOpen(false)} />;
 
-function Heading({ title, aside, sub }: { title: string; aside?: ReactNode; sub?: string }) {
-  return (
-    <div className="mb-2.5">
-      <div className="flex items-baseline justify-between gap-3">
-        <h3 className="text-sm font-semibold text-fg">{title}</h3>
-        {aside}
+  if (layout === "panel") {
+    return (
+      <div className="space-y-7">
+        <ReportHero report={report} agentName={flow?.name} compact />
+        {main}
+        <FixedList items={report.fixed} />
+        {docSheet}
       </div>
-      {sub && <p className="mt-0.5 text-xs text-fg-3">{sub}</p>}
+    );
+  }
+  return (
+    <div className="space-y-6">
+      <ReportHero report={report} name={hero?.name} eyebrow={hero?.eyebrow} actions={hero?.actions} />
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start lg:gap-8">
+        <div className="min-w-0 space-y-8">{main}</div>
+        <aside className="space-y-3 lg:sticky lg:top-20">
+          <BuiltRail flow={flow} doc={doc} campaign={campaign} report={report} fileName={built?.fileName} builtAt={built?.at} onOpenDoc={() => setDocOpen(true)} />
+          <FixedList items={report.fixed} />
+        </aside>
+      </div>
+      {docSheet}
     </div>
-  );
-}
-
-/** "Fill these in before going live": each blank is the agent's business fact with that key (made if missing). */
-function FillInList({ items, flow }: { items: FillIn[]; flow: Flow | undefined }) {
-  const app = useApp();
-  const left = items.filter((i) => !findFact(flow?.facts, i)?.value.trim()).length;
-  const set = (item: FillIn, value: string) => {
-    if (!flow) return;
-    const taken = app.fieldDefs.map((d) => d.key);
-    update((s) => ({ ...s, flows: s.flows.map((f) => (f.id === flow.id ? { ...f, facts: setFactValue(f.facts ?? [], item, value, taken), updatedAt: nowIso() } : f)) }));
-  };
-  return (
-    <section>
-      <Heading
-        title="Fill these in before going live"
-        sub="The document left these blank. The agent says them on calls, and they're kept under Config → Business facts."
-        aside={left ? <Badge tone="amber">{left} left</Badge> : <Badge tone="green"><Check size={11} aria-hidden /> All filled in</Badge>}
-      />
-      <ul className="space-y-2">
-        {items.map((item) => {
-          const fact = findFact(flow?.facts, item);
-          const value = fact?.value ?? "";
-          return (
-            <li key={item.key} className="rounded-xl border border-line p-3">
-              <label className="block">
-                <span className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium text-fg">{item.label}</span>
-                  {value.trim() && <Check size={15} className="shrink-0 text-emerald-700 dark:text-emerald-400" aria-label="Filled in" />}
-                </span>
-                {item.why && <span className="mt-0.5 block text-xs text-fg-3">{item.why.replace(/^./, (c) => c.toUpperCase())}</span>}
-                <input className="field mt-2" value={value} maxLength={2000} disabled={!flow} placeholder={item.example ? `e.g. ${item.example}` : undefined} onChange={(e) => set(item, e.target.value)} />
-              </label>
-              <code className="mt-1.5 block font-mono text-xs text-fg-3">{`{${fact?.key ?? item.key}}`}</code>
-            </li>
-          );
-        })}
-      </ul>
-      {!flow && <p className="mt-2 text-xs text-fg-3">Loading the agent…</p>}
-    </section>
-  );
-}
-
-function Practice({ practice }: { practice: NonNullable<BuildReport["practice"]> }) {
-  const pct = Math.round((practice.passed / Math.max(1, practice.total)) * 100);
-  const rounds = practiceRounds(practice.results);
-  return (
-    <section>
-      <Heading title={`${practice.passed} of ${practice.total} practice calls passed`} sub={`Practice callers played from the document, each call judged. Open one to read it.${practice.before !== undefined ? ` Before the fixes, ${practice.before} of ${practice.total} passed.` : ""}`} />
-      <div className="mb-4 h-1.5 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${pct}% passed`}>
-        <div className={clsx("h-full rounded-full", practice.passed >= practice.total ? "bg-emerald-500" : "bg-amber-500")} style={{ width: `${pct}%` }} />
-      </div>
-      <div className="space-y-4">
-        {rounds.map((group) => (
-          <div key={group.round}>
-            {rounds.length > 1 && <div className="metric-label mb-1.5">{group.title}</div>}
-            <ul className="space-y-1.5">
-              {group.results.map((r) => (
-                <PracticeCall key={`${r.round}-${r.id}`} result={r} />
-              ))}
-            </ul>
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function PracticeCall({ result }: { result: PracticeResult }) {
-  return (
-    <li>
-      <details className="group rounded-xl border border-line">
-        <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded-xl px-3 py-2.5 transition-colors hover:bg-subtle [&::-webkit-details-marker]:hidden">
-          {result.passed ? <CheckCircle2 size={16} className="shrink-0 text-emerald-700 dark:text-emerald-400" aria-label="Passed" /> : <XCircle size={16} className="shrink-0 text-rose-700 dark:text-rose-400" aria-label="Didn't pass" />}
-          <span className="min-w-0 flex-1">
-            <span className="block text-sm font-medium text-fg">{result.title}</span>
-            {!result.passed && result.problems[0] && <span className="block truncate text-xs text-fg-3">{result.problems[0]}</span>}
-          </span>
-          {result.round === 2 && <Badge tone="blue">After fixes</Badge>}
-          <ChevronDown size={15} className="shrink-0 text-fg-4 transition-transform group-open:rotate-180" aria-hidden />
-        </summary>
-        <div className="space-y-3 border-t border-line px-3 py-3">
-          <p className="text-sm text-fg-2"><span className="font-medium text-fg">Caller: </span>{result.caller}</p>
-          {result.problems.length > 0 && (
-            <ul className="space-y-1">
-              {result.problems.map((p, i) => (
-                <li key={i} className="flex gap-2 text-sm text-rose-700 dark:text-rose-400">
-                  <XCircle size={14} className="mt-[3px] shrink-0" aria-hidden /> {p}
-                </li>
-              ))}
-            </ul>
-          )}
-          {(result.notes?.length ?? 0) > 0 && (
-            <ul className="space-y-1">
-              {result.notes!.map((n, i) => (
-                <li key={i} className="flex gap-2 text-sm text-fg-2">
-                  <Info size={14} className="mt-[3px] shrink-0 text-fg-3" aria-hidden /> {n}
-                </li>
-              ))}
-            </ul>
-          )}
-          {result.outcome && <p className="text-xs text-fg-3">Filed as <span className="font-medium text-fg-2">{humanize(result.outcome)}</span></p>}
-          {result.transcript.length > 0 && (
-            <ol className="space-y-2 rounded-lg bg-subtle/60 p-3" aria-label="Transcript">
-              {result.transcript.map((line, i) =>
-                line.who === "action" ? (
-                  <li key={i} className="pl-16"><span className="chip h-auto bg-muted py-0.5 text-xs text-fg-2">{line.text}</span></li>
-                ) : (
-                  <li key={i} className="flex gap-3">
-                    <span className="metric-label w-[3.25rem] shrink-0 pt-[3px]">{line.who === "agent" ? "Agent" : "Caller"}</span>
-                    <span className={clsx("min-w-0 text-sm leading-relaxed", line.who === "agent" ? "text-fg" : "text-fg-2")}>{line.text}</span>
-                  </li>
-                ),
-              )}
-            </ol>
-          )}
-        </div>
-      </details>
-    </li>
-  );
-}
-
-function List({ title, items, icon, sub }: { title: string; items: string[]; icon: ReactNode; sub: string }) {
-  if (!items.length) return null;
-  return (
-    <section>
-      <Heading title={title} sub={sub} />
-      <ul className="space-y-1.5">
-        {items.map((item, i) => (
-          <li key={i} className="flex gap-2.5 text-sm text-fg-2">
-            <span className="mt-[3px] shrink-0" aria-hidden>{icon}</span>
-            <span className="min-w-0">{item}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 
@@ -234,11 +96,12 @@ function List({ title, items, icon, sub }: { title: string; items: string[]; ico
  * "Run practice calls again" (POST …/practice). When a run finishes, its fixes are in the agent's draft on the
  * server, so the agent is loaded again.
  */
-export function ReadinessSheet({ flow, open, onClose }: { flow: Flow; open: boolean; onClose: () => void }) {
+export function ReadinessSheet({ flow, open, onClose, onFix }: { flow: Flow; open: boolean; onClose: () => void; onFix?: (text: string) => void }) {
   const app = useApp();
   const queries = useQueryClient();
-  const listKey = ["agent-builds", app.workspace.id, flow.id];
-  const builds = useQuery({ queryKey: listKey, queryFn: () => ws<AgentBuildOut[]>(`/agent-builds?agentId=${encodeURIComponent(flow.id)}`), enabled: open && Boolean(app.workspace.id) });
+  // The same list the editor's strip follows (lib/use-agent-build.ts), so a run started here locks the editor at once.
+  const listKey = agentBuildsKey(app.workspace.id, flow.id);
+  const builds = useQuery({ queryKey: listKey, queryFn: () => fetchAgentBuilds(flow.id), enabled: open && Boolean(app.workspace.id) });
   const [started, setStarted] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -266,6 +129,7 @@ export function ReadinessSheet({ flow, open, onClose }: { flow: Flow; open: bool
     try {
       const id = await practiseAgent(flow.id);
       setStarted(id);
+      void queries.invalidateQueries({ queryKey: listKey }); // the editor's strip and lock follow this list
       void queries.invalidateQueries({ queryKey: ["billing"] });
     } catch (err) {
       if (!(err instanceof ApiError && err.code === "upgrade")) setProblem(err instanceof Error ? err.message : "Couldn't start the practice calls.");
@@ -297,8 +161,8 @@ export function ReadinessSheet({ flow, open, onClose }: { flow: Flow; open: bool
 
         {running && (
           <div className="card p-4">
-            {live.data ? <BuildStages build={live.data} lastRunning={live.lastRunning} practiceOnly={Boolean(started) || ["checking", "practising", "fixing"].includes(live.firstSeen ?? "")} /> : <Skeleton className="h-24 w-full" />}
-            <p className="mt-3 border-t border-line pt-3 text-xs text-fg-3">Its fixes are saved to this agent when it finishes, so hold off on edits until then. You can close this and come back.</p>
+            {live.data ? <BuildStages build={live.data} lastRunning={live.lastRunning} practiceOnly={live.data.kind ? live.data.kind === "practice" : Boolean(started) || ["checking", "practising", "fixing"].includes(live.firstSeen ?? "")} /> : <Skeleton className="h-24 w-full" />}
+            <p className="mt-3 border-t border-line pt-3 text-xs text-fg-3">The agent can&apos;t be changed while this runs, and its fixes are saved to it when it finishes. You can still talk to it in Preview, and close this and come back.</p>
           </div>
         )}
 
@@ -318,7 +182,7 @@ export function ReadinessSheet({ flow, open, onClose }: { flow: Flow; open: bool
         ) : builds.isError ? (
           <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{builds.error instanceof Error ? builds.error.message : "Couldn't load the reports."}</p>
         ) : lastReport ? (
-          <ReadinessReport report={lastReport} flow={flow} />
+          <ReadinessReport report={lastReport} flow={flow} layout="panel" locked={running} onFix={onFix} onGoLive={onClose} />
         ) : (
           !running && (
             <div className="flex flex-col items-center rounded-xl border border-dashed border-line-strong px-6 py-10 text-center">

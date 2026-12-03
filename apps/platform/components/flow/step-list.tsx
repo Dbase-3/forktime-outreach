@@ -15,6 +15,8 @@ export interface StepListContext {
   selectedId: string | null;
   activeId?: string | null; // the step a test call is on
   issueIds: Set<string>;
+  /** The agent is locked (being built): steps open to be read, and there's nowhere to add one. */
+  readOnly?: boolean;
   onAdd: (container: Container, index: number) => void;
   onSelect: (id: string) => void;
 }
@@ -22,18 +24,20 @@ export interface StepListContext {
 export function StepList({ steps, container, depth, ctx }: { steps: Step[]; container: Container; depth: number; ctx: StepListContext }) {
   return (
     <div className="flex flex-col items-stretch">
-      <AddPoint onClick={() => ctx.onAdd(container, 0)} label="Add a step here" />
+      <AddPoint onClick={() => ctx.onAdd(container, 0)} label="Add a step here" readOnly={ctx.readOnly} />
       {steps.map((step, index) => (
         <div key={step.id} className="flex flex-col items-stretch">
           {step.kind === "branch" ? <BranchBlock step={step} depth={depth} ctx={ctx} /> : <StepCard step={step} ctx={ctx} />}
-          <AddPoint onClick={() => ctx.onAdd(container, index + 1)} label="Add a step here" hideLine={step.kind === "end" && index === steps.length - 1} />
+          <AddPoint onClick={() => ctx.onAdd(container, index + 1)} label="Add a step here" readOnly={ctx.readOnly} hideLine={step.kind === "end" && index === steps.length - 1} />
         </div>
       ))}
     </div>
   );
 }
 
-function AddPoint({ onClick, label, hideLine }: { onClick: () => void; label: string; hideLine?: boolean }) {
+function AddPoint({ onClick, label, hideLine, readOnly }: { onClick: () => void; label: string; hideLine?: boolean; readOnly?: boolean }) {
+  // Read-only: just the joining line, the same height, so the list doesn't move when the agent unlocks.
+  if (readOnly) return <div className="relative h-8">{!hideLine && <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-line" />}</div>;
   return (
     <div className="group relative flex h-8 items-center justify-center">
       {!hideLine && <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-line" />}

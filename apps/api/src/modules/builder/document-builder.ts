@@ -342,7 +342,7 @@ export class DocumentBuilder implements OnModuleInit {
       campaignId = String(camp._id);
     }
     const businessName = businessOf(draft as never, settings.businessName) || "the business";
-    return { agentId: agent._id, campaignId, knowledgeId: String(doc._id), summary: `${draft.name}: ${draft.description || spec.summary} Speaks for ${businessName}, as ${draft.agent.name}; ${draft.steps.length} steps, a call guide with ${spec.objections.length} objection answers${campaignId ? ", and a draft campaign with the document's calling settings" : ""}.` };
+    return { agentId: agent._id, campaignId, knowledgeId: String(doc._id), summary: `${draft.name}: ${draft.description || spec.summary} Speaks for ${businessName}, as ${draft.agent.name}; a workflow, a call guide with ${spec.objections.length} objection answers${campaignId ? ", and a draft campaign with the document's calling settings" : ""}.` };
   }
 
   /** A voice that speaks the language, matching the document's accent and gender when it names them. */

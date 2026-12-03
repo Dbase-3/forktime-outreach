@@ -34,14 +34,18 @@ export function ChangeWithAi({
   writing,
   focus,
   startWith,
+  prefill,
 }: {
   flow: Flow;
   onApply: (parts: Partial<AgentParts>) => void;
   onWriteWhole: (brief: string) => Promise<string | null>;
   writing: boolean;
   focus?: boolean;
-  /** A description given before the editor opened: sent once, as if typed here. */
+  /** A description given before the editor opened: sent once, as if typed here (a blank agent), or put in the box
+   * ready to send (an agent that's already written: it's a change, and theirs to send). */
   startWith?: string | null;
+  /** A request to put in the box, ready to send ("Fix with AI" on a practice call). A new `n` puts it in again. */
+  prefill?: { text: string; n: number } | null;
 }) {
   const app = useApp();
   const [text, setText] = useState("");
@@ -79,16 +83,43 @@ export function ChangeWithAi({
   const needs = missingIntegrations(flow, connected);
   const needNames = [...new Map(needs.map((m) => [m.integration, m])).values()];
 
-  // A description from "What should this agent do?": send it once, while the agent is still blank.
+  /** Put a request in the box (never sent for them), with the box open and the cursor at its end. */
+  const offer = (request: string) => {
+    setText(request.slice(0, BRIEF_MAX));
+    setShown(true);
+    saveClosed(false);
+    setTimeout(() => {
+      const el = box.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+      el.scrollIntoView({ block: "nearest" });
+    }, 0);
+  };
+
+  // A description from "What should this agent do?": send it once, while the agent is still blank. On an agent
+  // that's already written it's a change to make, so it waits in the box.
   const started = useRef(false);
   useEffect(() => {
-    if (!startWith || started.current || !blank) return;
+    if (!startWith || started.current) return;
     started.current = true;
+    if (!blank) return offer(startWith);
     setShown(true);
     void send(startWith);
     // Only when a description arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startWith]);
+  useEffect(() => {
+    if (prefill) offer(prefill.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- each new request, once
+  }, [prefill?.n]);
+  // The box grows with what's in it, typed or put there.
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+  }, [text, shown]);
 
   async function send(given?: string) {
     const message = (given ?? text).trim();
@@ -240,11 +271,7 @@ export function ChangeWithAi({
                 maxLength={BRIEF_MAX}
                 className="max-h-32 min-h-[34px] flex-1 resize-none bg-transparent py-1.5 text-[16px] leading-snug text-fg outline-none placeholder:text-fg-4 sm:text-sm"
                 value={text}
-                onChange={(e) => {
-                  setText(e.target.value);
-                  e.target.style.height = "auto";
-                  e.target.style.height = `${Math.min(e.target.scrollHeight, 128)}px`;
-                }}
+                onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();

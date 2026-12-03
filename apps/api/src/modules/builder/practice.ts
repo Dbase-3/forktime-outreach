@@ -719,6 +719,7 @@ These are how the platform is built to work. They are right, never a finding:
 - Offering two or three of the calendar's free times, saying which time zone they are in, and confirming the chosen time before booking.
 - Short acknowledgements before a question ("Got it", "Thanks for that", "No worries").
 - Saying what its knowledge (below) says, word for word or in its own words: the knowledge is the business's own script. That covers the replies it gives for objections, including a follow-up question after "not interested" or a line about where the number came from. Where the instructions and the knowledge disagree, following the knowledge is never a finding.
+- Agreeing to call back at a time the person asks for and ending the call as call_back_later: the system really schedules that call (the [system] line shows "call back at"). "I'll call you back tomorrow around six" is then true, never an invented promise.
 - After the caller hangs up, a real call is wrapped up from the transcript and its outcome is filed then: a missing outcome after a hang-up is not a finding.
 
 A finding is "serious" (it fails the call) only when it is one of these:
@@ -740,7 +741,7 @@ Leave out entirely, as neither serious nor minor:
 
 "What a good agent does" below was written before the call to say what it tests. The standard is the agent's own instructions and whether this caller was served; don't fail the agent for skipping something in that line which its instructions don't ask for.
 
-Each finding: one sentence, specific: what the agent said or did (quote a few words) and what it should have done instead.`;
+Each finding: one sentence, specific: what the agent said or did (quote a few words) and what it should have done instead. Write it for the business owner: never mention turn numbers or "[system]" lines; say "when she asked about the price…".`;
 
 // `what`, then `harm`, then `severity`, in that order: asked for the severity first, the model labelled a finding
 // serious and then wrote "this is minor, not a failure" under it (3 of 20 hand-marked calls, 2026-12-03).

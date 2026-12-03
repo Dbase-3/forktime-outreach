@@ -110,6 +110,20 @@ body {
   .metric-label {
     @apply font-mono text-2xs uppercase tracking-[0.08em] text-fg-3;
   }
+  /* An agent being built or practised is read-only (components/agent/locked-fields.tsx: a disabled <fieldset>).
+     Its text stays as readable as ever, on a quieter ground (people read the agent while they wait; iOS would fade
+     it); nothing reacts to the pointer. Controls without a disabled look of their own (switches, segmented
+     choices, sliders, the "Add a language" dropdown) fade a little, so they don't look ready to press. */
+  fieldset.locked-fields:disabled .field {
+    @apply cursor-default bg-subtle text-fg opacity-100 hover:border-line;
+    -webkit-text-fill-color: currentColor;
+  }
+  fieldset.locked-fields:disabled .field::placeholder {
+    -webkit-text-fill-color: rgb(var(--fg-4));
+  }
+  :where(fieldset.locked-fields:disabled) :where(button, input[type="range"], input[type="checkbox"], input[type="radio"], label:has(> select.opacity-0:disabled)) {
+    opacity: 0.6;
+  }
 }
 
 /* Loading placeholder: a soft sweep across a muted bar. */

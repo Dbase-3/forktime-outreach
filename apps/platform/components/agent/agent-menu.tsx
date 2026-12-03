@@ -3,18 +3,20 @@
 // Duplicate or delete an agent (audit: neither existed). A copy starts as a
 // draft without a number (numbers belong to one agent). Deleting asks first,
 // and is refused while a running campaign uses the agent; its number is freed
-// and past calls keep their history.
+// and past calls keep their history. `locked` (the editor, while the agent is
+// being built or practised): neither is offered until the build finishes.
 
 import { Copy, MoreHorizontal, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { BUILDING_MESSAGE } from "@outreach/core/agent-build";
 import { deleteAgent, duplicateAgent as duplicateOnServer } from "@/lib/actions";
 import { useApp } from "@/lib/store";
 import type { Flow } from "@outreach/core/types";
 import { Popover } from "../popover";
 
 
-export function AgentMenu({ flow, afterDelete }: { flow: Flow; afterDelete?: () => void }) {
+export function AgentMenu({ flow, afterDelete, locked }: { flow: Flow; afterDelete?: () => void; locked?: boolean }) {
   const app = useApp();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -45,13 +47,13 @@ export function AgentMenu({ flow, afterDelete }: { flow: Flow; afterDelete?: () 
     <Popover
       align="end"
       className="w-64 p-1.5"
-      open={open}
+      open={open && !locked}
       onOpenChange={(o) => {
-        setOpen(o);
+        setOpen(o && !locked);
         if (!o) setConfirming(false);
       }}
       trigger={
-        <button type="button" className="btn-icon h-8 w-8" aria-label={`More for ${flow.name}`} onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="btn-icon h-8 w-8" aria-label={`More for ${flow.name}`} disabled={locked} title={locked ? BUILDING_MESSAGE : undefined} onClick={(e) => e.stopPropagation()}>
           <MoreHorizontal size={16} />
         </button>
       }

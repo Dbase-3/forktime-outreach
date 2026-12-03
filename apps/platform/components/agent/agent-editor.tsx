@@ -6,30 +6,37 @@
 // Preview (talk to it by voice, ElevenLabs-style, or by text). Under the setup
 // sits "Change with AI": a blank agent is written whole from a description,
 // then every change can be asked for in plain words.
+// While the agent is being built from a document or practised (owner 2026-12-03) it is LOCKED: a strip under the
+// header shows the progress (build-strip.tsx), every setup field is read-only (locked-fields.tsx), Change with AI,
+// going live, publishing, deleting and adding steps are off, and no edit reaches the store (`edit` below, and the
+// store itself drops them). Tabs, the canvas, opening a step and Preview all still work.
 
 import { voiceById, voiceFor } from "@outreach/core/voices";
 import clsx from "clsx";
-import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, CheckCircle2, ClipboardCheck, Lightbulb, Loader2, MessageSquareText, PauseCircle, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, ClipboardCheck, Lightbulb, Loader2, Lock, MessageSquareText, PauseCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { docsForAgent } from "@outreach/core/knowledge";
 import { dataSchema } from "@outreach/core/agent-data";
 import { agentAdvice } from "@outreach/core/agent-advice";
+import { BUILDING_MESSAGE } from "@outreach/core/agent-build";
 import { BRIEF_MAX } from "@outreach/core/schemas";
 import { TOP, allSteps, findStep, flowIssues, insertStep, makeStep, moveStep, removeStep, updateStep, type Container } from "@outreach/core/flow-tree";
 import { useQuery } from "@tanstack/react-query";
 import type { Contact } from "@outreach/core/types";
 import { ApiError, ws } from "@/lib/api";
 import { publishAgent, unpublishAgent } from "@/lib/actions";
-import { nowIso, update, useApp } from "@/lib/store";
+import { takeFix } from "@/lib/fix-with-ai";
+import { getState, nowIso, update, useApp } from "@/lib/store";
+import { useAgentBuilds } from "@/lib/use-agent-build";
 import { humanize } from "@outreach/core/format";
 import { businessOf, variableGroups } from "@outreach/core/variables";
 import type { Flow, Step } from "@outreach/core/types";
 import { FlowCanvas } from "../flow/flow-canvas";
 import { metaOf } from "../flow/meta";
 import { StepList, type StepListContext } from "../flow/step-list";
-import { AddStepSheet, StepForm, decisionFields, withFacts, type NewStepChoice } from "../flow/step-sheet";
+import { AddStepSheet, decisionFields, withFacts, type NewStepChoice } from "../flow/step-sheet";
 import { Confirm } from "../confirm";
 import { Popover } from "../popover";
 import { EmptyState, Segmented } from "../ui";
@@ -43,7 +50,11 @@ import { ToolsTab } from "./tools-tab";
 import { GoLiveButton } from "./go-live";
 import { useLiveHeld } from "../billing";
 import { openUpgrade } from "@/lib/upgrade";
+import { BuildDetailsSheet } from "./build-details";
+import { BuildStrip } from "./build-strip";
 import { ChangeWithAi } from "./change-with-ai";
+import { StepPanel, TabBar } from "./editor-parts";
+import { LockedFields } from "./locked-fields";
 import { ReadinessSheet } from "./readiness";
 import { SplitDivider, useSplit } from "./split-divider";
 
@@ -73,7 +84,22 @@ export function AgentEditor({ id }: { id: string }) {
   const [drawn, setDrawn] = useState(0); // bumps when AI (or undo) replaces the workflow, so the canvas refits
   const [startWith, setStartWith] = useState<string | null>(null); // a description to write the agent from on open
   const [focusBrief, setFocusBrief] = useState(false); // "Start from scratch": the cursor waits in "Change with AI"
+  const [prefill, setPrefill] = useState<{ text: string; n: number } | null>(null); // "Fix with AI": a request put in the Change with AI box, ready to send
   const [readiness, setReadiness] = useState(false); // the readiness report and practice calls (readiness.tsx)
+  const [details, setDetails] = useState(false); // the running build: stages, blanks to fill in, practice calls so far
+  // The build changed the draft on the server and it was loaded again: redraw the workflow, and close a step or an
+  // undo that belonged to the old draft.
+  const selectedNow = useRef(selectedId);
+  selectedNow.current = selectedId;
+  const build = useAgentBuilds(id, {
+    onReloaded: () => {
+      setDrawn((n) => n + 1);
+      setUndo(null);
+      const steps = getState()?.flows.find((f) => f.id === id)?.steps ?? [];
+      if (selectedNow.current && !findStep(steps, selectedNow.current)) select(null);
+    },
+  });
+  const locked = build.locked;
   const writer = useAgentWriter();
   const held = useLiveHeld(); // the plan ended: live agents show as Paused
   // Contacts to try the preview as (a few from the server).
@@ -109,8 +135,19 @@ export function AgentEditor({ id }: { id: string }) {
     if (described) {
       setStartWith(described);
       params.delete("describe");
-      window.history.replaceState(null, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`);
     }
+    // "Talk to it" on the build report: land on Preview (phones open on Setup otherwise).
+    const preview = params.get("preview") === "1";
+    if (preview) {
+      setMainTab("preview");
+      setPhoneSetup(false);
+      params.delete("preview");
+    }
+    if (described || preview) window.history.replaceState(null, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`);
+    // "Fix with AI" on the build report (lib/fix-with-ai.ts): the problem waits in the Change with AI box.
+    const fix = takeFix(id);
+    if (fix) setPrefill({ text: fix, n: 1 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the editor opens
   }, []);
 
   /** Config, scrolled to one of its parts (the number, the welcome, business facts). */
@@ -161,22 +198,26 @@ export function AgentEditor({ id }: { id: string }) {
       selectedId,
       activeId,
       issueIds: new Set(issues.flatMap((i) => (i.stepId ? [i.stepId] : []))),
-      onAdd: (container, index) => setAdding({ container, index }),
+      readOnly: locked,
+      onAdd: (container, index) => !locked && setAdding({ container, index }),
       onSelect: (sid) => select(sid),
     }),
-    [app.fieldDefs, questions, selectedId, activeId, issues, select],
+    [app.fieldDefs, questions, selectedId, activeId, issues, select, locked],
   );
 
   if (!flow) {
     return <EmptyState icon={<MessageSquareText size={20} />} title="This agent isn't here" body="It may have been deleted." action={<Link href="/agents" className="btn-primary">Back to agents</Link>} />;
   }
 
-  const edit = (fn: (f: Flow) => Flow) => saveFlow(flow.id, fn);
+  // Locked: nothing is changed (the API would answer 409 "building", and the build's own changes would be lost).
+  const edit = (fn: (f: Flow) => Flow) => {
+    if (!locked) saveFlow(flow.id, fn);
+  };
   const callingIn = app.campaigns.filter((c) => c.agentId === flow.id && c.status === "running");
   const setSteps = (fn: (s: Step[]) => Step[]) => edit((f) => ({ ...f, steps: fn(f.steps) }));
   const selected = selectedId ? findStep(flow.steps, selectedId) : null;
   const pick = (choice: NewStepChoice) => {
-    if (!adding) return;
+    if (!adding || locked) return;
     const step = makeStep(choice.kind, choice.action);
     setSteps((s) => insertStep(s, adding.container, adding.index, step));
     setAdding(null);
@@ -185,6 +226,7 @@ export function AgentEditor({ id }: { id: string }) {
 
   /** A blank agent, written whole from what the owner described. Returns a problem to show, or null. */
   const writeAgent = async (brief: string): Promise<string | null> => {
+    if (locked) return BUILDING_MESSAGE;
     const draft = await writer.writeAgent({ brief, business: app.settings.businessName, fields: draftFields(app), connected: app.integrations.filter((i) => i.connected).map((i) => i.id), language: flow.agent.language });
     if (!draft) return writer.lastError() ?? "Couldn't write the agent. Try describing it differently.";
     setSelectedId(null);
@@ -206,6 +248,7 @@ export function AgentEditor({ id }: { id: string }) {
     edit((f) => ({ ...f, ...parts }));
   };
   const rebuildWorkflow = async () => {
+    if (locked) return;
     const newSteps = await writer.rebuildWorkflow({
       brief: flow.brief ?? "",
       business: businessOf(flow, app.settings.businessName),
@@ -237,9 +280,11 @@ export function AgentEditor({ id }: { id: string }) {
       <div className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
         <Link href="/agents" className="btn-icon" aria-label="All agents"><ArrowLeft size={16} /></Link>
         <input
-          className="min-w-0 flex-1 rounded-md bg-transparent px-1.5 py-1 text-base font-semibold tracking-[-0.01em] outline-none transition-colors hover:bg-subtle focus:bg-surface focus:ring-[3px] focus:ring-fg/5"
+          className={clsx("min-w-0 flex-1 rounded-md bg-transparent px-1.5 py-1 text-base font-semibold tracking-[-0.01em] outline-none transition-colors", locked ? "cursor-default" : "hover:bg-subtle focus:bg-surface focus:ring-[3px] focus:ring-fg/5")}
           value={flow.name}
           onChange={(e) => edit((f) => ({ ...f, name: e.target.value }))}
+          readOnly={locked}
+          title={locked ? BUILDING_MESSAGE : undefined}
           aria-label="Agent name"
         />
         {(issues.length > 0 || suggestions.length > 0) && (
@@ -295,12 +340,12 @@ export function AgentEditor({ id }: { id: string }) {
         <button type="button" className="btn-ghost h-8 px-2" onClick={() => setReadiness(true)} title="Practice calls and the readiness report" aria-label="Readiness">
           <ClipboardCheck size={15} /> <span className="max-md:hidden">Readiness</span>
         </button>
-        <AgentMenu flow={flow} afterDelete={() => router.push("/agents")} />
+        <AgentMenu flow={flow} locked={locked} afterDelete={() => router.push("/agents")} />
         {flow.status === "live" ? (
           <>
             {/* Calls and campaigns use the published version: edits since then reach them only once published (owner 2026-12-01: a new voice wasn't heard). */}
             {flow.unpublishedChanges && (
-              <button type="button" className="btn-primary h-8" disabled={issues.length > 0 || going} onClick={() => void go(() => publishAgent(flow.id))} title={issues.length ? issues[0]?.message : "Calls and campaigns use the published version. Publish your edits so they use these."}>
+              <button type="button" className="btn-primary h-8" disabled={issues.length > 0 || going || locked} onClick={() => void go(() => publishAgent(flow.id))} title={locked ? BUILDING_MESSAGE : issues.length ? issues[0]?.message : "Calls and campaigns use the published version. Publish your edits so they use these."}>
                 {going ? "Publishing…" : "Publish changes"}
               </button>
             )}
@@ -317,7 +362,7 @@ export function AgentEditor({ id }: { id: string }) {
             ) : (
             /* One tap used to take it offline: ask first (calls to its number stop being answered). The API refuses while a campaign is calling with it. */
             <Confirm
-              trigger={<button type="button" className="btn-secondary h-8 border-emerald-500/40 text-emerald-700 dark:text-emerald-400" disabled={going} title="Switch back to draft"><CheckCircle2 size={15} /> Live</button>}
+              trigger={<button type="button" className="btn-secondary h-8 border-emerald-500/40 text-emerald-700 dark:text-emerald-400" disabled={going || locked} title={locked ? BUILDING_MESSAGE : "Switch back to draft"}><CheckCircle2 size={15} /> Live</button>}
               title={`Take ${flow.name.trim() || "this agent"} offline?`}
               body="Calls to its number will hear that it isn't taking calls, and its campaigns can't run until it's live again."
               blocked={callingIn.length ? `It's calling in ${callingIn.map((c) => `“${c.name}”`).join(", ")}. Pause that first, then take it offline.` : undefined}
@@ -328,9 +373,11 @@ export function AgentEditor({ id }: { id: string }) {
             )}
           </>
         ) : (
-          <GoLiveButton flow={flow} blocked={issues[0]?.message ?? null} busy={going} publish={() => go(() => publishAgent(flow.id))} />
+          <GoLiveButton flow={flow} blocked={locked ? BUILDING_MESSAGE : issues[0]?.message ?? null} busy={going} publish={() => go(() => publishAgent(flow.id))} />
         )}
       </div>
+
+      <BuildStrip latest={build.latest} onDetails={() => setDetails(true)} onReport={() => setReadiness(true)} />
 
       {goProblem && (
         <div role="alert" className="flex items-center gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-800 dark:text-amber-300">
@@ -360,6 +407,7 @@ export function AgentEditor({ id }: { id: string }) {
             }}
           />
           <div className="min-h-0 flex-1 overflow-y-auto">
+            <LockedFields locked={locked}>
             {setupTab === "config" && (
               <ConfigTab
                 flow={flow}
@@ -381,11 +429,13 @@ export function AgentEditor({ id }: { id: string }) {
             {setupTab === "knowledge" && <KnowledgeTab flow={flow} />}
             {setupTab === "data" && <DataTab flow={flow} onEdit={edit} />}
             {setupTab === "tools" && <ToolsTab flow={flow} app={app} onEdit={edit} />}
+            </LockedFields>
             {setupTab === "step" && selected && (
               <StepPanel
                 step={selected}
                 fields={decisionFields(flow.steps, app.fieldDefs)}
                 facts={flow.facts}
+                locked={locked}
                 onChange={(patch) => setSteps((s) => updateStep(s, selected.id, patch))}
                 onMove={(d) => setSteps((s) => moveStep(s, selected.id, d))}
                 onDelete={() => {
@@ -396,7 +446,13 @@ export function AgentEditor({ id }: { id: string }) {
               />
             )}
           </div>
-          <ChangeWithAi flow={flow} onApply={applyParts} onWriteWhole={writeAgent} writing={writer.busy === "agent"} focus={focusBrief} startWith={startWith} />
+          {locked ? (
+            <p className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-2.5 text-sm text-fg-3">
+              <Lock size={14} className="shrink-0" aria-hidden /> Change with AI is back when the practice calls finish.
+            </p>
+          ) : (
+            <ChangeWithAi flow={flow} onApply={applyParts} onWriteWhole={writeAgent} writing={writer.busy === "agent"} focus={focusBrief} startWith={startWith} prefill={prefill} />
+          )}
         </aside>
 
         <SplitDivider container={panes} pct={split} onChange={setSplit} />
@@ -421,7 +477,7 @@ export function AgentEditor({ id }: { id: string }) {
                   steps={flow.steps}
                   greeting={flow.greeting}
                   ctx={ctx}
-                  onAddAt={(at) => setAdding(at)}
+                  onAddAt={(at) => !locked && setAdding(at)}
                   onEditGreeting={() => {
                     setSetupTab("config");
                     setPhoneSetup(true);
@@ -450,48 +506,30 @@ export function AgentEditor({ id }: { id: string }) {
         </section>
       </div>
 
-      <AddStepSheet open={adding !== null} onClose={() => setAdding(null)} onPick={pick} />
-      <ReadinessSheet flow={flow} open={readiness} onClose={() => setReadiness(false)} />
-    </div>
-  );
-}
-
-function TabBar<T extends string>({ tabs, value, onChange, bare }: { tabs: { id: T; label: string; count?: number }[]; value: T; onChange: (t: T) => void; bare?: boolean }) {
-  return (
-    <div className={clsx("flex shrink-0 gap-4 overflow-x-auto px-4", !bare && "border-b border-line")} role="tablist">
-      {tabs.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          role="tab"
-          aria-selected={value === t.id}
-          onClick={() => onChange(t.id)}
-          className={clsx("-mb-px shrink-0 border-b-2 py-3 text-sm font-medium transition-colors", value === t.id ? "border-fg text-fg" : "border-transparent text-fg-3 hover:text-fg")}
-        >
-          {t.label}
-          {t.count !== undefined && <span className="ml-1 font-mono text-xs text-fg-4">{t.count}</span>}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function StepPanel({ step, fields, facts, onChange, onMove, onDelete, onClose }: { step: Step; fields: ReturnType<typeof decisionFields>; facts?: Flow["facts"]; onChange: (p: Partial<Step>) => void; onMove: (d: -1 | 1) => void; onDelete: () => void; onClose: () => void }) {
-  const meta = metaOf(step);
-  const Icon = meta.icon;
-  return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
-        <span className={clsx("flex h-6 w-6 items-center justify-center rounded-md", meta.tint)}><Icon size={13} /></span>
-        <span className="flex-1 text-sm font-medium">{meta.label}</span>
-        <button type="button" className="btn-icon h-7 w-7" onClick={() => onMove(-1)} aria-label="Move up"><ArrowUp size={14} /></button>
-        <button type="button" className="btn-icon h-7 w-7" onClick={() => onMove(1)} aria-label="Move down"><ArrowDown size={14} /></button>
-        <button type="button" className="btn-icon h-7 w-7 hover:text-rose-600" onClick={onDelete} aria-label="Delete step"><Trash2 size={14} /></button>
-        <button type="button" className="btn-icon h-7 w-7" onClick={onClose} aria-label="Close step"><X size={14} /></button>
-      </div>
-      <div className="flex-1 overflow-y-auto p-4">
-        <StepForm key={step.id} step={step} fields={fields} facts={facts} onChange={onChange} />
-      </div>
+      <AddStepSheet open={adding !== null && !locked} onClose={() => setAdding(null)} onPick={pick} />
+      <ReadinessSheet
+        flow={flow}
+        open={readiness}
+        onClose={() => setReadiness(false)}
+        onFix={(text) => {
+          setReadiness(false);
+          setPhoneSetup(true);
+          // Once the panel has slid away and handed focus back to its button: the box takes the cursor last.
+          setTimeout(() => setPrefill((p) => ({ text, n: (p?.n ?? 0) + 1 })), 350);
+        }}
+      />
+      <BuildDetailsSheet
+        open={details}
+        onClose={() => setDetails(false)}
+        build={build.latest}
+        flow={flow}
+        lastRunning={build.lastRunning}
+        percent={build.percent}
+        onReport={() => {
+          setDetails(false);
+          setReadiness(true);
+        }}
+      />
     </div>
   );
 }

@@ -3,7 +3,7 @@
 // stages show as done / running / waiting, what a document may be, how practice results are grouped. Pure, tested in
 // tests/agent-build.test.ts. The requests themselves are in lib/actions.ts.
 
-import { BUILD_STAGES, DOCUMENT_MAX_CHARS, buildPercent, buildRunning, type AgentBuildOut, type BuildReport, type BuildStage, type FillIn, type PracticeResult } from "@outreach/core/agent-build";
+import { goodToGo, BUILD_STAGES, DOCUMENT_MAX_CHARS, buildPercent, buildRunning, type AgentBuildOut, type BuildReport, type BuildStage, type FillIn, type PracticeResult } from "@outreach/core/agent-build";
 import type { AgentFact } from "@outreach/core/types";
 import { findFact } from "./facts";
 
@@ -11,6 +11,8 @@ export type StageRow = { stage: BuildStage; label: string; state: "done" | "runn
 
 /** A practice run on an existing agent walks only these (POST …/practice). */
 export const PRACTICE_ONLY: BuildStage[] = ["checking", "practising", "fixing"];
+/** "Check my fixes" only plays calls. */
+export const CHECK_ONLY: BuildStage[] = ["practising"];
 
 export const buildFinished = (status: BuildStage) => status === "done" || status === "failed";
 
@@ -111,7 +113,7 @@ export type Verdict = { level: "good" | "nearly" | "needs"; label: string };
 /** How the practice calls went, in plain words: 8 in 10 or better is good, half or better is nearly, at any total. */
 export function verdictOf(passed: number, total: number): Verdict | null {
   if (total <= 0) return null;
-  if (passed * 10 >= total * 8) return { level: "good", label: "Good to go" };
+  if (goodToGo(passed, total)) return { level: "good", label: "Good to go" };
   if (passed * 2 >= total) return { level: "nearly", label: "Nearly there" };
   return { level: "needs", label: "Needs work before going live" };
 }
@@ -187,9 +189,22 @@ export function goLiveSteps(input: { report: BuildReport; facts: AgentFact[] | u
   if (tools.length) steps.push({ id: "connect", title: `Connect ${tools.join(" and ")}`, detail: "The agent uses it on calls. Until it's connected, calls skip that part (a booking isn't made).", done: false });
   if (report.practice && report.practice.total > 0) {
     const failed = finalCalls(report.practice.results).failed.length;
-    steps.push({ id: "practice", title: "Look at the practice calls", detail: failed ? `${failed} to look at` : "All of them went well", done: failed === 0 });
+    // Good to go is the finish line (owner 2026-12-03: chasing ten out of ten is "a never ending loop"): the step is
+    // done, and what went wrong for a caller or two is something to know, not something left to do.
+    const good = goodToGo(report.practice.passed, report.practice.total);
+    steps.push({ id: "practice", title: "Look at the practice calls", detail: !failed ? "All of them went well" : good ? `${report.practice.passed} of ${report.practice.total} went well: good to go` : `${failed} to look at`, done: failed === 0 || good });
   }
   if (input.makesCalls) steps.push({ id: "campaign", title: "Check the campaign and your list", detail: input.campaignStarted ? "The campaign has started" : "Its calling hours, your contact list, then start it", done: input.campaignStarted });
   steps.push({ id: "live", title: "Go live", detail: input.live ? "It's live" : "Give it a phone number and put it live", done: input.live });
   return steps;
 }
+
+/** How a replayed call compares with the same caller's call in the report before: "fixed" (failed then, passes
+ * now), "broke" (passed then, fails now), or nothing to say. */
+export function sinceLastTime(result: Pick<PracticeResult, "passed" | "previously">): "fixed" | "broke" | null {
+  if (!result.previously) return null;
+  if (result.passed && result.previously === "failed") return "fixed";
+  if (!result.passed && result.previously === "passed") return "broke";
+  return null;
+}
+

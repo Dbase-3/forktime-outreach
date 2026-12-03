@@ -73,9 +73,11 @@ export function documentOf(buildId: string): DocumentInput | null {
 }
 
 /** Practice calls on an existing agent (checking → practising → fixing). Sends draft edits first, so they're practised. */
-export async function practiseAgent(id: string): Promise<string> {
+/** Practice calls on an agent. The last report's callers are played again (a true before-and-after) unless `fresh`. */
+export async function practiseAgent(id: string, o: { fresh?: boolean; check?: boolean } = {}): Promise<string> {
   await flush();
-  const { buildId } = await ws<{ buildId: string }>(`/agents/${id}/practice`, { method: "POST", body: {} });
+  // check = "Check my fixes": only the calls that went wrong last time are played again (about a minute).
+  const { buildId } = await ws<{ buildId: string }>(`/agents/${id}/practice`, { method: "POST", body: o.check ? { only: "failed" } : o.fresh ? { fresh: true } : {} });
   return buildId;
 }
 

@@ -17,7 +17,7 @@ import { useEffect, useRef, useState } from "react";
 import { BUILD_STAGES, agentShowable, buildPercent, type AgentBuildOut, type BuildStage } from "@outreach/core/agent-build";
 import { relativeTime } from "@outreach/core/format";
 import { buildFromDocument, documentOf, practiseAgent, takeBuild } from "@/lib/actions";
-import { PRACTICE_ONLY, buildFinished, stageRows } from "@/lib/agent-build";
+import { CHECK_ONLY, PRACTICE_ONLY, buildFinished, stageRows } from "@/lib/agent-build";
 import { ApiError, ws } from "@/lib/api";
 import { askToFix } from "@/lib/fix-with-ai";
 import { flush, getState, loadWorkspace, useApp } from "@/lib/store";
@@ -51,7 +51,7 @@ export function useAgentBuild(id: string | null) {
 
 /** The stages as a vertical list: done ✓, running (spinner and the progress line), waiting. */
 export function BuildStages({ build, lastRunning, practiceOnly }: { build: AgentBuildOut; lastRunning: BuildStage | null; practiceOnly?: boolean }) {
-  const rows = stageRows(build.status, lastRunning, practiceOnly ? PRACTICE_ONLY : undefined);
+  const rows = stageRows(build.status, lastRunning, build.check ? CHECK_ONLY : practiceOnly ? PRACTICE_ONLY : undefined);
   if (!rows) return null;
   return (
     <ol className="space-y-0.5" aria-label="Build stages">
@@ -92,6 +92,17 @@ export function BuildPage({ id }: { id: string }) {
   const [taken, setTaken] = useState(false);
   const [takeProblem, setTakeProblem] = useState<string | null>(null);
   const [practising, setPractising] = useState(false);
+  /** Practice again from the report page: the run shows in the agent's editor (the progress strip), locked until it ends. */
+  const again = (o: { check?: boolean } = {}) => {
+    const agent = build.data?.report?.agentId;
+    if (!agent) return;
+    setPractising(true);
+    setTakeProblem(null);
+    practiseAgent(agent, o)
+      .then(() => router.push(`/agents/${agent}`))
+      .catch((err: unknown) => { if (!(err instanceof ApiError && err.code === "upgrade")) setTakeProblem(err instanceof Error ? err.message : "Couldn't start the practice calls."); })
+      .finally(() => setPractising(false));
+  };
   const [retrying, setRetrying] = useState(false);
   const [retryProblem, setRetryProblem] = useState<string | null>(null);
   const took = useRef(false);
@@ -228,15 +239,8 @@ export function BuildPage({ id }: { id: string }) {
         buildId={data.id}
         changed={Boolean(data.agentChanged)}
         practising={practising}
-        onPractise={agentId ? () => {
-          // The run shows in the agent's editor (the progress strip), which is locked until it finishes.
-          setPractising(true);
-          setTakeProblem(null);
-          practiseAgent(agentId)
-            .then(() => router.push(`/agents/${agentId}`))
-            .catch((err: unknown) => { if (!(err instanceof ApiError && err.code === "upgrade")) setTakeProblem(err instanceof Error ? err.message : "Couldn't start the practice calls."); })
-            .finally(() => setPractising(false));
-        } : undefined}
+        onCheck={agentId ? () => again({ check: true }) : undefined}
+        onPractise={agentId ? () => again() : undefined}
         hero={{
           name: flow?.name ?? "Your agent is built",
           eyebrow: `Your agent is built · ${source} · ${relativeTime(data.updatedAt)}`,

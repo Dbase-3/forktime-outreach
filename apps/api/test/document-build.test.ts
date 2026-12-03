@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { Types, type Model } from "mongoose";
 import type { AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentBuildOut } from "@outreach/core/agent-build";
-import { BUILDS_PER_DAY, DocumentBuilder, betterThan, keepFacts, tidyChanges } from "../src/modules/builder/document-builder";
+import { BUILDS_PER_DAY, DocumentBuilder, betterThan, keepFacts, scenariosFromResults, tidyChanges } from "../src/modules/builder/document-builder";
 import { BUILD_DIED } from "../src/common/build-lock";
 import { practise } from "../src/modules/builder/practice";
 import { BuilderService } from "../src/modules/builder/builder.service";
@@ -244,5 +244,120 @@ describe("an agent is locked while a build works on it (owner 2026-12-03: \"thin
     const built = [{ key: "abn", label: "ABN", value: "" }, { key: "fee", label: "Fee", value: "$99" }];
     expect(keepFacts(built, [{ key: "abn", label: "ABN", value: "12 345" }, { key: "fee", label: "Fee", value: "" }, { key: "gone", label: "Gone", value: "x" }])).toEqual([{ key: "abn", label: "ABN", value: "12 345" }, { key: "fee", label: "Fee", value: "$99" }]);
     expect(keepFacts(undefined, built)).toBeUndefined();
+  });
+});
+
+describe("practising again plays the same callers (owner 2026-12-03: \"does it run all the practice calls or the ones that were not passed?\")", () => {
+  it("replays the last report's callers so each call compares with last time; `fresh` writes new ones", async () => {
+    const { agent, ws } = await withWorkspace(app, "doc-replay@example.com");
+    const mock = practise as unknown as jest.Mock;
+    // No automatic fix in these runs, so each is one round: the price call (p2) fails every time.
+    const noFix = jest.spyOn(app.get(BuilderService), "change").mockResolvedValue({ draft: {} as never, changes: [], reply: "", needs: [] });
+    const first = await finished(agent as never, ws, (await agent.post(`${ws}/agents/from-document`).send({ text: doc }).expect(202)).body.buildId);
+    expect(first.report!.practice!.sameCallers).toBeUndefined();
+    const agentId = first.report!.agentId!;
+    // The callers were kept with the build.
+    expect(((await builds.findById(first.id).lean())!.scenarios as { id: string }[]).map((x) => x.id)).toEqual(["p1", "p2"]);
+
+    mock.mockClear();
+    const again = await finished(agent as never, ws, (await agent.post(`${ws}/agents/${agentId}/practice`).send({}).expect(202)).body.buildId);
+    expect(again.status).toBe("done");
+    // The new run was given those same callers, and each call says how it went last time.
+    expect(mock.mock.calls.map((c) => (c[2].scenarios as { id: string }[] | undefined)?.map((x) => x.id))).toEqual([["p1", "p2"]]);
+    expect(again.report!.practice).toMatchObject({ sameCallers: true, total: 2 });
+    expect(again.report!.practice!.results.map((r) => [r.id, r.passed, r.previously])).toEqual([["p1", true, "passed"], ["p2", false, "failed"]]);
+
+    mock.mockClear();
+    const fresh = await finished(agent as never, ws, (await agent.post(`${ws}/agents/${agentId}/practice`).send({ fresh: true }).expect(202)).body.buildId);
+    expect(mock.mock.calls[0][2].scenarios).toBeUndefined(); // new callers are written
+    expect(fresh.report!.practice!.sameCallers).toBeUndefined();
+    expect(fresh.report!.practice!.results.every((r) => r.previously === undefined)).toBe(true);
+    noFix.mockRestore();
+  });
+
+  it("\"Check my fixes\" plays only the calls that went wrong, with no checks and no fixes (owner 2026-12-03: \"this is a never ending loop… going to cost us a lot of money\")", async () => {
+    const { agent, ws, id } = await withWorkspace(app, "doc-check@example.com");
+    const mock = practise as unknown as jest.Mock;
+    const change = jest.spyOn(app.get(BuilderService), "change").mockResolvedValue({ draft: {} as never, changes: [], reply: "", needs: [] });
+    const first = await finished(agent as never, ws, (await agent.post(`${ws}/agents/from-document`).send({ text: doc }).expect(202)).body.buildId);
+    const agentId = first.report!.agentId!;
+    expect(first.report!.practice).toMatchObject({ passed: 1, total: 2 }); // p2 went wrong
+
+    mock.mockClear();
+    change.mockClear();
+    asked.length = 0;
+    const check = await finished(agent as never, ws, (await agent.post(`${ws}/agents/${agentId}/practice`).send({ only: "failed" }).expect(202)).body.buildId);
+    expect([check.status, check.kind, check.check]).toEqual(["done", "practice", true]);
+    // One round, the one call that went wrong; no review of the agent, no automatic fix.
+    expect(mock.mock.calls.map((c) => (c[2].scenarios as { id: string }[]).map((x) => x.id))).toEqual([["p2"]]);
+    expect(asked).toEqual([]);
+    expect(change).not.toHaveBeenCalled();
+    // The report is still of all the calls: the one that passed is carried over, the replayed one says how it went before.
+    expect(check.report!.practice).toMatchObject({ total: 2, sameCallers: true });
+    expect(check.report!.practice!.results.map((r) => [r.id, r.passed, Boolean(r.carried), r.previously])).toEqual([["p1", true, true, undefined], ["p2", false, false, "failed"]]);
+    // A later full run still gets every caller, not just the one the check replayed.
+    mock.mockClear();
+    await finished(agent as never, ws, (await agent.post(`${ws}/agents/${agentId}/practice`).send({}).expect(202)).body.buildId);
+    expect((mock.mock.calls[0][2].scenarios as { id: string }[]).map((x) => x.id)).toEqual(["p1", "p2"]);
+
+    // Full runs on one agent are limited in a day; checking fixes still works.
+    await builds.insertMany(Array.from({ length: 3 }, () => ({ workspaceId: new Types.ObjectId(id), agentId: new Types.ObjectId(agentId), kind: "practice", status: "done", startedAt: new Date() })));
+    const refused = await agent.post(`${ws}/agents/${agentId}/practice`).send({});
+    expect([refused.status, refused.body.error.code]).toEqual([429, "slow_down"]);
+    expect(refused.body.error.message).toMatch(/check your fixes instead/);
+    await finished(agent as never, ws, (await agent.post(`${ws}/agents/${agentId}/practice`).send({ only: "failed" }).expect(202)).body.buildId);
+    change.mockRestore();
+  });
+
+  it("a report from before callers were kept can still be replayed: who each caller was is in its result", () => {
+    const r = (id: string, caller: string) => ({ id, title: `Call ${id}`, caller, passed: false, round: 1 as const, problems: ["x"], transcript: [], outcome: null });
+    expect(scenariosFromResults([r("p1", "You are Tony, a cafe owner."), r("p2", ""), r("p1", "duplicate")])).toEqual([{ id: "p1", title: "Call p1", caller: "You are Tony, a cafe owner.", expect: "Handles this caller the way its instructions and call guide say, and ends the call the right way." }]);
+  });
+});
+
+describe("the build does the fixing itself, in at most two rounds (owner 2026-12-03: \"ideally we should be able to nail it on the first go\")", () => {
+  it("a second round of fixes runs only while the agent is still under good to go", async () => {
+    const { agent, ws } = await withWorkspace(app, "doc-rounds@example.com");
+    const mock = practise as unknown as jest.Mock;
+    const usual = mock.getMockImplementation()!;
+    const call = (id: string, passed: boolean, problems: string[] = []) => ({ id, title: `Call ${id}`, caller: "You are X.", passed, round: 1, problems, transcript: [{ who: "agent", text: "Hi" }], outcome: null });
+    const scenarios = [{ id: "p1", title: "Call p1", caller: "You are X.", expect: "Books" }, { id: "p2", title: "Call p2", caller: "You are Y.", expect: "No price" }];
+    // First run: 1 of 2. After the first fixes: still 1 of 2, with fewer problems (kept, but under good to go). After the second: 2 of 2.
+    const runs = [[call("p1", true), call("p2", false, ["a", "b"])], [call("p1", true), call("p2", false, ["a"])], [call("p1", true), call("p2", true)]];
+    let n = 0;
+    mock.mockImplementation(async () => ({ scenarios, results: runs[Math.min(n++, runs.length - 1)] }));
+    const change = jest.spyOn(app.get(BuilderService), "change").mockImplementation(async (_ws, _id, turn) => ({ draft: {} as never, changes: [/Practice calls/.test(turn.message) ? `Practice fix ${n}` : "Checked"], reply: "", needs: [] }));
+    try {
+      const b = await finished(agent as never, ws, (await agent.post(`${ws}/agents/from-document`).send({ text: doc }).expect(202)).body.buildId);
+      expect(b.status).toBe("done");
+      expect(n).toBe(3); // first run, and one re-run after each round of fixes
+      expect(b.report!.practice).toMatchObject({ passed: 2, total: 2, before: 1 });
+      expect(b.report!.fixed).toEqual(["Checked", "Practice fix 1", "Practice fix 2"]);
+    } finally {
+      mock.mockImplementation(usual);
+      change.mockRestore();
+    }
+  });
+
+  it("no second round once it's good to go, and a round that doesn't help is undone and ends the fixing", async () => {
+    const { agent, ws } = await withWorkspace(app, "doc-rounds2@example.com");
+    const mock = practise as unknown as jest.Mock;
+    const usual = mock.getMockImplementation()!;
+    const call = (id: string, passed: boolean) => ({ id, title: `Call ${id}`, caller: "You are X.", passed, round: 1, problems: passed ? [] : ["a"], transcript: [], outcome: null });
+    const five = (failing: string[]) => ["p1", "p2", "p3", "p4", "p5"].map((id) => call(id, !failing.includes(id)));
+    const scenarios = ["p1", "p2", "p3", "p4", "p5"].map((id) => ({ id, title: `Call ${id}`, caller: "You are X.", expect: "x" }));
+    // 3 of 5, then 4 of 5 after the first fixes: good to go, so it stops there though one call still went wrong.
+    const runs = [five(["p2", "p4"]), five(["p4"]), five([])];
+    let n = 0;
+    mock.mockImplementation(async () => ({ scenarios, results: runs[Math.min(n++, runs.length - 1)] }));
+    const change = jest.spyOn(app.get(BuilderService), "change").mockResolvedValue({ draft: {} as never, changes: ["Fixed"], reply: "", needs: [] });
+    try {
+      const b = await finished(agent as never, ws, (await agent.post(`${ws}/agents/from-document`).send({ text: doc }).expect(202)).body.buildId);
+      expect(n).toBe(2);
+      expect(b.report!.practice).toMatchObject({ passed: 4, total: 5, before: 3 });
+    } finally {
+      mock.mockImplementation(usual);
+      change.mockRestore();
+    }
   });
 });

@@ -491,6 +491,10 @@ export const AgentBuildSchema = new Schema(
     progress: { type: String, default: null },
     report: { type: Mixed, default: null },
     error: { type: String, default: null },
+    mode: { type: String, default: null }, // "check": a practice run that only replays the calls that went wrong last time
+    carried: { type: Mixed, default: null }, // a check run: the last report's calls that passed (not played again)
+    scenarios: { type: Mixed, default: null }, // the practice callers of this run: a later run replays them
+    previous: { type: Mixed, default: null }, // a replay: how each of those callers' calls went last time (id → passed)
     draftHash: { type: String, default: null }, // the agent's draft (without its facts) when the build finished: "changed since?"
     startedAt: { type: Date, default: null },
   },

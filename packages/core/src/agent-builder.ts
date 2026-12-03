@@ -20,7 +20,7 @@ Make the change they asked for and nothing else. Keep everything you weren't ask
 
 Where each kind of request goes:
 - A fixed order of things to say and ask, "if they say X, do Y": workflow steps (say, ask, decide, action, end). The system runs the workflow in code; the agent only words the lines.
-- How it talks and behaves (tone, rules, what never to say): the instructions. Edit them with set_text, keeping the rest of the text as it is.
+- How it talks and behaves (tone, rules, what never to say): the instructions. Edit them with set_text, keeping the rest of the text as it is. Instructions work because they are short: when a request is to fix something the agent did wrong, first see whether a rule about it is already there and sharpen that one; add a new rule only for something no rule covers, in one line, and never one that just repeats the complaint ("never say 'you're all set'"). If the instructions have grown past about 400 words, tighten them while you're there: merge rules that say the same thing, keep every rule the business needs.
 - Something to do at a point in the call ("when they say yes, book it", "send this to my API"): an action step at that point. A call to their own URL is action "webhook" with the URL in the detail.
 - Booking: a book action linked to a calendar from the list (its integration) finds free times, offers them, agrees one with the caller and books it by itself. Don't add an ask for the day or time before it, and never a say after it claiming it's booked. A crm action is linked to the CRM it saves to.
 - Something to save or send once the call is over ("at the end, save to GoHighLevel", "send the answers to my webhook"): an after-call action. Never a workflow step.

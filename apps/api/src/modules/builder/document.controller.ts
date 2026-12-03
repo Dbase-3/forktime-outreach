@@ -46,8 +46,11 @@ export class DocumentController {
   /** Practice calls (and fixes) on an agent that exists. */
   @Post("agents/:id/practice")
   @HttpCode(202)
-  practice(@Ctx() ctx: RequestContext, @Param("id") id: string) {
-    return this.builder.practiceAgain(ctx.workspaceId!, ctx.userId, oid(id, "That agent"));
+  practice(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
+    // By default the last report's callers are played again (a true before-and-after); `fresh` writes new ones;
+    // `only: "failed"` is "Check my fixes": just the calls that went wrong last time, no checks and no fixes.
+    const { fresh, only } = parse(z.object({ fresh: z.boolean().optional(), only: z.literal("failed").optional() }), body ?? {});
+    return this.builder.practiceAgain(ctx.workspaceId!, ctx.userId, oid(id, "That agent"), { fresh: Boolean(fresh), check: only === "failed" });
   }
 
   @Get("agent-builds/:id")

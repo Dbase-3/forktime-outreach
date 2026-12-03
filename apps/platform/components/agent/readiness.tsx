@@ -17,7 +17,7 @@ import { missingIntegrations } from "@outreach/core/connections";
 import type { Flow } from "@outreach/core/types";
 import { useRouter } from "next/navigation";
 import { practiseAgent, refreshAgent } from "@/lib/actions";
-import { buildFinished, goLiveSteps, type GoLiveStep } from "@/lib/agent-build";
+import { buildFinished, finalCalls, goLiveSteps, type GoLiveStep } from "@/lib/agent-build";
 import { ApiError } from "@/lib/api";
 import { agentBuildsKey, fetchAgentBuilds } from "@/lib/use-agent-build";
 import { useApp } from "@/lib/store";
@@ -29,13 +29,15 @@ import { BuildStages, useAgentBuild } from "./build-progress";
 import { PracticeSection } from "./report-practice";
 import { BuiltRail, CampaignSection, FixedList, GoLiveSteps, InsteadSection, MadeSection, OpenQuestions, ReportHero } from "./report-sections";
 
-export function ReadinessReport({ report, flow, layout, locked, onFix, onGoLive, hero, built, changed, onPractise, practising, buildId }: {
+export function ReadinessReport({ report, flow, layout, locked, onFix, onGoLive, hero, built, changed, onPractise, onCheck, practising, buildId }: {
   report: BuildReport;
   /** The build this report is of ("Fix sent" is remembered per build). */
   buildId?: string;
   /** The agent was changed after this report's practice calls; `onPractise` runs them again. */
   changed?: boolean;
   onPractise?: () => void;
+  /** "Check my fixes": only the calls that went wrong are played again. */
+  onCheck?: () => void;
   practising?: boolean;
   flow: Flow | undefined;
   /** "page": two columns with what was built in a right rail. "panel": one column (the editor's Readiness). */
@@ -68,7 +70,7 @@ export function ReadinessReport({ report, flow, layout, locked, onFix, onGoLive,
     <>
       <GoLiveSteps steps={steps} onStep={onStep} />
       {report.fillIn.length > 0 && <FillInSection items={report.fillIn} flow={flow} locked={locked} wide={layout === "page"} />}
-      {report.practice && report.practice.total > 0 && <PracticeSection practice={report.practice} onFix={onFix} fixBlocked={locked ? BUILDING_MESSAGE : null} changed={changed} onPractise={onPractise} practising={practising} buildId={buildId} />}
+      {report.practice && report.practice.total > 0 && <PracticeSection practice={report.practice} onFix={onFix} fixBlocked={locked ? BUILDING_MESSAGE : null} changed={changed} onPractise={onPractise} onCheck={onCheck} practising={practising} buildId={buildId} />}
       <CampaignSection report={report} campaign={campaign} />
       <InsteadSection report={report} />
       {report.knowledgeId && <MadeSection doc={doc} onOpenDoc={() => setDocOpen(true)} />}
@@ -135,11 +137,11 @@ export function ReadinessSheet({ flow, open, onClose, onFix }: { flow: Flow; ope
   }, [live.data, flow.id, app.workspace.id, queries]);
 
 
-  const run = async () => {
+  const run = async (o: { fresh?: boolean; check?: boolean } = {}) => {
     setStarting(true);
     setProblem(null);
     try {
-      const id = await practiseAgent(flow.id);
+      const id = await practiseAgent(flow.id, o);
       setStarted(id);
       void queries.invalidateQueries({ queryKey: listKey }); // the editor's strip and lock follow this list
       void queries.invalidateQueries({ queryKey: ["billing"] });
@@ -151,6 +153,8 @@ export function ReadinessSheet({ flow, open, onClose, onFix }: { flow: Flow; ope
   };
 
   const hasRun = Boolean(lastReport?.practice);
+  const wrong = lastReport?.practice ? finalCalls(lastReport.practice.results).failed.length : 0;
+  const changedSince = Boolean(lastDone?.agentChanged);
   return (
     <Sheet
       open={open}
@@ -160,11 +164,28 @@ export function ReadinessSheet({ flow, open, onClose, onFix }: { flow: Flow; ope
       titleExtra={lastReport?.practice ? <Badge tone={lastReport.practice.passed === lastReport.practice.total ? "green" : "amber"}>{lastReport.practice.passed}/{lastReport.practice.total} passed</Badge> : undefined}
       footer={
         <div className="flex items-center justify-between gap-3">
-          <span className="min-w-0 text-xs text-fg-3">{running ? "Running: about 3 to 5 minutes." : "Practice callers from its instructions and knowledge, then fixes. About 3 to 5 minutes."}</span>
-          <button type="button" className="btn-primary shrink-0" disabled={running || starting || builds.isLoading} onClick={() => void run()}>
-            {running || starting ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <Play size={14} aria-hidden />}
-            {running ? "Practising…" : hasRun ? "Run practice calls again" : "Run practice calls"}
-          </button>
+          <span className="min-w-0 text-xs text-fg-3">
+            {running
+              ? "Running. The agent is locked until it finishes."
+              : !hasRun
+                ? "Practice callers from its instructions and knowledge, then fixes. About 3 to 5 minutes."
+                : wrong === 0
+                  ? "Plays the same callers again. About 3 to 5 minutes."
+                  : changedSince
+                    ? `Plays the ${wrong === 1 ? "call" : `${wrong} calls`} that went wrong again. About a minute.`
+                    : "Change the agent first (Fix with AI on a call above), then check your fixes here."}
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            {hasRun && !running && (
+              <button type="button" className="btn-ghost" disabled={starting || builds.isLoading} title="A full run with ten new callers: about 3 to 5 minutes, a few a day" onClick={() => void run({ fresh: true })}>
+                New callers
+              </button>
+            )}
+            <button type="button" className="btn-primary" disabled={running || starting || builds.isLoading || (hasRun && wrong > 0 && !changedSince)} title={hasRun && wrong > 0 && !changedSince ? "Nothing has changed since these calls were run" : undefined} onClick={() => void run(hasRun && wrong > 0 ? { check: true } : {})}>
+              {running || starting ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <Play size={14} aria-hidden />}
+              {running ? "Practising…" : !hasRun ? "Run practice calls" : wrong > 0 ? "Check my fixes" : "Run practice calls again"}
+            </button>
+          </div>
         </div>
       }
     >
@@ -194,7 +215,7 @@ export function ReadinessSheet({ flow, open, onClose, onFix }: { flow: Flow; ope
         ) : builds.isError ? (
           <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{builds.error instanceof Error ? builds.error.message : "Couldn't load the reports."}</p>
         ) : lastReport ? (
-          <ReadinessReport report={lastReport} buildId={lastDone?.id} flow={flow} layout="panel" locked={running} onFix={onFix} onGoLive={onClose} changed={!running && Boolean(lastDone?.agentChanged)} onPractise={() => void run()} practising={starting} />
+          <ReadinessReport report={lastReport} buildId={lastDone?.id} flow={flow} layout="panel" locked={running} onFix={onFix} onGoLive={onClose} changed={!running && Boolean(lastDone?.agentChanged)} onPractise={() => void run()} onCheck={() => void run({ check: true })} practising={starting} />
         ) : (
           !running && (
             <div className="flex flex-col items-center rounded-xl border border-dashed border-line-strong px-6 py-10 text-center">

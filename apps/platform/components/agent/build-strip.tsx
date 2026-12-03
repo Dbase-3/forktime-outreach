@@ -7,6 +7,7 @@
 // "See the report" (Readiness), or why it stopped, until dismissed (remembered per build in this browser).
 // What it shows is decided by stripState() in lib/agent-build.ts (tested).
 
+import { goodToGo } from "@outreach/core/agent-build";
 import { AlertTriangle, CheckCircle2, ClipboardCheck, Loader2, X } from "lucide-react";
 import { useState } from "react";
 import type { AgentBuildOut } from "@outreach/core/agent-build";
@@ -92,7 +93,7 @@ export function BuildStrip({ latest, onDetails, onReport }: { latest: AgentBuild
       <div className="flex min-w-0 flex-1 items-start gap-2">
         {all ? <CheckCircle2 size={15} className="mt-[3px] shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden /> : <ClipboardCheck size={15} className="mt-[3px] shrink-0 text-fg-3" aria-hidden />}
         <p className="min-w-0 text-sm font-medium text-fg" role="status">
-          {state.practice ? `${state.practice.passed} of ${state.practice.total} practice calls passed` : latest.kind === "practice" ? "The practice run has finished" : "Your agent is built"}
+          {state.practice ? `${state.practice.passed} of ${state.practice.total} practice calls passed${goodToGo(state.practice.passed, state.practice.total) ? " · Good to go" : ""}` : latest.kind === "practice" ? "The practice run has finished" : "Your agent is built"}
         </p>
       </div>
       <button type="button" className="btn-secondary h-7 shrink-0 px-2.5 text-xs" onClick={onReport}>See the report</button>

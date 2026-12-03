@@ -15,7 +15,7 @@ import { Types } from "mongoose";
 import { z } from "zod";
 import { agentAdvice, factKeysUsed, unaskedDecisions } from "@outreach/core/agent-advice";
 import { builderContext } from "@outreach/core/agent-builder";
-import { DOCUMENT_BUILD_AI_USES, type AgentBuildOut, type BuildReport, type BuildStage, type FillIn, type PracticeResult } from "@outreach/core/agent-build";
+import { CHECK_AI_USES, DOCUMENT_BUILD_AI_USES, FULL_RUNS_PER_AGENT_PER_DAY, goodToGo, type AgentBuildOut, type BuildReport, type BuildStage, type FillIn, type PracticeResult } from "@outreach/core/agent-build";
 import { AgentDraft as DraftShape, DRAFT_SYSTEM, applyDraft, draftUserMessage, fieldKey } from "@outreach/core/agent-draft";
 import { DOCUMENT_BUILD_RULES, SpecData, SpecTalk, UNDERSTAND_PART, campaignRulesOf, campaignSummary, cleanSpec, UNDERSTAND_SYSTEM, guideText, insteadOf, notSupportedOf, specBrief, withFactKeys, type AgentSpecT } from "@outreach/core/agent-document";
 import { defaultCampaign } from "@outreach/core/campaign";
@@ -41,6 +41,9 @@ import { todayIn, validZone } from "../voice/voice.service";
 const factKey = (raw: string) => fieldKey(raw).slice(0, 60).replace(/_+$/, "") || "fact";
 
 const PRACTICE_CALLS = 10;
+/** Rounds of automatic fixes after the practice calls: a second one only while the agent is under "good to go". */
+const FIX_ROUNDS = 2;
+const CHECKS_PER_DAY = 30;
 /** Document builds and practice runs a workspace may start in any 24 hours (each costs about $2 of AI): the default
  * of the BUILDS_PER_DAY setting. */
 export const BUILDS_PER_DAY = 10;
@@ -64,6 +67,7 @@ export function buildOut(b: Row<"AgentBuild">, agent?: { draft: unknown; updated
     ...(changed !== undefined ? { agentChanged: changed } : {}),
     id: String(b._id),
     kind: b.kind === "practice" ? "practice" : "document",
+    ...(b.mode === "check" ? { check: true } : {}),
     agentId: b.agentId ? String(b.agentId) : null,
     status: b.status as BuildStage,
     progress: b.progress ?? null,
@@ -121,22 +125,63 @@ export class DocumentBuilder implements OnModuleInit {
   }
 
   /** "Run practice calls again" on an agent that exists: checks, practice calls, fixes. */
-  /** A build is about ten minutes of AI work that we pay for: at most BUILDS_PER_DAY per workspace in any 24 hours. */
+  /** A build is about ten minutes of AI work that we pay for: at most BUILDS_PER_DAY per workspace in any 24 hours
+   * (builds and full practice runs; the cheap "check my fixes" runs have their own cap). */
   private async capBuilds(ws: Types.ObjectId): Promise<void> {
-    const recent = await this.builds.countDocuments({ workspaceId: ws, createdAt: { $gte: new Date(Date.now() - 24 * 3600_000) } });
+    const recent = await this.builds.countDocuments({ workspaceId: ws, mode: { $ne: "check" }, createdAt: { $gte: new Date(Date.now() - 24 * 3600_000) } });
     const most = this.env.BUILDS_PER_DAY;
     if (recent >= most) throw tooMany(`That's ${most} builds and practice runs in a day, the most a workspace can run. Try again tomorrow.`);
   }
 
-  async practiceAgain(ws: Types.ObjectId, userId: Types.ObjectId, agentId: Types.ObjectId): Promise<{ buildId: string }> {
+  /** Check runs replay two or three calls: 30 per workspace in any 24 hours is plenty and still bounded. */
+  private async capChecks(ws: Types.ObjectId): Promise<void> {
+    const recent = await this.builds.countDocuments({ workspaceId: ws, mode: "check", createdAt: { $gte: new Date(Date.now() - 24 * 3600_000) } });
+    if (recent >= CHECKS_PER_DAY) throw tooMany(`That's ${CHECKS_PER_DAY} checks in a day, the most a workspace can run. Try again tomorrow.`);
+  }
+
+  /** Full practice runs on ONE agent: more of them keep finding one new small thing each and never reach ten out
+   * of ten (owner 2026-12-03: "this is a never ending loop… going to cost us a lot of money"). */
+  private async capFullRuns(ws: Types.ObjectId, agentId: Types.ObjectId): Promise<void> {
+    const recent = await this.builds.countDocuments({ workspaceId: ws, agentId, kind: "practice", mode: { $ne: "check" }, createdAt: { $gte: new Date(Date.now() - 24 * 3600_000) } });
+    if (recent >= FULL_RUNS_PER_AGENT_PER_DAY) throw tooMany(`That's ${FULL_RUNS_PER_AGENT_PER_DAY} full practice runs on this agent today. Each new run finds a new small thing; after a change, check your fixes instead (it replays only the calls that went wrong). Full runs are back tomorrow.`);
+  }
+
+  /**
+   * Practice calls (and fixes) on an agent that exists. Unless `fresh`, the callers of its last report are played
+   * again (owner 2026-12-03: after "Fix with AI" a new set of callers can't show whether THOSE calls now pass), and
+   * each call remembers how it went then. A first run, or `fresh`, writes new callers. `check` replays only the calls
+   * that went wrong last time, with no checks and no fixes ("Check my fixes").
+   */
+  async practiceAgain(ws: Types.ObjectId, userId: Types.ObjectId, agentId: Types.ObjectId, o: { fresh?: boolean; check?: boolean } = {}): Promise<{ buildId: string }> {
     const agent = await this.agents.exists({ _id: agentId, workspaceId: ws, deletedAt: null });
     if (!agent) throw notFound("That agent");
     this.client();
     await this.lock.assertFree(ws, agentId); // one build or practice run on an agent at a time
-    await this.capBuilds(ws);
-    await this.billing.useAi(ws, DOCUMENT_BUILD_AI_USES);
+    const before = o.fresh ? null : await this.builds.findOne({ workspaceId: ws, agentId, status: "done", "report.practice.results.0": { $exists: true } }, { scenarios: 1, report: 1 }).sort({ createdAt: -1 }).lean();
+    const then = ((before?.report as BuildReport | null)?.practice?.results ?? []) as PracticeResult[];
+    // The callers: the last FULL run's (a check run holds only the few it replayed).
+    const full = before ? await this.builds.findOne({ workspaceId: ws, agentId, status: "done", mode: { $ne: "check" }, "scenarios.0": { $exists: true } }, { scenarios: 1 }).sort({ createdAt: -1 }).lean() : null;
+    const callers = before ? ((full?.scenarios as PracticeScenario[] | null) ?? scenariosFromResults(then)) : null;
+    const previous = before ? Object.fromEntries(then.map((r) => [r.id, r.passed])) : null;
     const last = await this.builds.findOne({ workspaceId: ws, agentId, spec: { $ne: null } }, { spec: 1 }).sort({ createdAt: -1 }).lean();
-    const b = await this.builds.create({ workspaceId: ws, createdBy: userId, kind: "practice", agentId, spec: last?.spec ?? null, status: "checking" });
+    const base = { workspaceId: ws, createdBy: userId, kind: "practice", agentId, spec: last?.spec ?? null, previous };
+
+    if (o.check) {
+      // "Check my fixes": the calls that went wrong last time, and nothing else. Cheap, so it has its own, wider cap.
+      const wrong = new Set(then.filter((r) => !r.passed).map((r) => r.id));
+      const replay = (callers ?? []).filter((s) => wrong.has(s.id));
+      if (!replay.length) throw unprocessable("There's nothing to check: no practice call went wrong last time. Run the practice calls to test the agent again.");
+      await this.capChecks(ws);
+      await this.billing.useAi(ws, CHECK_AI_USES);
+      const b = await this.builds.create({ ...base, mode: "check", status: "practising", scenarios: replay, carried: then.filter((r) => r.passed) });
+      await this.start(b._id);
+      return { buildId: String(b._id) };
+    }
+
+    await this.capBuilds(ws);
+    await this.capFullRuns(ws, agentId);
+    await this.billing.useAi(ws, DOCUMENT_BUILD_AI_USES);
+    const b = await this.builds.create({ ...base, status: "checking", scenarios: callers });
     await this.start(b._id);
     return { buildId: String(b._id) };
   }
@@ -215,43 +260,67 @@ export class DocumentBuilder implements OnModuleInit {
       if (spec.direction !== "inbound") report.campaign = { summary: campaignSummary(spec.calling), rules: campaignRulesOf(spec) };
     }
 
-    // Checking: the deterministic advice, and the document read against the agent; one round of fixes for both.
-    await this.stage(b._id, "checking", null, { report });
-    const gaps = await this.review(ws, agentId, spec);
-    if (gaps.length) report.fixed.push(...(await this.fix(ws, agentId, gaps.map((g) => `${g.what} → ${g.fix}`), "checking", await this.material(ws, agentId, spec))));
-    if (!report.summary) report.summary = `Checked ${(await this.draftOf(ws, agentId)).name} with practice calls.`;
-
-    // Practice calls, then fixes for what failed, then EVERY call again: the fixes stay only if the agent got better.
-    await this.stage(b._id, "practising", `Practice call 1 of ${PRACTICE_CALLS}`, { report });
-    const first = await this.practice(b._id, ws, agentId, spec, 1);
-    let results: PracticeResult[] = first.results;
+    const check = b.mode === "check";
+    const replay = (b.scenarios as PracticeScenario[] | null)?.length ? (b.scenarios as PracticeScenario[]) : undefined;
+    let results: PracticeResult[];
     let before: number | undefined;
-    // The first run stays on the report while the fixes are made and checked (the screen shows it meanwhile).
-    report.practice = { passed: first.results.filter((r) => r.passed).length, total: first.results.length, results: first.results };
-    // A call the AI service couldn't run isn't the agent's fault: not "fixed", just reported.
-    const failed = first.results.filter((r) => !r.passed && !r.problems.some((p) => p.startsWith(PRACTICE_FAILED)));
-    if (failed.length) {
-      await this.stage(b._id, "fixing", `Fixing what ${failed.length} practice ${failed.length === 1 ? "call" : "calls"} found`, { report });
-      const problems = failed.flatMap((r) => r.problems.map((p) => `In "${r.title}": ${p}`));
-      const asWas = await this.draftOf(ws, agentId);
-      const fixes = await this.fix(ws, agentId, problems, "practice", await this.material(ws, agentId, spec));
-      if (fixes.length) {
+
+    if (check && replay) {
+      // "Check my fixes": only the calls that went wrong last time are played again. No checks, no fixes: the owner
+      // has just changed the agent and wants to know whether those calls pass now (about a minute).
+      if (!report.summary) report.summary = `Checked ${(await this.draftOf(ws, agentId)).name} against the calls that went wrong.`;
+      await this.stage(b._id, "practising", `Practice call 1 of ${replay.length}`, { report });
+      const run = await this.practice(b._id, ws, agentId, spec, 1, replay);
+      const carried = ((b.carried as PracticeResult[] | null) ?? []).map((r) => ({ ...r, carried: true, round: 1 as const }));
+      results = [...carried, ...run.results].sort((x, y) => Number(x.id.replace(/\D/g, "")) - Number(y.id.replace(/\D/g, "")));
+    } else {
+      // Checking: the deterministic advice, and the document read against the agent; one round of fixes for both.
+      await this.stage(b._id, "checking", null, { report });
+      const gaps = await this.review(ws, agentId, spec);
+      if (gaps.length) report.fixed.push(...(await this.fix(ws, agentId, gaps.map((g) => `${g.what} → ${g.fix}`), "checking", await this.material(ws, agentId, spec))));
+      if (!report.summary) report.summary = `Checked ${(await this.draftOf(ws, agentId)).name} with practice calls.`;
+
+      // Practice calls, then fixes for what failed, then EVERY call again: the fixes stay only if the agent got better.
+      await this.stage(b._id, "practising", `Practice call 1 of ${PRACTICE_CALLS}`, { report });
+      const first = await this.practice(b._id, ws, agentId, spec, 1, replay);
+      if (!replay) await this.builds.updateOne({ _id: b._id }, { $set: { scenarios: first.scenarios } }); // the next run plays these again
+      results = first.results;
+      // The first run stays on the report while the fixes are made and checked (the screen shows it meanwhile).
+      report.practice = { passed: first.results.filter((r) => r.passed).length, total: first.results.length, results: first.results };
+      // Up to two rounds of fixes; the second only for an agent still under "good to go" (owner 2026-12-03: "ideally
+      // we should be able to nail it on the first go": the build does the fixing, bounded, not the owner in a loop).
+      for (let round = 1; round <= FIX_ROUNDS; round++) {
+        // A call the AI service couldn't run isn't the agent's fault: not "fixed", just reported.
+        const failed = results.filter((r) => !r.passed && !r.problems.some((p) => p.startsWith(PRACTICE_FAILED)));
+        const passedNow = results.filter((r) => r.passed).length;
+        if (!failed.length || (round > 1 && goodToGo(passedNow, results.length))) break;
+        const calls = `${failed.length} practice ${failed.length === 1 ? "call" : "calls"}`;
+        await this.stage(b._id, "fixing", round === 1 ? `Fixing what ${calls} found` : `Second round of fixes: ${calls} still went wrong`, { report });
+        const problems = failed.flatMap((r) => r.problems.map((p) => `In "${r.title}": ${p}`));
+        const asWas = await this.draftOf(ws, agentId);
+        const fixes = await this.fix(ws, agentId, problems, "practice", await this.material(ws, agentId, spec));
+        if (!fixes.length) break;
         // All of them, not just the ones that failed: a fix for one call can break another (2026-12-03: a fix
         // forbade the document's own price answer). Better = more calls pass, or as many with fewer problems.
-        const again = await this.practice(b._id, ws, agentId, spec, 2, first.scenarios);
-        if (betterThan(again.results, first.results)) {
-          before = first.results.filter((r) => r.passed).length;
+        const again = await this.practice(b._id, ws, agentId, spec, 2, first.scenarios, round === 1 ? undefined : "Second round");
+        if (betterThan(again.results, results)) {
+          before ??= passedNow;
           results = again.results;
           report.fixed.push(...fixes);
+          report.practice = { passed: results.filter((r) => r.passed).length, total: results.length, results, before };
         } else {
           // Back as it was, except business facts someone filled in meanwhile (the one edit allowed during a build).
           const now = await this.draftOf(ws, agentId);
           await this.agents.updateOne({ _id: agentId, workspaceId: ws }, { $set: { draft: { ...asWas, facts: keepFacts(asWas.facts, now.facts) } }, $inc: { version: 1 } });
-          this.log.log(`build ${String(b._id)}: the practice fixes didn't help (${again.results.filter((r) => r.passed).length} vs ${first.results.filter((r) => r.passed).length} passed), undone`);
+          this.log.log(`build ${String(b._id)}: fix round ${round} didn't help (${again.results.filter((r) => r.passed).length} vs ${passedNow} passed), undone`);
+          break;
         }
       }
     }
-    report.practice = { passed: results.filter((r) => r.passed).length, total: results.length, results, ...(before !== undefined ? { before } : {}) };
+    // A replay: each call says how the same caller's call went in the report before.
+    const previous = replay ? ((b.previous as Record<string, boolean> | null) ?? {}) : {};
+    results = results.map((r) => (!r.carried && r.id in previous ? { ...r, previously: previous[r.id] ? ("passed" as const) : ("failed" as const) } : r));
+    report.practice = { passed: results.filter((r) => r.passed).length, total: results.length, results, ...(before !== undefined ? { before } : {}), ...(replay ? { sameCallers: true } : {}) };
     await this.stage(b._id, "done", null, { report, draftHash: behaviourHash(await this.draftOf(ws, agentId)) });
     this.log.log(`build ${String(b._id)} done: ${report.practice.passed}/${report.practice.total} practice calls passed, ${report.fixed.length} fixes`);
   }
@@ -447,12 +516,15 @@ export class DocumentBuilder implements OnModuleInit {
   }
 
   /** Practice calls on the agent as it is now (its draft), with its call guide inline. */
-  private async practice(buildId: Types.ObjectId, ws: Types.ObjectId, agentId: Types.ObjectId, spec: AgentSpecT | null, round: 1 | 2, scenarios?: PracticeScenario[]) {
+  private async practice(buildId: Types.ObjectId, ws: Types.ObjectId, agentId: Types.ObjectId, spec: AgentSpecT | null, round: 1 | 2, scenarios?: PracticeScenario[], label?: string) {
     const draft = await this.draftOf(ws, agentId);
     const settings = await this.data.settings(ws);
     const business = businessOf(draft as never, settings.businessName) || "the business";
     const knowledge = await this.knowledgeText(ws, draft);
     const values: Record<string, string> = { agent: draft.agent.name, business, today: todayIn(validZone(draft.timezone) || settings.timezone), ...Object.fromEntries((draft.facts ?? []).map((f) => [f.key, f.value || `[${f.label}]`])) };
+    // Callers played again carry the made-up samples of their first run: a fact filled in since then says its real value.
+    const filled = new Set((draft.facts ?? []).filter((f) => f.value.trim()).map((f) => f.key));
+    scenarios = scenarios?.map((s) => (s.values ? { ...s, values: Object.fromEntries(Object.entries(s.values).filter(([k]) => !filled.has(k))) } : s));
     const soFar: PracticeResult[] = [];
     let writing: Promise<void> = Promise.resolve();
     const out = await practise(this.client(), this.models, {
@@ -463,7 +535,7 @@ export class DocumentBuilder implements OnModuleInit {
       knowledge,
       round,
       scenarios,
-      onProgress: (text) => void this.builds.updateOne({ _id: buildId }, { $set: { progress: text } }).catch(() => undefined),
+      onProgress: (text) => void this.builds.updateOne({ _id: buildId }, { $set: { progress: label ? `${label}: ${text.charAt(0).toLowerCase()}${text.slice(1)}` : text } }).catch(() => undefined),
       // The first run's calls go onto the report as each one is judged, so the screen can show them while the rest run.
       ...(round === 1 ? { onResult: (result: PracticeResult, total: number) => { soFar.push(result); const snapshot = [...soFar]; writing = writing.then(() => this.builds.updateOne({ _id: buildId, status: "practising" }, { $set: { "report.practice": { passed: snapshot.filter((r) => r.passed).length, total: snapshot.length, results: snapshot, expected: total } } })).then(() => undefined, () => undefined); } } : {}),
     });
@@ -495,5 +567,14 @@ export function keepFacts(next: AgentDraft["facts"], current: AgentDraft["facts"
   if (!next) return next;
   const typed = new Map((current ?? []).filter((f) => f.value.trim()).map((f) => [f.key, f.value]));
   return next.map((f) => (typed.has(f.key) ? { ...f, value: typed.get(f.key)! } : f));
+}
+
+/** Callers to play again from a report made before callers were kept with it: who they were is in each result; what
+ * a good agent does falls back to the agent's own instructions. Pure. */
+export function scenariosFromResults(results: PracticeResult[]): PracticeScenario[] {
+  const seen = new Set<string>();
+  return results
+    .filter((r) => r.caller.trim() && !seen.has(r.id) && Boolean(seen.add(r.id)))
+    .map((r) => ({ id: r.id, title: r.title, caller: r.caller, expect: "Handles this caller the way its instructions and call guide say, and ends the call the right way." }));
 }
 

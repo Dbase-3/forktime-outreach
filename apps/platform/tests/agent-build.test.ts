@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BUILD_STAGES, DOCUMENT_MAX_CHARS, type AgentBuildOut, type BuildReport, type PracticeResult } from "@outreach/core/agent-build";
-import { FILL_INS_FIRST, FIX_ALL_MAX, FIX_ONE_MAX, PRACTICE_ONLY, STRIP_FRESH_MS, buildFinished, fileProblem, fillInTag, fillInsLeft, finalCalls, fixAllText, fixWithAiText, goLiveSteps, practiceRounds, practiceSoFar, stageRows, stripState, textProblem, verdictOf } from "@/lib/agent-build";
+import { FILL_INS_FIRST, FIX_ALL_MAX, FIX_ONE_MAX, PRACTICE_ONLY, STRIP_FRESH_MS, buildFinished, fileProblem, fillInTag, fillInsLeft, finalCalls, fixAllText, fixWithAiText, goLiveSteps, practiceRounds, practiceSoFar, sinceLastTime, stageRows, stripState, textProblem, verdictOf } from "@/lib/agent-build";
 
 const states = (rows: ReturnType<typeof stageRows>) => rows?.map((r) => `${r.stage}:${r.state}`);
 
@@ -216,5 +216,28 @@ describe("the finished report", () => {
   it("leaves out steps that don't apply (no blanks, no practice calls, an agent that only answers)", () => {
     expect(goLiveSteps({ report: report(), facts: [], makesCalls: false, campaignStarted: false, live: false }).map((s) => s.id)).toEqual(["live"]);
     expect(goLiveSteps({ report: report({ fillIn: [{ key: "abn", label: "ABN", why: "" }] }), facts: [fact("abn")], makesCalls: false, campaignStarted: false, live: false }).map((s) => [s.id, s.detail])).toEqual([["details", "1 left"], ["live", "Give it a phone number and put it live"]]);
+  });
+});
+
+describe("a run that plays the same callers again", () => {
+  it("says which calls were fixed and which broke since last time", () => {
+    expect(sinceLastTime({ passed: true, previously: "failed" })).toBe("fixed");
+    expect(sinceLastTime({ passed: false, previously: "passed" })).toBe("broke");
+    expect(sinceLastTime({ passed: true, previously: "passed" })).toBeNull();
+    expect(sinceLastTime({ passed: false, previously: "failed" })).toBeNull();
+    expect(sinceLastTime({ passed: true })).toBeNull();
+  });
+});
+
+describe("good to go is the finish line (owner 2026-12-03: chasing ten out of ten is \"a never ending loop\")", () => {
+  const call = (id: string, passed = true): PracticeResult => ({ id, title: id, caller: "", passed, round: 1, problems: passed ? [] : ["x"], transcript: [], outcome: null });
+  const report = (passed: number, total: number): BuildReport => ({ agentId: "a", campaignId: null, knowledgeId: null, summary: "", fixed: [], fillIn: [], toConfirm: [], notSupported: [], practice: { passed, total, results: Array.from({ length: total }, (_, i) => call(`p${i + 1}`, i < passed)) } });
+  const practiceStep = (passed: number, total: number) => goLiveSteps({ report: report(passed, total), facts: [], makesCalls: false, campaignStarted: false, live: false }).find((s) => s.id === "practice")!;
+
+  it("at 8 in 10 the practice step is done, though two calls went wrong", () => {
+    expect([practiceStep(8, 10).done, practiceStep(8, 10).detail]).toEqual([true, "8 of 10 went well: good to go"]);
+    expect([practiceStep(7, 10).done, practiceStep(7, 10).detail]).toEqual([false, "3 to look at"]);
+    expect([practiceStep(10, 10).done, practiceStep(10, 10).detail]).toEqual([true, "All of them went well"]);
+    expect(verdictOf(8, 10)?.label).toBe("Good to go");
   });
 });

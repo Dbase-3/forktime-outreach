@@ -37,6 +37,10 @@ export interface PracticeResult {
   notes?: string[];
   transcript: PracticeLine[];
   outcome: string | null;
+  /** In a run that replayed the last report's callers: how this same caller's call went then. */
+  previously?: "passed" | "failed";
+  /** In a "check my fixes" run: this call wasn't played again (it passed last time); it is the last report's. */
+  carried?: boolean;
 }
 
 /** Something the client fills in (a blank the document left, like the ABN or the call-back number). */
@@ -74,14 +78,32 @@ export interface BuildReport {
    * itself (the owner keeps those: e.g. washing the list against a do-not-call register). */
   campaign?: { summary: string; rules: string[] };
   /** `before`: how many passed in the first run, when fixes were made and kept (every call was then run again).
-   * `expected`: set while the first run is still going: the calls planned; `results` holds the ones finished so far. */
-  practice: { passed: number; total: number; results: PracticeResult[]; before?: number; expected?: number } | null;
+   * `expected`: set while the first run is still going: the calls planned; `results` holds the ones finished so far.
+   * `sameCallers`: this run replayed the callers of the report before it (so each call compares with `previously`). */
+  practice: { passed: number; total: number; results: PracticeResult[]; before?: number; expected?: number; sameCallers?: boolean } | null;
+}
+
+/** "Check my fixes": only the calls that went wrong last time are played again (about a minute, 1 AI build). */
+export const CHECK_AI_USES = 1;
+/** Full practice runs (ten callers, fixes) on one agent in 24 hours: more of them keeps finding a new small thing
+ * each time and never reaches ten out of ten (owner 2026-12-03: "this is a never ending loop"). */
+export const FULL_RUNS_PER_AGENT_PER_DAY = 3;
+
+/**
+ * Good to go: 8 in 10 practice calls or better, at any total. The finish line: at or over it the practice step is
+ * done, the calls that went wrong are things to know, and the build stops fixing. Ten new edge-case callers always
+ * find one or two new things, and the same agent's score moves by one or two between identical runs.
+ */
+export function goodToGo(passed: number, total: number): boolean {
+  return total > 0 && passed * 10 >= total * 8;
 }
 
 export interface AgentBuildOut {
   id: string;
   /** A build from a document, or practice calls (and fixes) on an agent that exists. */
   kind: "document" | "practice";
+  /** A practice run that only replays the calls that went wrong last time ("Check my fixes"): no checks, no fixes. */
+  check?: boolean;
   /** The agent, once it exists (a document build makes it in the "building" stage). */
   agentId: string | null;
   /** On a finished build: the agent's workflow, lines or instructions were changed after it (by hand or with
@@ -126,16 +148,23 @@ const STAGE_ORDER: Exclude<BuildStage, "failed" | "done">[] = ["reading", "under
  * How far along a build is, 0 to 100, from what has really finished: the stage, and inside the practice stages the
  * calls done ("Practice call 4 of 10" = three finished). Never a clock. A practice-only run starts at "checking".
  */
-export function buildPercent(b: Pick<AgentBuildOut, "status" | "progress"> & { kind?: AgentBuildOut["kind"] }): number {
+export function buildPercent(b: Pick<AgentBuildOut, "status" | "progress"> & { kind?: AgentBuildOut["kind"]; check?: boolean }): number {
   if (b.status === "done") return 100;
   if (b.status === "failed") return 0;
+  if (b.check) {
+    // "Check my fixes" is only its few calls.
+    const c = /(\d+) of (\d+)/.exec(b.progress ?? "");
+    return c && Number(c[2]) > 0 ? Math.round(Math.min(95, Math.max(5, ((Number(c[1]) - 1) / Number(c[2])) * 100))) : 5;
+  }
   const from = STAGE_START[b.status];
   const next = STAGE_ORDER[STAGE_ORDER.indexOf(b.status) + 1];
   const to = next ? STAGE_START[next] : 98;
   const m = /(\d+) of (\d+)/.exec(b.progress ?? "");
   const inside = m && Number(m[2]) > 0 && (b.status === "practising" || b.status === "fixing") ? Math.min(1, Math.max(0, (Number(m[1]) - 1) / Number(m[2]))) : 0;
-  // In "fixing", the fix itself is the first fifth; the calls run again fill the rest.
-  const share = b.status === "fixing" ? (m ? 0.2 + 0.8 * inside : 0) : inside;
+  // In "fixing", each round's fix is its first fifth and the calls run again fill the rest. The first round takes
+  // the stage's first half; a second one (only for a build still under "good to go") takes the other.
+  const second = b.status === "fixing" && /^second\b/i.test(b.progress ?? "");
+  const share = b.status === "fixing" ? (second ? 0.5 : 0) + 0.5 * (m ? 0.2 + 0.8 * inside : 0) : inside;
   const raw = from + (to - from) * share;
   // A practice-only run has no document stages: stretch checking → fixing over the whole bar.
   const base = b.kind === "practice" ? STAGE_START.checking : 0;

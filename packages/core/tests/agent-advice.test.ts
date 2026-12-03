@@ -102,9 +102,13 @@ describe("cleanSpec: the two reads, made exact", () => {
 describe("a build's progress bar (owner 2026-12-03: show the steps and a percentage while it works)", () => {
   it("moves with what has finished: the stage, then the practice calls done; never backwards", async () => {
     const { buildPercent, agentShowable, buildRunning } = await import("../src/agent-build");
-    const seq: [string, string | null][] = [["reading", null], ["understanding", null], ["building", null], ["checking", null], ["practising", "Writing the practice callers"], ["practising", "Practice call 1 of 10"], ["practising", "Practice call 6 of 10"], ["practising", "Practice call 10 of 10"], ["fixing", "Fixing what 3 practice calls found"], ["fixing", "Practice call 1 of 10"], ["fixing", "Practice call 10 of 10"]];
+    const seq: [string, string | null][] = [["reading", null], ["understanding", null], ["building", null], ["checking", null], ["practising", "Writing the practice callers"], ["practising", "Practice call 1 of 10"], ["practising", "Practice call 6 of 10"], ["practising", "Practice call 10 of 10"], ["fixing", "Fixing what 3 practice calls found"], ["fixing", "Practice call 1 of 10"], ["fixing", "Practice call 10 of 10"], ["fixing", "Second round of fixes: 3 calls still went wrong"], ["fixing", "Second round: practice call 1 of 10"], ["fixing", "Second round: practice call 10 of 10"]];
     const got = seq.map(([status, progress]) => buildPercent({ status: status as never, progress }));
-    expect(got).toEqual([0, 3, 12, 25, 40, 40, 55, 67, 70, 76, 96]);
+    expect(got).toEqual([0, 3, 12, 25, 40, 40, 55, 67, 70, 73, 83, 84, 87, 97]);
+    const { goodToGo } = await import("../src/agent-build");
+    expect([goodToGo(8, 10), goodToGo(7, 10), goodToGo(4, 5), goodToGo(2, 2), goodToGo(0, 0)]).toEqual([true, false, true, true, false]);
+    // "Check my fixes": the bar is just its few calls.
+    expect([buildPercent({ check: true, status: "practising", progress: "Practice call 1 of 2" }), buildPercent({ check: true, status: "practising", progress: "Practice call 2 of 2" }), buildPercent({ check: true, status: "done", progress: null })]).toEqual([5, 50, 100]);
     expect([...got].sort((a, b) => a - b)).toEqual(got);
     expect([buildPercent({ status: "done", progress: null }), buildPercent({ status: "failed", progress: null })]).toEqual([100, 0]);
     // Practice calls on an agent that exists: the bar starts at the checks.

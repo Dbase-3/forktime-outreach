@@ -11,21 +11,23 @@ import { CheckCircle2, ChevronDown, Info, Loader2, Play, Sparkles, XCircle } fro
 import { useState } from "react";
 import type { BuildReport, PracticeResult } from "@outreach/core/agent-build";
 import { humanize } from "@outreach/core/format";
-import { finalCalls, fixAllText, fixWithAiText, practiceRounds, verdictOf } from "@/lib/agent-build";
+import { finalCalls, fixAllText, fixWithAiText, practiceRounds, sinceLastTime, verdictOf } from "@/lib/agent-build";
 import { offerFix, useFixSent } from "@/lib/fix-with-ai";
 import { Badge } from "../ui";
 import { Heading } from "./report-parts";
 
 const TONE = { good: "green", nearly: "amber", needs: "red" } as const;
 
-export function PracticeSection({ practice, onFix, fixBlocked, changed, onPractise, practising, buildId }: {
+export function PracticeSection({ practice, onFix, fixBlocked, changed, onPractise, onCheck, practising, buildId }: {
   practice: NonNullable<BuildReport["practice"]>;
   /** The build these calls belong to: "Fix sent" is remembered per build. */
   buildId?: string;
   /** The agent was changed after these calls were run (by hand or with Fix with AI): they show how it did before. */
   changed?: boolean;
-  /** Runs the practice calls again (shown with the note above). */
+  /** Runs the practice calls again (shown with the note above when no call went wrong). */
   onPractise?: () => void;
+  /** "Check my fixes": plays only the calls that went wrong again (about a minute). */
+  onCheck?: () => void;
   practising?: boolean;
   /** Hands a request to Change with AI. Without it (nowhere to send it) the buttons aren't shown. */
   onFix?: (text: string) => void;
@@ -33,16 +35,20 @@ export function PracticeSection({ practice, onFix, fixBlocked, changed, onPracti
   fixBlocked?: string | null;
 }) {
   const { failed, passed, firstRun } = finalCalls(practice.results);
+  const fixedSince = practice.results.filter((r) => sinceLastTime(r) === "fixed").length;
   const sent = useFixSent(buildId);
   const toFix = failed.filter((r) => !sent.includes(r.id));
   /** Hands a fix to Change with AI and remembers which calls it is for. */
   const fix = onFix ? (calls: PracticeResult[], text: string) => { if (buildId) offerFix(buildId, calls.map((c) => c.id), text); onFix(text); } : undefined;
   const verdict = verdictOf(practice.passed, practice.total);
+  // Good to go is the finish line: what went wrong for a caller or two is something to know, not a to-do list.
+  const good = verdict?.level === "good";
+  const again = failed.length > 0 && onCheck ? { run: onCheck, label: "Check my fixes" } : onPractise ? { run: onPractise, label: "Run practice calls again" } : null;
   return (
     <section id="report-practice" className="scroll-mt-20">
       <Heading
         title="Practice calls"
-        sub={`Realistic callers played from your document, each call judged.${practice.before !== undefined ? ` Before the automatic fixes, ${practice.before} of ${practice.total} passed.` : ""}`}
+        sub={`${practice.sameCallers ? "The same callers as last time, so you can see what changed" : "Realistic callers played from your document, each call judged"}.${fixedSince ? ` ${fixedSince} that went wrong last time ${fixedSince === 1 ? "passes" : "pass"} now.` : ""}${practice.before !== undefined ? ` Before the automatic fixes, ${practice.before} of ${practice.total} passed.` : ""}`}
         aside={<Badge tone={verdict ? TONE[verdict.level] : "gray"}>{practice.passed} of {practice.total} passed</Badge>}
       />
 
@@ -51,11 +57,12 @@ export function PracticeSection({ practice, onFix, fixBlocked, changed, onPracti
       {changed && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/30 bg-sky-500/5 px-3.5 py-3">
           <p className="min-w-0 flex-1 text-sm leading-relaxed text-fg">
-            <span className="font-medium">You&apos;ve changed the agent since these calls.</span> They show how it did before your changes. Run the practice calls again to see how it does now.
+            <span className="font-medium">You&apos;ve changed the agent since these calls.</span> They show how it did before your changes.{" "}
+            {failed.length > 0 && onCheck ? `Check your fixes: it plays the ${failed.length === 1 ? "call" : `${failed.length} calls`} that went wrong again, in about a minute.` : "Run the practice calls again to see how it does now."}
           </p>
-          {onPractise && (
-            <button type="button" className="btn-primary h-8 shrink-0" disabled={practising || Boolean(fixBlocked)} onClick={onPractise}>
-              {practising ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <Play size={14} aria-hidden />} Run practice calls again
+          {again && (
+            <button type="button" className="btn-primary h-8 shrink-0" disabled={practising || Boolean(fixBlocked)} onClick={again.run}>
+              {practising ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <Play size={14} aria-hidden />} {again.label}
             </button>
           )}
         </div>
@@ -64,16 +71,21 @@ export function PracticeSection({ practice, onFix, fixBlocked, changed, onPracti
       {failed.length > 0 ? (
         <div>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <h4 className="text-sm font-medium text-fg">{failed.length} {changed ? "went wrong before your changes" : "to look at"}</h4>
-            {fix && toFix.length > 1 && (!changed || toFix.length < failed.length) && (
+            <h4 className="text-sm font-medium text-fg">{failed.length} {changed ? "went wrong before your changes" : good ? (failed.length === 1 ? "thing to know" : "things to know") : "to look at"}</h4>
+            {fix && !good && toFix.length > 1 && (!changed || toFix.length < failed.length) && (
               <button type="button" className="btn-secondary h-8" disabled={Boolean(fixBlocked)} title={fixBlocked ?? "Puts every problem into Change with AI, ready to send"} onClick={() => fix(toFix, fixAllText(toFix))}>
                 <Sparkles size={14} className="text-accent" aria-hidden /> {toFix.length < failed.length ? `Fix the other ${toFix.length} with AI` : `Fix all ${failed.length} with AI`}
               </button>
             )}
           </div>
+          {good && !changed && (
+            <p className="mb-2 text-sm leading-relaxed text-fg-2">
+              This agent is good to go. {failed.length === 1 ? "This went wrong for one practice caller: fix it only if it matters to you." : "These went wrong for one practice caller each: fix them only if they matter to you."} More practice runs keep finding a new small thing each time; real calls are the next test.
+            </p>
+          )}
           <ul className="space-y-2">
             {failed.map((r) => (
-              <FailedCall key={`${r.round}-${r.id}`} result={r} onFix={fix ? (text) => fix([r], text) : undefined} fixBlocked={fixBlocked} tagRound={mixedRounds(practice.results)} fixSent={sent.includes(r.id)} />
+              <FailedCall key={`${r.round}-${r.id}`} result={r} onFix={fix ? (text) => fix([r], text) : undefined} fixBlocked={fixBlocked} tagRound={mixedRounds(practice.results)} fixSent={sent.includes(r.id)} quiet={good} />
             ))}
           </ul>
         </div>
@@ -120,7 +132,7 @@ function Folded({ title, icon, children }: { title: string; icon?: React.ReactNo
 }
 
 /** A call that went wrong: what happened, "Fix with AI", and the whole call behind "Read the call". */
-function FailedCall({ result, onFix, fixBlocked, tagRound, fixSent }: { result: PracticeResult; onFix?: (text: string) => void; fixBlocked?: string | null; tagRound?: boolean; fixSent?: boolean }) {
+function FailedCall({ result, onFix, fixBlocked, tagRound, fixSent, quiet }: { result: PracticeResult; onFix?: (text: string) => void; fixBlocked?: string | null; tagRound?: boolean; fixSent?: boolean; quiet?: boolean }) {
   const [open, setOpen] = useState(false);
   const more = result.problems.length - 1;
   return (
@@ -132,6 +144,7 @@ function FailedCall({ result, onFix, fixBlocked, tagRound, fixSent }: { result: 
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-medium text-fg">{result.title}</span>
               {tagRound && result.round === 2 && <Badge tone="blue">After fixes</Badge>}
+              {sinceLastTime(result) === "broke" && <Badge tone="amber">Passed last time</Badge>}
             </div>
             <p className="mt-1 text-sm leading-relaxed text-fg-2">{result.problems[0] ?? "This call didn't go the way it should."}</p>
             {more > 0 && !open && (
@@ -148,7 +161,7 @@ function FailedCall({ result, onFix, fixBlocked, tagRound, fixSent }: { result: 
             </span>
           )}
           {onFix && (
-            <button type="button" className={fixSent ? "btn-ghost h-8 px-2.5" : "btn-secondary h-8"} disabled={Boolean(fixBlocked)} title={fixBlocked ?? "Puts this problem into Change with AI, ready to send"} onClick={() => onFix(fixWithAiText(result))}>
+            <button type="button" className={fixSent || quiet ? "btn-ghost h-8 px-2.5" : "btn-secondary h-8"} disabled={Boolean(fixBlocked)} title={fixBlocked ?? "Puts this problem into Change with AI, ready to send"} onClick={() => onFix(fixWithAiText(result))}>
               {!fixSent && <Sparkles size={14} className="text-accent" aria-hidden />} {fixSent ? "Send it again" : "Fix with AI"}
             </button>
           )}
@@ -197,6 +210,8 @@ function PracticeCall({ result, tagRound }: { result: PracticeResult; tagRound?:
             {!result.passed && result.problems[0] && <span className="block truncate text-xs text-fg-3">{result.problems[0]}</span>}
           </span>
           {tagRound && result.round === 2 && <Badge tone="blue">After fixes</Badge>}
+          {sinceLastTime(result) === "fixed" && <Badge tone="green">Fixed since last time</Badge>}
+          {sinceLastTime(result) === "broke" && <Badge tone="amber">Passed last time</Badge>}
           <ChevronDown size={15} className="shrink-0 text-fg-4 transition-transform group-open:rotate-180" aria-hidden />
         </summary>
         <div className="border-t border-line px-3 py-3">

@@ -65,10 +65,17 @@ export function varsIn(text: string): string[] {
  * spacing and punctuation around it tidied ("Hi {first_name}, …" → "Hi, …").
  */
 export function fill(text: string, values: Record<string, string>): string {
-  const out = text.replace(VAR, (_m, key: string, fallback?: string) => {
-    const value = (values[key] ?? "").trim();
-    return value || (fallback ?? "").trim() || "\u0000";
-  });
+  // More than one pass: a fallback can hold another variable ("{first_name|the owner of {business_name|the business}}"
+  // was built into a welcome, 2026-12-03, and one pass left the outer braces to be read out). Inner ones go first.
+  let out = text;
+  for (let pass = 0; pass < 4; pass++) {
+    const next = out.replace(VAR, (_m, key: string, fallback?: string) => {
+      const value = (values[key] ?? "").trim();
+      return value || (fallback ?? "").trim() || "\u0000";
+    });
+    if (next === out) break;
+    out = next;
+  }
   // Tidy only where a variable was left out, so the owner's own punctuation stays as written.
   return out
     .replace(/([,;:])\s*\u0000\s*([,.!?;:])/g, "$2") // "Hi, {x}, welcome" → "Hi, welcome"
@@ -92,4 +99,19 @@ export function insertVar(text: string, start: number, end: number, key: string)
   const pad = before && !/[\s([{"'“]$/.test(before) ? " " : "";
   const next = `${before}${pad}${token}${text.slice(end)}`;
   return { text: next, caret: before.length + pad.length + token.length };
+}
+
+/** What a blank business fact reads as inside the agent's knowledge on a call. */
+export const FACT_NOT_SET = "(not set yet: say the team will confirm it)";
+
+/**
+ * Fills only the variables it is given, and leaves every other {…} alone: for an agent's knowledge, which may hold
+ * braces of its own (a JSON sample, a template) but can use the agent's business facts ("we send a {voucher_type}").
+ * A fact with no value reads as its fallback, or `blank`.
+ */
+export function fillKnown(text: string, values: Record<string, string>, blank = FACT_NOT_SET): string {
+  return text.replace(/\{\{?\s*(\w+)\s*(?:\|([^{}]*))?\}\}?/g, (whole, key: string, fallback?: string) => {
+    if (!Object.prototype.hasOwnProperty.call(values, key)) return whole;
+    return (values[key] ?? "").trim() || (fallback ?? "").trim() || blank;
+  });
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentAdvice, factKeysUsed } from "../src/agent-advice";
-import { specBrief, guideText, notSupportedOf, type AgentSpecT } from "../src/agent-document";
+import { specBrief, guideText, notSupportedOf, insteadOf, campaignRulesOf, withFactKeys, type AgentSpecT } from "../src/agent-document";
+import { fill, fillKnown, FACT_NOT_SET } from "../src/variables";
 import type { Step } from "../src/types";
 
 const steps: Step[] = [
@@ -59,12 +60,15 @@ describe("reading a document into an agent", () => {
     expect(brief).not.toMatch(/Tax credits/);
     const guide = guideText(spec);
     expect(guide).toMatch(/When they say: Too expensive\nReply: Tax credits and \$0 down\./);
-    expect(guide).toMatch(/Phone: \(480\) 555-0100/);
+    expect(guide).toMatch(/Phone: \{phone\}/); // filled on each call from the agent's facts
     // Not the document's call flow: it held what calls can't do ("I'll put you through"), and agents said it.
     expect(guide).not.toMatch(/STAGE BY STAGE/);
     // …and it says what a call can't do, so a reply's "I can have that emailed to you" isn't promised.
     expect(guide).toMatch(/WHAT A CALL CAN'T DO YET: put the caller through to a person, send a text, or send an email/);
-    expect(notSupportedOf(spec)).toEqual(["Sending texts (confirmations, reminders): not available yet.", "Checking numbers against a national do-not-call register: wash your list before importing it."]);
+    expect(insteadOf(spec)).toEqual([{ asked: "Texts to the person (confirmations, reminders, links)", does: "The agent doesn't offer or promise texts. A calendar booking sends its own confirmation by email." }]);
+    expect(campaignRulesOf(spec)).toEqual(["Wash your list against the national do-not-call register before importing it."]);
+    expect(campaignRulesOf({ ...spec, calling: { ...spec.calling, notes: "- No Sundays.\n2. Rest a number for 90 days after 3 tries.\n\n" } })).toEqual(["Wash your list against the national do-not-call register before importing it.", "No Sundays.", "Rest a number for 90 days after 3 tries."]);
+    expect(notSupportedOf(spec)).toHaveLength(2);
   });
 });
 
@@ -92,5 +96,54 @@ describe("cleanSpec: the two reads, made exact", () => {
     expect(s.fields.map((f) => f.type)).toEqual(["number", "text"]);
     expect(s.calling).toMatchObject({ days: [1, 5], startHour: 23, endHour: 24, attempts: 10, retryHours: 1, voicemail: "leave_message" });
     expect(s.needsTools).toEqual(["calendar_booking"]);
+  });
+});
+
+describe("a build's progress bar (owner 2026-12-03: show the steps and a percentage while it works)", () => {
+  it("moves with what has finished: the stage, then the practice calls done; never backwards", async () => {
+    const { buildPercent, agentShowable, buildRunning } = await import("../src/agent-build");
+    const seq: [string, string | null][] = [["reading", null], ["understanding", null], ["building", null], ["checking", null], ["practising", "Writing the practice callers"], ["practising", "Practice call 1 of 10"], ["practising", "Practice call 6 of 10"], ["practising", "Practice call 10 of 10"], ["fixing", "Fixing what 3 practice calls found"], ["fixing", "Practice call 1 of 10"], ["fixing", "Practice call 10 of 10"]];
+    const got = seq.map(([status, progress]) => buildPercent({ status: status as never, progress }));
+    expect(got).toEqual([0, 3, 12, 25, 40, 40, 55, 67, 70, 76, 96]);
+    expect([...got].sort((a, b) => a - b)).toEqual(got);
+    expect([buildPercent({ status: "done", progress: null }), buildPercent({ status: "failed", progress: null })]).toEqual([100, 0]);
+    // Practice calls on an agent that exists: the bar starts at the checks.
+    expect([buildPercent({ kind: "practice", status: "checking", progress: null }), buildPercent({ kind: "practice", status: "practising", progress: "Practice call 6 of 10" })]).toEqual([0, 40]);
+    expect([agentShowable({ status: "building", agentId: "a" }), agentShowable({ status: "checking", agentId: "a" }), agentShowable({ status: "practising", agentId: null }), agentShowable({ status: "done", agentId: "a" })]).toEqual([false, true, false, false]);
+    expect([buildRunning("fixing"), buildRunning("done"), buildRunning("failed")]).toEqual([true, false, false]);
+  });
+});
+
+describe("from the first production build (2026-12-03)", () => {
+  it("a fallback holding another variable is filled inside out, never read out as braces", () => {
+    const welcome = "Hi, is that {first_name|the owner or manager of {business_name|the business}}?";
+    expect(fill(welcome, {})).toBe("Hi, is that the owner or manager of the business?");
+    expect(fill(welcome, { business_name: "Jess's Cafe" })).toBe("Hi, is that the owner or manager of Jess's Cafe?");
+    expect(fill(welcome, { first_name: "Jess", business_name: "Jess's Cafe" })).toBe("Hi, is that Jess?");
+    expect(fill("Hi {first_name}, welcome", {})).toBe("Hi, welcome");
+  });
+
+  it("an agent's knowledge can use its business facts; other braces are left alone", () => {
+    const guide = "Reply: we send a {voucher_type} within a week. Call {{callback_number}}. JSON: {\"a\": 1} and {unknown}.";
+    expect(fillKnown(guide, { voucher_type: "$30 eftpos gift card", callback_number: "" })).toBe(`Reply: we send a $30 eftpos gift card within a week. Call ${FACT_NOT_SET}. JSON: {"a": 1} and {unknown}.`);
+    expect(fillKnown("on {callback_number|this number}", { callback_number: "" })).toBe("on this number");
+  });
+
+  it("a line that offers a text, a transfer or to email something is flagged; asking for an email to book is not", () => {
+    const flow = (text: string) => ({ greeting: "Hi, I'm an AI assistant. This call is recorded.", prompt: "", steps: [{ id: "s1", kind: "ask", field: "x", question: text, answerType: "yesno" }] as Step[] });
+    const flagged = (text: string) => agentAdvice(flow(text), { connected: [], contactFields: [] }).filter((a) => /a call can't do yet/.test(a.message)).map((a) => a.message.match(/offers to ([a-z ]+) \(/)![1]);
+    expect(flagged("Is it OK if we text you a confirmation, and a reminder the day before?")).toEqual(["send a text"]);
+    expect(flagged("I'm going to put you through to our on-call plumber now.")).toEqual(["put the caller through to a person"]);
+    expect(flagged("I can have that emailed to you as well.")).toEqual(["send an email"]);
+    expect(flagged("What's the best email for the confirmation?")).toEqual([]);
+    expect(flagged("What's the context for your call today?")).toEqual([]);
+  });
+
+  it("every mention of a fact in a line becomes {key} in the agent's own key", () => {
+    const doc = { name: "Setter", summary: "", company: "Acme", goal: "g", opening: "Hi", voicemail: "", flow: [], rules: [], needsTools: [], facts: [{ key: "Voucher Type", label: "Voucher type", value: "", why: "" }], objections: [{ when: "What do I get?", answer: "A {{Voucher Type}} within a week, or a [voucher type]." }] } as unknown as AgentSpecT;
+    const s = withFactKeys(doc, (raw) => raw.trim().toLowerCase().replace(/\W+/g, "_"));
+    expect(s.facts.map((f) => f.key)).toEqual(["voucher_type"]);
+    expect(s.objections[0].answer).toBe("A {voucher_type} within a week, or a {voucher_type}.");
+    expect([...factKeysUsed({ greeting: "Hi", prompt: "", steps: [], facts: [{ key: "voucher_type", label: "V", value: "" }] }, [guideText(s)])]).toEqual(["voucher_type"]);
   });
 });

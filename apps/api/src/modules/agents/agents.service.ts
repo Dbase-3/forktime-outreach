@@ -73,6 +73,17 @@ export class AgentsService implements OnModuleInit {
     return agentOut(await saveVersioned(this.agents, { _id: id, workspaceId: ws }, version, { $set: { draft } }, agentOut, "That agent"));
   }
 
+  /** Values for business facts the agent already has (other keys are ignored). No version needed: it touches only
+   * `draft.facts`, so it can't overwrite another edit, and it works while a build has the agent locked. */
+  async setFacts(ws: Types.ObjectId, id: Types.ObjectId, values: Record<string, string>) {
+    const current = await this.agents.findOne({ _id: id, workspaceId: ws, deletedAt: null }).lean();
+    if (!current) throw notFound("That agent");
+    const facts = ((current.draft as AgentDraft).facts ?? []).map((f) => (typeof values[f.key] === "string" ? { ...f, value: values[f.key].trim() } : f));
+    const row = await this.agents.findOneAndUpdate({ _id: id, workspaceId: ws, deletedAt: null }, { $set: { "draft.facts": facts }, $inc: { version: 1 } }, { new: true }).lean();
+    if (!row) throw notFound("That agent");
+    return { facts: (row.draft as AgentDraft).facts ?? [], version: row.version };
+  }
+
   async setNumber(ws: Types.ObjectId, id: Types.ObjectId, version: number, numberId: string | null) {
     const current = await this.agents.findOne({ _id: id, workspaceId: ws, deletedAt: null }).lean();
     if (!current) throw notFound("That agent");

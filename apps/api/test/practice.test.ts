@@ -307,7 +307,10 @@ describe("practice calls: scenarios, judge, the whole run", () => {
       parsed: (r) => (JSON.stringify(r.messages).includes("Call p3") ? { findings: [{ what: "Too long.", harm: "caller loses the thread", severity: "serious" }] } : { findings: [] }),
     });
     const progress: string[] = [];
-    const out = await practise(client, MODELS, { spec: null, draft: draft(), business: "BrightRoof Solar", values: {}, knowledge: "", round: 2, scenarios, onProgress: (t) => progress.push(t) });
+    const asTheyFinish: string[] = [];
+    const out = await practise(client, MODELS, { spec: null, draft: draft(), business: "BrightRoof Solar", values: {}, knowledge: "", round: 2, scenarios, onProgress: (t) => progress.push(t), onResult: (r, total) => asTheyFinish.push(`${r.id} of ${total}`) });
+    // Each call is handed over as it's judged, so the screen can show it while the others run.
+    expect([...asTheyFinish].sort()).toEqual(["p1 of 4", "p2 of 4", "p3 of 4", "p4 of 4"]);
     expect(progress).toEqual(["Practice call 1 of 4", "Practice call 2 of 4", "Practice call 3 of 4", "Practice call 4 of 4"]);
     expect(out.results.map((r) => [r.id, r.passed, r.round])).toEqual([["p1", true, 2], ["p2", true, 2], ["p3", false, 2], ["p4", true, 2]]);
     expect(out.results[2].problems).toEqual(["Too long."]);

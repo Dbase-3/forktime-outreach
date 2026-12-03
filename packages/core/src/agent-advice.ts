@@ -35,12 +35,20 @@ function variables(text: string): { key: string; fallback: boolean }[] {
 }
 
 /** Fact keys the agent's lines or instructions use. */
-export function factKeysUsed(flow: Lines): Set<string> {
+export function factKeysUsed(flow: Lines, alsoIn: string[] = []): Set<string> {
   const keys = new Set((flow.facts ?? []).map((f) => f.key));
   const used = new Set<string>();
-  for (const t of [flow.prompt, ...spokenLines(flow).map((l) => l.text)]) for (const v of variables(t)) if (keys.has(v.key)) used.add(v.key);
+  for (const t of [flow.prompt, ...spokenLines(flow).map((l) => l.text), ...alsoIn]) for (const v of variables(t)) if (keys.has(v.key)) used.add(v.key);
   return used;
 }
+
+// A line that promises what a call can't do yet (2026-12-03: a built agent asked "Is it OK if we text you a
+// confirmation?"). Emails are only caught as a promise to send one: asking for an email for a booking is fine.
+const CANT_DO: { what: string; test: RegExp }[] = [
+  { what: "send a text", test: /\b(?:text|sms)\s+(?:you|it|that|them|me|us)\b|\b(?:send|sent|get|receive)\b[^.?!]{0,40}\b(?:text|sms)\b|\b(?:text|sms)\s+(?:message|confirmation|reminder|link)s?\b/i },
+  { what: "put the caller through to a person", test: /\bput (?:you|them) through\b|\btransfer(?:ring)? (?:you|the call|them)\b|\bconnect(?:ing)? you (?:to|with|now)\b|\bget you (?:straight )?through\b/i },
+  { what: "send an email", test: /\b(?:i|we)(?:'ll| will| can)\s+(?:\w+\s+){0,2}email\b|\bemail(?:ed)? (?:it|that|this) to you\b|\bhave (?:it|that) emailed\b/i },
+];
 
 const words = (t: string) => t.trim().split(/\s+/).filter(Boolean).length;
 // About 2.6 spoken words a second: 60 words is a little over 20 seconds without a pause.
@@ -95,6 +103,12 @@ export function agentAdvice(flow: Lines, ctx: { connected: string[]; contactFiel
   for (const l of lines)
     if ((l.kind === "end" || l.kind === "say") && CLAIMS_BOOKED.test(l.text) && !book.live)
       out.push({ level: "suggest", stepId: l.stepId, message: book.any ? "This line says they're booked, but the calendar its booking step uses isn't connected: nothing would really be booked. Connect it, or change the line." : "This line says they're booked, but there's no booking step: nothing would really be booked. Add a Book step on a connected calendar, or say the team will confirm." });
+
+  // A promise of something a call can't do yet.
+  for (const l of lines) {
+    const hit = CANT_DO.find((c) => c.test.test(l.text));
+    if (hit) out.push({ level: "suggest", stepId: l.stepId, message: `${l.kind === "welcome" ? "The welcome" : "A line"} offers to ${hit.what} ("${l.text.trim().slice(0, 70)}${l.text.trim().length > 70 ? "…" : ""}"), which a call can't do yet. Take the offer out, or say the team will follow up.` });
+  }
 
   // The welcome's AI and recording wording: advice only (owner 2026-12-03).
   const welcome = flow.greeting;

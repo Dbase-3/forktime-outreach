@@ -23,7 +23,7 @@ import type { AgentDraft } from "@outreach/core/schemas";
 import { dataSchema, type SchemaField } from "@outreach/core/agent-data";
 import { BOOK_NOW, callInstructions, callOutcomes, knownDetailsCheck, noteValue, type CallSetup } from "@outreach/core/call-instructions";
 import { answerFormat, askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
-import { fill } from "@outreach/core/variables";
+import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
 import { integrationName, needsConnection } from "@outreach/core/connections";
 import { CRMS, addDays, bookingCalendarOf, dateIn, describeSlots, hasLiveBookingStep, isLiveBooking, whenLabel } from "@outreach/core/calendar";
@@ -333,7 +333,8 @@ class AgentSide {
       direction,
       values: this.values,
       schema,
-      knowledge: { inline: o.knowledge.trim() ? [{ name: "Call guide", text: o.knowledge.trim() }] : [], searchable: false },
+      // As on a real call: the knowledge's {facts} are filled (here with the practice values).
+      knowledge: { inline: o.knowledge.trim() ? [{ name: "Call guide", text: fillKnown(o.knowledge.trim(), this.values) }] : [], searchable: false },
       // A practice call stands in for a real one: it's told nothing about being a test.
       test: false,
       calendar: provider ? { provider, name: integrationName(provider) } : null,
@@ -806,6 +807,8 @@ export async function practise(
     round: 1 | 2;
     scenarios?: PracticeScenario[];
     onProgress?: (text: string) => void;
+    /** Each call as it's judged (they finish out of order), with how many calls this run has. */
+    onResult?: (result: PracticeResult, total: number) => void;
     count?: number;
     maxTurns?: number;
     connected?: string[];
@@ -826,11 +829,12 @@ export async function practise(
     progress(`Practice call ${++started} of ${list.length}`);
     try {
       const call = await runPracticeCall(client, models, { draft: o.draft, business: o.business, values: o.values, knowledge: o.knowledge, scenario, now: o.now, maxTurns: o.maxTurns, connected: o.connected });
-      const verdict = await judgeCall(client, models.judge, { draft: o.draft, scenario, transcript: call.transcript, outcome: call.outcome, saved: call.saved, values: { ...o.values, ...(scenario.values ?? {}) }, knowledge: o.knowledge });
+      const verdict = await judgeCall(client, models.judge, { draft: o.draft, scenario, transcript: call.transcript, outcome: call.outcome, saved: call.saved, values: { ...o.values, ...(scenario.values ?? {}) }, knowledge: fillKnown(o.knowledge, { ...o.values, ...(scenario.values ?? {}) }) });
       results[i] = { id: scenario.id, title: scenario.title, caller: scenario.caller, round: o.round, passed: verdict.passed, problems: verdict.problems, ...(verdict.notes?.length ? { notes: verdict.notes } : {}), transcript: call.transcript, outcome: call.outcome };
     } catch (err) {
       results[i] = { id: scenario.id, title: scenario.title, caller: scenario.caller, round: o.round, passed: false, problems: [`${PRACTICE_FAILED}${err instanceof Error ? err.message : String(err)}`], transcript: [], outcome: null };
     }
+    o.onResult?.(results[i], list.length);
   };
   let nextIndex = 0;
   await Promise.all(

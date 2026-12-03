@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { Types, type Model } from "mongoose";
 import type { AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentBuildOut } from "@outreach/core/agent-build";
-import { BUILDS_PER_DAY, DocumentBuilder, betterThan, tidyChanges } from "../src/modules/builder/document-builder";
+import { BUILDS_PER_DAY, DocumentBuilder, betterThan, keepFacts, tidyChanges } from "../src/modules/builder/document-builder";
+import { BUILD_DIED } from "../src/common/build-lock";
 import { practise } from "../src/modules/builder/practice";
 import { BuilderService } from "../src/modules/builder/builder.service";
 import { startApp, withWorkspace } from "./helpers";
@@ -28,11 +29,11 @@ const doc = readFileSync(join(__dirname, "fixtures/agent-docs/solar-appointment-
 const spec: AgentSpecT = {
   name: "Solar appointment setter", summary: "Books home energy consultations.", direction: "outbound", company: "BrightRoof Solar", agentName: "Riley", language: "English",
   voice: { gender: "any", accent: "Australian" }, timezone: "America/Phoenix", goal: "Book a 20-minute consultation.", persona: "Warm, local.", opening: "Hi, is this {first_name}?",
-  flow: [{ stage: "Opening", detail: "Confirm the homeowner." }, { stage: "Booking", detail: "Offer two times." }], objections: [{ when: "Too expensive", answer: "Tax credits and $0 down." }], rules: ["Never promise savings."],
-  facts: [{ key: "license_number", label: "ROC license number", value: "", why: "when asked for the license" }, { key: "callback_number", label: "Call-back number", value: "(480) 555-0100", why: "in the voicemail" }],
+  flow: [{ stage: "Opening", detail: "Confirm the homeowner." }, { stage: "Booking", detail: "Offer two times." }], objections: [{ when: "Too expensive", answer: "Tax credits and $0 down." }, { when: "What do I get?", answer: "A {{Voucher Type}} within a week." }], rules: ["Never promise savings."],
+  facts: [{ key: "license_number", label: "ROC license number", value: "", why: "when asked for the license" }, { key: "callback_number", label: "Call-back number", value: "(480) 555-0100", why: "in the voicemail" }, { key: "Voucher Type", label: "Voucher type", value: "", why: "when explaining the guarantee" }, { key: "sms_sender_id", label: "SMS sender ID", value: "", why: "on follow-up texts" }],
   contactFields: [{ key: "city", label: "City", example: "Mesa" }],
   fields: [{ key: "monthly_bill", label: "Monthly bill", type: "number", description: "Summer bill" }], outcomes: [{ tag: "booked", meaning: "Booked" }], voicemail: "Hi, it's Riley from BrightRoof Solar.",
-  calling: { days: [1, 2, 3, 4, 5, 6], startHour: 10, endHour: 19, theirTime: true, attempts: 3, retryHours: 72, voicemail: "leave_message", notes: "" },
+  calling: { days: [1, 2, 3, 4, 5, 6], startHour: 10, endHour: 19, theirTime: true, attempts: 3, retryHours: 72, voicemail: "leave_message", notes: "No calls on public holidays.\nRest a number for 90 days after 3 tries." },
   qaChecks: [{ label: "AI disclosed", description: "Said it's an AI." }], toConfirm: ["Whether calls are recorded"], needsTools: ["calendar_booking", "do_not_call_register"],
 };
 const draft = {
@@ -95,16 +96,25 @@ describe("start from a document (owner 2026-12-03)", () => {
     const report = b.report!;
     const a = (await agents.findById(report.agentId).lean()) as unknown as { draft: Record<string, any>; workspaceId: Types.ObjectId };
     expect(String(a.workspaceId)).toBe(id);
-    expect(a.draft).toMatchObject({ timezone: "America/Phoenix", business: "BrightRoof Solar", facts: [{ key: "license_number", label: "ROC license number", value: "" }, { key: "callback_number", label: "Call-back number", value: "(480) 555-0100" }], agent: { name: "Riley", language: "English" } });
+    expect(a.draft).toMatchObject({ timezone: "America/Phoenix", business: "BrightRoof Solar", facts: [{ key: "license_number", label: "ROC license number", value: "" }, { key: "callback_number", label: "Call-back number", value: "(480) 555-0100" }, { key: "voucher_type", label: "Voucher type", value: "" }], agent: { name: "Riley", language: "English" } });
     expect(a.draft.agent.voiceId).toMatch(/^(el|fish)_/);
     // The call guide is attached; the draft campaign holds the document's calling settings and isn't started.
     expect(a.draft.knowledgeIds).toEqual([report.knowledgeId]);
-    expect((await knowledge.findById(report.knowledgeId).lean())!.content).toMatch(/When they say: Too expensive/);
+    const guide = String((await knowledge.findById(report.knowledgeId).lean())!.content);
+    expect(guide).toMatch(/When they say: Too expensive/);
     expect((await campaigns.findById(report.campaignId).lean())!).toMatchObject({ status: "draft", config: { agentId: report.agentId, days: [1, 2, 3, 4, 5, 6], startHour: 10, endHour: 19, attempts: 3, retryHours: 72, voicemail: "leave_message", voicemailText: "Hi, it's Riley from BrightRoof Solar." } });
     // What the owner fills in, confirms, and what Lisna can't do.
-    expect(report.fillIn).toEqual([{ key: "license_number", label: "ROC license number", why: "when asked for the license" }]);
+    // Only blanks the agent can say: in a line (going live needs it), or in an answer its call guide gives. The
+    // SMS sender ID, which nothing says, isn't asked for and isn't on the agent (first production build: 10 of 15).
+    expect(report.fillIn).toEqual([{ key: "license_number", label: "ROC license number", why: "when asked for the license", when: "calls" }, { key: "voucher_type", label: "Voucher type", why: "when explaining the guarantee", when: "asked" }]);
+    expect(a.draft.facts.map((f: { key: string }) => f.key)).toEqual(["license_number", "callback_number", "voucher_type"]);
+    expect(guide).toMatch(/Reply: A \{voucher_type\} within a week\./);
+    expect(guide).toMatch(/Call-back number: \{callback_number\}/);
     expect(report.toConfirm).toEqual(["Whether calls are recorded"]);
-    expect(report.notSupported).toEqual(["Checking numbers against a national do-not-call register: wash your list before importing it."]);
+    // What the agent does in place of what a call can't do, and the calling rules the owner keeps.
+    expect(report.instead).toEqual([]);
+    expect(report.campaign).toEqual({ summary: "Mon to Sat, 10 am to 7 pm in each person's own time · up to 3 tries, 3 days apart · leaves a voicemail message", rules: ["Wash your list against the national do-not-call register before importing it.", "No calls on public holidays.", "Rest a number for 90 days after 3 tries."] });
+    expect([b.kind, b.agentId]).toEqual(["document", report.agentId]);
     // Fixed after the review, then after the failed practice call; every call ran again and the fixes were kept (better).
     expect(report.fixed).toEqual(["Added the not-the-owner branch", "Said the advisor works out the price"]);
     expect(changes[1]).toMatch(/In "Asks for the price": Quoted a price of \$15,000\./);
@@ -184,5 +194,47 @@ describe("fixes are kept only when the practice calls got better (2026-12-03: a 
       mock.mockImplementation(usual);
       change.mockRestore();
     }
+  });
+});
+
+describe("an agent is locked while a build works on it (owner 2026-12-03: \"things should be locked as it's working\")", () => {
+  it("edits are refused, filling in business facts is allowed, and a build that died lets go", async () => {
+    const { agent, ws, id } = await withWorkspace(app, "doc-lock@example.com");
+    const a = (await agent.post(`${ws}/agents`).send({ name: "Setter" }).expect(201)).body;
+    await agents.updateOne({ _id: new Types.ObjectId(a.id) }, { $set: { "draft.facts": [{ key: "abn", label: "ABN", value: "" }, { key: "fee", label: "Fee", value: "$99" }] } });
+    const build = await builds.create({ workspaceId: new Types.ObjectId(id), agentId: new Types.ObjectId(a.id), kind: "practice", status: "practising", progress: "Practice call 4 of 10", startedAt: new Date() });
+
+    // Every way of changing the agent answers 409 "building"; nothing is charged or changed.
+    const refused = await Promise.all([
+      agent.patch(`${ws}/agents/${a.id}`).send({ version: a.version, draft: { name: "Changed" } }),
+      agent.post(`${ws}/agents/${a.id}/publish`).send({ version: a.version }),
+      agent.delete(`${ws}/agents/${a.id}`),
+      agent.post(`${ws}/agents/${a.id}/builder`).send({ message: "Make it friendlier", history: [] }),
+      agent.post(`${ws}/agents/${a.id}/translate`).send({ language: "Hindi" }),
+      agent.post(`${ws}/agents/${a.id}/practice`),
+    ]);
+    expect(refused.map((r) => [r.status, r.body.error?.code])).toEqual(Array.from({ length: 6 }, () => [409, "building"]));
+    expect((await agent.get(`${ws}/agents/${a.id}`).expect(200)).body.name).toBe("Setter");
+
+    // The one edit allowed: values for facts the agent has (another key is ignored).
+    const filled = (await agent.put(`${ws}/agents/${a.id}/facts`).send({ values: { abn: " 12 345 678 901 ", nope: "x" } }).expect(200)).body;
+    expect(filled.facts).toEqual([{ key: "abn", label: "ABN", value: "12 345 678 901" }, { key: "fee", label: "Fee", value: "$99" }]);
+
+    // The screen follows the build from the agent.
+    const [running] = (await agent.get(`${ws}/agent-builds?agentId=${a.id}`).expect(200)).body as AgentBuildOut[];
+    expect(running).toMatchObject({ id: String(build._id), kind: "practice", agentId: a.id, status: "practising", progress: "Practice call 4 of 10" });
+
+    // No progress for 20 minutes: the build is taken as dead, and the agent can be changed again.
+    await builds.collection.updateOne({ _id: build._id as Types.ObjectId }, { $set: { updatedAt: new Date(Date.now() - 21 * 60_000) } });
+    const [dead] = (await agent.get(`${ws}/agent-builds?agentId=${a.id}`).expect(200)).body as AgentBuildOut[];
+    expect([dead.status, dead.error]).toEqual(["failed", BUILD_DIED]);
+    const now = (await agent.get(`${ws}/agents/${a.id}`).expect(200)).body;
+    expect((await agent.patch(`${ws}/agents/${a.id}`).send({ version: now.version, draft: { name: "Changed" } }).expect(200)).body.name).toBe("Changed");
+  });
+
+  it("what the build writes keeps facts filled in meanwhile", () => {
+    const built = [{ key: "abn", label: "ABN", value: "" }, { key: "fee", label: "Fee", value: "$99" }];
+    expect(keepFacts(built, [{ key: "abn", label: "ABN", value: "12 345" }, { key: "fee", label: "Fee", value: "" }, { key: "gone", label: "Gone", value: "x" }])).toEqual([{ key: "abn", label: "ABN", value: "12 345" }, { key: "fee", label: "Fee", value: "$99" }]);
+    expect(keepFacts(undefined, built)).toBeUndefined();
   });
 });

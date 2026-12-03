@@ -13,7 +13,7 @@ import { CRMS, addDays, bookingCalendarOf, dateIn, describeSlots, whenLabel } fr
 import { riskyDestination } from "@outreach/core/phone-risk";
 import { callNote, personOf } from "@outreach/core/crm";
 import type { AgentDraft } from "@outreach/core/schemas";
-import { fill } from "@outreach/core/variables";
+import { fill, fillKnown } from "@outreach/core/variables";
 import { Types } from "mongoose";
 import { z } from "zod";
 import { KnowledgeIndex } from "../../common/knowledge-index";
@@ -340,7 +340,9 @@ export class VoiceService {
       .find({ workspaceId: ws, deletedAt: null, status: "ready", $or: [{ availableToAll: true }, { _id: { $in: draft.knowledgeIds.filter((x) => Types.ObjectId.isValid(x)).map((x) => new Types.ObjectId(x)) } }] }, { name: 1, content: 1 })
       .lean();
     const total = docs.reduce((n, d) => n + (d.content?.length ?? 0), 0);
-    const inline = total <= INLINE_KNOWLEDGE_CHARS ? docs.filter((d) => d.content).map((d) => ({ name: d.name, text: d.content })) : [];
+    // Knowledge can use the agent's business facts ("we send a {voucher_type}"): filled here, other braces left alone.
+    const factValues = factsOf(draft);
+    const inline = total <= INLINE_KNOWLEDGE_CHARS ? docs.filter((d) => d.content).map((d) => ({ name: d.name, text: fillKnown(d.content, factValues) })) : [];
 
     const schema = dataSchema(draft);
     const choices: Record<string, string[]> = {};
@@ -668,11 +670,18 @@ export class VoiceService {
   }
 
   async search(callId: Types.ObjectId, query: string) {
-    const call = await this.calls.findById(callId, { workspaceId: 1, agentId: 1, live: 1 }).lean();
+    const call = await this.calls.findById(callId, { workspaceId: 1, agentId: 1, live: 1, config: 1, agentVersionId: 1 }).lean();
     if (!call || !call.live) throw notFound("That call");
     const passages = await this.index.search(call.workspaceId, query, { agentId: String(call.agentId), limit: 3 });
-    return { passages: passages.map((p) => ({ docName: p.docName, heading: p.heading, text: p.text })) };
+    const draft = (call.config as AgentDraft | undefined) ?? (call.agentVersionId ? ((await this.versions.findById(call.agentVersionId, { config: 1 }).lean())?.config as AgentDraft | undefined) : undefined);
+    const factValues = draft ? factsOf(draft) : {};
+    return { passages: passages.map((p) => ({ docName: p.docName, heading: p.heading, text: fillKnown(p.text, factValues) })) };
   }
+}
+
+/** The agent's business facts as values (a blank one included, so knowledge that uses it says it isn't set). */
+function factsOf(draft: AgentDraft): Record<string, string> {
+  return Object.fromEntries((draft.facts ?? []).map((f) => [f.key, f.value]));
 }
 
 /** "today", "yesterday", "5 days ago", "3 weeks ago", "2 months ago". */

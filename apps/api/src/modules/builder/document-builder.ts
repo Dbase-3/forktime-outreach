@@ -13,17 +13,18 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { Types } from "mongoose";
 import { z } from "zod";
-import { agentAdvice } from "@outreach/core/agent-advice";
+import { agentAdvice, factKeysUsed } from "@outreach/core/agent-advice";
 import { builderContext } from "@outreach/core/agent-builder";
 import { DOCUMENT_BUILD_AI_USES, type AgentBuildOut, type BuildReport, type BuildStage, type FillIn, type PracticeResult } from "@outreach/core/agent-build";
 import { AgentDraft as DraftShape, DRAFT_SYSTEM, applyDraft, draftUserMessage, fieldKey } from "@outreach/core/agent-draft";
-import { DOCUMENT_BUILD_RULES, SpecData, SpecTalk, UNDERSTAND_PART, cleanSpec, UNDERSTAND_SYSTEM, guideText, notSupportedOf, specBrief, type AgentSpecT } from "@outreach/core/agent-document";
+import { DOCUMENT_BUILD_RULES, SpecData, SpecTalk, UNDERSTAND_PART, campaignRulesOf, campaignSummary, cleanSpec, UNDERSTAND_SYSTEM, guideText, insteadOf, notSupportedOf, specBrief, withFactKeys, type AgentSpecT } from "@outreach/core/agent-document";
 import { defaultCampaign } from "@outreach/core/campaign";
 import { flowIssues } from "@outreach/core/flow-tree";
 import { businessOf } from "@outreach/core/variables";
 import { AgentDraftSchema, type AgentDraft } from "@outreach/core/schemas";
 import { flowFromTemplate } from "@outreach/core/templates";
 import { PICKABLE_VOICES, voiceById, voiceFor, speaks } from "@outreach/core/voices";
+import { BuildLock } from "../../common/build-lock";
 import { ApiError, notFound, tooMany, unprocessable } from "../../common/errors";
 import { KnowledgeIndex } from "../../common/knowledge-index";
 import { WorkspaceData } from "../../common/workspace-data";
@@ -39,7 +40,8 @@ import { todayIn, validZone } from "../voice/voice.service";
 const factKey = (raw: string) => fieldKey(raw).slice(0, 60).replace(/_+$/, "") || "fact";
 
 const PRACTICE_CALLS = 10;
-/** Document builds and practice runs a workspace may start in any 24 hours (each costs about $2 of AI). */
+/** Document builds and practice runs a workspace may start in any 24 hours (each costs about $2 of AI): the default
+ * of the BUILDS_PER_DAY setting. */
 export const BUILDS_PER_DAY = 10;
 /** The fixer's message: the problems first (never cut by the material), then the business's own material. */
 const FIX_PROBLEMS_MAX = 9000;
@@ -51,6 +53,8 @@ const Review = z.object({ gaps: z.array(z.object({ what: z.string().describe("wh
 export function buildOut(b: Row<"AgentBuild">): AgentBuildOut {
   return {
     id: String(b._id),
+    kind: b.kind === "practice" ? "practice" : "document",
+    agentId: b.agentId ? String(b.agentId) : null,
     status: b.status as BuildStage,
     progress: b.progress ?? null,
     fileName: b.fileName ?? null,
@@ -77,6 +81,7 @@ export class DocumentBuilder implements OnModuleInit {
     private readonly billing: BillingService,
     private readonly jobs: JobsService,
     private readonly builder: BuilderService,
+    private readonly lock: BuildLock,
   ) {}
 
   onModuleInit() {
@@ -109,13 +114,15 @@ export class DocumentBuilder implements OnModuleInit {
   /** A build is about ten minutes of AI work that we pay for: at most BUILDS_PER_DAY per workspace in any 24 hours. */
   private async capBuilds(ws: Types.ObjectId): Promise<void> {
     const recent = await this.builds.countDocuments({ workspaceId: ws, createdAt: { $gte: new Date(Date.now() - 24 * 3600_000) } });
-    if (recent >= BUILDS_PER_DAY) throw tooMany(`That's ${BUILDS_PER_DAY} builds and practice runs in a day, the most a workspace can run. Try again tomorrow.`);
+    const most = this.env.BUILDS_PER_DAY;
+    if (recent >= most) throw tooMany(`That's ${most} builds and practice runs in a day, the most a workspace can run. Try again tomorrow.`);
   }
 
   async practiceAgain(ws: Types.ObjectId, userId: Types.ObjectId, agentId: Types.ObjectId): Promise<{ buildId: string }> {
     const agent = await this.agents.exists({ _id: agentId, workspaceId: ws, deletedAt: null });
     if (!agent) throw notFound("That agent");
     this.client();
+    await this.lock.assertFree(ws, agentId); // one build or practice run on an agent at a time
     await this.capBuilds(ws);
     await this.billing.useAi(ws, DOCUMENT_BUILD_AI_USES);
     const last = await this.builds.findOne({ workspaceId: ws, agentId, spec: { $ne: null } }, { spec: 1 }).sort({ createdAt: -1 }).lean();
@@ -135,19 +142,22 @@ export class DocumentBuilder implements OnModuleInit {
   }
 
   async get(ws: Types.ObjectId, id: Types.ObjectId): Promise<AgentBuildOut> {
+    await this.lock.expire(ws);
     const b = await this.builds.findOne({ _id: id, workspaceId: ws }).lean();
     if (!b) throw notFound("That build");
     return buildOut(b);
   }
 
   async forAgent(ws: Types.ObjectId, agentId: Types.ObjectId): Promise<AgentBuildOut[]> {
+    await this.lock.expire(ws);
     return (await this.builds.find({ workspaceId: ws, agentId }).sort({ createdAt: -1 }).limit(5).lean()).map(buildOut);
   }
 
   // ---- the job ----
 
   private async stage(id: Types.ObjectId, status: BuildStage, progress: string | null = null, extra: Record<string, unknown> = {}) {
-    await this.builds.updateOne({ _id: id }, { $set: { status, progress, ...extra } });
+    // Not a build already closed (one marked dead after BUILD_STALE_MS stays failed if its job turns out to be alive).
+    await this.builds.updateOne({ _id: id, status: { $nin: ["done", "failed"] } }, { $set: { status, progress, ...extra } });
   }
 
   /** One build, start to end. A build that was already started (the job ran again after a restart) is closed, never run twice. */
@@ -174,7 +184,8 @@ export class DocumentBuilder implements OnModuleInit {
 
     if (b.kind === "document") {
       await this.stage(b._id, "understanding");
-      spec = await this.understand((b as { text?: string | null }).text ?? "");
+      // Fact keys in their final form, and every mention of a fact in a line written as {key}.
+      spec = withFactKeys(await this.understand((b as { text?: string | null }).text ?? ""), factKey);
       await this.builds.updateOne({ _id: b._id }, { $set: { spec }, $unset: { text: 1 } });
 
       await this.stage(b._id, "building");
@@ -185,10 +196,12 @@ export class DocumentBuilder implements OnModuleInit {
     }
     if (!agentId) throw notFound("That agent");
     if (spec) {
-      report.fillIn = this.fillIns(spec);
+      report.fillIn = this.fillIns(spec, await this.draftOf(ws, agentId));
       report.contactColumns = spec.contactFields.map((f) => ({ key: fieldKey(f.key).slice(0, 60), label: f.label, example: f.example }));
       report.toConfirm = spec.toConfirm;
       report.notSupported = notSupportedOf(spec);
+      report.instead = insteadOf(spec);
+      if (spec.direction !== "inbound") report.campaign = { summary: campaignSummary(spec.calling), rules: campaignRulesOf(spec) };
     }
 
     // Checking: the deterministic advice, and the document read against the agent; one round of fixes for both.
@@ -202,6 +215,8 @@ export class DocumentBuilder implements OnModuleInit {
     const first = await this.practice(b._id, ws, agentId, spec, 1);
     let results: PracticeResult[] = first.results;
     let before: number | undefined;
+    // The first run stays on the report while the fixes are made and checked (the screen shows it meanwhile).
+    report.practice = { passed: first.results.filter((r) => r.passed).length, total: first.results.length, results: first.results };
     // A call the AI service couldn't run isn't the agent's fault: not "fixed", just reported.
     const failed = first.results.filter((r) => !r.passed && !r.problems.some((p) => p.startsWith(PRACTICE_FAILED)));
     if (failed.length) {
@@ -218,7 +233,9 @@ export class DocumentBuilder implements OnModuleInit {
           results = again.results;
           report.fixed.push(...fixes);
         } else {
-          await this.agents.updateOne({ _id: agentId, workspaceId: ws }, { $set: { draft: asWas }, $inc: { version: 1 } });
+          // Back as it was, except business facts someone filled in meanwhile (the one edit allowed during a build).
+          const now = await this.draftOf(ws, agentId);
+          await this.agents.updateOne({ _id: agentId, workspaceId: ws }, { $set: { draft: { ...asWas, facts: keepFacts(asWas.facts, now.facts) } }, $inc: { version: 1 } });
           this.log.log(`build ${String(b._id)}: the practice fixes didn't help (${again.results.filter((r) => r.passed).length} vs ${first.results.filter((r) => r.passed).length} passed), undone`);
         }
       }
@@ -262,8 +279,8 @@ export class DocumentBuilder implements OnModuleInit {
       await this.fields.updateOne({ workspaceId: ws, key }, { $setOnInsert: { workspaceId: ws, key, label: f.label.trim().slice(0, 80) || key, type: "text", source: "document" } }, { upsert: true });
     }
     const defs = await this.data.defs(ws);
-    const facts = spec.facts.map((f) => ({ key: factKey(f.key), label: f.label.trim() || f.key, value: f.value.trim() })).filter((f, i, all) => all.findIndex((x) => x.key === f.key) === i).slice(0, 40);
-    const brief = `${specBrief({ ...spec, facts: spec.facts.map((f, i) => ({ ...f, key: facts[i]?.key ?? factKey(f.key) })) })}`;
+    const listed = spec.facts.map((f) => ({ key: factKey(f.key), label: f.label.trim() || f.key, value: f.value.trim() })).filter((f, i, all) => all.findIndex((x) => x.key === f.key) === i).slice(0, 40);
+    const brief = specBrief(spec);
     const res = await this.client().beta.messages.parse({
       model: this.env.DOCUMENT_MODEL,
       max_tokens: 16000,
@@ -279,6 +296,12 @@ export class DocumentBuilder implements OnModuleInit {
     const parts = applyDraft(res.parsed_output);
     const zone = validZone(spec.timezone) || validZone(settings.timezone) || "UTC";
     const base = flowFromTemplate(null, new Date(), zone);
+    // The call guide: objection answers, rules and details the agent reads mid-call.
+    const guide = guideText(spec);
+    // Only facts the agent can use: one with a value, or a blank that a line, the instructions or the guide says.
+    // (The first production build asked the owner for 15 blanks; 10 were said nowhere, 4 of them only for texts.)
+    const usedKeys = factKeysUsed({ greeting: parts.greeting, prompt: parts.prompt, steps: parts.steps as never, facts: listed }, [guide]);
+    const facts = listed.filter((f) => f.value || usedKeys.has(f.key));
     const { id: _id, status: _s, numberId: _n, updatedAt: _u, ...blank } = base;
     const language = parts.language || spec.language || "English";
     const voice = this.pickVoice(spec, language, blank.agent.voiceId);
@@ -297,13 +320,11 @@ export class DocumentBuilder implements OnModuleInit {
       timezone: zone,
       textsIn: language,
       facts,
-      brief: specBrief(spec).slice(0, 8000),
+      brief: brief.slice(0, 8000),
       agent: { ...blank.agent, name: (parts.agentName || spec.agentName || blank.agent.name).slice(0, 60), language, voiceId: voice },
     });
     const agent = await this.agents.create({ workspaceId: ws, draft });
 
-    // The call guide: objection answers, rules and details the agent reads mid-call.
-    const guide = guideText(spec);
     const doc = await this.knowledge.create({ workspaceId: ws, name: `${draft.name}: call guide`.slice(0, 120), kind: "text", content: guide, sizeBytes: Buffer.byteLength(guide), status: "ready", availableToAll: false });
     await this.index.reindex(doc._id);
     await this.agents.updateOne({ _id: agent._id }, { $set: { "draft.knowledgeIds": [String(doc._id)] }, $inc: { version: 1 } });
@@ -332,9 +353,15 @@ export class DocumentBuilder implements OnModuleInit {
     return (byAccent ?? fits[0] ?? voiceFor(language, voiceById(fallback))).id;
   }
 
-  /** The blanks the client fills in: facts the document left empty. */
-  private fillIns(spec: AgentSpecT): FillIn[] {
-    return spec.facts.filter((f) => !f.value.trim()).map((f) => ({ key: factKey(f.key), label: f.label, why: f.why }));
+  /** The blanks the client fills in: the agent's facts with no value. Those in a line it says on calls first (going
+   * live needs them), then the ones only an answer in its call guide uses. */
+  private fillIns(spec: AgentSpecT, draft: AgentDraft): FillIn[] {
+    const said = factKeysUsed(draft);
+    const why = new Map(spec.facts.map((f) => [factKey(f.key), f.why]));
+    return (draft.facts ?? [])
+      .filter((f) => !f.value.trim())
+      .map((f): FillIn => ({ key: f.key, label: f.label, why: why.get(f.key) ?? "", when: said.has(f.key) ? "calls" : "asked" }))
+      .sort((a, b) => Number(b.when === "calls") - Number(a.when === "calls"));
   }
 
   /** The agent's attached knowledge as one text (what a call can read). */
@@ -395,7 +422,9 @@ export class DocumentBuilder implements OnModuleInit {
       const out = await this.builder.change(ws, agentId, { message, history: [] });
       if (!out.changes.length) return [];
       const row = await this.agents.findOne({ _id: agentId, workspaceId: ws }).lean();
-      await this.agents.updateOne({ _id: agentId, workspaceId: ws }, { $set: { draft: { ...(row!.draft as AgentDraft), ...out.draft } }, $inc: { version: 1 } });
+      // The change was worked out on the draft as it was half a minute ago: facts filled in since then are kept.
+      const next = { ...(row!.draft as AgentDraft), ...out.draft };
+      await this.agents.updateOne({ _id: agentId, workspaceId: ws }, { $set: { draft: { ...next, facts: keepFacts(next.facts, (row!.draft as AgentDraft).facts) } }, $inc: { version: 1 } });
       return tidyChanges(out.changes);
     } catch (err) {
       this.log.warn(`fixing agent ${String(agentId)} after ${from}: ${err instanceof Error ? err.message : err}`);
@@ -410,7 +439,9 @@ export class DocumentBuilder implements OnModuleInit {
     const business = businessOf(draft as never, settings.businessName) || "the business";
     const knowledge = await this.knowledgeText(ws, draft);
     const values: Record<string, string> = { agent: draft.agent.name, business, today: todayIn(validZone(draft.timezone) || settings.timezone), ...Object.fromEntries((draft.facts ?? []).map((f) => [f.key, f.value || `[${f.label}]`])) };
-    return practise(this.client(), this.models, {
+    const soFar: PracticeResult[] = [];
+    let writing: Promise<void> = Promise.resolve();
+    const out = await practise(this.client(), this.models, {
       spec,
       draft,
       business,
@@ -419,7 +450,11 @@ export class DocumentBuilder implements OnModuleInit {
       round,
       scenarios,
       onProgress: (text) => void this.builds.updateOne({ _id: buildId }, { $set: { progress: text } }).catch(() => undefined),
+      // The first run's calls go onto the report as each one is judged, so the screen can show them while the rest run.
+      ...(round === 1 ? { onResult: (result: PracticeResult, total: number) => { soFar.push(result); const snapshot = [...soFar]; writing = writing.then(() => this.builds.updateOne({ _id: buildId, status: "practising" }, { $set: { "report.practice": { passed: snapshot.filter((r) => r.passed).length, total: snapshot.length, results: snapshot, expected: total } } })).then(() => undefined, () => undefined); } } : {}),
     });
+    await writing; // the last partial write lands before the stage that follows replaces the report
+    return out;
   }
 }
 
@@ -439,3 +474,12 @@ export function betterThan(after: PracticeResult[], before: PracticeResult[]): b
   const problems = (r: PracticeResult[]) => r.reduce((n, x) => n + x.problems.length, 0);
   return passed(after) > passed(before) || (passed(after) === passed(before) && problems(after) < problems(before));
 }
+
+/** The facts to save after the build rewrote (or restored) a draft: its own list, with any value someone filled in
+ * meanwhile kept (filling in facts is the one edit allowed while a build has the agent locked). Pure. */
+export function keepFacts(next: AgentDraft["facts"], current: AgentDraft["facts"]): AgentDraft["facts"] {
+  if (!next) return next;
+  const typed = new Map((current ?? []).filter((f) => f.value.trim()).map((f) => [f.key, f.value]));
+  return next.map((f) => (typed.has(f.key) ? { ...f, value: typed.get(f.key)! } : f));
+}
+

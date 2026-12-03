@@ -46,6 +46,8 @@ export interface FillIn {
   /** Why the agent needs it ("said when someone asks to complain"). */
   why: string;
   example?: string;
+  /** "calls": in a line the agent says on calls (going live needs it). "asked": only in an answer it gives when asked. */
+  when?: "calls" | "asked";
 }
 
 export interface BuildReport {
@@ -63,14 +65,25 @@ export interface BuildReport {
   contactColumns?: { key: string; label: string; example: string }[];
   /** Questions the document itself leaves open ("voucher type to confirm"). */
   toConfirm: string[];
-  /** What the document asks for that Lisna can't do yet (texts, a do-not-call register check…). */
+  /** What the document asks for that Lisna can't do yet (texts, a do-not-call register check…). Older builds only;
+   * newer ones carry `instead` and `campaign`. */
   notSupported: string[];
-  /** `before`: how many passed in the first run, when fixes were made and kept (every call was then run again). */
-  practice: { passed: number; total: number; results: PracticeResult[]; before?: number } | null;
+  /** What the document asks for that a call can't do, and what the agent does in its place. */
+  instead?: { asked: string; does: string }[];
+  /** The draft campaign: what was set from the document, and the document's calling rules Lisna can't apply by
+   * itself (the owner keeps those: e.g. washing the list against a do-not-call register). */
+  campaign?: { summary: string; rules: string[] };
+  /** `before`: how many passed in the first run, when fixes were made and kept (every call was then run again).
+   * `expected`: set while the first run is still going: the calls planned; `results` holds the ones finished so far. */
+  practice: { passed: number; total: number; results: PracticeResult[]; before?: number; expected?: number } | null;
 }
 
 export interface AgentBuildOut {
   id: string;
+  /** A build from a document, or practice calls (and fixes) on an agent that exists. */
+  kind: "document" | "practice";
+  /** The agent, once it exists (a document build makes it in the "building" stage). */
+  agentId: string | null;
   status: BuildStage;
   /** What it's doing right now, more precisely than the stage ("Practice call 3 of 10"). */
   progress: string | null;
@@ -84,3 +97,45 @@ export interface AgentBuildOut {
 /** The most a document can hold (characters of text), and how many AI builds one document build counts as on the free plan. */
 export const DOCUMENT_MAX_CHARS = 120_000;
 export const DOCUMENT_BUILD_AI_USES = 5;
+
+// ---- While a build runs (owner 2026-12-03: "they will get bored here": once the agent exists, show it, with the
+// build's progress on top; lock it so nothing gets messed up) ----
+
+export const buildRunning = (status: BuildStage): boolean => status !== "done" && status !== "failed";
+
+/** The agent exists and can be shown (read-only) while the rest of the build runs. */
+export const agentShowable = (b: Pick<AgentBuildOut, "status" | "agentId">): boolean => Boolean(b.agentId) && (b.status === "checking" || b.status === "practising" || b.status === "fixing");
+
+/** A build with no progress for this long has died (a restart mid-build): it's marked failed and its agent unlocked. */
+export const BUILD_STALE_MS = 20 * 60_000;
+
+/** The error code an edit gets while its agent is being built or practised (409). Filling in business facts is the
+ * one edit allowed then: `PUT /w/:ws/agents/:id/facts`. */
+export const BUILDING_CODE = "building";
+export const BUILDING_MESSAGE = "This agent is still being built. You can change it when the practice calls finish.";
+
+/** Where each stage starts on the 0–100 bar (measured builds: reading the document and building take about a
+ * minute, the checks another, then the practice calls and the fix round). */
+const STAGE_START: Record<Exclude<BuildStage, "failed">, number> = { reading: 0, understanding: 3, building: 12, checking: 25, practising: 40, fixing: 70, done: 100 };
+const STAGE_ORDER: Exclude<BuildStage, "failed" | "done">[] = ["reading", "understanding", "building", "checking", "practising", "fixing"];
+
+/**
+ * How far along a build is, 0 to 100, from what has really finished: the stage, and inside the practice stages the
+ * calls done ("Practice call 4 of 10" = three finished). Never a clock. A practice-only run starts at "checking".
+ */
+export function buildPercent(b: Pick<AgentBuildOut, "status" | "progress"> & { kind?: AgentBuildOut["kind"] }): number {
+  if (b.status === "done") return 100;
+  if (b.status === "failed") return 0;
+  const from = STAGE_START[b.status];
+  const next = STAGE_ORDER[STAGE_ORDER.indexOf(b.status) + 1];
+  const to = next ? STAGE_START[next] : 98;
+  const m = /(\d+) of (\d+)/.exec(b.progress ?? "");
+  const inside = m && Number(m[2]) > 0 && (b.status === "practising" || b.status === "fixing") ? Math.min(1, Math.max(0, (Number(m[1]) - 1) / Number(m[2]))) : 0;
+  // In "fixing", the fix itself is the first fifth; the calls run again fill the rest.
+  const share = b.status === "fixing" ? (m ? 0.2 + 0.8 * inside : 0) : inside;
+  const raw = from + (to - from) * share;
+  // A practice-only run has no document stages: stretch checking → fixing over the whole bar.
+  const base = b.kind === "practice" ? STAGE_START.checking : 0;
+  return Math.round(Math.min(99, Math.max(0, ((raw - base) / (100 - base)) * 100)));
+}
+

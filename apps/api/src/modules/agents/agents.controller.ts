@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Put } from "@nestjs/common";
 import { AgentDraftSchema } from "@outreach/core/schemas";
 import { z } from "zod";
+import { BuildLock } from "../../common/build-lock";
 import { Ctx } from "../../common/decorators";
 import { oid } from "../../common/ids";
 import type { RequestContext } from "../../common/request";
@@ -11,7 +12,7 @@ const V = z.object({ version: z.number().int() });
 
 @Controller("w/:ws/agents")
 export class AgentsController {
-  constructor(private readonly service: AgentsService) {}
+  constructor(private readonly service: AgentsService, private readonly lock: BuildLock) {}
 
   @Get()
   list(@Ctx() ctx: RequestContext) {
@@ -29,24 +30,35 @@ export class AgentsController {
   }
 
   @Patch(":id")
-  save(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
+  async save(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
     const { version, draft } = parse(V.extend({ draft: AgentDraftSchema.partial() }), body);
+    await this.lock.assertFree(ctx.workspaceId!, oid(id, "That agent"));
     return this.service.saveDraft(ctx.workspaceId!, oid(id, "That agent"), version, draft);
   }
 
   @Put(":id/number")
-  number(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
+  async number(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
     const { version, numberId } = parse(V.extend({ numberId: z.string().max(64).nullable() }), body);
+    await this.lock.assertFree(ctx.workspaceId!, oid(id, "That agent"));
     return this.service.setNumber(ctx.workspaceId!, oid(id, "That agent"), version, numberId);
   }
 
+  /** Fill in business facts (the blanks a document left): the one edit allowed while the agent is being built. */
+  @Put(":id/facts")
+  facts(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
+    const { values } = parse(z.object({ values: z.record(z.string().max(60), z.string().max(2000)).refine((v) => Object.keys(v).length <= 40, "Too many values.") }), body);
+    return this.service.setFacts(ctx.workspaceId!, oid(id, "That agent"), values);
+  }
+
   @Post(":id/publish")
-  publish(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
+  async publish(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
+    await this.lock.assertFree(ctx.workspaceId!, oid(id, "That agent"));
     return this.service.publish(ctx.workspaceId!, oid(id, "That agent"), parse(V, body).version, ctx.userId);
   }
 
   @Post(":id/unpublish")
-  unpublish(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
+  async unpublish(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
+    await this.lock.assertFree(ctx.workspaceId!, oid(id, "That agent"));
     return this.service.unpublish(ctx.workspaceId!, oid(id, "That agent"), parse(V, body).version);
   }
 
@@ -61,7 +73,8 @@ export class AgentsController {
   }
 
   @Delete(":id")
-  remove(@Ctx() ctx: RequestContext, @Param("id") id: string) {
+  async remove(@Ctx() ctx: RequestContext, @Param("id") id: string) {
+    await this.lock.assertFree(ctx.workspaceId!, oid(id, "That agent"));
     return this.service.remove(ctx.workspaceId!, oid(id, "That agent"));
   }
 }

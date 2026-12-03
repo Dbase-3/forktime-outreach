@@ -58,6 +58,24 @@ export const whenLabel = (iso: string, timeZone: string) => `${dayLabel(iso, tim
  * followed by the exact value to book it with. Days come in order; a day with
  * many times is thinned out evenly so the model sees the spread, not just the morning.
  */
+/**
+ * An instant as the zone's own clock time with its offset: "2026-12-04T09:00:00+10:00". This is the value the model
+ * books with, so its date and hour must read the same as the words beside it. A UTC value for 9 am Friday in Brisbane
+ * says "12-03T23:00", and the call model then booked the slot whose value said "12-04" (Saturday 9 am): a practice
+ * call on the first production agent, 2026-12-03. Any calendar's values go through here.
+ */
+export function localIso(start: string, timeZone: string): string {
+  const at = Date.parse(start);
+  if (Number.isNaN(at)) return start;
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(at));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
+  const local = Date.UTC(Number(get("year")), Number(get("month")) - 1, Number(get("day")), Number(get("hour")) % 24, Number(get("minute")), Number(get("second")));
+  const offset = Math.round((local - Math.floor(at / 1000) * 1000) / 60_000);
+  const sign = offset < 0 ? "-" : "+";
+  const pad = (n: number) => String(Math.abs(n)).padStart(2, "0");
+  return `${get("year")}-${get("month")}-${get("day")}T${pad(Number(get("hour")) % 24)}:${get("minute")}:${get("second")}${sign}${pad(Math.trunc(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
+}
+
 export function describeSlots(starts: string[], timeZone: string, o: { days?: number; perDay?: number } = {}): string {
   const days = o.days ?? 3;
   const perDay = o.perDay ?? 6;
@@ -69,7 +87,7 @@ export function describeSlots(starts: string[], timeZone: string, o: { days?: nu
   if (!byDay.size) return "";
   const lines = [...byDay.entries()].slice(0, days).map(([day, list]) => {
     const pick = list.length <= perDay ? list : Array.from({ length: perDay }, (_, i) => list[Math.round((i * (list.length - 1)) / (perDay - 1))]);
-    return `${day}: ${[...new Set(pick)].map((s) => `${timeLabel(s, timeZone)} [${s}]`).join(", ")}`;
+    return `${day}: ${[...new Set(pick)].map((s) => `${timeLabel(s, timeZone)} [${localIso(s, timeZone)}]`).join(", ")}`;
   });
   return lines.join("\n");
 }

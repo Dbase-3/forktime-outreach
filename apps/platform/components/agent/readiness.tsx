@@ -29,8 +29,12 @@ import { BuildStages, useAgentBuild } from "./build-progress";
 import { PracticeSection } from "./report-practice";
 import { BuiltRail, CampaignSection, FixedList, GoLiveSteps, InsteadSection, MadeSection, OpenQuestions, ReportHero } from "./report-sections";
 
-export function ReadinessReport({ report, flow, layout, locked, onFix, onGoLive, hero, built }: {
+export function ReadinessReport({ report, flow, layout, locked, onFix, onGoLive, hero, built, changed, onPractise, practising }: {
   report: BuildReport;
+  /** The agent was changed after this report's practice calls; `onPractise` runs them again. */
+  changed?: boolean;
+  onPractise?: () => void;
+  practising?: boolean;
   flow: Flow | undefined;
   /** "page": two columns with what was built in a right rail. "panel": one column (the editor's Readiness). */
   layout: "page" | "panel";
@@ -62,7 +66,7 @@ export function ReadinessReport({ report, flow, layout, locked, onFix, onGoLive,
     <>
       <GoLiveSteps steps={steps} onStep={onStep} />
       {report.fillIn.length > 0 && <FillInSection items={report.fillIn} flow={flow} locked={locked} wide={layout === "page"} />}
-      {report.practice && report.practice.total > 0 && <PracticeSection practice={report.practice} onFix={onFix} fixBlocked={locked ? BUILDING_MESSAGE : null} />}
+      {report.practice && report.practice.total > 0 && <PracticeSection practice={report.practice} onFix={onFix} fixBlocked={locked ? BUILDING_MESSAGE : null} changed={changed} onPractise={onPractise} practising={practising} />}
       <CampaignSection report={report} campaign={campaign} />
       <InsteadSection report={report} />
       {report.knowledgeId && <MadeSection doc={doc} onOpenDoc={() => setDocOpen(true)} />}
@@ -114,7 +118,8 @@ export function ReadinessSheet({ flow, open, onClose, onFix }: { flow: Flow; ope
   const runningId = started ?? (latest && !buildFinished(latest.status) ? latest.id : null);
   const live = useAgentBuild(open ? runningId : null);
   const running = Boolean(runningId) && !(live.data && buildFinished(live.data.status));
-  const lastReport = builds.data?.find((b) => b.status === "done" && b.report)?.report ?? null;
+  const lastDone = builds.data?.find((b) => b.status === "done" && b.report) ?? null;
+  const lastReport = lastDone?.report ?? null;
   const lastFailed = latest?.status === "failed" ? latest : live.data?.status === "failed" ? live.data : null;
 
   // A run that finished: its fixes are on the server, so take the agent again, then the list (the new report).
@@ -187,7 +192,7 @@ export function ReadinessSheet({ flow, open, onClose, onFix }: { flow: Flow; ope
         ) : builds.isError ? (
           <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{builds.error instanceof Error ? builds.error.message : "Couldn't load the reports."}</p>
         ) : lastReport ? (
-          <ReadinessReport report={lastReport} flow={flow} layout="panel" locked={running} onFix={onFix} onGoLive={onClose} />
+          <ReadinessReport report={lastReport} flow={flow} layout="panel" locked={running} onFix={onFix} onGoLive={onClose} changed={!running && Boolean(lastDone?.agentChanged)} onPractise={() => void run()} practising={starting} />
         ) : (
           !running && (
             <div className="flex flex-col items-center rounded-xl border border-dashed border-line-strong px-6 py-10 text-center">

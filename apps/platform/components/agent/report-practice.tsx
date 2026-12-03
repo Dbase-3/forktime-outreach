@@ -7,7 +7,7 @@
 // second run (finalCalls).
 
 import clsx from "clsx";
-import { CheckCircle2, ChevronDown, Info, Sparkles, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronDown, Info, Loader2, Play, Sparkles, XCircle } from "lucide-react";
 import { useState } from "react";
 import type { BuildReport, PracticeResult } from "@outreach/core/agent-build";
 import { humanize } from "@outreach/core/format";
@@ -17,8 +17,13 @@ import { Heading } from "./report-parts";
 
 const TONE = { good: "green", nearly: "amber", needs: "red" } as const;
 
-export function PracticeSection({ practice, onFix, fixBlocked }: {
+export function PracticeSection({ practice, onFix, fixBlocked, changed, onPractise, practising }: {
   practice: NonNullable<BuildReport["practice"]>;
+  /** The agent was changed after these calls were run (by hand or with Fix with AI): they show how it did before. */
+  changed?: boolean;
+  /** Runs the practice calls again (shown with the note above). */
+  onPractise?: () => void;
+  practising?: boolean;
   /** Hands a request to Change with AI. Without it (nowhere to send it) the buttons aren't shown. */
   onFix?: (text: string) => void;
   /** Why fixing can't be asked for right now (the agent is being built or practised). */
@@ -34,11 +39,26 @@ export function PracticeSection({ practice, onFix, fixBlocked }: {
         aside={<Badge tone={verdict ? TONE[verdict.level] : "gray"}>{practice.passed} of {practice.total} passed</Badge>}
       />
 
+      {/* Owner 2026-12-03: "I clicked fix 4 issues, now I see the button again": the calls below are from before the
+          change, and nothing said so. */}
+      {changed && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/30 bg-sky-500/5 px-3.5 py-3">
+          <p className="min-w-0 flex-1 text-sm leading-relaxed text-fg">
+            <span className="font-medium">You&apos;ve changed the agent since these calls.</span> They show how it did before your changes. Run the practice calls again to see how it does now.
+          </p>
+          {onPractise && (
+            <button type="button" className="btn-primary h-8 shrink-0" disabled={practising || Boolean(fixBlocked)} onClick={onPractise}>
+              {practising ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <Play size={14} aria-hidden />} Run practice calls again
+            </button>
+          )}
+        </div>
+      )}
+
       {failed.length > 0 ? (
         <div>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <h4 className="text-sm font-medium text-fg">{failed.length} to look at</h4>
-            {onFix && failed.length > 1 && (
+            <h4 className="text-sm font-medium text-fg">{failed.length} {changed ? "went wrong before your changes" : "to look at"}</h4>
+            {onFix && failed.length > 1 && !changed && (
               <button type="button" className="btn-secondary h-8" disabled={Boolean(fixBlocked)} title={fixBlocked ?? "Puts every problem into Change with AI, ready to send"} onClick={() => onFix(fixAllText(failed))}>
                 <Sparkles size={14} className="text-accent" aria-hidden /> Fix all {failed.length} with AI
               </button>

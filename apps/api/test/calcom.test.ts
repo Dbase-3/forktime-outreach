@@ -141,7 +141,7 @@ describe("booking during a call", () => {
     const { callId } = await bookingCall(true);
     const res = await signedPost(`/runtime/calls/${callId}/calendar/times`, {}).expect(200);
     expect(res.body.text).toMatch(/30 minutes each/);
-    expect(res.body.text).toMatch(/9 am \[\d{4}-\d{2}-\d{2}T09:00:00\.000\+11:00\], 10:30 am \[/);
+    expect(res.body.text).toMatch(/9 am \[\d{4}-\d{2}-\d{2}T09:00:00\+11:00\], 10:30 am \[/); // the zone's own clock time (core localIso)
     const q = seen.slots.at(-1)!;
     expect(q.get("eventTypeId")).toBe("11");
     expect(q.get("timeZone")).toBe("Australia/Sydney");

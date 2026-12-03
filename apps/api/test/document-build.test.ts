@@ -125,6 +125,14 @@ describe("start from a document (owner 2026-12-03)", () => {
     expect(report.practice!.results.map((r) => [r.id, r.round, r.passed])).toEqual([["p1", 2, true], ["p2", 2, true]]);
     // The document's text isn't kept once read.
     expect((await builds.findById(b.id).select("+text").lean())!.text).toBeUndefined();
+    // "Was the agent changed after this build?" (owner 2026-12-03: clicked "Fix all 4", saw the same four again: the
+    // calls shown were from before the change and nothing said so). Filling in a fact doesn't count; an edit does.
+    expect((await agent.get(`${ws}/agent-builds/${b.id}`).expect(200)).body.agentChanged).toBe(false);
+    await agent.put(`${ws}/agents/${report.agentId}/facts`).send({ values: { license_number: "ROC 341872" } }).expect(200);
+    expect((await agent.get(`${ws}/agent-builds/${b.id}`).expect(200)).body.agentChanged).toBe(false);
+    const now = (await agent.get(`${ws}/agents/${report.agentId}`).expect(200)).body;
+    await agent.patch(`${ws}/agents/${report.agentId}`).send({ version: now.version, draft: { prompt: "You are Riley. Be brief." } }).expect(200);
+    expect((await agent.get(`${ws}/agent-builds?agentId=${report.agentId}`).expect(200)).body[0].agentChanged).toBe(true);
     // The editor finds it from the agent.
     expect((await agent.get(`${ws}/agent-builds?agentId=${report.agentId}`).expect(200)).body.map((x: { id: string }) => x.id)).toEqual([b.id]);
   });

@@ -443,7 +443,7 @@ class AgentSide {
       }),
       ({ start }) => {
         if (Number.isNaN(Date.parse(start))) return "That isn't one of the times. Use the exact value in brackets from check_times.";
-        if (!this.offered.has(start)) return "It couldn't be booked (that time isn't free). Call check_times again and offer another time.";
+        if (![...this.offered].some((s) => Date.parse(s) === Date.parse(start))) return "It couldn't be booked (that time isn't free). Call check_times again and offer another time.";
         const when = whenLabel(start, zone);
         this.action(`Booked in ${name}: ${when} (${PRACTICE_NOTE})`);
         const then = this.finishBookingStep(`Booked: ${when}.`, true, when);

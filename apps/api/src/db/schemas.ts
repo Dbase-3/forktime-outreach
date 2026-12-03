@@ -491,6 +491,7 @@ export const AgentBuildSchema = new Schema(
     progress: { type: String, default: null },
     report: { type: Mixed, default: null },
     error: { type: String, default: null },
+    draftHash: { type: String, default: null }, // the agent's draft (without its facts) when the build finished: "changed since?"
     startedAt: { type: Date, default: null },
   },
   opts,

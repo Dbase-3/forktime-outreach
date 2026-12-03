@@ -25,6 +25,7 @@ import { AgentDraftSchema, type AgentDraft } from "@outreach/core/schemas";
 import { flowFromTemplate } from "@outreach/core/templates";
 import { PICKABLE_VOICES, voiceById, voiceFor, speaks } from "@outreach/core/voices";
 import { BuildLock } from "../../common/build-lock";
+import { draftHash } from "../../common/draft-hash";
 import { ApiError, notFound, tooMany, unprocessable } from "../../common/errors";
 import { KnowledgeIndex } from "../../common/knowledge-index";
 import { WorkspaceData } from "../../common/workspace-data";
@@ -50,8 +51,17 @@ const FIX_MATERIAL_MAX = 12000;
 // The review of the document against the built agent (checking): what the agent won't do, or says differently.
 const Review = z.object({ gaps: z.array(z.object({ what: z.string().describe("what in the document the agent misses or gets wrong"), fix: z.string().describe("the change to make, in plain words") })) });
 
-export function buildOut(b: Row<"AgentBuild">): AgentBuildOut {
+/** The draft's fingerprint for "was the agent changed after this build?": everything but its facts' values (filling
+ * those in is expected after a build, and practice used sample values for them anyway). */
+export function behaviourHash(draft: AgentDraft): string {
+  return draftHash({ ...draft, facts: (draft.facts ?? []).map((f) => f.key) });
+}
+
+export function buildOut(b: Row<"AgentBuild">, agent?: { draft: unknown; updatedAt: Date } | null): AgentBuildOut {
+  // Builds from before the fingerprint was kept: changed = the agent was saved after the build ended.
+  const changed = b.status !== "done" || !agent ? undefined : b.draftHash ? behaviourHash(agent.draft as AgentDraft) !== b.draftHash : agent.updatedAt.getTime() > b.updatedAt.getTime() + 5000;
   return {
+    ...(changed !== undefined ? { agentChanged: changed } : {}),
     id: String(b._id),
     kind: b.kind === "practice" ? "practice" : "document",
     agentId: b.agentId ? String(b.agentId) : null,
@@ -145,12 +155,13 @@ export class DocumentBuilder implements OnModuleInit {
     await this.lock.expire(ws);
     const b = await this.builds.findOne({ _id: id, workspaceId: ws }).lean();
     if (!b) throw notFound("That build");
-    return buildOut(b);
+    return buildOut(b, b.agentId ? await this.agents.findOne({ _id: b.agentId, workspaceId: ws, deletedAt: null }, { draft: 1, updatedAt: 1 }).lean() : null);
   }
 
   async forAgent(ws: Types.ObjectId, agentId: Types.ObjectId): Promise<AgentBuildOut[]> {
     await this.lock.expire(ws);
-    return (await this.builds.find({ workspaceId: ws, agentId }).sort({ createdAt: -1 }).limit(5).lean()).map(buildOut);
+    const agent = await this.agents.findOne({ _id: agentId, workspaceId: ws, deletedAt: null }, { draft: 1, updatedAt: 1 }).lean();
+    return (await this.builds.find({ workspaceId: ws, agentId }).sort({ createdAt: -1 }).limit(5).lean()).map((b) => buildOut(b, agent));
   }
 
   // ---- the job ----
@@ -241,7 +252,7 @@ export class DocumentBuilder implements OnModuleInit {
       }
     }
     report.practice = { passed: results.filter((r) => r.passed).length, total: results.length, results, ...(before !== undefined ? { before } : {}) };
-    await this.stage(b._id, "done", null, { report });
+    await this.stage(b._id, "done", null, { report, draftHash: behaviourHash(await this.draftOf(ws, agentId)) });
     this.log.log(`build ${String(b._id)} done: ${report.practice.passed}/${report.practice.total} practice calls passed, ${report.fixed.length} fixes`);
   }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, bookingCalendarOf, dateIn, describeSlots, hasLiveBookingStep, isLiveBooking, timeLabel, whenLabel } from "../src/calendar";
+import { addDays, bookingCalendarOf, dateIn, describeSlots, hasLiveBookingStep, isLiveBooking, localIso, timeLabel, whenLabel } from "../src/calendar";
 import { callInstructions, type CallSetup } from "../src/call-instructions";
 import { nextStep } from "../src/workflow-run";
 import type { Step } from "../src/types";
@@ -46,9 +46,20 @@ describe("times in words", () => {
     const text = describeSlots([...day("3", [9, 10]), ...day("2", [9, 10, 11, 12, 13, 14, 15, 16]), ...day("4", [9]), ...day("5", [9])], tz, { days: 3, perDay: 4 });
     const lines = text.split("\n");
     expect(lines).toHaveLength(3);
-    expect(lines[0]).toBe("Wednesday 2 December: 9 am [2026-12-02T09:00:00.000+11:00], 11 am [2026-12-02T11:00:00.000+11:00], 2 pm [2026-12-02T14:00:00.000+11:00], 4 pm [2026-12-02T16:00:00.000+11:00]");
+    expect(lines[0]).toBe("Wednesday 2 December: 9 am [2026-12-02T09:00:00+11:00], 11 am [2026-12-02T11:00:00+11:00], 2 pm [2026-12-02T14:00:00+11:00], 4 pm [2026-12-02T16:00:00+11:00]");
     expect(lines[1]).toMatch(/^Thursday 3 December: 9 am .*, 10 am /);
     expect(describeSlots([], tz)).toBe("");
+  });
+
+  it("the value to book reads like the words beside it, whatever the calendar sent (a UTC value made the model book the wrong day)", () => {
+    // 9 am Friday in Brisbane is 23:00 Thursday in UTC: the value must still say the 4th at 09:00.
+    expect(localIso("2026-12-03T23:00:00.000Z", "Australia/Brisbane")).toBe("2026-12-04T09:00:00+10:00");
+    expect(describeSlots(["2026-12-03T23:00:00.000Z", "2026-12-04T23:00:00.000Z"], "Australia/Brisbane")).toBe("Friday 4 December: 9 am [2026-12-04T09:00:00+10:00]\nSaturday 5 December: 9 am [2026-12-05T09:00:00+10:00]");
+    // Evening in Phoenix is the next day in UTC; a half-hour zone; the same instant either way.
+    expect(localIso("2026-12-05T01:30:00Z", "America/Phoenix")).toBe("2026-12-04T18:30:00-07:00");
+    expect(localIso("2026-12-04T09:00:00+10:00", "Asia/Kolkata")).toBe("2026-12-04T04:30:00+05:30");
+    expect(Date.parse(localIso("2026-12-03T23:00:00.000Z", "Australia/Brisbane"))).toBe(Date.parse("2026-12-03T23:00:00.000Z"));
+    expect(localIso("not a time", "UTC")).toBe("not a time");
   });
 
   it("dates move by calendar days", () => {

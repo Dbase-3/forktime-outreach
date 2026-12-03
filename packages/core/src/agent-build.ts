@@ -84,6 +84,9 @@ export interface AgentBuildOut {
   kind: "document" | "practice";
   /** The agent, once it exists (a document build makes it in the "building" stage). */
   agentId: string | null;
+  /** On a finished build: the agent's workflow, lines or instructions were changed after it (by hand or with
+   * "Fix with AI"), so its practice calls show how the agent did BEFORE those changes. Filling in facts doesn't count. */
+  agentChanged?: boolean;
   status: BuildStage;
   /** What it's doing right now, more precisely than the stage ("Practice call 3 of 10"). */
   progress: string | null;

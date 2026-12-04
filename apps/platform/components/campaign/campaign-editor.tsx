@@ -646,7 +646,7 @@ function UnknownZone({ c, app, edit, zones }: { c: Campaign; app: AppState; edit
     <div className="w-full space-y-1.5">
       <p className="text-xs text-fg-3">Each person&rsquo;s own time zone first (from their contact), then their number&rsquo;s when it shows one. People with neither:</p>
       <TimezoneSelect
-        className="field h-9 w-full sm:w-80"
+        className="field h-9 w-full sm:w-[26rem]"
         label="People whose time zone isn't known"
         value={value}
         onChange={(v) => edit((x) => ({ ...x, unknownZone: v }))}

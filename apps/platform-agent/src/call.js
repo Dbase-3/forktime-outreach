@@ -216,7 +216,14 @@ class PlatformCall {
     this.lineChecked = true;
     const text = (message && message.textContent ? message.textContent : "").trim();
     const kind = await this.classify(text);
-    if (kind === "person") return true;
+    if (kind === "person") {
+      if (!this.welcomePending) return true;
+      // Their hello: the welcome answers it (the model doesn't reply to "Hello?" as well).
+      this.onItem({ role: "user", textContent: text });
+      this.sayWelcome("a person answered");
+      return false;
+    }
+    this.welcomePending = false; // a screener gets the welcome its own way; a voicemail or menu, none
     this.log.log(`[Call] a ${kind} answered`);
     // The turn is dropped from the conversation, so it goes on the transcript here.
     if (kind === "screening") this.screening = { at: this.lines.length, heard: text, waiting: true };
@@ -320,6 +327,31 @@ class PlatformCall {
     this.timers.add(t);
   }
 
+  /** Nothing said since pickup: the welcome. Words started: their turn says what picked up (screenFirstTurn). */
+  welcomeIfQuiet() {
+    if (!this.welcomePending || this.heardSomething) return;
+    this.sayWelcome("nothing said");
+  }
+
+  /**
+   * Words started but no turn came of them: the welcome, once they've been quiet a moment (never over a long
+   * voicemail greeting or a screener still talking; their turn usually decides first).
+   */
+  welcomeFallback() {
+    if (!this.welcomePending || this.ended) return;
+    const quietFor = this.lastSpokeAt ? Date.now() - this.lastSpokeAt : Infinity;
+    if (this.userState === "speaking" || quietFor < 2000) return void this.after(1000, () => this.welcomeFallback());
+    this.sayWelcome("no turn came");
+  }
+
+  /** The welcome, once, on a call that listened first. */
+  sayWelcome(why) {
+    if (!this.welcomePending || this.ended || !this.session) return;
+    this.welcomePending = false;
+    this.log.log(`[Call] welcome (${why})`);
+    this.session.say(this.cfg.greeting, { allowInterruptions: true, addToChatCtx: true });
+  }
+
   instructions() {
     // The next line for each answer, so the model can say it with the note: one model round, not two.
     this.ahead = lookahead(this.flow.steps, this.values, this.done, this.position);
@@ -370,9 +402,18 @@ class PlatformCall {
     this.api.report({ type: "step", path: this.position.path });
     await this.startSession(participant);
     if (this.ended) return; // they hung up while the session was starting
-    this.after(TIMING.greetingDelayMs, () => {
-      this.session.say(this.cfg.greeting, { allowInterruptions: true, addToChatCtx: true });
-    });
+    if (this.cfg.voicemail) {
+      // A phone call we placed: listen first, then answer what picked up (owner 2026-12-04: the welcome said at once
+      // went over call screening, and to voicemail greetings). A person hears the welcome when they've said hello;
+      // a screener, a voicemail or a menu gets its own reply (screenFirstTurn). Nobody speaks: the welcome anyway.
+      this.welcomePending = true;
+      this.after(TIMING.listenFirstMs, () => this.welcomeIfQuiet());
+      this.after(TIMING.listenFirstMaxMs, () => this.welcomeFallback());
+    } else {
+      this.after(TIMING.greetingDelayMs, () => {
+        this.session.say(this.cfg.greeting, { allowInterruptions: true, addToChatCtx: true });
+      });
+    }
     this.after(this.cfg.maxCallMinutes * 60_000, () => this.onTimeLimit());
   }
 
@@ -446,7 +487,9 @@ class PlatformCall {
   }
 
   onUserState(state) {
+    if (this.userState === "speaking" && state !== "speaking") this.lastSpokeAt = Date.now();
     this.userState = state;
+    if (state === "speaking") this.heardSomething = true;
     if (state === "speaking" && this.callerSpeechStart == null) this.callerSpeechStart = this.secondsIn();
     if (state === "speaking") this.silences = 0;
     if (state === "away") {

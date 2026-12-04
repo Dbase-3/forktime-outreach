@@ -37,6 +37,13 @@ const VOICE = {
 const TIMING = {
   /** The person is already in the room (a test call, or an answered phone): the greeting starts after this beat. */
   greetingDelayMs: 600,
+  /**
+   * A phone call we placed: the agent listens first and answers what picked up (owner 2026-12-04). If nothing is
+   * said for this long after pickup, the welcome is said anyway; if words started but no turn came of them, the
+   * welcome follows by `listenFirstMaxMs`.
+   */
+  listenFirstMs: 2000,
+  listenFirstMaxMs: 7000,
   /** A phone call that isn't picked up in this long is "no answer" (the API rings for 35 s; this covers the setup). */
   ringMs: 45000,
   /** After the last words, how long before the line is closed, so they aren't cut off. */

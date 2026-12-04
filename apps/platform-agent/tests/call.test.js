@@ -387,6 +387,47 @@ describe("call screening and voicemail messages (owner 2026-12-01)", () => {
     expect(reports.find((e) => e.type === "ended")).toMatchObject({ endReason: "no_answer", outcome: "no_answer" });
   });
 
+  it("listening first (2026-12-04): a person's hello gets the welcome from the code, not a reply from the model", async () => {
+    const { call } = phoneCall({ action: "leave_message", text: "" });
+    call.welcomePending = true;
+    call.classify = async () => "person";
+    expect(await call.screenFirstTurn({ textContent: "Hello?" })).toBe(false);
+    expect(call.session.said).toEqual([call.cfg.greeting]);
+    expect(call.welcomePending).toBe(false);
+  });
+
+  it("listening first: a screener gets the welcome once, after it has spoken; a voicemail gets none", async () => {
+    const screened = phoneCall({ action: "hang_up", text: "" });
+    screened.call.welcomePending = true;
+    screened.call.classify = async () => "screening";
+    await screened.call.screenFirstTurn({ textContent: apple });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(screened.call.session.said).toEqual([screened.call.cfg.greeting]);
+    const vm = phoneCall({ action: "hang_up", text: "" });
+    vm.call.welcomePending = true;
+    vm.call.classify = async () => "voicemail";
+    await vm.call.screenFirstTurn({ textContent: "Hi, you've reached Sam, leave a message after the tone." });
+    vm.call.sayWelcome("late");
+    expect(vm.call.session.said).toEqual([]);
+  });
+
+  it("listening first: nobody speaks, the welcome; they started talking, their turn decides; a late fallback waits for quiet", () => {
+    const quiet = phoneCall({ action: "hang_up", text: "" });
+    quiet.call.welcomePending = true;
+    quiet.call.welcomeIfQuiet();
+    expect(quiet.call.session.said).toEqual([quiet.call.cfg.greeting]);
+    const talking = phoneCall({ action: "hang_up", text: "" });
+    talking.call.welcomePending = true;
+    talking.call.onUserState("speaking");
+    talking.call.welcomeIfQuiet();
+    talking.call.welcomeFallback(); // still speaking: tries again later
+    expect(talking.call.session.said).toEqual([]);
+    talking.call.onUserState("listening");
+    talking.call.lastSpokeAt = Date.now() - 3000;
+    talking.call.welcomeFallback();
+    expect(talking.call.session.said).toEqual([talking.call.cfg.greeting]);
+  });
+
   it("screening, and they pick up already answering what they read: no welcome again (2026-12-04: it was said three times)", async () => {
     const { call } = phoneCall({ action: "leave_message", text: "" });
     call.classify = async () => "screening";

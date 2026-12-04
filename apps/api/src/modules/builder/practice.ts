@@ -23,7 +23,7 @@ import type { PracticeLine, PracticeResult } from "@outreach/core/agent-build";
 import { specBrief, type AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { dataSchema, type SchemaField } from "@outreach/core/agent-data";
-import { ANSWER_AFTER_BOOKING, BOOK_NOW, callInstructions, callOutcomes, knownDetailsCheck, noteValue, type CallSetup } from "@outreach/core/call-instructions";
+import { ANSWER_AFTER_BOOKING, BOOK_NOW, OFFER_TIMES, callInstructions, callOutcomes, knownDetailsCheck, noteValue, type CallSetup } from "@outreach/core/call-instructions";
 import { answerFormat, askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
 import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
@@ -450,7 +450,7 @@ class AgentSide {
         // The length too: the result says "(30 minutes each)", and without it here the judge failed "it's a 30-minute call" as invented.
         const length = /\((\d+ minutes) each\)/.exec(text)?.[1];
         this.action(`Checked free times in ${name}${day ? ` from ${day}` : ""} (${zoneName(zone)} time${length ? `, ${length} each` : ""}): ${[...this.lastOffered].map((s) => whenLabel(s, zone)).join(", ")}`);
-        return `${text}\nOffer two or three of these in plain words, each as a day and a time from this list ("Monday at 9 or Tuesday at 11"). Only days listed here are free: never offer another day, and never sum them up as a pattern of days and hours. Never read out the values in brackets.`;
+        return `${text}\n${OFFER_TIMES}`;
       },
     );
     add(

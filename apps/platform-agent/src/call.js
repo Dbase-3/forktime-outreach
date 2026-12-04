@@ -9,7 +9,7 @@ const fishaudio = require("@livekit/agents-plugin-fishaudio");
 const soniox = require("@livekit/agents-plugin-soniox");
 const { z } = require("zod");
 const { nextStep, answerFormat, lookahead, askedInReply } = require("@outreach/core/workflow-run");
-const { callInstructions, noteValue, BOOK_NOW, ANSWER_AFTER_BOOKING, knownDetailsCheck } = require("@outreach/core/call-instructions");
+const { callInstructions, noteValue, BOOK_NOW, ANSWER_AFTER_BOOKING, OFFER_TIMES, knownDetailsCheck } = require("@outreach/core/call-instructions");
 const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
@@ -778,7 +778,7 @@ class PlatformCall {
         execute: async ({ from }) => {
           try {
             const { text } = await this.api.freeTimes(/^\d{4}-\d{2}-\d{2}$/.test(from || "") ? from : undefined);
-            return `${text}\nOffer two or three of these in plain words, each as a day and a time from this list ("Monday at 9 or Tuesday at 11"). Only days listed here are free: never offer another day, and never sum them up as a pattern of days and hours. Never read out the values in brackets.`;
+            return `${text}\n${OFFER_TIMES}`;
           } catch (err) {
             this.log.warn(`[Call] check_times failed: ${err.message}`);
             return "The calendar can't be checked right now. Say the team will confirm a time with them.";

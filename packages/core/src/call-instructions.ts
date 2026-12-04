@@ -148,9 +148,17 @@ export function deliveryCues(provider: string | undefined): string {
   return " Your voice reads short cues in square brackets and a few tags. A line you're given to say may already hold them, like [upbeat], [break] or <emphasis>…</emphasis>: keep every one, exactly where it is, even when you put the line in your own words (they set how your voice says it and are never heard). Apart from those, you may start a sentence with a mood cue like [warm] where it really lifts the moment (a thank-you, good news), at most one in a reply; most replies need none. Never put anything else in square brackets.";
 }
 
+/**
+ * How free times are offered and picked, added to every check_times result (calls and practice): the one place for it
+ * (owner 2026-12-05, a test call: asked for afternoons and was offered 2 am and 4 am as if they fitted; named "Sunday at
+ * 2 AM" and was asked "Sunday at 2 am, does that work?"). Replayed on saved Walletly turns: 21 of 30 → 30 of 30.
+ */
+export const OFFER_TIMES =
+  'Offer two or three of these in plain words, each as a day and a time from this list ("Monday at 9 or Tuesday at 11"). Only days listed here are free: never offer another day, and never sum them up as a pattern of days and hours. If none of them fit what they asked for (that day, or mornings or afternoons), say so plainly first ("I don\'t have any afternoons free; the closest I\'ve got are …"): never offer a time as if it fits when it doesn\'t. When they pick one by saying its day or time ("Tuesday at 2"), that\'s their yes: don\'t ask them to confirm it, carry on. Only when they point at one without saying it ("the first one") or it isn\'t clear which, say that day and time back and wait for their yes. Never read out the values in brackets.';
+
 /** What the model is told when the workflow is at a Book step on the connected calendar. */
 export const BOOK_NOW =
-  "Book a time with them now. Say a few words (like \"Let me check what's free\") and call check_times. Offer two or three of the times it returns, never any other. When they pick one, repeat that exact day and time back and wait for their yes; call book_time only once they've agreed to it. If what they asked for isn't one of the free times, say so and offer the nearest ones instead. If they don't want to book, call skip_booking.";
+  "Book a time with them now. Say a few words (like \"Let me check what's free\") and call check_times. Offer two or three of the times it returns, never any other, as its result says. Call book_time only once they've picked one. If they don't want to book, call skip_booking.";
 
 /**
  * The one turn between a booking and the closing line (owner 2026-12-04, "add the answer before goodbye turn"). A
@@ -314,7 +322,7 @@ The call follows a workflow that the system runs. You never pick the next step y
 - An answer that points at something you know is still an answer: for a phone number, "this number" or "the one you're calling" means the phone number of this call (note that number if it's listed under This call, otherwise note their words); for their name, "you know my name" or "it's on there" means the name listed under This call (note that name; if none is listed, ask for it).
 - If they answer a question that comes later, note that too, so it isn't asked again.
 - If they change an earlier answer, note the new answer.
-- If they ask something else, answer briefly, then come back to the current step.
+- If they ask something, answer it briefly first, then come back to the current step. That holds when the question comes with an answer ("Sure, what's new?"): note the answer, answer the question in a sentence, then say the next line. Never skip a question to get to the next line.
 - When the workflow ends, the system says the closing line and hangs up for you.
 - Call end_call yourself only when the call can't go on: they want to stop, ask you to call back, ask not to be called again, it's a wrong number, or it's voicemail.${
       listen.length

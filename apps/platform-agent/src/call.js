@@ -131,7 +131,7 @@ function screeningIntro(business, why) {
   return (
     "Their phone's call-screening assistant answered: it shows the person what you say, so they can decide to pick up. " +
     `Say only this, in one or two short sentences: your name, that you're an AI assistant from ${business}, and why you're calling${why ? ` (${why})` : ""}. ` +
-    "No question, no offer, no question mark, nothing else. Then stop and wait."
+    "No question, no offer, no question mark, nothing else, and don't repeat your welcome message: this is a new, shorter line. Then stop and wait."
   );
 }
 
@@ -174,7 +174,7 @@ class PlatformCall {
     /** Who answered (a phone call we placed): replaced in tests. */
     this.classify = (text) => classifyLine({ llmModel: this.sideModel(), firstHeard: text, ChatContext: llm.ChatContext, log: this.log });
     /** After call screening: still its assistant, or the person? Replaced in tests. */
-    this.whoNow = (screening, heard) => whoAfterScreening({ llmModel: this.sideModel(), screening, heard, ChatContext: llm.ChatContext, log: this.log });
+    this.whoNow = (screening, heard, said) => whoAfterScreening({ llmModel: this.sideModel(), screening, heard, said, ChatContext: llm.ChatContext, log: this.log });
   }
 
   /**
@@ -256,14 +256,23 @@ class PlatformCall {
     if (!this.screening || !this.screening.waiting || this.ended) return true;
     const text = (message && message.textContent ? message.textContent : "").trim();
     if (!text) return false;
-    const who = await this.whoNow(this.screening.heard, text);
-    this.onItem({ role: "user", textContent: text });
-    if (who !== "person") {
+    // What they could read on their screen: everything we said since the screening answered.
+    const said = this.lines.filter((l) => l.who === "agent").map((l) => l.text).join(" ");
+    const who = await this.whoNow(this.screening.heard, text, said);
+    if (who === "assistant") {
+      this.onItem({ role: "user", textContent: text });
       this.log.log("[Call] the screening assistant again: not answered");
       return false;
     }
     this.screening.waiting = false;
     this.silences = 0;
+    if (who === "answer") {
+      // They read what we said and answered it ("Sure, go ahead"): an ordinary turn, no welcome again
+      // (owner 2026-12-04: the welcome was said three times and he said "Yes, go ahead, I said").
+      this.log.log("[Call] the person picked up after call screening, answering");
+      return true;
+    }
+    this.onItem({ role: "user", textContent: text });
     this.log.log("[Call] the person picked up after call screening");
     this.session.say(this.cfg.greeting, { allowInterruptions: true, addToChatCtx: true });
     return false;

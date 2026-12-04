@@ -35,27 +35,33 @@ function parseLineKind(reply) {
  * After a phone's call screening answered (owner 2026-12-01, Aadeel's iPhone): is this new line the
  * screening assistant again ("Thanks. Please stay on the line.") or the person who picked up ("Hello?")?
  */
-function afterScreeningPrompt(screening, heard) {
+function afterScreeningPrompt(screening, heard, said = "") {
   return `We placed a phone call and the phone's call-screening assistant answered, saying:
 "${screening}"
-We introduced ourselves. Now we hear:
+We introduced ourselves${said ? `, and the person can read what we said:\n"${said}"` : "."}
+Now we hear:
 "${heard}"
 
 Who said this? Answer with exactly one word:
 assistant - the call-screening assistant again (thanking us, asking us to wait or stay on the line, saying the person is unavailable)
-person - the person who has picked up (a greeting like "hello?", saying who they are, or asking who's calling)
+answer - the person, who has picked up and is already answering or reacting to what we said (like "sure, go ahead", "yes", "not interested", "what's it about?")
+person - the person, who has just picked up and only greets or asks who's calling (like "hello?", "who is this?", saying their name)
 If you are not sure, answer person.`;
 }
 
-/** The one word: "assistant" or (anything else) "person". Pure. */
-const parseAfterScreening = (reply) => (/\bassistant\b/i.test(String(reply || "")) && !/\bperson\b/i.test(String(reply || "")) ? "assistant" : "person");
+/** The one word: "assistant", "answer" or (anything else) "person". Pure. */
+function parseAfterScreening(reply) {
+  const said = String(reply || "").toLowerCase();
+  const found = ["assistant", "answer", "person"].filter((k) => new RegExp(`\\b${k}\\b`).test(said));
+  return found.length === 1 ? found[0] : "person";
+}
 
 /** Ask the model whether the screening assistant or the person is speaking now. Never throws; "person" when unsure or unreachable. */
-async function whoAfterScreening({ llmModel, screening, heard, ChatContext, timeoutMs = 4000, log = console }) {
+async function whoAfterScreening({ llmModel, screening, heard, said = "", ChatContext, timeoutMs = 4000, log = console }) {
   if (!String(heard || "").trim()) return "person";
   try {
     const chatCtx = ChatContext.empty();
-    chatCtx.addMessage({ role: "user", content: afterScreeningPrompt(String(screening).slice(0, 400), String(heard).slice(0, 400)) });
+    chatCtx.addMessage({ role: "user", content: afterScreeningPrompt(String(screening).slice(0, 400), String(heard).slice(0, 400), String(said).slice(0, 600)) });
     const read = (async () => {
       let reply = "";
       for await (const chunk of llmModel.chat({ chatCtx })) reply += (chunk.delta && chunk.delta.content) || "";

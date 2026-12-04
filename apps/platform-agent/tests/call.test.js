@@ -388,6 +388,20 @@ describe("call screening and voicemail messages (owner 2026-12-01)", () => {
     expect(reports.find((e) => e.type === "ended")).toMatchObject({ endReason: "no_answer", outcome: "no_answer" });
   });
 
+  it("screening, and they pick up already answering what they read: no welcome again (2026-12-04: it was said three times)", async () => {
+    const { call } = phoneCall({ action: "leave_message", text: "" });
+    call.classify = async () => "screening";
+    let asked = null;
+    call.whoNow = async (screening, heard, said) => ((asked = { heard, said }), "answer");
+    const said = [];
+    call.session = { ...(call.session || {}), say: (text) => void said.push(text), interrupt: () => undefined, generateReply: () => undefined };
+    await call.screenFirstTurn({ textContent: apple });
+    call.onItem({ role: "assistant", textContent: "Hi there, it's Hannah from Walletly. Have you got 30 seconds?" });
+    expect(await call.whileScreening({ textContent: "Sure, go ahead." })).toBe(true); // an ordinary turn the model answers
+    expect(said).toEqual([]);
+    expect(asked).toEqual({ heard: "Sure, go ahead.", said: "Hi there, it's Hannah from Walletly. Have you got 30 seconds?" });
+  });
+
   it("screening and they pick up: an ordinary call", async () => {
     const { call, reports } = phoneCall({ action: "leave_message", text: "" });
     call.classify = async () => "screening";
@@ -435,6 +449,8 @@ describe("after call screening: wait for the person, then the welcome again (Aad
   it("reads the judgement; unclear is a person", () => {
     expect(parseAfterScreening("assistant")).toBe("assistant");
     expect(parseAfterScreening("Person.")).toBe("person");
+    expect(parseAfterScreening("answer")).toBe("answer");
+    expect(parseAfterScreening("answer or person")).toBe("person");
     expect(parseAfterScreening("")).toBe("person");
   });
 

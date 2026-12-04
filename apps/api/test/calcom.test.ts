@@ -221,6 +221,15 @@ describe("booking during a call", () => {
     expect(seen.slots.at(-1)!.get("timeZone")).toBe("Australia/Sydney");
   });
 
+  it("Cal.com's own \"{email}error_required_field\" means ask for their email, not a calendar setup problem (owner's test call 2026-12-04)", async () => {
+    questions = [{ slug: "email", required: true }];
+    const { callId } = await bookingCall(true);
+    const res = await signedPost(`/runtime/calls/${callId}/calendar/book`, { start: new Date(Date.now() + 2 * 86_400_000).toISOString(), name: "Bo Lee" }).expect(200);
+    expect(res.body.ok).toBe(false);
+    expect(res.body.text).toMatch(/needs an email address/);
+    questions = [];
+  });
+
   it("when the event type needs an email, the model is told to ask for one", async () => {
     const { callId } = await bookingCall(true);
     const res = await signedPost(`/runtime/calls/${callId}/calendar/book`, { start: new Date(Date.now() + 86_400_000).toISOString(), name: "Needs Email" }).expect(200);

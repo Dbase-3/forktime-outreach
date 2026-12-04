@@ -729,12 +729,15 @@ export class VoiceService {
       // On the transcript too (2026-12-04: a refused booking left no trace, and the wrap-up filed the call as booked).
       const at = call.answeredAt ? Math.max(0, Math.round((Date.now() - new Date(call.answeredAt).getTime()) / 1000)) : undefined;
       await this.calls.updateOne({ _id: callId }, { $push: { transcript: { who: "action", text: `Not booked: ${why}`.slice(0, 400), ...(at !== undefined ? { at } : {}) } } });
+      const email = /email/i.test(why);
+      // An email it needs (Cal.com: "responses - {email}error_required_field"): ask for one. Checked before the setup
+      // problem below, which it also matches (owner's test call 2026-12-04: "the team will confirm" instead of asking).
+      if (email && !(err instanceof CalendarSetupError)) return { ok: false, text: "This calendar needs an email address to book. Ask for their email, then call book_time again with it." };
       // The calendar's own setup (a required question a call can't answer): every time would fail the same way.
       if (err instanceof CalendarSetupError || /error_required_field/i.test(why)) {
         return { ok: false, text: "The calendar couldn't take the booking because of how it's set up, not because of this time: don't offer other times or call book_time again. Tell them, in a few words, that you couldn't lock it in on this call and the team will confirm a time with them. Nothing is booked." };
       }
-      const email = /email/i.test(why);
-      return { ok: false, text: email ? "This calendar needs an email address to book. Ask for their email, then call book_time again with it." : `It couldn't be booked (${why}). Call check_times again and offer another time. Nothing is booked yet.` };
+      return { ok: false, text: `It couldn't be booked (${why}). Call check_times again and offer another time. Nothing is booked yet.` };
     }
   }
 

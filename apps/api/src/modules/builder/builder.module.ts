@@ -5,6 +5,9 @@ import { Translator } from "./translator";
 import { DocumentBuilder } from "./document-builder";
 import { DocumentController } from "./document.controller";
 import { BillingModule } from "../billing/billing.module";
+import { LinesController } from "./lines.controller";
+import { LineVoice } from "./line-voice";
+import { LineWriter } from "./line-writer";
 
-@Module({ imports: [BillingModule], controllers: [BuilderController, TranslateController, DocumentController], providers: [BuilderService, Translator, DocumentBuilder] })
+@Module({ imports: [BillingModule], controllers: [BuilderController, TranslateController, DocumentController, LinesController], providers: [BuilderService, Translator, DocumentBuilder, LineWriter, LineVoice] })
 export class BuilderModule {}

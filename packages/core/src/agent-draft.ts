@@ -6,6 +6,7 @@
 import { LANGUAGE_INFO, LANGUAGES } from "./languages";
 import { z } from "zod";
 import { newId } from "./flow-tree";
+import { chosenLinesBrief, type ChosenLinesT } from "./call-lines";
 import { OPS } from "./conditions";
 import { AVAILABLE_INTEGRATIONS } from "./integrations";
 import { CRMS, isBookingCalendar } from "./calendar";
@@ -197,6 +198,8 @@ export interface DraftRequest {
   agent?: { name: string; prompt: string; greeting: string; direction: Direction };
   /** The language the agent speaks now (its lines are written in it). */
   language?: string;
+  /** Agent mode: the opening and closings the owner picked before the build (call-lines.ts), used word for word. */
+  lines?: ChosenLinesT | null;
 }
 
 export function draftUserMessage(req: DraftRequest): string {
@@ -209,5 +212,5 @@ export function draftUserMessage(req: DraftRequest): string {
   if (req.mode === "workflow" && req.agent) {
     return `${head}\n\nRebuild only the workflow (steps) for this existing agent. Keep it consistent with its prompt and greeting, and don't repeat the greeting as a step.\n\nName: ${req.agent.name}\nUsed for: ${req.agent.direction}\nGreeting: ${req.agent.greeting}\n\nPrompt:\n${req.agent.prompt}\n\nWhat the owner asked for:\n${req.brief || "(nothing more)"}`;
   }
-  return `${head}\n\nWhat the owner wants:\n${req.brief}`;
+  return `${head}\n\nWhat the owner wants:\n${req.brief}${req.lines ? `\n\n${chosenLinesBrief(req.lines)}` : ""}`;
 }

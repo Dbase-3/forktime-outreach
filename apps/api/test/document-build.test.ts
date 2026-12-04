@@ -47,6 +47,7 @@ let stop: () => Promise<void>;
 let agents: Model<Record<string, unknown>>, campaigns: Model<Record<string, unknown>>, knowledge: Model<Record<string, unknown>>, builds: Model<Record<string, unknown>>;
 const asked: string[] = [];
 const changes: string[] = [];
+const buildMessages: string[] = [];
 
 beforeAll(async () => {
   process.env.ANTHROPIC_API_KEY_EVAL = "sk-test-not-real";
@@ -57,7 +58,7 @@ beforeAll(async () => {
         parse: async (p: { system: unknown; messages: { content: string }[] }) => {
           const system = JSON.stringify(p.system);
           if (/read a business.s brief/.test(system)) return (asked.push(/conversation part/.test(p.messages[0].content) ? "understand:talk" : "understand:data"), { stop_reason: "end_turn", parsed_output: spec });
-          if (/built from a business's own document/.test(system)) return (asked.push("build"), { stop_reason: "end_turn", parsed_output: draft });
+          if (/built from a business's own document/.test(system)) return (asked.push("build"), buildMessages.push(p.messages[0].content), { stop_reason: "end_turn", parsed_output: draft });
           asked.push("review");
           return { stop_reason: "end_turn", parsed_output: { gaps: [{ what: "The 'not the owner' branch is missing", fix: "Add it" }] } };
         },
@@ -152,6 +153,24 @@ describe("start from a document (owner 2026-12-03)", () => {
     const res = await agent.post(`${ws}/agents/from-document`).send({ text: doc });
     expect([res.status, res.body.error.code]).toEqual([429, "slow_down"]);
     expect(await builds.countDocuments({ workspaceId: new Types.ObjectId(id) })).toBe(BUILDS_PER_DAY);
+  });
+
+  it("builds with the opening and closings the owner picked, word for word (owner 2026-12-05)", async () => {
+    const { agent, ws } = await withWorkspace(app, "doc-lines@example.com");
+    const lines = { greeting: "Hi {first_name|there}, it's {agent} from {business}. Got thirty seconds?", success: "Lovely, you're set for {booked_time}.", notNow: "No worries at all, thanks for your time." };
+    const res = await agent.post(`${ws}/agents/from-document`).attach("file", Buffer.from(doc), "solar-brief.txt").field("lines", JSON.stringify(lines)).expect(202);
+    const b = await finished(agent as never, ws, res.body.buildId);
+    expect(b.status).toBe("done");
+    // The build model is told the lines; the greeting is put in exactly whatever it wrote.
+    expect(buildMessages.at(-1)).toMatch(/Use them word for word:\n- greeting: Hi \{first_name\|there\}, it's \{agent\} from \{business\}\. Got thirty seconds\?/);
+    expect(buildMessages.at(-1)).toMatch(/No worries at all, thanks for your time\./);
+    const a = (await agents.findById(b.report!.agentId).lean()) as unknown as { draft: { greeting: string } };
+    expect(a.draft.greeting).toBe(lines.greeting);
+    // Unreadable lines are ignored: the build writes its own.
+    const res2 = await agent.post(`${ws}/agents/from-document`).send({ text: doc, lines: "{not json" }).expect(202);
+    const b2 = await finished(agent as never, ws, res2.body.buildId);
+    expect(buildMessages.at(-1)).not.toMatch(/word for word/);
+    expect(((await agents.findById(b2.report!.agentId).lean()) as unknown as { draft: { greeting: string } }).draft.greeting).toBe(draft.greeting);
   });
 
   it("a .txt upload works like pasted text", async () => {

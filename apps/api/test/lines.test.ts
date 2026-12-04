@@ -1,0 +1,109 @@
+// The opening and closings an owner picks before a build (owner 2026-12-05): suggestions written, checked and fixed
+// once; a line heard in a voice. A fake AI client and a fake voice service: no real spend.
+
+import type { INestApplication } from "@nestjs/common";
+import { BuilderService } from "../src/modules/builder/builder.service";
+import { chosenLinesOf } from "../src/modules/builder/document.controller";
+import { startApp, withWorkspace } from "./helpers";
+
+const opt = (text: string, style: string) => ({ style, text, why: `${style} works.` });
+let app: INestApplication;
+let stop: () => Promise<void>;
+const seen: { model: string; user: string; system: string; thinking?: unknown }[] = [];
+let verdict: { id: string; broken: string; pass: boolean }[] = [];
+
+beforeAll(async () => {
+  process.env.ANTHROPIC_API_KEY_EVAL = "sk-test-not-real";
+  process.env.FISH_API_KEY = "fish-test-not-real";
+  ({ app, stop } = await startApp());
+  const fake = {
+    beta: {
+      messages: {
+        parse: async (p: { model: string; system: { text: string }[]; messages: { content: string }[]; thinking?: unknown }) => {
+          const user = p.messages[0].content;
+          const system = p.system.map((b) => b.text).join("\n");
+          seen.push({ model: p.model, user, system, thinking: p.thinking });
+          if (/You check lines/.test(system)) return { stop_reason: "end_turn", parsed_output: { lines: verdict } };
+          if (/broke a rule/.test(user)) return { stop_reason: "end_turn", parsed_output: { lines: [{ id: "n1", text: "No worries at all, thanks for your time." }] } };
+          if (/Write only the three openings/.test(user))
+            return { stop_reason: "end_turn", parsed_output: { direction: "outbound", language: "English", openings: [opt("Hi {first_name|there}, it's {agent} from {business}. Got thirty seconds?", "Warm"), opt("B", "Direct"), opt("C", "Curious")], recommended: 2 } };
+          return { stop_reason: "end_turn", parsed_output: { success: [opt("S0", "Warm"), opt("S1", "Clear"), opt("S2", "Brief")], notNow: [opt("N0", "Gracious"), opt("We'll email you the details.", "Brief"), opt("N2", "Easy")], recommended: { success: 1, notNow: 0 } } };
+        },
+      },
+    },
+  };
+  (app.get(BuilderService) as unknown as { client: () => unknown }).client = () => fake;
+});
+afterAll(async () => {
+  await stop();
+  delete process.env.ANTHROPIC_API_KEY_EVAL;
+  delete process.env.FISH_API_KEY;
+});
+
+describe("suggested lines before a build (owner 2026-12-05)", () => {
+  it("writes openings and closings at once, checks every line, and rewrites only the ones that break a rule", async () => {
+    const { agent, ws } = await withWorkspace(app, "lines@example.com", { name: "Walletly" });
+    verdict = [
+      { id: "o0", broken: "", pass: true },
+      { id: "n1", broken: "Promises an email the description doesn't mention", pass: false },
+      { id: "s2", broken: "", pass: false }, // failed with no rule named: not rewritten
+    ];
+    seen.length = 0;
+    const res = await agent.post(`${ws}/agent-lines`).send({ brief: "Call our customers to thank them and book a setup call." }).expect(200);
+    expect(res.body).toMatchObject({ direction: "outbound", language: "English", recommended: { opening: 2, success: 1, notNow: 0 } });
+    expect(res.body.openings.map((o: { style: string }) => o.style)).toEqual(["Warm", "Direct", "Curious"]);
+    expect(res.body.notNow[1].text).toBe("No worries at all, thanks for your time.");
+    expect(res.body.success[2].text).toBe("S2");
+    expect(res.body.rewritten).toEqual(["n1: Promises an email the description doesn't mention"]);
+    // Two writes at once (openings, closings), then the check with no thinking, then one rewrite.
+    expect(seen.map((s) => s.model)).toEqual(["claude-sonnet-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-5-5"]);
+    expect(seen[2].thinking).toEqual({ type: "disabled" });
+    expect(seen[0].user).toMatch(/Business: Walletly/);
+  });
+
+  it("a long document is cut for the suggestions; nothing to go on is refused", async () => {
+    const { agent, ws } = await withWorkspace(app, "lines-doc@example.com");
+    verdict = [];
+    seen.length = 0;
+    await agent.post(`${ws}/agent-lines`).send({ text: `Call script. ${"Say hello to them. ".repeat(3000)}` }).expect(200);
+    expect(seen[0].user.length).toBeLessThan(21_000);
+    expect((await agent.post(`${ws}/agent-lines`).send({ brief: "hi" })).status).toBe(422);
+  });
+
+  it("hears a line in a voice, filled in, and the same line again costs nothing", async () => {
+    const { agent, ws } = await withWorkspace(app, "lines-say@example.com");
+    const calls: { url: string; body: { text: string; reference_id?: string } }[] = [];
+    const real = global.fetch;
+    global.fetch = (async (url: string, init: { body: string }) => {
+      calls.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response(Buffer.from("ID3fake"), { status: 200 });
+    }) as never;
+    try {
+      const line = { voiceId: "fish_sarah", text: "[warm] Hi {first_name|there}, it's {agent} from {business}.", agent: "Hannah", business: "Walletly" };
+      const res = await agent.post(`${ws}/agent-lines/say`).send(line).expect(200);
+      expect(res.headers["content-type"]).toMatch(/audio\/mpeg/);
+      expect(calls).toHaveLength(1);
+      // Fish keeps its cue; the placeholders are filled with sample values.
+      expect(calls[0].url).toBe("https://api.fish.audio/v1/tts");
+      expect(calls[0].body.text).toBe("[warm] Hi Sarah, it's Hannah from Walletly.");
+      await agent.post(`${ws}/agent-lines/say`).send(line).expect(200);
+      expect(calls).toHaveLength(1);
+      // An ElevenLabs voice without its key on this server: a clear message, not a crash.
+      const el = await agent.post(`${ws}/agent-lines/say`).send({ ...line, voiceId: "el_eryn" });
+      expect([el.status, el.body.error.code]).toEqual([503, "voice_off"]);
+    } finally {
+      global.fetch = real;
+    }
+  });
+});
+
+describe("the lines sent with a document", () => {
+  it("are read from JSON or a form's JSON string; anything else means none", () => {
+    const lines = { greeting: "Hi there", success: "Thanks", notNow: "" };
+    expect(chosenLinesOf({ lines })).toEqual(lines);
+    expect(chosenLinesOf({ lines: JSON.stringify(lines) })).toEqual(lines);
+    expect(chosenLinesOf({ lines: "{oops" })).toBeNull();
+    expect(chosenLinesOf({ lines: { greeting: "" } })).toBeNull();
+    expect(chosenLinesOf({})).toBeNull();
+  });
+});

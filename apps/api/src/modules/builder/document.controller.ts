@@ -3,6 +3,7 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, UploadedFile, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { DOCUMENT_MAX_CHARS } from "@outreach/core/agent-build";
+import { ChosenLines, type ChosenLinesT } from "@outreach/core/call-lines";
 import { z } from "zod";
 import { Ctx } from "../../common/decorators";
 import { unprocessable } from "../../common/errors";
@@ -13,6 +14,22 @@ import { FileProblem, UPLOADABLE, readFileText } from "../knowledge/read-file";
 import { DocumentBuilder } from "./document-builder";
 
 const MAX_UPLOAD = 15 * 1024 * 1024;
+
+/** The opening and closings the owner picked (owner 2026-12-05): `lines`, an object in JSON or a JSON string in a
+ *  multipart form. Missing or unreadable → none (the build writes its own). */
+export function chosenLinesOf(body: unknown): ChosenLinesT | null {
+  const raw = (body as { lines?: unknown } | null)?.lines;
+  if (!raw) return null;
+  let value: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  return ChosenLines.safeParse(value).data ?? null;
+}
 
 @Controller("w/:ws")
 export class DocumentController {
@@ -35,12 +52,12 @@ export class DocumentController {
         throw err;
       }
     } else {
-      const input = parse(z.object({ text: z.string().max(DOCUMENT_MAX_CHARS, `That's over ${DOCUMENT_MAX_CHARS.toLocaleString("en")} characters. Upload the file instead, or trim the parts that aren't about the calls.`), fileName: z.string().max(200).optional() }), body ?? {});
+      const input = parse(z.object({ text: z.string().max(DOCUMENT_MAX_CHARS, `That's over ${DOCUMENT_MAX_CHARS.toLocaleString("en")} characters. Upload the file instead, or trim the parts that aren't about the calls.`), fileName: z.string().max(200).optional(), lines: z.unknown().optional() }), body ?? {});
       text = input.text;
       fileName = input.fileName ?? null;
     }
     if (text.length > DOCUMENT_MAX_CHARS) throw unprocessable(`That document is over ${DOCUMENT_MAX_CHARS.toLocaleString("en")} characters of text. Trim the parts that aren't about the calls, then try again.`);
-    return this.builder.fromDocument(ctx.workspaceId!, ctx.userId, { text, fileName });
+    return this.builder.fromDocument(ctx.workspaceId!, ctx.userId, { text, fileName, lines: chosenLinesOf(body) });
   }
 
   /** Practice calls (and fixes) on an agent that exists. */

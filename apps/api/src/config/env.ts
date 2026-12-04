@@ -31,6 +31,9 @@ const EnvSchema = z.object({
   BUILDS_PER_DAY: z.coerce.number().int().min(1).default(10),
   BUILDER_MODEL: z.string().default("claude-sonnet-5-5"), // matched Opus on real edits at half the price (2026-11-27); Haiku missed workflow logic
   // Voice calls (LiveKit). Unset: test calls say voice isn't set up here.
+  /** Voice keys for hearing a line before an agent exists (the build's line suggestions). Without them, no playback. */
+  FISH_API_KEY: z.string().optional(),
+  ELEVENLABS_API_KEY: z.string().optional(),
   LIVEKIT_URL: z.string().optional(),
   LIVEKIT_API_KEY: z.string().optional(),
   LIVEKIT_API_SECRET: z.string().optional(),

@@ -1,0 +1,63 @@
+// Before a build (owner 2026-12-05): suggestions for the opening and the two closings, and hearing a line in a voice.
+//   POST /w/:ws/agent-lines        { brief } | { text } | multipart `file` (a call-script document) → suggestions
+//   POST /w/:ws/agent-lines/say    { voiceId, text, agent?, business?, speed? } → audio/mpeg
+
+import { Body, Controller, HttpCode, Post, Res, UploadedFile, UseInterceptors } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import type { Response } from "express";
+import { z } from "zod";
+import { sampleLine } from "@outreach/core/call-lines";
+import { BRIEF_MAX } from "@outreach/core/schemas";
+import { DOCUMENT_MAX_CHARS } from "@outreach/core/agent-build";
+import { Ctx } from "../../common/decorators";
+import { unprocessable } from "../../common/errors";
+import type { RequestContext } from "../../common/request";
+import { parse } from "../../common/zod";
+import { FileProblem, UPLOADABLE, readFileText } from "../knowledge/read-file";
+import { BillingService } from "../billing/billing.service";
+import { LineWriter } from "./line-writer";
+import { LineVoice, SAY_MAX_CHARS } from "./line-voice";
+
+const MAX_UPLOAD = 15 * 1024 * 1024;
+
+@Controller("w/:ws/agent-lines")
+export class LinesController {
+  constructor(private readonly writer: LineWriter, private readonly voice: LineVoice, private readonly billing: BillingService) {}
+
+  @Post()
+  @HttpCode(200)
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: MAX_UPLOAD, files: 1 } }))
+  async suggest(@Ctx() ctx: RequestContext, @UploadedFile() file: Express.Multer.File | undefined, @Body() body: unknown) {
+    let text: string;
+    if (file) {
+      const name = Buffer.from(file.originalname, "latin1").toString("utf8").slice(0, 200);
+      if (!UPLOADABLE.test(name) && !/\.doc$/i.test(name)) throw unprocessable("That kind of file can't be read. Use Word (.docx), PDF or a text file.");
+      try {
+        text = (await readFileText(name, file.buffer)).text;
+      } catch (err) {
+        if (err instanceof FileProblem) throw unprocessable(err.message);
+        throw err;
+      }
+    } else {
+      const input = parse(z.object({ brief: z.string().max(BRIEF_MAX).optional(), text: z.string().max(DOCUMENT_MAX_CHARS).optional() }), body ?? {});
+      text = (input.brief ?? input.text ?? "").trim();
+    }
+    if (text.trim().length < 8) throw unprocessable("Say what the agent should do first."); // before it counts as a use
+    await this.billing.useAi(ctx.workspaceId!); // one AI use on the free plan, like any AI writing
+    return this.writer.suggest(ctx.workspaceId!, text);
+  }
+
+  @Post("say")
+  @HttpCode(200)
+  async say(@Ctx() ctx: RequestContext, @Body() body: unknown, @Res() res: Response) {
+    const input = parse(
+      z.object({ voiceId: z.string().max(80), text: z.string().trim().min(1).max(SAY_MAX_CHARS), agent: z.string().max(60).default("Ava"), business: z.string().max(120).default(""), speed: z.number().min(0.5).max(2).optional() }),
+      body ?? {},
+    );
+    const words = sampleLine(input.text, { agent: input.agent, business: input.business || "our business" });
+    const audio = await this.voice.say(String(ctx.workspaceId), input.voiceId, words, input.speed);
+    res.setHeader("content-type", "audio/mpeg");
+    res.setHeader("cache-control", "private, max-age=3600");
+    res.send(audio);
+  }
+}

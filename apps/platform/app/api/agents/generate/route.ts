@@ -9,6 +9,7 @@ import { payingMember } from "@/lib/server/payer";
 import { fromOtherSite, makeLimiter } from "@/lib/server/rate-limit";
 import { AgentDraft, DRAFT_SYSTEM, WorkflowDraft, applyDraft, draftUserMessage, toSteps, type DraftRequest } from "@outreach/core/agent-draft";
 import { BRIEF_MAX } from "@outreach/core/schemas";
+import { ChosenLines, withChosenLines } from "@outreach/core/call-lines";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -62,6 +63,8 @@ export async function POST(request: Request) {
           direction: body.agent.direction === "inbound" || body.agent.direction === "both" ? body.agent.direction : "outbound",
         }
       : undefined,
+    // The opening and closings the owner picked before the build (owner 2026-12-05): used word for word.
+    lines: mode === "agent" && body.lines ? (ChosenLines.safeParse(body.lines).data ?? null) : null,
   };
   const client = new Anthropic({ apiKey });
   const common = {
@@ -82,7 +85,8 @@ export async function POST(request: Request) {
     }
     const res = await client.beta.messages.parse({ ...common, output_config: { ...common.output_config, format: betaZodOutputFormat(AgentDraft) } });
     if (res.stop_reason === "refusal" || !res.parsed_output) return bad(422, "Couldn't write an agent for that. Try describing it differently.");
-    return NextResponse.json({ draft: applyDraft(res.parsed_output) });
+    const draft = applyDraft(res.parsed_output);
+    return NextResponse.json({ draft: req.lines ? withChosenLines(draft, req.lines) : draft });
   } catch (error) {
     if (error instanceof Anthropic.RateLimitError) return bad(429, "Too many requests just now. Try again in a minute.");
     if (error instanceof Anthropic.AuthenticationError) return bad(503, "Writing agents with AI isn't set up on this server yet.");

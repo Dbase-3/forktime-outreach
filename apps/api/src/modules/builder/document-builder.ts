@@ -19,6 +19,7 @@ import { CHECK_AI_USES, DOCUMENT_BUILD_AI_USES, FULL_RUNS_PER_AGENT_PER_DAY, goo
 import { AgentDraft as DraftShape, DRAFT_SYSTEM, applyDraft, draftUserMessage, fieldKey } from "@outreach/core/agent-draft";
 import { DOCUMENT_BUILD_RULES, SpecData, SpecTalk, UNDERSTAND_PART, campaignRulesOf, campaignSummary, cleanSpec, UNDERSTAND_SYSTEM, guideText, insteadOf, notSupportedOf, specBrief, withFactKeys, type AgentSpecT } from "@outreach/core/agent-document";
 import { defaultCampaign } from "@outreach/core/campaign";
+import { withChosenLines, type ChosenLinesT } from "@outreach/core/call-lines";
 import { flowIssues } from "@outreach/core/flow-tree";
 import { businessOf } from "@outreach/core/variables";
 import { AgentDraftSchema, type AgentDraft } from "@outreach/core/schemas";
@@ -112,14 +113,14 @@ export class DocumentBuilder implements OnModuleInit {
   }
 
   /** A document's text → a build (the job does the rest). Counts as several AI builds on the free plan. */
-  async fromDocument(ws: Types.ObjectId, userId: Types.ObjectId, o: { text: string; fileName: string | null }): Promise<{ buildId: string }> {
+  async fromDocument(ws: Types.ObjectId, userId: Types.ObjectId, o: { text: string; fileName: string | null; lines?: ChosenLinesT | null }): Promise<{ buildId: string }> {
     const text = o.text.replace(/\r\n/g, "\n").trim();
     if (text.length < 200) throw unprocessable("That document is too short to build an agent from. Paste the whole call script, or upload the file.");
     this.client(); // AI not set up here: say so now, not after the upload
     await this.capBuilds(ws);
     await this.billing.assertFree(ws, "agent");
     await this.billing.useAi(ws, DOCUMENT_BUILD_AI_USES);
-    const b = await this.builds.create({ workspaceId: ws, createdBy: userId, kind: "document", fileName: o.fileName, text, status: "reading" });
+    const b = await this.builds.create({ workspaceId: ws, createdBy: userId, kind: "document", fileName: o.fileName, text, lines: o.lines ?? null, status: "reading" });
     await this.start(b._id);
     return { buildId: String(b._id) };
   }
@@ -245,7 +246,7 @@ export class DocumentBuilder implements OnModuleInit {
       await this.builds.updateOne({ _id: b._id }, { $set: { spec }, $unset: { text: 1 } });
 
       await this.stage(b._id, "building");
-      const made = await this.build(ws, spec);
+      const made = await this.build(ws, spec, (b.lines as ChosenLinesT | null) ?? null);
       agentId = made.agentId;
       Object.assign(report, { agentId: String(made.agentId), campaignId: made.campaignId, knowledgeId: made.knowledgeId, summary: made.summary });
       await this.builds.updateOne({ _id: b._id }, { $set: { agentId } });
@@ -347,7 +348,7 @@ export class DocumentBuilder implements OnModuleInit {
   }
 
   /** The agent, its call guide (knowledge) and, for calls it makes, a draft campaign. */
-  async build(ws: Types.ObjectId, spec: AgentSpecT): Promise<{ agentId: Types.ObjectId; campaignId: string | null; knowledgeId: string | null; summary: string }> {
+  async build(ws: Types.ObjectId, spec: AgentSpecT, lines: ChosenLinesT | null = null): Promise<{ agentId: Types.ObjectId; campaignId: string | null; knowledgeId: string | null; summary: string }> {
     const [settings, existing, connected] = await Promise.all([this.data.settings(ws), this.data.defs(ws), this.data.connected(ws)]);
     // The person's details the agent uses (their city, their utility…) are contact fields: made in the workspace so the
     // agent can say them ({city|your area}) and the list import can fill them.
@@ -369,11 +370,12 @@ export class DocumentBuilder implements OnModuleInit {
         { type: "text", text: DRAFT_SYSTEM, cache_control: { type: "ephemeral" } },
         { type: "text", text: DOCUMENT_BUILD_RULES },
       ],
-      messages: [{ role: "user", content: draftUserMessage({ mode: "agent", brief, business: settings.businessName, fields: defs.map((d) => ({ key: d.key, label: d.label, type: d.type })), connected, language: spec.language }) }],
+      messages: [{ role: "user", content: draftUserMessage({ mode: "agent", brief, business: settings.businessName, fields: defs.map((d) => ({ key: d.key, label: d.label, type: d.type })), connected, language: spec.language, lines }) }],
       output_config: { effort: "medium", format: betaZodOutputFormat(DraftShape) },
     });
     if (res.stop_reason === "refusal" || !res.parsed_output) throw unprocessable("The agent couldn't be built from that document. Try again.");
-    const parts = applyDraft(res.parsed_output);
+    // The owner's opening and closings, word for word (owner 2026-12-05).
+    const parts = lines ? withChosenLines(applyDraft(res.parsed_output), lines) : applyDraft(res.parsed_output);
     const zone = validZone(spec.timezone) || validZone(settings.timezone) || "UTC";
     const base = flowFromTemplate(null, new Date(), zone);
     // The call guide: objection answers, rules and details the agent reads mid-call.

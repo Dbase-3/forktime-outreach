@@ -8,7 +8,8 @@
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { activeLineAt, hasTimeline } from "@outreach/core/call-review";
+import { activeLineAt, hasTimeline, shareableTranscript } from "@outreach/core/call-review";
+import { Check, Copy } from "lucide-react";
 import type { Call, Contact } from "@outreach/core/types";
 import { ws } from "@/lib/api";
 import { useApp } from "@/lib/store";
@@ -64,9 +65,7 @@ export function CallSheet({ callId, onClose }: { callId: string | null; onClose:
   };
 
   const recorded = Boolean(call?.recording);
-  const transcriptText = (call?.transcript ?? [])
-    .map((l) => `${l.who === "caller" ? "Caller" : l.who === "agent" ? flow?.agent.name ?? "Agent" : "Action"}: ${l.text}`)
-    .join("\n");
+  const transcriptText = shareableTranscript(call?.transcript ?? []);
 
   const subheader = call ? (
     <div>
@@ -88,6 +87,7 @@ export function CallSheet({ callId, onClose }: { callId: string | null; onClose:
             {t === "transcript" && call.transcript.length > 0 && <span className="ml-1.5 font-mono text-xs text-fg-4">{call.transcript.filter((l) => l.who !== "action").length}</span>}
           </button>
         ))}
+        {transcriptText && <CopyTranscript text={transcriptText} />}
       </div>
     </div>
   ) : null;
@@ -119,3 +119,23 @@ export function CallSheet({ callId, onClose }: { callId: string | null; onClose:
     </Sheet>
   );
 }
+
+/** "Copy transcript" beside the tabs, on every call that has one (it used to be only in the recording's menu). */
+function CopyTranscript({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <button type="button" onClick={() => void copy()} className="-mb-px ml-auto flex items-center gap-1.5 pb-2.5 text-sm text-fg-3 transition-colors hover:text-fg">
+      {copied ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />} {copied ? "Copied" : "Copy transcript"}
+    </button>
+  );
+}
+

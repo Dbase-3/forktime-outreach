@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeLineAt, callerMoodLines, clock, flowPath, hasTimeline, moodLevel, moodStats, sampleWaveform } from "@outreach/core/call-review";
+import { activeLineAt, callerMoodLines, clock, flowPath, hasTimeline, moodLevel, moodStats, sampleWaveform, shareableTranscript } from "@outreach/core/call-review";
 import { seedState } from "@/lib/seed";
 import { TEMPLATES, flowFromTemplate } from "@outreach/core/templates";
 import type { TranscriptLine } from "@outreach/core/types";
@@ -79,3 +79,17 @@ describe("sample data and waveforms", () => {
     }
   });
 });
+
+describe("copying a transcript to share (Forktime's format, owner 2026-12-04)", () => {
+  it("one line per turn, Agent / Customer, system lines left out", () => {
+    const lines = [
+      { who: "agent", text: "Hi there, it's Hannah from Walletly. Have you got 30 seconds?" },
+      { who: "caller", text: " Sure. " },
+      { who: "action", text: "Booked in Cal.com: Saturday 5 December at 1:30 pm" },
+      { who: "agent", text: "You're all set." },
+      { who: "caller", text: "" },
+    ];
+    expect(shareableTranscript(lines)).toBe("Agent: Hi there, it's Hannah from Walletly. Have you got 30 seconds?\nCustomer: Sure.\nAgent: You're all set.");
+  });
+});
+

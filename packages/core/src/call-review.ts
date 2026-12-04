@@ -127,3 +127,16 @@ export const FEEDBACK_REASONS: { key: FeedbackReason; label: string }[] = [
 ];
 
 export const NOTE_MAX = 1000;
+
+/**
+ * A call's transcript to paste anywhere, in Forktime's format (owner 2026-12-04: "there's no way to copy and share
+ * the transcripts… I like the format"): one line per turn, "Agent:" or "Customer:", the words as said. What the
+ * system did (bookings, saves) is left out, as Forktime's copy leaves it out. Pure.
+ */
+export function shareableTranscript(lines: { who: string; text: string }[]): string {
+  return lines
+    .filter((l) => (l.who === "agent" || l.who === "caller") && l.text.trim())
+    .map((l) => `${l.who === "agent" ? "Agent" : "Customer"}: ${l.text.trim()}`)
+    .join("\n");
+}
+

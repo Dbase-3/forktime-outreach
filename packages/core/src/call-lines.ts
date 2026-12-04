@@ -82,6 +82,21 @@ FOR EVERY LINE:
 - If what they gave you already has its own opening or closing line (a call script often does), make it one of the three for that kind, word for word or only lightly smoothed, styled "Your script".
 - recommended: the index (0, 1 or 2) of the line you would use for this business and goal, and in its why say what makes it work on the phone. Every line gets a why.`;
 
+/** The quick changes to one picked line (owner 2026-12-05: Shorter, Warmer, More direct). */
+export const LINE_TWEAKS = { shorter: "Shorter", warmer: "Warmer", direct: "More direct" } as const;
+export type LineTweak = keyof typeof LINE_TWEAKS;
+const TWEAK_ASK: Record<LineTweak, string> = {
+  shorter: "noticeably shorter, keeping what matters most",
+  warmer: "warmer and more personal, without getting longer",
+  direct: "more direct: get to the point sooner",
+};
+export const LineTweakOut = z.object({ text: z.string() });
+/** The writer's request for one changed line. */
+export function tweakMessage(brief: string, business: string, kind: LineKind, text: string, how: LineTweak): string {
+  const what = kind === "openings" ? "opening" : kind === "success" ? "success closing" : "notNow closing";
+  return `${linesUserMessage(brief, business)}\n\nRewrite this ${what} to be ${TWEAK_ASK[how]}. Keep its facts and placeholders, and every rule above.\n\nThe line:\n${text}\n\nIn text, give only the new line exactly as it will be spoken: no style label, no heading, no quotes and no explanation.`;
+}
+
 /** The user message for the writer. */
 export function linesUserMessage(brief: string, business: string): string {
   return `Business: ${business || "(not named)"}\n\nWhat the owner wants the agent to do:\n${brief}`;

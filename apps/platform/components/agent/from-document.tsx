@@ -6,17 +6,18 @@
 // the server: this sheet starts it and goes to its page (/agents/build/<id>), which can be left and come back to.
 
 import clsx from "clsx";
-import { FileText, FileUp, Loader2, Sparkles, X } from "lucide-react";
+import { FileText, FileUp, Sparkles, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { DOCUMENT_BUILD_AI_USES, DOCUMENT_MAX_CHARS } from "@outreach/core/agent-build";
 import { FREE_PLAN, onFreePlan } from "@outreach/core/billing";
 import { formatBytes } from "@outreach/core/knowledge";
-import { buildFromDocument } from "@/lib/actions";
+import type { ChosenLinesT } from "@outreach/core/call-lines";
+import { buildFromDocument, type DocumentInput } from "@/lib/actions";
 import { DOCUMENT_MIN_CHARS, DOCUMENT_TYPES, fileProblem, textProblem } from "@/lib/agent-build";
-import { ApiError } from "@/lib/api";
 import { useBilling } from "../billing";
 import { Segmented, Sheet } from "../ui";
+import { LinePicker } from "./line-picker";
 
 type Mode = "file" | "text";
 
@@ -35,15 +36,14 @@ export function FromDocumentSheet({ open, onClose, startText }: { open: boolean;
   const [file, setFile] = useState<File | null>(null);
   const [text, setText] = useState("");
   const [over, setOver] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    setPicking(null);
     setFile(null);
     setText(startText ?? "");
     setMode(startText ? "text" : "file");
-    setBusy(false);
     setProblem(null);
   }, [open, startText]);
 
@@ -57,26 +57,34 @@ export function FromDocumentSheet({ open, onClose, startText }: { open: boolean;
   const fileBad = file ? fileProblem(file) : null;
   const ready = mode === "file" ? Boolean(file) && !fileBad : text.trim().length >= DOCUMENT_MIN_CHARS && !tooLong;
 
-  const start = async () => {
-    if (!ready || busy) return;
-    setBusy(true);
+  // Build first picks the opening and closings (owner 2026-12-05); the build then keeps them word for word.
+  const [picking, setPicking] = useState<DocumentInput | null>(null);
+  const start = () => {
+    if (!ready) return;
     setProblem(null);
-    try {
-      const buildId = await buildFromDocument(mode === "file" && file ? { file } : { text: text.trim() });
-      onClose();
-      router.push(`/agents/build/${buildId}`);
-    } catch (err) {
-      setBusy(false);
-      if (err instanceof ApiError && err.code === "upgrade") return onClose(); // the upgrade sheet says why
-      setProblem(err instanceof Error ? err.message : "Couldn't start the build. Try again.");
-    }
+    setPicking(mode === "file" && file ? { file } : { text: text.trim() });
+  };
+  const build = async (lines: ChosenLinesT) => {
+    if (!picking) return;
+    const buildId = await buildFromDocument(picking, lines); // a problem is shown in the line picker
+    onClose();
+    router.push(`/agents/build/${buildId}`);
   };
 
   const free = billing && onFreePlan(billing) && billing.free ? Math.max(0, FREE_PLAN.aiUses - billing.free.aiUsed) : null;
 
   return (
+    <>
+    <LinePicker
+      open={open && picking !== null}
+      source={picking}
+      brief={picking && "text" in picking ? picking.text : (file?.name ?? "")}
+      onClose={onClose}
+      onBack={() => setPicking(null)}
+      onDone={build}
+    />
     <Sheet
-      open={open}
+      open={open && picking === null}
       onClose={onClose}
       title="Start from a document"
       size="lg"
@@ -85,9 +93,8 @@ export function FromDocumentSheet({ open, onClose, startText }: { open: boolean;
           <span className="min-w-0 text-xs text-fg-3">
             {free === null ? "About 5 to 8 minutes." : free >= DOCUMENT_BUILD_AI_USES ? `Counts as ${DOCUMENT_BUILD_AI_USES} of the ${free} free AI builds you have left.` : `Counts as ${DOCUMENT_BUILD_AI_USES} AI builds; the free plan has ${free} left.`}
           </span>
-          <button type="button" className="btn-primary shrink-0" disabled={!ready || busy} onClick={() => void start()}>
-            {busy ? <Loader2 size={15} className="animate-spin" aria-hidden /> : <Sparkles size={15} aria-hidden />}
-            {busy ? "Sending…" : "Build agent"}
+          <button type="button" className="btn-primary shrink-0" disabled={!ready} onClick={start}>
+            <Sparkles size={15} aria-hidden /> Build agent
           </button>
         </div>
       }
@@ -179,5 +186,6 @@ export function FromDocumentSheet({ open, onClose, startText }: { open: boolean;
         </div>
       </div>
     </Sheet>
+    </>
   );
 }

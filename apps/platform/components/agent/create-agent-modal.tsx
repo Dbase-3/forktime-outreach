@@ -14,9 +14,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { randomAgentName } from "@outreach/core/numbers";
 import { BRIEF_MAX } from "@outreach/core/schemas";
-import { createAgent } from "@/lib/actions";
+import type { ChosenLinesT } from "@outreach/core/call-lines";
+import { createAgent, keepLinesFor } from "@/lib/actions";
 import { useApp } from "@/lib/store";
 import { Modal } from "../ui";
+import { LinePicker } from "./line-picker";
 
 /** What an agent can do, as people would ask for it. Shown typing in the empty box and as one-click starts. */
 export const EXAMPLE_BRIEFS = [
@@ -38,37 +40,54 @@ export function CreateAgentModal({ open, onClose, onDocument }: { open: boolean;
   const [brief, setBrief] = useState("");
   const [busy, setBusy] = useState<null | "build" | "skip">(null);
   const [error, setError] = useState<string | null>(null);
+  // Build first picks the opening and closings (owner 2026-12-05), then writes the agent with them.
+  const [picking, setPicking] = useState<{ brief: string } | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
-  const hint = useTypingHint(open && !brief, EXAMPLE_TEXTS);
+  const hint = useTypingHint(open && !brief && !picking, EXAMPLE_TEXTS);
 
   useEffect(() => {
     if (!open) return;
     setBrief("");
     setError(null);
     setBusy(null);
+    setPicking(null);
   }, [open]);
 
-  const start = async (how: "build" | "skip") => {
-    if (busy) return;
+  const start = async (how: "build" | "skip", lines?: ChosenLinesT) => {
+    if (busy && !lines) return;
     const text = how === "build" ? brief.trim().slice(0, BRIEF_MAX) : "";
     if (how === "build" && text.length < MIN_BRIEF) return;
+    if (how === "build" && !lines) return setPicking({ brief: text });
     setBusy(how);
     setError(null);
     try {
       const flow = await createAgent({ templateId: null, name: randomAgentName(app.flows.map((f) => f.name)) });
+      if (lines) keepLinesFor(flow.id, lines);
       onClose();
       // The editor writes the agent from `describe` straight away (and drops it from the address).
       router.push(text ? `/agents/${flow.id}?describe=${encodeURIComponent(text)}` : `/agents/${flow.id}?blank=1`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't create the agent.");
       setBusy(null);
+      if (lines) throw err; // the line picker is open: it shows the problem
+      setError(err instanceof Error ? err.message : "Couldn't create the agent.");
     }
   };
   const ready = brief.trim().length >= MIN_BRIEF;
 
   return (
+    <>
+    <LinePicker
+      open={open && picking !== null}
+      source={picking}
+      brief={picking?.brief ?? ""}
+      onClose={onClose}
+      onBack={() => setPicking(null)}
+      onDone={async (lines) => {
+        await start("build", lines);
+      }}
+    />
     <Modal
-      open={open}
+      open={open && picking === null}
       onClose={onClose}
       title="What should this agent do?"
       description="Describe it in a sentence or two and AI builds it. Or skip and build it yourself."
@@ -150,6 +169,7 @@ export function CreateAgentModal({ open, onClose, onDocument }: { open: boolean;
         {error && <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{error}</p>}
       </form>
     </Modal>
+    </>
   );
 }
 

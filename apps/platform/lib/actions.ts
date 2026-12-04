@@ -7,7 +7,11 @@
 
 import type { AgentFact, FieldDef, FieldType, Flow, KnowledgeDoc, PhoneNumber, Campaign, Integration } from "@outreach/core/types";
 import type { Offer } from "@outreach/core/numbers";
-import { ws } from "./api";
+import { ApiError, currentWorkspace, ws } from "./api";
+import type { ChosenLinesT, LineKind, LineSetT, LineTweak } from "@outreach/core/call-lines";
+
+/** What /agent-lines returns. */
+export type LineSuggestions = LineSetT & { rewritten: string[] };
 import { flush, getState, patchState, type Loaded } from "./store";
 
 type V<T> = T & { version: number };
@@ -57,15 +61,78 @@ export type DocumentInput = { file: File } | { text: string; fileName?: string }
 const sentDocuments = new Map<string, DocumentInput>();
 
 /** Starts a build from a document (a file, or pasted text). Answers the build's id; the build page follows it. */
-export async function buildFromDocument(input: DocumentInput): Promise<string> {
-  let body: FormData | { text: string; fileName?: string };
+export async function buildFromDocument(input: DocumentInput, lines?: ChosenLinesT | null): Promise<string> {
+  let body: FormData | { text: string; fileName?: string; lines?: ChosenLinesT };
   if ("file" in input) {
     body = new FormData();
     body.append("file", input.file);
-  } else body = { text: input.text, ...(input.fileName ? { fileName: input.fileName } : {}) };
+    if (lines) body.append("lines", JSON.stringify(lines));
+  } else body = { text: input.text, ...(input.fileName ? { fileName: input.fileName } : {}), ...(lines ? { lines } : {}) };
   const { buildId } = await ws<{ buildId: string }>("/agents/from-document", { body });
   sentDocuments.set(buildId, input);
   return buildId;
+}
+
+/** What a build is written from: a description, or a document (file or pasted text). */
+export type LinesSource = { brief: string } | DocumentInput;
+
+/** Three openings and three of each closing for what the agent will do, one of each recommended (owner 2026-12-05). */
+export async function suggestLines(source: LinesSource): Promise<LineSuggestions> {
+  let body: FormData | { brief: string } | { text: string };
+  if ("file" in source) {
+    body = new FormData();
+    body.append("file", source.file);
+  } else body = "brief" in source ? { brief: source.brief } : { text: source.text };
+  return ws<LineSuggestions>("/agent-lines", { body });
+}
+
+/** One picked line, changed one way. `brief` is what the agent does (a document's text is cut on the server). */
+export async function tweakLine(brief: string, kind: LineKind, text: string, how: LineTweak): Promise<string> {
+  return (await ws<{ text: string }>("/agent-lines/tweak", { body: { brief, kind, text, how } })).text;
+}
+
+/** A line said in a voice, as an object URL for an <audio> (the caller revokes it). */
+export async function sayLine(o: { voiceId: string; text: string; agent: string; business: string }): Promise<string> {
+  const id = currentWorkspace();
+  if (!id) throw new ApiError(0, "no_workspace", "Pick a workspace first.");
+  let res: Response;
+  try {
+    res = await fetch(`/api/v1/w/${id}/agent-lines/say`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(o), credentials: "same-origin" });
+  } catch {
+    throw new ApiError(0, "offline", "Can't reach the server. Check your connection.");
+  }
+  if (!res.ok) {
+    const e = ((await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null)?.error;
+    throw new ApiError(res.status, e?.code ?? "error", e?.message ?? "That line couldn't be played. Try again.");
+  }
+  return URL.createObjectURL(await res.blob());
+}
+
+/** The lines picked for a new agent, kept until its editor writes it (the editor opens on a new page). */
+const PENDING_LINES = "lisna:lines:";
+export function keepLinesFor(agentId: string, lines: ChosenLinesT): void {
+  try {
+    sessionStorage.setItem(PENDING_LINES + agentId, JSON.stringify(lines));
+  } catch {
+    // Private mode with storage off: the agent is written without them.
+  }
+}
+/** The lines picked for this agent, if it hasn't been written with them yet. */
+export function linesFor(agentId: string): ChosenLinesT | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_LINES + agentId);
+    return raw ? (JSON.parse(raw) as ChosenLinesT) : null;
+  } catch {
+    return null;
+  }
+}
+/** The agent was written with its picked lines: they're done with. */
+export function dropLinesFor(agentId: string): void {
+  try {
+    sessionStorage.removeItem(PENDING_LINES + agentId);
+  } catch {
+    // nothing kept
+  }
 }
 
 export function documentOf(buildId: string): DocumentInput | null {

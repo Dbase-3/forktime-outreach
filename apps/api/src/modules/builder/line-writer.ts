@@ -6,7 +6,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { Types } from "mongoose";
 import type { z } from "zod";
-import { ClosingSet, LINE_KINDS, LINES_CHECK_SYSTEM, LINES_SYSTEM, LinesRewrite, ONLY_CLOSINGS, ONLY_OPENINGS, OpeningSet, joinLineSets, LinesVerdict, lineId, linesCheckMessage, linesUserMessage, tidyLineSet, type LineSetT } from "@outreach/core/call-lines";
+import { ClosingSet, LINE_KINDS, LineTweakOut, tweakMessage, type LineKind, type LineTweak, LINES_CHECK_SYSTEM, LINES_SYSTEM, LinesRewrite, ONLY_CLOSINGS, ONLY_OPENINGS, OpeningSet, joinLineSets, LinesVerdict, lineId, linesCheckMessage, linesUserMessage, tidyLineSet, type LineSetT } from "@outreach/core/call-lines";
 import { tooMany, unprocessable } from "../../common/errors";
 import { WorkspaceData } from "../../common/workspace-data";
 import { ENV, type Env } from "../../config/env";
@@ -93,6 +93,22 @@ export class LineWriter {
       this.log.warn(`line check skipped: ${err instanceof Error ? err.message : String(err)}`);
     }
     return { ...set, rewritten };
+  }
+
+  /** One picked line, changed one way (Shorter, Warmer, More direct). */
+  async tweak(ws: Types.ObjectId, brief: string, kind: LineKind, text: string, how: LineTweak): Promise<{ text: string }> {
+    this.limit(String(ws));
+    const settings = await this.data.settings(ws);
+    const res = await this.builder.client().beta.messages.parse({
+      model: this.env.BUILDER_MODEL,
+      max_tokens: 1000,
+      system: [{ type: "text", text: LINES_SYSTEM, cache_control: { type: "ephemeral" } }],
+      messages: [{ role: "user", content: tweakMessage(brief.trim().slice(0, LINES_DOC_CHARS), settings.businessName, kind, text, how) }],
+      output_config: { effort: "low", format: betaZodOutputFormat(LineTweakOut) },
+    });
+    const next = res.parsed_output?.text.trim();
+    if (!next) throw unprocessable("Couldn't change that line. Try again.");
+    return { text: next };
   }
 
   private limit(ws: string) {

@@ -26,7 +26,7 @@ import { TOP, allSteps, findStep, flowIssues, insertStep, makeStep, moveStep, re
 import { useQuery } from "@tanstack/react-query";
 import type { Contact } from "@outreach/core/types";
 import { ApiError, ws } from "@/lib/api";
-import { publishAgent, unpublishAgent } from "@/lib/actions";
+import { dropLinesFor, linesFor, publishAgent, unpublishAgent } from "@/lib/actions";
 import { takeFix } from "@/lib/fix-with-ai";
 import { getState, nowIso, update, useApp } from "@/lib/store";
 import { useAgentBuilds } from "@/lib/use-agent-build";
@@ -227,8 +227,11 @@ export function AgentEditor({ id }: { id: string }) {
   /** A blank agent, written whole from what the owner described. Returns a problem to show, or null. */
   const writeAgent = async (brief: string): Promise<string | null> => {
     if (locked) return BUILDING_MESSAGE;
-    const draft = await writer.writeAgent({ brief, business: app.settings.businessName, fields: draftFields(app), connected: app.integrations.filter((i) => i.connected).map((i) => i.id), language: flow.agent.language });
+    // The opening and closings picked before it was made (owner 2026-12-05), kept word for word.
+    const lines = linesFor(id);
+    const draft = await writer.writeAgent({ brief, business: app.settings.businessName, fields: draftFields(app), connected: app.integrations.filter((i) => i.connected).map((i) => i.id), language: flow.agent.language, lines });
     if (!draft) return writer.lastError() ?? "Couldn't write the agent. Try describing it differently.";
+    if (lines) dropLinesFor(id);
     setSelectedId(null);
     setDrawn((n) => n + 1);
     const { agentName, language, ...parts } = draft;

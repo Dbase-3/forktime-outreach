@@ -1,12 +1,13 @@
 // Before a build (owner 2026-12-05): suggestions for the opening and the two closings, and hearing a line in a voice.
 //   POST /w/:ws/agent-lines        { brief } | { text } | multipart `file` (a call-script document) → suggestions
+//   POST /w/:ws/agent-lines/tweak  { brief, kind, text, how } → { text }
 //   POST /w/:ws/agent-lines/say    { voiceId, text, agent?, business?, speed? } → audio/mpeg
 
 import { Body, Controller, HttpCode, Post, Res, UploadedFile, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import type { Response } from "express";
 import { z } from "zod";
-import { sampleLine } from "@outreach/core/call-lines";
+import { LINE_KINDS, LINE_TWEAKS, sampleLine, type LineKind, type LineTweak } from "@outreach/core/call-lines";
 import { BRIEF_MAX } from "@outreach/core/schemas";
 import { DOCUMENT_MAX_CHARS } from "@outreach/core/agent-build";
 import { Ctx } from "../../common/decorators";
@@ -45,6 +46,17 @@ export class LinesController {
     if (text.trim().length < 8) throw unprocessable("Say what the agent should do first."); // before it counts as a use
     await this.billing.useAi(ctx.workspaceId!); // one AI use on the free plan, like any AI writing
     return this.writer.suggest(ctx.workspaceId!, text);
+  }
+
+  /** One picked line, changed: { brief, kind, text, how } → { text }. Cheap and small: not counted as an AI use. */
+  @Post("tweak")
+  @HttpCode(200)
+  tweak(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const input = parse(
+      z.object({ brief: z.string().max(DOCUMENT_MAX_CHARS), kind: z.enum(LINE_KINDS as [LineKind, ...LineKind[]]), text: z.string().trim().min(2).max(SAY_MAX_CHARS), how: z.enum(Object.keys(LINE_TWEAKS) as [LineTweak, ...LineTweak[]]) }),
+      body ?? {},
+    );
+    return this.writer.tweak(ctx.workspaceId!, input.brief, input.kind, input.text, input.how);
   }
 
   @Post("say")

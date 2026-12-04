@@ -24,6 +24,7 @@ beforeAll(async () => {
           const system = p.system.map((b) => b.text).join("\n");
           seen.push({ model: p.model, user, system, thinking: p.thinking });
           if (/You check lines/.test(system)) return { stop_reason: "end_turn", parsed_output: { lines: verdict } };
+          if (/Rewrite this opening to be noticeably shorter/.test(user)) return { stop_reason: "end_turn", parsed_output: { text: "Hi {first_name|there}, {agent} from {business}. Got a sec?" } };
           if (/broke a rule/.test(user)) return { stop_reason: "end_turn", parsed_output: { lines: [{ id: "n1", text: "No worries at all, thanks for your time." }] } };
           if (/Write only the three openings/.test(user))
             return { stop_reason: "end_turn", parsed_output: { direction: "outbound", language: "English", openings: [opt("Hi {first_name|there}, it's {agent} from {business}. Got thirty seconds?", "Warm"), opt("B", "Direct"), opt("C", "Curious")], recommended: 2 } };
@@ -94,6 +95,15 @@ describe("suggested lines before a build (owner 2026-12-05)", () => {
     } finally {
       global.fetch = real;
     }
+  });
+});
+
+describe("changing one picked line", () => {
+  it("Shorter / Warmer / More direct rewrite just that line", async () => {
+    const { agent, ws } = await withWorkspace(app, "lines-tweak@example.com");
+    const res = await agent.post(`${ws}/agent-lines/tweak`).send({ brief: "Call our customers.", kind: "openings", text: "Hi {first_name|there}, it's {agent} from {business}. Have you got thirty seconds?", how: "shorter" }).expect(200);
+    expect(res.body).toEqual({ text: "Hi {first_name|there}, {agent} from {business}. Got a sec?" });
+    expect((await agent.post(`${ws}/agent-lines/tweak`).send({ brief: "x", kind: "openings", text: "Hi there", how: "louder" })).status).toBe(422);
   });
 });
 

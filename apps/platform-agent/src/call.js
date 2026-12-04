@@ -126,15 +126,6 @@ function runAction(step, detail, test, connected = []) {
   return { line: `${what} (for the team to do)`, tag, tell: `Noted for the team: ${what}. Tell them the team will confirm it shortly.` };
 }
 
-/** What the agent says to a phone's call screening (owner 2026-12-01): an introduction only, never a question or a pitch. Pure. */
-function screeningIntro(business, why) {
-  return (
-    "Their phone's call-screening assistant answered: it shows the person what you say, so they can decide to pick up. " +
-    `Say only this, in one or two short sentences: your name, that you're an AI assistant from ${business}, and why you're calling${why ? ` (${why})` : ""}. ` +
-    "No question, no offer, no question mark, nothing else, and don't repeat your welcome message: this is a new, shorter line. Then stop and wait."
-  );
-}
-
 class PlatformCall {
   constructor({ ctx, api, cfg, vad, log = console }) {
     this.ctx = ctx;
@@ -243,8 +234,11 @@ class PlatformCall {
     if (this.session && typeof this.session.interrupt === "function") this.session.interrupt();
     for (let waited = 0; this.userState === "speaking" && waited < 10_000; waited += 200) await sleep(200);
     if (this.ended) return;
-    const why = (this.cfg.history && this.cfg.history.purpose) || this.cfg.flow.description || "";
-    this.session.generateReply({ instructions: screeningIntro(this.cfg.business, why), toolChoice: "none", allowInterruptions: false });
+    // The welcome itself, word for word, once the screening assistant has finished: the phone shows it to them as
+    // text, so it's their introduction. A model-written introduction went wrong twice on the
+    // owner's calls (2026-12-04: it copied the welcome, then made up "I'm here whenever you're ready. Have you got
+    // 30 seconds?"), and the welcome said at pickup had gone over the screening assistant's own words.
+    this.session.say(this.cfg.greeting, { allowInterruptions: false, addToChatCtx: true });
   }
 
   /**
@@ -266,16 +260,11 @@ class PlatformCall {
     }
     this.screening.waiting = false;
     this.silences = 0;
-    if (who === "answer") {
-      // They read what we said and answered it ("Sure, go ahead"): an ordinary turn, no welcome again
-      // (owner 2026-12-04: the welcome was said three times and he said "Yes, go ahead, I said").
-      this.log.log("[Call] the person picked up after call screening, answering");
-      return true;
-    }
-    this.onItem({ role: "user", textContent: text });
-    this.log.log("[Call] the person picked up after call screening");
-    this.session.say(this.cfg.greeting, { allowInterruptions: true, addToChatCtx: true });
-    return false;
+    // They've read the welcome on their screen (it was said to the screening assistant), so whatever they say now,
+    // "Sure, go ahead" or "Hi, sorry, who was it?", is an ordinary turn the model answers: no welcome again
+    // (owner 2026-12-04: it was said three times, and he said "Yes, go ahead, I said").
+    this.log.log(`[Call] the person picked up after call screening${who === "answer" ? ", answering" : ""}`);
+    return true;
   }
 
   /**
@@ -943,4 +932,4 @@ class PlatformCall {
   }
 }
 
-module.exports = { PlatformCall, PlatformAgent, runAction, screeningIntro, settledItems };
+module.exports = { PlatformCall, PlatformAgent, runAction, settledItems };

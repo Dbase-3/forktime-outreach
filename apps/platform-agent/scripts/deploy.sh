@@ -72,6 +72,13 @@ mkdir -p "$MODELS_OUT/onnx" "$MODELS_OUT/tokenizer"
 cp -L "$ONNX_SRC" "$MODELS_OUT/onnx/model_q8.onnx"
 cp -L "$MODEL_BACKUP/languages.json" "$MODELS_OUT/languages.json"
 for f in "${TOKENIZER_FILES[@]}"; do cp -L "$MODEL_BACKUP/$f" "$MODELS_OUT/tokenizer/$f"; done
+# The plugin also starts its English runner (v1.2.2-en, ~63 MB) with the worker: without it the worker crash-loops
+# (2026-12-05), so it ships too.
+EN_SNAP="$HF_REPO/snapshots/$(cat "$HF_REPO/refs/v1.2.2-en" 2>/dev/null)"
+[ -f "$EN_SNAP/onnx/model_q8.onnx" ] && [ -f "$EN_SNAP/languages.json" ] || { echo "English turn model (v1.2.2-en) not found in $HF_REPO: not deploying."; exit 1; }
+mkdir -p "$MODELS_OUT/en/onnx"
+cp -L "$EN_SNAP/onnx/model_q8.onnx" "$MODELS_OUT/en/onnx/model_q8.onnx"
+cp -L "$EN_SNAP/languages.json" "$MODELS_OUT/en/languages.json"
 
 value_of() { grep -E "^$1=" "$PKG/.env" | head -1 | cut -d= -f2- | tr -d '"'; }
 # Lisna's production Anthropic key lives in apps/api/.env as ANTHROPIC_API_KEY_PROD

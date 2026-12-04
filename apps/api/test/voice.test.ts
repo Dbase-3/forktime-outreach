@@ -155,3 +155,23 @@ describe("a test call left live by a call agent that stopped (2026-12-04: two cr
   });
 });
 
+describe("delivery cues reach a Fish Audio voice only (owner 2026-12-04)", () => {
+  it("an ElevenLabs agent's lines arrive without [cues] or <tags>; a Fish agent's keep them", async () => {
+    const { callId } = await liveCall();
+    const calls = app.get(getModelToken("Call")) as Model<{ config: { greeting: string; agent: { voiceId: string }; steps: { kind: string; text?: string }[] } }>;
+    const call = (await calls.findById(callId).lean())!;
+    const tagged = "[warm] Hi there, it's {agent}. <emphasis>Free for life</emphasis>. [light] Have you got 30 seconds?";
+    const steps = [{ id: "s1", kind: "say", text: "[upbeat] It's called Fork Time." }, ...call.config.steps];
+    await calls.updateOne({ _id: callId }, { $set: { "config.greeting": tagged, "config.steps": steps, "config.agent.voiceId": "el_hannah" } });
+    const eleven = (await signed("GET", `/runtime/calls/${callId}`).req.expect(200)).body;
+    expect(eleven.greeting).not.toMatch(/\[|<emphasis>/);
+    expect(eleven.greeting).toMatch(/Free for life\. Have you got 30 seconds\?$/);
+    expect(eleven.flow.steps[0].text).toBe("It's called Fork Time.");
+    await calls.updateOne({ _id: callId }, { $set: { "config.agent.voiceId": "fish_sarah" } });
+    const fish = (await signed("GET", `/runtime/calls/${callId}`).req.expect(200)).body;
+    expect(fish.greeting).toMatch(/^\[warm\] Hi there/);
+    expect(fish.greeting).toMatch(/<emphasis>Free for life<\/emphasis>/);
+    expect(fish.flow.steps[0].text).toBe("[upbeat] It's called Fork Time.");
+  });
+});
+

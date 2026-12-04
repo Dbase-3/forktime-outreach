@@ -4,6 +4,7 @@
 // answers from. Pure, so the API, the agent and tests build the same text.
 
 import { voiceById } from "./voices";
+import { readsSpeechTags } from "./speech-tags";
 import { LANGUAGE_INFO } from "./languages";
 import { addDays, dateIn, isLiveBooking } from "./calendar";
 import { readAnswer } from "./spoken";
@@ -130,6 +131,16 @@ export function speakLine(language: string | undefined, gender?: "female" | "mal
   const script = LANGUAGE_INFO[lang]?.script;
   const sticky = others.includes("English") ? "even if they mix in English words" : "even if they mix in English words or answer in English";
   return `Speak only ${lang}${script ? `, written in ${script}` : ""}, in every reply, ${sticky}: what you write is read aloud by a ${lang} voice. Say numbers, times and dates the way ${lang} speakers say them. Saved answers keep their usual formats (dates as YYYY-MM-DD, numbers as digits, names and emails as spelled).${gender ? ` Your voice is ${gender}: where ${lang} marks the speaker's gender, use the ${gender} forms.` : ""}${switching}`;
+}
+
+/**
+ * A voice that reads delivery cues (Fish Audio S3 Pro, owner 2026-12-04) may get one now and then in the model's own
+ * replies; scripted lines carry their own. Fish's advice: don't overuse them in short text, don't mix conflicting
+ * ones. Any other voice is told nothing (and anything bracketed is stripped before it's spoken). Pure.
+ */
+export function deliveryCues(provider: string | undefined): string {
+  if (!readsSpeechTags(provider)) return "";
+  return " Your voice can take a short delivery cue in square brackets at the start of a sentence, like [warm] or [cheerful]. Use one only where it really lifts the moment (a thank-you, good news), at most one in a reply; most replies need none. Never put anything else in square brackets.";
 }
 
 /** What the model is told when the workflow is at a Book step on the connected calendar. */
@@ -275,7 +286,7 @@ export function callInstructions(setup: CallSetup, position: Position, ahead?: A
     `# On the phone
 You are speaking on a live phone call as ${values.agent}, the AI assistant for ${setup.business}. Be ${PERSONALITY[flow.agent.personality]}. ${speakLine(flow.agent.language, voiceById(flow.agent.voiceId).gender, (flow.agent.alsoSpeaks ?? []).filter((l) => l && l !== flow.agent.language))}
 - Keep each reply to one or two short sentences, then let them talk. One question at a time.
-- Plain spoken words only: no lists, no symbols, no markdown. Say times and prices the way people say them.
+- Plain spoken words only: no lists, no symbols, no markdown. Say times and prices the way people say them.${deliveryCues(voiceById(flow.agent.voiceId).provider)}
 - If they ask, you are an AI assistant, and the call is recorded. Never claim to be a person.
 - Say only what you were given: these instructions, the workflow's lines, your documents and tool results. Never fill a gap with a guess, however likely it sounds: not a price, how long something takes, who will call or from which number, what a meeting will cover or what anyone will tell them there, how a confirmation arrives, or where their number came from. If you don't know, say so plainly ("I don't have that detail"), and if a call or meeting with the team is being set up, that they can ask it there.
 - Never promise anything after this call that no tool or instruction arranges: no emails, texts, information sent, follow-ups or anyone getting in touch, also when they turn you down. Everything said on this call is saved for the team, so "I'll note that" is true, but "they'll get back to you" is not. The one thing you can arrange is a call back at a time that suits them (see below). Never say something is booked, saved or sent unless a tool result told you it was.

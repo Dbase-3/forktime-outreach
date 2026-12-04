@@ -2,6 +2,7 @@
 // runs step by step. It follows the flow exactly, so it shows the path a real
 // call takes; the live agent adds the natural conversation around it.
 
+import { stripSpeechTags } from "./speech-tags";
 import { conditionHolds } from "./automation";
 import { fill } from "./variables";
 import { ACTION_LABELS } from "./action-labels";
@@ -29,7 +30,7 @@ export interface PracticeContext {
 
 export function startPractice(flow: Pick<Flow, "greeting" | "steps">, ctx: PracticeContext): PracticeState {
   const values = { ...ctx.contactFields, agent: ctx.agentName, business: ctx.business };
-  const greeting: PracticeLine = { who: "agent", text: fill(flow.greeting, values) };
+  const greeting: PracticeLine = { who: "agent", text: stripSpeechTags(fill(flow.greeting, values)) };
   return run({ queue: [...flow.steps], values, lines: [greeting], waitingFor: null, outcome: null, currentId: null });
 }
 
@@ -47,15 +48,15 @@ function run(state: PracticeState): PracticeState {
   const values = state.values;
   while (queue.length > 0) {
     const step = queue.shift() as Step;
-    if (step.kind === "say") lines.push({ who: "agent", text: fill(step.text, values) });
+    if (step.kind === "say") lines.push({ who: "agent", text: stripSpeechTags(fill(step.text, values)) });
     if (step.kind === "action") lines.push({ who: "system", text: `${ACTION_LABELS[step.action]}${step.detail ? `: ${step.detail}` : ""}` });
     if (step.kind === "branch") queue.unshift(...(conditionHolds(step.condition, values) ? step.yes : step.no));
     if (step.kind === "ask") {
-      lines.push({ who: "agent", text: fill(step.question, values) });
+      lines.push({ who: "agent", text: stripSpeechTags(fill(step.question, values)) });
       return { queue, values, lines, waitingFor: step, outcome: null, currentId: step.id };
     }
     if (step.kind === "end") {
-      lines.push({ who: "agent", text: fill(step.text, values) });
+      lines.push({ who: "agent", text: stripSpeechTags(fill(step.text, values)) });
       return { queue: [], values, lines, waitingFor: null, outcome: step.outcome || "done", currentId: step.id };
     }
   }

@@ -341,8 +341,8 @@ describe("the agent's voice", () => {
     expect(voiceSetup("el_danielle", 1)).toMatchObject({ provider: "elevenlabs", options: { voiceId: "TgnhEILA8UwUqIMi20rp", model: "eleven_v4_turbo" } });
     expect(voiceSetup("el_danielle", 1.15).options).toMatchObject({ model: "eleven_flash_v2_5", voiceSettings: { speed: 1.15 } });
   });
-  it("a Fish Audio voice goes to Fish with its id, the outreach agent's model and its speed", () => {
-    expect(voiceSetup("fish_hamza", 1.1)).toMatchObject({ provider: "fish", options: { voiceId: "7a3572d4ca954981a2d605d7b362dcfc", model: "s2.1-pro", speed: 1.1, sampleRate: 16000 } });
+  it("a Fish Audio voice goes to Fish with its id, S3 Pro (2026-12-04) and its speed", () => {
+    expect(voiceSetup("fish_hamza", 1.1)).toMatchObject({ provider: "fish", options: { voiceId: "7a3572d4ca954981a2d605d7b362dcfc", model: "s3-pro", speed: 1.1, sampleRate: 16000 } });
     expect(voiceSetup("fish_hamza", 0.5).options.speed).toBe(0.9);
   });
   it("older voices keep their sound; an unknown id gets the first voice", () => {
@@ -732,6 +732,29 @@ describe("the wrap-up knows whether a booking went through (2026-12-04: a refuse
   });
   it("an agent that doesn't book: nothing said about bookings", () => {
     expect(wrapUpPrompt(lines, cfg, [])).not.toMatch(/booking went through/i);
+  });
+});
+
+describe("delivery cues (Fish Audio S3 Pro only, owner 2026-12-04)", () => {
+  const { withoutCues } = require("../src/call");
+  const read = async (stream) => {
+    const out = [];
+    for await (const piece of stream) out.push(piece);
+    return out;
+  };
+  it("a stream loses its cues, even one split across pieces; the words and their spacing stay", async () => {
+    const pieces = ["[warm] Hi there, ", "it's Hannah. [li", "ght] Have you got ", "<emphasis>30 seconds</emphasis>?"];
+    const out = await read(withoutCues((async function* () { yield* pieces; })()));
+    expect(out.join("")).toBe(" Hi there, it's Hannah. Have you got 30 seconds?");
+  });
+  it("captions' timed pieces keep their timing, without the cues", async () => {
+    const out = await read(withoutCues((async function* () { yield { text: "[happy] Brilliant!", startTime: 1 }; })()));
+    expect(out[0]).toMatchObject({ text: " Brilliant!", startTime: 1 });
+  });
+  it("the transcript keeps the words only", () => {
+    const { call, reports } = makeCall();
+    call.onItem({ role: "assistant", textContent: "[happy] Brilliant! You're all booked. [warm] Thanks again!" });
+    expect(reports.find((e) => e.type === "line").line.text).toBe("Brilliant! You're all booked. Thanks again!");
   });
 });
 

@@ -22,6 +22,8 @@ import { ApiError, conflict, notFound, unprocessable } from "../../common/errors
 import { countryOfZone, dncSet, toE164 } from "@outreach/core/phone";
 import { callBackLabel, callBackTime, contactZone, zoneOfNumber } from "@outreach/core/dialing";
 import { readTimezone } from "@outreach/core/timezones";
+import { readsSpeechTags, withoutSpeechTags } from "@outreach/core/speech-tags";
+import { voiceById } from "@outreach/core/voices";
 import { ENV, type Env } from "../../config/env";
 import { SharedLine } from "../numbers/shared-line.service";
 import { WorkspaceData } from "../../common/workspace-data";
@@ -367,6 +369,8 @@ export class VoiceService {
     let draft = call.config as AgentDraft | undefined;
     if (!draft && call.agentVersionId) draft = (await this.versions.findById(call.agentVersionId).lean())?.config as AgentDraft | undefined;
     if (!draft) throw notFound("That agent");
+    // Delivery cues ([warm], <emphasis>…</emphasis>) are for Fish Audio's S3 Pro only: any other voice gets the lines without them.
+    if (!readsSpeechTags(voiceById(draft.agent.voiceId).provider)) draft = withoutSpeechTags(draft);
     const settings = await this.data.settings(ws);
     const business = businessOf(draft, settings.businessName) || "the business";
     const contact = call.contactId ? await this.contacts.findOne({ _id: call.contactId, workspaceId: ws }).lean() : null;

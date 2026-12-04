@@ -14,6 +14,8 @@
 //  - Say lines with the End line and end_call's goodbye are spoken by the code, and the call hangs up.
 // Not ported (audio only): screening, voicemail, phone-number fragments, silence nudges, language switching, wrap-up.
 
+import { readsSpeechTags, stripSpeechTags, withoutSpeechTags } from "@outreach/core/speech-tags";
+import { voiceById } from "@outreach/core/voices";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
@@ -327,7 +329,10 @@ class AgentSide {
     private readonly model: string,
     o: CallOptions,
   ) {
-    const { draft } = o;
+    // A voice that doesn't read delivery cues gets the lines without them, as a real call does (voice.service runtimeConfig).
+    const draft = readsSpeechTags(voiceById(o.draft.agent.voiceId).provider) ? o.draft : withoutSpeechTags(o.draft);
+    o = { ...o, draft };
+
     this.now = o.now ?? new Date();
     const zone = validZone(draft.timezone) || "UTC";
     const direction = o.scenario.direction ?? (draft.direction === "inbound" ? "inbound" : "outbound");
@@ -370,7 +375,8 @@ class AgentSide {
   speak(text: string) {
     const t = text.trim();
     if (!t) return;
-    this.lines.push({ who: "agent", text: t });
+    // The transcript (what the judge reads) has the words; the model's own history keeps any delivery cues, as on a call.
+    this.lines.push({ who: "agent", text: stripSpeechTags(t) });
     this.items.push({ type: "message", role: "assistant", text: t });
   }
 
@@ -627,7 +633,7 @@ class AgentSide {
       const text = res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("").trim();
       this.replyText = text;
       if (text) {
-        this.lines.push({ who: "agent", text });
+        this.lines.push({ who: "agent", text: stripSpeechTags(text) });
         this.items.push({ type: "message", role: "assistant", text });
       }
       const uses = res.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");

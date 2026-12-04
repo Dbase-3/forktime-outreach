@@ -19,6 +19,8 @@ const { classifyLine, whoAfterScreening } = require("./line-check");
 const { VOICE, TIMING, env, voiceSetup } = require("./config");
 const { listenFor } = require("@outreach/core/languages");
 const { flowIn, languagesOf } = require("@outreach/core/translate");
+const { readsSpeechTags, speechTagStripper, stripSpeechTags } = require("@outreach/core/speech-tags");
+const { voiceById } = require("@outreach/core/voices");
 const { switchDescription } = require("./switch-language");
 const { wrapUp, callBackOf } = require("./wrapup");
 const { asksForPhoneNumber, isIncompletePhoneReply } = require("./phone-input");
@@ -68,6 +70,20 @@ class PlatformAgent extends voice.Agent {
     if (!(await this.call.whileScreening(newMessage))) throw new voice.StopResponse();
     if (!this.call.acceptCallerTurn(newMessage)) throw new voice.StopResponse();
   }
+  /**
+   * The voice gets delivery cues only if it reads them (Fish Audio S3 Pro); any other voice gets the words alone, so
+   * an ElevenLabs voice never says "warm" out loud (owner 2026-12-04: "it should not mix with ElevenLabs").
+   */
+  async ttsNode(text, modelSettings) {
+    const provider = this.call && this.call.cfg ? voiceById(this.call.cfg.flow.agent.voiceId).provider : null;
+    return voice.Agent.default.ttsNode(this, readsSpeechTags(provider) ? text : withoutCues(text), modelSettings);
+  }
+
+  /** Captions show the words, never the cues. */
+  async transcriptionNode(text, modelSettings) {
+    return voice.Agent.default.transcriptionNode(this, withoutCues(text), modelSettings);
+  }
+
   /** Keeps what the model says in each reply, so `note` knows whether the next line was already said in it. */
   async llmNode(chatCtx, toolCtx, modelSettings) {
     // A tool call whose result isn't in the history yet (the reply it belongs to is still being spoken when the
@@ -124,6 +140,37 @@ function runAction(step, detail, test, connected = []) {
   if (test) return { line: `${what} (test call, nothing was really done)`, tag, tell: `Done: ${what}. Tell them it's done, in a few words.` };
   // Real integrations arrive in Phase 6; until then the team follows up.
   return { line: `${what} (for the team to do)`, tag, tell: `Noted for the team: ${what}. Tell them the team will confirm it shortly.` };
+}
+
+/**
+ * A text stream with delivery cues taken out as it flows (a cue split across pieces is held until it's whole).
+ * Pieces may be strings or timed strings ({ text, … }) on their way to captions. Pure apart from the stream.
+ */
+function withoutCues(source) {
+  const strip = speechTagStripper();
+  const iterable = source && typeof source[Symbol.asyncIterator] === "function" ? source : null;
+  const out = new ReadableStream({
+    async start(controller) {
+      try {
+        if (iterable) {
+          for await (const piece of iterable) {
+            if (typeof piece === "string") {
+              const t = strip.push(piece);
+              if (t) controller.enqueue(t);
+            } else if (piece && typeof piece.text === "string") {
+              controller.enqueue({ ...piece, text: strip.push(piece.text) });
+            } else controller.enqueue(piece);
+          }
+        }
+        const rest = strip.end();
+        if (rest) controller.enqueue(rest);
+        controller.close();
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+  });
+  return out;
 }
 
 class PlatformCall {
@@ -564,7 +611,9 @@ class PlatformCall {
 
   onItem(item) {
     const who = item && item.role === "assistant" ? "agent" : item && item.role === "user" ? "caller" : null;
-    const text = item && typeof item.textContent === "string" ? item.textContent.trim() : "";
+    // Delivery cues ([warm], <emphasis>) are for the voice only: the transcript has the words.
+    const raw = item && typeof item.textContent === "string" ? item.textContent.trim() : "";
+    const text = who === "agent" ? stripSpeechTags(raw) : raw;
     if (!who || !text) return;
     this.agentSpokeLast = who === "agent";
     if (who === "agent" && asksForPhoneNumber(text)) this.setAwaitingPhone(true);
@@ -982,4 +1031,4 @@ class PlatformCall {
   }
 }
 
-module.exports = { PlatformCall, PlatformAgent, runAction, settledItems };
+module.exports = { PlatformCall, PlatformAgent, runAction, settledItems, withoutCues };

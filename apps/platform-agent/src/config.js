@@ -18,8 +18,9 @@ const VOICE = {
     paced: { model: "eleven_flash_v2_5", voiceSettings: { stability: 0.6, similarity_boost: 0.75, style: 0.0, use_speaker_boost: false } },
     maxSpeed: 1.2,
   },
-  // Fish Audio's best-sounding model, with the outreach agent's settings (apps/agent/src/config.js).
-  fish: { model: "s2.1-pro", temperature: 0.6, topP: 0.7 },
+  // Fish Audio S3 Pro (owner 2026-12-04; released 2026-12-02): Fish's recommended model, best on pronunciation, faster
+  // to first audio than s2.1-pro, same price, and it reads [bracket] delivery cues and <emphasis>-style tags.
+  fish: { model: "s3-pro", temperature: 0.6, topP: 0.7 },
   // Claude 5 models refuse a temperature; older ones get the outreach agent's 0.4.
   llm: (() => {
     // Haiku 4.5 (owner 2026-11-27): Haiku 5.5 is slower on calls unless its thinking is turned down,

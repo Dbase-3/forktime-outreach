@@ -20,7 +20,7 @@ import { KnowledgeIndex } from "../../common/knowledge-index";
 import { LiveEvents } from "../../common/live-events";
 import { ApiError, conflict, notFound, unprocessable } from "../../common/errors";
 import { countryOfZone, dncSet, toE164 } from "@outreach/core/phone";
-import { callBackLabel, callBackTime, zoneOfNumber } from "@outreach/core/dialing";
+import { callBackLabel, callBackTime, contactZone, zoneOfNumber } from "@outreach/core/dialing";
 import { readTimezone } from "@outreach/core/timezones";
 import { ENV, type Env } from "../../config/env";
 import { SharedLine } from "../numbers/shared-line.service";
@@ -83,6 +83,22 @@ const Event = z.discriminatedUnion("type", [
 export const EventsBody = z.object({ events: z.array(Event).min(1).max(200) });
 
 const roomOf = (callId: string) => `pf-${callId}`;
+/**
+ * The clock a call talks in ("today", the coming days, free times, the booked time): on a call we placed, the
+ * person's own (their contact's time zone, else their number's: core contactZone), else the agent's; on a call to
+ * us, the agent's (a business taking calls talks in its own hours).
+ */
+export function meetingZone(
+  call: { direction?: string | null; toNumber?: string | null; fromNumber?: string | null },
+  draft: { timezone?: string } | undefined,
+  settings: { timezone: string },
+  contactTimezone?: string | null,
+): string {
+  const agentZone = validZone(draft?.timezone) || validZone(settings.timezone) || "UTC";
+  if (call.direction !== "outbound") return agentZone;
+  return contactZone({ timezone: contactTimezone, phoneE164: theirNumber(call) }, agentZone).zone ?? agentZone;
+}
+
 /** A test call this old whose room is gone was left live by a call agent that stopped. */
 const DEAD_AFTER_MS = 45_000;
 /** After End is pressed, how long the agent has to file the call before the API does. */
@@ -355,7 +371,9 @@ export class VoiceService {
     const business = businessOf(draft, settings.businessName) || "the business";
     const contact = call.contactId ? await this.contacts.findOne({ _id: call.contactId, workspaceId: ws }).lean() : null;
     const person = contact ? contactOut(contact) : null;
-    const zone = validZone(draft.timezone) || validZone(settings.timezone) || "UTC";
+    // "Today", the list of coming days and booking times: in the person's own zone on calls we place (owner
+    // 2026-12-04: Walletly owners in Toronto and Copenhagen were offered Sydney times), the agent's on calls to us.
+    const zone = meetingZone(call, draft, settings, contact?.timezone);
     // A caller to our number is matched by caller ID only, which can be faked: their stored email, fields and
     // earlier answers aren't handed to the model, so it can't read someone else's details out (review 2026-12-02).
     // Their name stays (the welcome may use it). Calls we placed reached the number we chose: those keep it all.
@@ -659,16 +677,18 @@ export class VoiceService {
     if (!draft && call.agentVersionId) draft = (await this.versions.findById(call.agentVersionId).lean())?.config as AgentDraft | undefined;
     if (!draft) throw notFound("That agent");
     const settings = await this.data.settings(call.workspaceId);
-    const timeZone = validZone(draft.timezone) || validZone(settings.timezone) || "UTC";
+    const contact = call.contactId ? await this.contacts.findOne({ _id: call.contactId, workspaceId: call.workspaceId }, { timezone: 1 }).lean() : null;
+    const agentZone = validZone(draft.timezone) || validZone(settings.timezone) || "UTC";
+    const timeZone = meetingZone(call, draft, settings, contact?.timezone);
     const provider = bookingCalendarOf(draft, await this.data.connected(call.workspaceId));
     const cal = provider ? await this.connections.calendar(call.workspaceId, provider) : null;
-    return { call, timeZone, cal };
+    return { call, timeZone, theirs: timeZone !== agentZone, cal };
   }
 
   /** Free times from a day on (default today), in words with the exact values to book. Never throws for a provider problem: the model gets a sentence. */
   async freeTimes(callId: Types.ObjectId, body: unknown): Promise<{ text: string }> {
     const { from, days } = parse(z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), days: z.number().int().min(1).max(14).default(7) }), body ?? {});
-    const { timeZone, cal } = await this.bookingContext(callId);
+    const { timeZone, theirs, cal } = await this.bookingContext(callId);
     if (!cal) return { text: "The calendar isn't connected. Say the team will confirm a time with them." };
     const today = dateIn(timeZone);
     const start = from && from > today ? from : today;
@@ -677,7 +697,11 @@ export class VoiceService {
       // Nothing that week: look one more fortnight ahead before saying so.
       if (!starts.length && !from) starts = await cal.client.slots(cal.eventType.id, addDays(start, days), addDays(start, days + 13), timeZone);
       const text = describeSlots(starts.filter((s) => Date.parse(s) > Date.now()), timeZone);
-      return { text: text ? `Free times in ${zoneName(timeZone)} time (${cal.eventType.minutes} minutes each), with the value to book each one in brackets:\n${text}\nIf they might be in another time zone, say the times are ${zoneName(timeZone)} time.` : `No free times from ${start} for a few weeks. Ask which other day suits them, or say the team will be in touch.` };
+      const where = theirs
+        ? `Free times in their own time zone (${zoneName(timeZone)}), so they're their local times: say them as "your time"`
+        : `Free times in ${zoneName(timeZone)} time`;
+      const zoneNote = theirs ? "" : `\nIf they might be in another time zone, say the times are ${zoneName(timeZone)} time.`;
+      return { text: text ? `${where} (${cal.eventType.minutes} minutes each), with the value to book each one in brackets:\n${text}${zoneNote}` : `No free times from ${start} for a few weeks. Ask which other day suits them, or say the team will be in touch.` };
     } catch (err) {
       this.log.warn(`free times failed for call ${String(callId)}: ${err instanceof Error ? err.message : err}`);
       return { text: "The calendar can't be checked right now. Say the team will confirm a time with them." };

@@ -89,6 +89,17 @@ const signedPost = (path: string, body: object) => {
 };
 
 /** A workspace whose first agent has a Book step on Cal.com, and a live call on it. */
+/** An outbound test call to a contact (their own time zone set), on the same Sydney agent. */
+async function outboundBookingCall(contactZone: string | null) {
+  const made = await bookingCall(true);
+  const calls: Model<{ workspaceId: Types.ObjectId }> = app.get(getModelToken("Call"));
+  const call = (await calls.findById(made.callId).lean())!;
+  const contacts: Model<unknown> = app.get(getModelToken("Contact"));
+  const contact = (await contacts.create({ workspaceId: call.workspaceId, name: "Tom Hill", phone: "+61400111333", phoneE164: "+61400111333", groups: [], fields: {}, timezone: contactZone })) as unknown as { _id: Types.ObjectId };
+  await calls.updateOne({ _id: new Types.ObjectId(made.callId) }, { $set: { direction: "outbound", toNumber: "+61400111333", contactId: contact._id }, $unset: { fromNumber: 1 } });
+  return made;
+}
+
 async function bookingCall(connect: boolean) {
   const { agent, ws, id } = await withWorkspace(app, `cal${Math.random()}@example.com`, { sample: true, name: "Bright Smile" });
   if (connect) await agent.put(`${ws}/integrations/calcom`).send({ apiKey: "cal_live_good" }).expect(200);
@@ -185,6 +196,29 @@ describe("booking during a call", () => {
     const call = await app.get(getModelToken("Call")).findById(callId).lean();
     expect(call.transcript.at(-1)).toMatchObject({ who: "action", text: expect.stringMatching(/^Not booked: Cal\.com's "Intro call" asks for "Company size"/) });
     questions = [];
+  });
+
+  it("on a call we place, free times and the booking are in the person's own time zone (owner 2026-12-04)", async () => {
+    const { callId } = await outboundBookingCall("America/Toronto");
+    const times = await signedPost(`/runtime/calls/${callId}/calendar/times`, {}).expect(200);
+    expect(seen.slots.at(-1)!.get("timeZone")).toBe("America/Toronto");
+    expect(times.body.text).toMatch(/^Free times in their own time zone \(Toronto\).*"your time"/);
+    expect(times.body.text).not.toMatch(/say the times are/);
+    const start = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10) + "T09:00:00.000+11:00";
+    const booked = await signedPost(`/runtime/calls/${callId}/calendar/book`, { start, name: "Tom Hill" }).expect(200);
+    expect(booked.body.ok).toBe(true);
+    expect(seen.bookings.at(-1)).toMatchObject({ attendee: { name: "Tom Hill", timeZone: "America/Toronto" } });
+    expect(booked.body.when).toMatch(/ at 5 pm$/); // 9 am Sydney (+11) = 5 pm the day before in Toronto (-5)
+  });
+
+  it("with no time zone and a number that doesn't pin one, or on a call to the business, it stays on the agent's clock", async () => {
+    const { callId } = await outboundBookingCall(null); // an Australian mobile: no single zone
+    const times = await signedPost(`/runtime/calls/${callId}/calendar/times`, {}).expect(200);
+    expect(seen.slots.at(-1)!.get("timeZone")).toBe("Australia/Sydney");
+    expect(times.body.text).toMatch(/^Free times in Sydney time/);
+    const inbound = await bookingCall(true);
+    await signedPost(`/runtime/calls/${inbound.callId}/calendar/times`, {}).expect(200);
+    expect(seen.slots.at(-1)!.get("timeZone")).toBe("Australia/Sydney");
   });
 
   it("when the event type needs an email, the model is told to ask for one", async () => {

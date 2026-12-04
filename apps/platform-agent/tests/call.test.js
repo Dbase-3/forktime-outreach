@@ -408,8 +408,8 @@ describe("call screening and voicemail messages (owner 2026-12-01)", () => {
     call.filed = { outcome: "booked", summary: "Booked." };
     call.whoNow = async () => "person";
     await call.screenFirstTurn({ textContent: apple });
-    expect(await call.whileScreening({ textContent: "Hi, yes, this is Sam." })).toBe(true); // they read the welcome: an ordinary turn
-    expect(await call.whileScreening({ textContent: "Sure, go on." })).toBe(true); // and after it
+    expect(await call.whileScreening({ textContent: "Hi, yes, this is Sam." })).toBe(false); // picking up: the code says the welcome to them
+    expect(await call.whileScreening({ textContent: "Sure, go on." })).toBe(true); // then ordinary turns
     await call.closeCall("caller_hung_up");
     expect(reports.find((e) => e.type === "ended")).toMatchObject({ endReason: "caller_hung_up", outcome: "booked" });
   });
@@ -453,7 +453,7 @@ describe("after call screening: wait for the person (Aadeel's call, 2026-12-01; 
     expect(parseAfterScreening("")).toBe("person");
   });
 
-  it("the assistant's 'please stay on the line' isn't answered; the person, who read the welcome, gets an ordinary reply", async () => {
+  it("the assistant's 'please stay on the line' isn't answered; the person picking up hears the welcome", async () => {
     const { call, reports } = phoneCall();
     await call.screenFirstTurn({ textContent: apple });
     call.whoNow = async () => "assistant";
@@ -463,10 +463,11 @@ describe("after call screening: wait for the person (Aadeel's call, 2026-12-01; 
     await call.onSilence(); // waiting quietly: no "are you still there?"
     expect(call.session.replies.filter((r) => /still there/i.test(r.instructions || ""))).toEqual([]);
     call.whoNow = async () => "person";
-    expect(await call.whileScreening({ textContent: "Hello." })).toBe(true); // the model answers it, with the welcome in its history
+    expect(await call.whileScreening({ textContent: "Hello." })).toBe(false); // picking up: they hear the welcome themselves
     await new Promise((r) => setTimeout(r, 10));
-    expect(call.session.said).toEqual(["Hi Aadeel, this is Jasmine, an AI assistant. This call is recorded."]); // once, to the screening
-    expect(reports.filter((e) => e.type === "line").map((e) => e.line.text)).toEqual([apple, "Thanks. Please stay on the line."]);
+    const welcome = "Hi Aadeel, this is Jasmine, an AI assistant. This call is recorded.";
+    expect(call.session.said).toEqual([welcome, welcome]); // to the screening, then to the person
+    expect(reports.filter((e) => e.type === "line").map((e) => e.line.text)).toEqual([apple, "Thanks. Please stay on the line.", "Hello."]);
   });
 
   it("nobody comes on: three quiet spells end it as not reached", async () => {

@@ -43,9 +43,9 @@ Now we hear:
 "${heard}"
 
 Who said this? Answer with exactly one word:
-assistant - the call-screening assistant again (thanking us, asking us to wait or stay on the line, saying the person is unavailable)
-answer - the person, who has picked up and is already answering or reacting to what we said (like "sure, go ahead", "yes", "not interested", "what's it about?")
-person - the person, who has just picked up and only greets or asks who's calling (like "hello?", "who is this?", saying their name)
+assistant - the call-screening assistant again, not the person: thanking us, asking us to wait or stay on the line, saying the person is unavailable (like "Thanks. Please stay on the line.", "Hold on while I see if this person is available.")
+answer - the person, who has picked up and clearly answers the question we asked (like "sure, go ahead", "yes, I've got a minute", "not interested, thanks", "no, I'm busy")
+person - the person, who has just picked up: a greeting, an "okay" or "yeah?", asking who's calling or what it's about, saying their name (like "hello?", "okay", "yeah?", "who is this?", "this is Sam")
 If you are not sure, answer person.`;
 }
 

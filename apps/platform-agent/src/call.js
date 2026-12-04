@@ -260,11 +260,18 @@ class PlatformCall {
     }
     this.screening.waiting = false;
     this.silences = 0;
-    // They've read the welcome on their screen (it was said to the screening assistant), so whatever they say now,
-    // "Sure, go ahead" or "Hi, sorry, who was it?", is an ordinary turn the model answers: no welcome again
-    // (owner 2026-12-04: it was said three times, and he said "Yes, go ahead, I said").
-    this.log.log(`[Call] the person picked up after call screening${who === "answer" ? ", answering" : ""}`);
-    return true;
+    if (who === "answer") {
+      // They read the welcome on their screen and clearly answered its question ("Sure, go ahead"): carry on, no
+      // welcome again (owner 2026-12-04: it was said three times, and he said "Yes, go ahead, I said").
+      this.log.log("[Call] the person picked up after call screening, answering");
+      return true;
+    }
+    // Picking up ("Hello?", "Okay.", "Who's this?"): they hear the welcome themselves (owner 2026-12-04, the next
+    // day: "Okay." was taken as a yes and the offer started, so the person never heard the welcome).
+    this.onItem({ role: "user", textContent: text });
+    this.log.log("[Call] the person picked up after call screening");
+    this.session.say(this.cfg.greeting, { allowInterruptions: true, addToChatCtx: true });
+    return false;
   }
 
   /**

@@ -1,21 +1,21 @@
 "use client";
 
 // Before an agent is built (owner 2026-12-05: "the opening lines, the hook, the ending statement… that's the thing that
-// gets the attention"): two steps in one sheet. First how the call opens, then how it ends (when it goes well, and when
+// gets the attention"): two steps, shown in the same window the owner started in (owner 2026-12-05: a drawer after the
+// "What should this agent do?" window "breaks the visual connection"). First how the call opens, then how it ends (when it goes well, and when
 // they say no thanks). Each offers three lines in different styles, one recommended with why; any can be heard in a
 // voice, edited, or changed with Shorter / Warmer / More direct. "Pick for me" takes the recommended ones. The build
 // then keeps the picked lines word for word.
 
 import clsx from "clsx";
 import { ArrowLeft, Check, Loader2, Pause, Pencil, Play, Sparkles, Wand2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { LINE_TWEAKS, sampleLine, speakingSeconds, type ChosenLinesT, type LineKind, type LineOptionT, type LineTweak } from "@outreach/core/call-lines";
 import { DEFAULT_AGENT } from "@outreach/core/templates";
 import { voiceById, voiceFor } from "@outreach/core/voices";
 import { sayLine, suggestLines, tweakLine, type LineSuggestions, type LinesSource } from "@/lib/actions";
 import { ApiError } from "@/lib/api";
 import { useApp } from "@/lib/store";
-import { Sheet } from "../ui";
 
 type Picks = Record<LineKind, number>;
 type Texts = Record<LineKind, string[]>;
@@ -28,15 +28,24 @@ const WAIT_STEPS = [
   { at: 7500, label: "Checking every line against our call rules" },
 ];
 
-export function LinePicker({
-  open,
+/** The picker's parts (title, description, body, footer) for the window it's shown in. */
+export interface LinePickerView {
+  title: string;
+  description: string;
+  body: ReactNode;
+  footer: ReactNode;
+}
+
+export function useLinePicker({
+  active,
   source,
   brief,
   onClose,
   onBack,
   onDone,
 }: {
-  open: boolean;
+  /** Shown now: suggestions are written when it becomes active. */
+  active: boolean;
   /** What the agent is written from. */
   source: LinesSource | null;
   /** What it does, in words, for Shorter / Warmer / More direct (a description, or a document's text). */
@@ -65,7 +74,7 @@ export function LinePicker({
   const agentName = DEFAULT_AGENT.name;
 
   useEffect(() => {
-    if (!open || !source) return;
+    if (!active || !source) return;
     let live = true;
     setData(null);
     setProblem(null);
@@ -88,12 +97,12 @@ export function LinePicker({
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per opening (or Try again)
-  }, [open, source, tries]);
+  }, [active, source, tries]);
 
   useEffect(() => {
-    if (!open) player.stop();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- stop playing when the sheet closes
-  }, [open]);
+    if (!active) player.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- stop playing when it's left
+  }, [active]);
 
   const chosen = (over?: Partial<Picks>): ChosenLinesT => {
     const p = { ...picks, ...over };
@@ -262,8 +271,13 @@ export function LinePicker({
     </div>
   );
 
-  return (
-    <Sheet open={open} onClose={onClose} title={title} size="lg" footer={footer} titleExtra={data ? <span className="text-xs text-fg-3">Step {step === "opening" ? 1 : 2} of 2</span> : undefined}>
+  const description = !data
+    ? "A few seconds: three ways to open the call and two ways to end it."
+    : step === "opening"
+      ? `Step 1 of 2. ${inbound ? "The first thing callers hear when the agent answers." : "The first few seconds decide whether they stay on the line."} Pick one, play it, or change it.`
+      : "Step 2 of 2. How the call ends: when it goes well, and when they say no thanks.";
+  const body = (
+    <>
       {!data ? (
         problem ? (
           <p className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-3 text-sm text-rose-700 dark:text-rose-300" role="alert">{problem}</p>
@@ -271,12 +285,7 @@ export function LinePicker({
           <Waiting />
         )
       ) : step === "opening" ? (
-        <div className="space-y-4">
-          <p className="text-sm leading-relaxed text-fg-2">
-            {inbound ? "The first thing callers hear when the agent answers. Pick one, play it, or change it." : "The first few seconds decide whether they stay on the line. Pick the opening that sounds most like you: play it, edit it, or ask for a change."}
-          </p>
-          {list("openings", data.openings, data.recommended.opening, "Openings")}
-        </div>
+        list("openings", data.openings, data.recommended.opening, "Openings")
       ) : (
         <div className="space-y-6">
           <section className="space-y-2.5">
@@ -296,8 +305,9 @@ export function LinePicker({
         </div>
       )}
       {data && problem && <p className="mt-4 text-sm text-rose-700 dark:text-rose-400" role="alert">{problem}</p>}
-    </Sheet>
+    </>
   );
+  return { title, description, body, footer } satisfies LinePickerView;
 }
 
 /** The wait: what's happening now, and three cards taking shape. */

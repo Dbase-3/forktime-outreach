@@ -18,7 +18,7 @@ import type { ChosenLinesT } from "@outreach/core/call-lines";
 import { createAgent, keepLinesFor } from "@/lib/actions";
 import { useApp } from "@/lib/store";
 import { Modal } from "../ui";
-import { LinePicker } from "./line-picker";
+import { useLinePicker } from "./line-picker";
 
 /** What an agent can do, as people would ask for it. Shown typing in the empty box and as one-click starts. */
 export const EXAMPLE_BRIEFS = [
@@ -74,20 +74,29 @@ export function CreateAgentModal({ open, onClose, onDocument }: { open: boolean;
   };
   const ready = brief.trim().length >= MIN_BRIEF;
 
+  // After Build, the same window shows the opening and closing picker (owner 2026-12-05: one window, not a drawer).
+  const picker = useLinePicker({
+    active: open && picking !== null,
+    source: picking,
+    brief: picking?.brief ?? "",
+    onClose,
+    onBack: () => setPicking(null),
+    onDone: async (lines) => {
+      await start("build", lines);
+    },
+  });
+
+  if (picking) {
+    return (
+      <Modal open={open} onClose={onClose} title={picker.title} description={picker.description} footer={picker.footer} wide>
+        {picker.body}
+      </Modal>
+    );
+  }
+
   return (
-    <>
-    <LinePicker
-      open={open && picking !== null}
-      source={picking}
-      brief={picking?.brief ?? ""}
-      onClose={onClose}
-      onBack={() => setPicking(null)}
-      onDone={async (lines) => {
-        await start("build", lines);
-      }}
-    />
     <Modal
-      open={open && picking === null}
+      open={open}
       onClose={onClose}
       title="What should this agent do?"
       description="Describe it in a sentence or two and AI builds it. Or skip and build it yourself."
@@ -169,7 +178,6 @@ export function CreateAgentModal({ open, onClose, onDocument }: { open: boolean;
         {error && <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{error}</p>}
       </form>
     </Modal>
-    </>
   );
 }
 

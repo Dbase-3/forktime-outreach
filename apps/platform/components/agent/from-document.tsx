@@ -17,7 +17,7 @@ import { buildFromDocument, type DocumentInput } from "@/lib/actions";
 import { DOCUMENT_MIN_CHARS, DOCUMENT_TYPES, fileProblem, textProblem } from "@/lib/agent-build";
 import { useBilling } from "../billing";
 import { Segmented, Sheet } from "../ui";
-import { LinePicker } from "./line-picker";
+import { useLinePicker } from "./line-picker";
 
 type Mode = "file" | "text";
 
@@ -73,18 +73,27 @@ export function FromDocumentSheet({ open, onClose, startText }: { open: boolean;
 
   const free = billing && onFreePlan(billing) && billing.free ? Math.max(0, FREE_PLAN.aiUses - billing.free.aiUsed) : null;
 
+  // After Build, this same window shows the opening and closing picker (owner 2026-12-05: one window, not another).
+  const picker = useLinePicker({
+    active: open && picking !== null,
+    source: picking,
+    brief: picking && "text" in picking ? picking.text : (file?.name ?? ""),
+    onClose,
+    onBack: () => setPicking(null),
+    onDone: build,
+  });
+  if (picking) {
+    return (
+      <Sheet open={open} onClose={onClose} title={picker.title} size="lg" footer={picker.footer}>
+        <p className="mb-4 text-sm leading-relaxed text-fg-2">{picker.description}</p>
+        {picker.body}
+      </Sheet>
+    );
+  }
+
   return (
-    <>
-    <LinePicker
-      open={open && picking !== null}
-      source={picking}
-      brief={picking && "text" in picking ? picking.text : (file?.name ?? "")}
-      onClose={onClose}
-      onBack={() => setPicking(null)}
-      onDone={build}
-    />
     <Sheet
-      open={open && picking === null}
+      open={open}
       onClose={onClose}
       title="Start from a document"
       size="lg"
@@ -186,6 +195,5 @@ export function FromDocumentSheet({ open, onClose, startText }: { open: boolean;
         </div>
       </div>
     </Sheet>
-    </>
   );
 }

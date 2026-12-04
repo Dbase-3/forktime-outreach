@@ -302,7 +302,15 @@ class PlatformCall {
     if (this.ended) return; // the call is over: nothing more to schedule
     const t = setTimeout(() => {
       this.timers.delete(t);
-      fn();
+      if (this.ended) return;
+      try {
+        // A timer that fires as the session is closing (the welcome after a crash elsewhere) mustn't throw:
+        // "AgentSession is closing, cannot use say()" killed a test call's process (2026-12-04).
+        const out = fn();
+        if (out && typeof out.catch === "function") out.catch((err) => this.log.warn(`[Call] timer: ${err.message}`));
+      } catch (err) {
+        this.log.warn(`[Call] timer: ${err.message}`);
+      }
     }, ms);
     this.timers.add(t);
   }

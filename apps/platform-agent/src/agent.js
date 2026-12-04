@@ -110,6 +110,20 @@ async function fileNoShow({ ctx, api, phone, log = console }) {
   }
 }
 
+/** Errors no code of ours caught, during one call: logged; after STRAY_LIMIT of them the call is filed and ended. */
+const STRAY_LIMIT = 5;
+function strayErrorHandler({ callId, call, ctx, log = console }) {
+  let count = 0;
+  return (err) => {
+    count += 1;
+    log.error(`[Platform] call ${callId}: stray error ${count} (${(err && err.message) || err})`);
+    if (count < STRAY_LIMIT || call.ended) return;
+    Promise.resolve(call.finalize(call.closedReason("error")))
+      .catch(() => undefined)
+      .finally(() => ctx.shutdown("too many errors"));
+  };
+}
+
 const agent = defineAgent({
   prewarm: async (proc) => {
     proc.userData.vad = await silero.VAD.load(VOICE.vad);
@@ -167,6 +181,16 @@ const agent = defineAgent({
       return;
     }
     const call = new PlatformCall({ ctx, api, cfg, vad: ctx.proc.userData.vad });
+    // A stray error from inside a plugin (Fish Audio's socket delivering to a stream that had closed: "Queue is
+    // closed", 2026-12-04, on call screening) killed the call's process, so the call was never filed and stayed
+    // "live", blocking the next test call. It's logged and the call carries on; a run of them ends the call properly.
+    const stray = strayErrorHandler({ callId, call, ctx });
+    process.on("uncaughtException", stray);
+    process.on("unhandledRejection", stray);
+    ctx.addShutdownCallback(async () => {
+      process.off("uncaughtException", stray);
+      process.off("unhandledRejection", stray);
+    });
     // The room went (the owner pressed End, the phone network dropped it): an answered call was hung up, not "failed".
     ctx.addShutdownCallback(async () => {
       await call.finalize(call.closedReason("gone")).catch(() => undefined);
@@ -188,6 +212,8 @@ module.exports.setupWithRetry = setupWithRetry;
 module.exports.giveUpOnSetup = giveUpOnSetup;
 module.exports.participantOrNothing = participantOrNothing;
 module.exports.fileNoShow = fileNoShow;
+module.exports.strayErrorHandler = strayErrorHandler;
+module.exports.STRAY_LIMIT = STRAY_LIMIT;
 
 // Run as a worker only when started directly; tests load this file for its helpers.
 if (require.main === module) {

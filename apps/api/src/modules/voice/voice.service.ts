@@ -83,6 +83,10 @@ const Event = z.discriminatedUnion("type", [
 export const EventsBody = z.object({ events: z.array(Event).min(1).max(200) });
 
 const roomOf = (callId: string) => `pf-${callId}`;
+/** A test call this old whose room is gone was left live by a call agent that stopped. */
+const DEAD_AFTER_MS = 45_000;
+/** After End is pressed, how long the agent has to file the call before the API does. */
+const HANG_UP_GRACE_MS = 20_000;
 
 /** The other side's number on a phone call: the number dialled when we call out, the caller's when they call in. */
 export const theirNumber = (call: { direction?: string | null; fromNumber?: string | null; toNumber?: string | null }) => (call.direction === "outbound" ? call.toNumber : call.fromNumber) ?? null;
@@ -136,6 +140,7 @@ export class VoiceService {
     const risky = riskyDestination(to);
     if (risky) throw unprocessable(risky);
     if (dncSet(settings.doNotCall ?? [], countryOfZone(settings.timezone)).has(to)) throw unprocessable("That number is on your do-not-call list.");
+    await this.closeDeadTestCalls(ws);
     const recent = { live: true, toNumber: { $exists: true }, startedAt: { $gte: new Date(Date.now() - 15 * 60_000) } };
     // One test phone call per workspace (a running campaign's calls don't block it); the line's limit counts every call.
     if (await this.calls.exists({ ...recent, workspaceId: ws, test: true })) throw conflict("A phone call is going already. End it first.");
@@ -274,6 +279,7 @@ export class VoiceService {
     const left = await this.billing.testSecondsLeft(ws);
     const agent = await this.agents.findOne({ _id: agentId, workspaceId: ws, deletedAt: null }).lean();
     if (!agent) throw notFound("That agent");
+    await this.closeDeadTestCalls(ws);
     const busy = await this.calls.countDocuments({ workspaceId: ws, test: true, live: true, startedAt: { $gte: new Date(Date.now() - 15 * 60_000) } });
     if (busy >= (left === null ? 3 : 1)) throw conflict(left === null ? "Three test calls are going already. End one first." : "A test call is going already. End it first.");
     const contact = contactId && Types.ObjectId.isValid(contactId) ? await this.contacts.findOne({ _id: new Types.ObjectId(contactId), workspaceId: ws, deletedAt: null }, { _id: 1 }).lean() : null;
@@ -305,7 +311,36 @@ export class VoiceService {
     const c = await this.calls.findOne({ _id: callId, workspaceId: ws }, { _id: 1, test: 1 }).lean();
     if (!c) throw notFound("That call");
     await this.livekit.closeRoom(roomOf(String(callId)));
+    // The agent files the call when its room closes. If it can't (it stopped), the call is closed here, so a
+    // stuck "live" call never blocks the next one (owner 2026-12-04, after two crashed test calls).
+    if (c.test) setTimeout(() => void this.closeDead(callId, "Ended, and the call agent didn't file it").catch(() => undefined), HANG_UP_GRACE_MS);
     return { ok: true };
+  }
+
+  /**
+   * Test calls marked live whose room is gone: the call agent stopped without filing them (a crash). They'd hold
+   * "a test call is going already" for 15 minutes; checked before a new test or phone call starts, and closed.
+   */
+  async closeDeadTestCalls(ws: Types.ObjectId): Promise<number> {
+    const stale = await this.calls.find({ workspaceId: ws, test: true, live: true, startedAt: { $lte: new Date(Date.now() - DEAD_AFTER_MS) } }, { _id: 1 }).limit(10).lean();
+    if (!stale.length) return 0;
+    const alive = await this.livekit.roomsAlive(stale.map((c) => roomOf(String(c._id))));
+    if (!alive) return 0; // LiveKit can't say: leave them
+    let closed = 0;
+    for (const c of stale) if (!alive.has(roomOf(String(c._id))) && (await this.closeDead(c._id, "The call agent stopped without ending the call"))) closed++;
+    return closed;
+  }
+
+  /** Files a still-live call as failed, through the same path the agent's "ended" takes. False if it had ended. */
+  private async closeDead(callId: Types.ObjectId, why: string): Promise<boolean> {
+    if (!(await this.calls.exists({ _id: callId, live: true }))) return false;
+    this.log.warn(`call ${String(callId)}: ${why}; closed`);
+    try {
+      await this.applyEvents(callId, { events: [{ type: "line", line: { who: "action", text: why } }, { type: "ended", outcome: "other", summary: `${why}, so it was closed.`, endReason: "failed", durationSec: 0 }] });
+      return true;
+    } catch {
+      return false; // it ended meanwhile
+    }
   }
 
   /** Everything the agent needs for one call (it asks once, at the start). */

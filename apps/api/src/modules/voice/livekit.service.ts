@@ -65,6 +65,17 @@ export class LiveKitService {
     return { url: c.url, token: await at.toJwt() };
   }
 
+  /** Which of these rooms still exist; null when LiveKit can't be asked (then nothing is taken as gone). */
+  async roomsAlive(rooms: string[]): Promise<Set<string> | null> {
+    if (!rooms.length) return new Set();
+    const c = this.creds();
+    try {
+      return new Set((await new RoomServiceClient(c.host, c.key, c.secret).listRooms(rooms)).map((r) => r.name));
+    } catch {
+      return null;
+    }
+  }
+
   async closeRoom(room: string): Promise<void> {
     const c = this.creds();
     await new RoomServiceClient(c.host, c.key, c.secret).deleteRoom(room).catch(() => undefined);

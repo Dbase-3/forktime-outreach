@@ -386,3 +386,20 @@ describe("R12: the model doesn't answer", () => {
     expect(call.sideModel()).toEqual({ id: "side" });
   });
 });
+
+describe("a stray error doesn't kill the call (2026-12-04: Fish Audio's \"Queue is closed\" on call screening left two test calls live)", () => {
+  const { strayErrorHandler, STRAY_LIMIT } = require("../src/agent");
+  it("is logged and the call carries on; a run of them files the call and ends it", async () => {
+    const finalized = [];
+    const shut = [];
+    const call = { ended: false, closedReason: (r) => `reason:${r}`, finalize: async (r) => void finalized.push(r) };
+    const handler = strayErrorHandler({ callId: "c1", call, ctx: { shutdown: (why) => shut.push(why) }, log: { error: () => undefined } });
+    for (let i = 1; i < STRAY_LIMIT; i++) handler(new Error("Queue is closed"));
+    expect(finalized).toEqual([]);
+    handler(new Error("Queue is closed"));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(finalized).toEqual(["reason:error"]);
+    expect(shut).toEqual(["too many errors"]);
+  });
+});
+

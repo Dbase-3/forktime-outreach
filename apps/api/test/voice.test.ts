@@ -4,6 +4,8 @@ import { Types, type Model } from "mongoose";
 import request from "supertest";
 import { signRuntime } from "../src/common/runtime-signature";
 import { startApp, withWorkspace } from "./helpers";
+import { VoiceService } from "../src/modules/voice/voice.service";
+import { LiveKitService } from "../src/modules/voice/livekit.service";
 
 const KEY = "k".repeat(40);
 let app: INestApplication;
@@ -126,3 +128,30 @@ describe("the agent's door (/runtime)", () => {
     expect(JSON.stringify(figures)).not.toMatch(/zz_test_only/);
   });
 });
+
+describe("a test call left live by a call agent that stopped (2026-12-04: two crashed calls blocked the owner's next ones)", () => {
+  it("is closed as failed once its room is gone; a call whose room is still there, or that LiveKit can't vouch for, is left", async () => {
+    const { id } = await withWorkspace(app, `dead${Math.random()}@example.com`, { sample: true });
+    const ws = new Types.ObjectId(id);
+    const calls = app.get(getModelToken("Call")) as Model<Record<string, unknown>>;
+    const agentId = new Types.ObjectId();
+    const old = new Date(Date.now() - 2 * 60_000);
+    const [dead, alive, fresh] = await calls.create([
+      { workspaceId: ws, agentId, direction: "outbound", startedAt: old, live: true, test: true },
+      { workspaceId: ws, agentId, direction: "outbound", startedAt: old, live: true, test: true },
+      { workspaceId: ws, agentId, direction: "outbound", startedAt: new Date(), live: true, test: true },
+    ]);
+    const voice = app.get(VoiceService);
+    const livekit = app.get(LiveKitService);
+    const spy = jest.spyOn(livekit, "roomsAlive").mockResolvedValue(new Set([`pf-${String(alive._id)}`]));
+    expect(await voice.closeDeadTestCalls(ws)).toBe(1);
+    expect(await calls.findById(dead._id).lean()).toMatchObject({ live: false, endReason: "failed" });
+    expect((await calls.findById(alive._id).lean())!.live).toBe(true);
+    expect((await calls.findById(fresh._id).lean())!.live).toBe(true); // too new to judge
+    spy.mockResolvedValue(null); // LiveKit can't be asked: nothing is closed
+    await calls.updateOne({ _id: alive._id }, { $set: { startedAt: old } });
+    expect(await voice.closeDeadTestCalls(ws)).toBe(0);
+    spy.mockRestore();
+  });
+});
+

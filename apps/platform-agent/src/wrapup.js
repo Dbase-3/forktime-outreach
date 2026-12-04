@@ -10,7 +10,19 @@
 
 const { timeNow } = require("@outreach/core/call-instructions");
 
-function wrapUpPrompt(lines, cfg, fields) {
+/**
+ * What the calendar did, when the agent books (2026-12-04: Cal.com refused both tries, the agent had said "let me book
+ * that in for you", and the wrap-up filed the call as meeting_booked with "scheduled for Tuesday at 9 am"). The
+ * transcript only has words; this says what really happened.
+ */
+function bookingNote(booking) {
+  if (!booking) return "";
+  return booking.booked
+    ? `\nA booking went through on this call: ${booking.when || "a time was booked"}.`
+    : "\nNo booking went through on this call (the calendar took none), whatever was said about booking: the outcome must not be one that means something was booked, and the summary must not say a time was booked or scheduled.";
+}
+
+function wrapUpPrompt(lines, cfg, fields, booking = null) {
   const transcript = lines.map((l) => `${l.who === "agent" ? cfg.voice.name : "Them"}: ${l.text}`).join("\n");
   const wanted = fields.map((f) => `"${f.key}": ${f.description || f.label} (${f.type}), or null`).join(", ");
   return `Below is a phone call between ${cfg.voice.name}, the AI assistant for ${cfg.business}, and ${cfg.direction === "inbound" ? "a caller" : "a person they called"}. The call is over. It may have ended early, part-way through: file it as it stands.
@@ -19,7 +31,7 @@ ${transcript}
 
 Reply with one JSON object and nothing else, however little was said:
 {"outcome": one of ${JSON.stringify(cfg.outcomes)}, "summary": two short factual sentences about who they were and what happened, "data": {${wanted}}, "call_back": null, "do_not_call": false}
-Use only what was said. If they hung up before anything was settled, the outcome is "other".
+Use only what was said. If they hung up before anything was settled, the outcome is "other".${bookingNote(booking)}
 "do_not_call" is true only if they asked not to be called again, in any words (stop calling me, take me off your list, don't ring this number): they will never be called again. A plain "not interested" or "not now" is not that: false.
 If they asked to be called back, the outcome is "call_back_later", and if they said when, "call_back" is {"in_minutes": a number} for a length of time ("in an hour" = 60) or {"at": "YYYY-MM-DD HH:MM"} for a day or clock time, their time. ${timeNow(cfg.theirZone || cfg.zone || cfg.flow.timezone || "UTC")}`;
 }
@@ -60,10 +72,10 @@ function callBackOf(raw) {
 }
 
 /** Never throws; null when it can't. */
-async function wrapUp({ llmModel, lines, cfg, fields, ChatContext, timeoutMs = 12000, log = console }) {
+async function wrapUp({ llmModel, lines, cfg, fields, ChatContext, booking = null, timeoutMs = 12000, log = console }) {
   try {
     const chatCtx = ChatContext.empty();
-    chatCtx.addMessage({ role: "user", content: wrapUpPrompt(lines, cfg, fields) });
+    chatCtx.addMessage({ role: "user", content: wrapUpPrompt(lines, cfg, fields, booking) });
     const read = (async () => {
       let reply = "";
       for await (const chunk of llmModel.chat({ chatCtx })) reply += (chunk.delta && chunk.delta.content) || "";

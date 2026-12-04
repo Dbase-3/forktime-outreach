@@ -13,6 +13,8 @@ import { startApp, withWorkspace } from "./helpers";
 const seen: { slots: URLSearchParams[]; bookings: Record<string, unknown>[] } = { slots: [], bookings: [] };
 const VERSIONS: Record<string, string | undefined> = { "/v2/me": undefined, "/v2/event-types": "2024-06-14", "/v2/slots": "2024-09-04", "/v2/bookings": "2024-08-13" };
 const changes: { path: string; body: Record<string, unknown> }[] = [];
+// The event type's booking questions (GET /v2/event-types/11); tests change them.
+let questions: { slug: string; type?: string; label?: string; required: boolean; hidden?: boolean }[] = [];
 
 function fakeCalCom(): Server {
   return createServer(async (req: IncomingMessage, res) => {
@@ -21,6 +23,10 @@ function fakeCalCom(): Server {
     if (req.headers.authorization !== "Bearer cal_live_good") return send(401, { status: "error", error: { message: "Invalid API key" } });
     if (VERSIONS[url.pathname] && req.headers["cal-api-version"] !== VERSIONS[url.pathname]) return send(400, { status: "error", error: { message: "wrong version" } });
     if (url.pathname === "/v2/me") return send(200, { status: "success", data: { id: 1, email: "owner@clinic.test", username: "clinic", timeZone: "Australia/Sydney" } });
+    if (url.pathname === "/v2/event-types/11") {
+      if (req.headers["cal-api-version"] !== "2024-06-14") return send(400, { status: "error", error: { message: "wrong version" } });
+      return send(200, { status: "success", data: { id: 11, title: "Intro call", lengthInMinutes: 30, bookingFields: [{ slug: "name", required: true }, { slug: "email", required: true }, ...questions] } });
+    }
     if (url.pathname === "/v2/event-types")
       return send(200, { status: "success", data: [{ id: 11, title: "Intro call", lengthInMinutes: 30, hidden: false }, { id: 12, title: "Secret", lengthInMinutes: 15, hidden: true }] });
     if (url.pathname === "/v2/slots") {
@@ -51,6 +57,8 @@ function fakeCalCom(): Server {
       const body = JSON.parse(raw);
       seen.bookings.push(body);
       if (body.attendee.name === "Needs Email" && !body.attendee.email) return send(400, { status: "error", error: { message: "attendee email is required" } });
+      // Cal.com's own answer when a required booking question is left blank (seen on a production call, 2026-12-04).
+      for (const q of questions) if (q.required && !q.hidden && q.slug !== "rescheduleReason" && !body.bookingFieldsResponses?.[q.slug]) return send(400, { status: "error", error: { message: `responses - {${q.slug}}error_required_field, ` } });
       return send(201, { status: "success", data: { uid: "bk_1", start: body.start, status: "accepted" } });
     }
     send(404, { status: "error", error: { message: "not found" } });
@@ -154,6 +162,29 @@ describe("booking during a call", () => {
     expect(res.body).toMatchObject({ ok: true });
     expect(res.body.when).toMatch(/ at 9 am$/);
     expect(seen.bookings.at(-1)).toMatchObject({ eventTypeId: 11, start: new Date(start).toISOString(), attendee: { name: "Ann Lee", timeZone: "Australia/Sydney", phoneNumber: "+61400111222" }, metadata: { lisnaCallId: callId, test: "yes" } });
+  });
+
+  it("answers the event type's required title and notes questions (a required title refused every booking from a call)", async () => {
+    questions = [{ slug: "title", required: true }, { slug: "notes", required: true }, { slug: "rescheduleReason", required: true }];
+    const { callId } = await bookingCall(true);
+    const start = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10) + "T09:00:00.000+11:00";
+    const res = await signedPost(`/runtime/calls/${callId}/calendar/book`, { start, name: "Ann Lee" }).expect(200);
+    expect(res.body).toMatchObject({ ok: true });
+    expect(seen.bookings.at(-1)).toMatchObject({ bookingFieldsResponses: { title: "Intro call with Ann Lee", notes: expect.any(String) } });
+    questions = [];
+  });
+
+  it("a required question a call can't answer is a setup problem: no other times offered, and it's on the transcript", async () => {
+    questions = [{ slug: "company-size", type: "text", label: "Company size", required: true }];
+    const { callId } = await bookingCall(true);
+    const before = seen.bookings.length;
+    const res = await signedPost(`/runtime/calls/${callId}/calendar/book`, { start: new Date(Date.now() + 2 * 86_400_000).toISOString(), name: "Ann Lee" }).expect(200);
+    expect(res.body.ok).toBe(false);
+    expect(res.body.text).toMatch(/don't offer other times/);
+    expect(seen.bookings.length).toBe(before); // never sent: Cal.com would only refuse it
+    const call = await app.get(getModelToken("Call")).findById(callId).lean();
+    expect(call.transcript.at(-1)).toMatchObject({ who: "action", text: expect.stringMatching(/^Not booked: Cal\.com's "Intro call" asks for "Company size"/) });
+    questions = [];
   });
 
   it("when the event type needs an email, the model is told to ask for one", async () => {

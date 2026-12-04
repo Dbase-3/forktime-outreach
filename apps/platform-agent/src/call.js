@@ -894,7 +894,9 @@ class PlatformCall {
     let filed = this.filed;
     if ((!filed || !filed.summary || missingListen.length) && lines.some((l) => l.who === "caller")) {
       const t = Date.now();
-      const wrapped = await wrapUp({ llmModel: this.sideModel(), lines, cfg: this.cfg, fields: missingListen, ChatContext: llm.ChatContext, log: this.log });
+      // An agent that books: whether a booking really went through (the transcript alone can't say).
+      const booking = this.cfg.calendar ? { booked: this.saved.booked === "Yes", when: this.values.booked_time || "" } : null;
+      const wrapped = await wrapUp({ llmModel: this.sideModel(), lines, cfg: this.cfg, fields: missingListen, ChatContext: llm.ChatContext, booking, log: this.log });
       this.log.log(`[Call] wrap-up ${wrapped ? "done" : "gave nothing"} in ${Date.now() - t} ms`);
       if (wrapped) {
         for (const [k, v] of Object.entries(wrapped.data)) {

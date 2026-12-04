@@ -4,7 +4,7 @@ import { createRequire } from "module";
 const require = createRequire(import.meta.url);
 const { PlatformCall } = require("../src/call");
 const { callIdFrom } = require("../src/agent");
-const { parseWrapUp, callBackOf } = require("../src/wrapup");
+const { parseWrapUp, callBackOf, wrapUpPrompt } = require("../src/wrapup");
 const { dataSchema } = require("@outreach/core/agent-data");
 
 const steps = [
@@ -666,3 +666,18 @@ describe("a tool call still in flight is left out of the next model request", ()
     expect(chatCtx.items).toBe(items); // untouched: the SDK adds the result when the reply has finished
   });
 });
+
+describe("the wrap-up knows whether a booking went through (2026-12-04: a refused booking was filed as meeting_booked)", () => {
+  const cfg = { voice: { name: "Hannah" }, business: "Walletly", direction: "outbound", outcomes: ["meeting_booked", "other"], theirZone: "Australia/Sydney" };
+  const lines = [{ who: "agent", text: "Let me book that in for you now." }, { who: "caller", text: "Great." }];
+  it("none booked: it's told no outcome or summary may say one was", () => {
+    expect(wrapUpPrompt(lines, cfg, [], { booked: false })).toMatch(/No booking went through on this call/);
+  });
+  it("booked: it's told when", () => {
+    expect(wrapUpPrompt(lines, cfg, [], { booked: true, when: "Tuesday 8 December at 9 am" })).toMatch(/A booking went through on this call: Tuesday 8 December at 9 am/);
+  });
+  it("an agent that doesn't book: nothing said about bookings", () => {
+    expect(wrapUpPrompt(lines, cfg, [])).not.toMatch(/booking went through/i);
+  });
+});
+

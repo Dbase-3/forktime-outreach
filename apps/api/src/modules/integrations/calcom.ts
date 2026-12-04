@@ -21,6 +21,46 @@ const said = (json: unknown) => {
   return String(typeof j.error === "string" ? j.error : j.error?.message || j.message || "Cal.com said no.");
 };
 
+/** A booking question on an event type (EventTypeOutput_2024_06_14 `bookingFields`). */
+interface Question {
+  slug?: string;
+  type?: string;
+  label?: string;
+  required?: boolean;
+  hidden?: boolean;
+}
+
+// Questions the booking already answers (the attendee, Cal.com's own location and reschedule fields).
+const ANSWERED = new Set(["name", "email", "attendeePhoneNumber", "location", "rescheduleReason", "guests"]);
+
+/**
+ * The event type can't take a booking from a call as it's set up (a required question a call can't answer): not a
+ * busy slot, so trying other times won't help. `message` says what to change in Cal.com.
+ */
+export class CalendarSetupError extends ProviderError {
+  constructor(message: string) {
+    super(message, 422);
+  }
+}
+
+/**
+ * Answers for an event type's required booking questions (2026-12-04: the owner's "Fork Time" event made Cal.com's
+ * "title" question required, and every booking from a call came back "responses - {title}error_required_field").
+ * Title and notes are answered for them; any other required question a call can't answer is listed in `missing`. Pure.
+ */
+export function questionAnswers(questions: Question[], o: { eventName: string; name: string }): { responses: Record<string, string>; missing: string[] } {
+  const responses: Record<string, string> = {};
+  const missing: string[] = [];
+  for (const q of questions) {
+    const slug = q.slug ?? "";
+    if (!q.required || q.hidden || !slug || ANSWERED.has(slug)) continue;
+    if (slug === "title") responses.title = `${o.eventName} with ${o.name}`.slice(0, 200);
+    else if (slug === "notes") responses.notes = "Booked on a phone call by the AI assistant.";
+    else missing.push(q.label?.trim() || slug);
+  }
+  return { responses, missing };
+}
+
 export class CalCom implements CalendarClient {
   constructor(
     private readonly apiKey: string,
@@ -55,11 +95,22 @@ export class CalCom implements CalendarClient {
       .filter(Boolean);
   }
 
+  /** The event type's name and booking questions (GET /event-types/{id}). */
+  async questions(eventTypeId: string | number): Promise<{ name: string; questions: Question[] }> {
+    const d = await this.request<{ title?: string; bookingFields?: Question[] }>("GET", `/event-types/${encodeURIComponent(String(eventTypeId))}`, "2024-06-14");
+    return { name: d?.title ?? "Meeting", questions: Array.isArray(d?.bookingFields) ? d.bookingFields : [] };
+  }
+
   async book(o: { calendarId: string | number; start: string; name: string; timeZone: string; email?: string; phone?: string; metadata?: Record<string, string> }): Promise<{ id: string; start: string }> {
+    // Answer the event type's required questions; one a call can't answer is a setup problem, said as such.
+    const { name: eventName, questions } = await this.questions(o.calendarId).catch(() => ({ name: "Meeting", questions: [] as Question[] }));
+    const { responses, missing } = questionAnswers(questions, { eventName, name: o.name });
+    if (missing.length) throw new CalendarSetupError(`Cal.com's "${eventName}" asks for ${missing.map((m) => `"${m}"`).join(", ")} before it books, which a call can't fill in. Make ${missing.length === 1 ? "that question" : "those questions"} optional in Cal.com.`);
     const d = await this.request<{ uid: string; start: string }>("POST", "/bookings", "2024-08-13", {
       start: new Date(o.start).toISOString(),
       eventTypeId: Number(o.calendarId),
       attendee: { name: o.name, timeZone: o.timeZone, ...(o.email ? { email: o.email } : {}), ...(o.phone ? { phoneNumber: o.phone } : {}) },
+      ...(Object.keys(responses).length ? { bookingFieldsResponses: responses } : {}),
       ...(o.metadata ? { metadata: o.metadata } : {}),
     });
     return { id: d.uid, start: d.start };

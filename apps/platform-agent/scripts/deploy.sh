@@ -49,6 +49,30 @@ node -e '
   fs.writeFileSync(coreOut+"/package.json", JSON.stringify(c,null,2));
 ' "$PKG" "$STAGE" "$STAGE/core"
 
+# The text turn model's files for the Dockerfile bake (the same files Forktime's agent ships):
+# the tokenizer set + languages.json from ~/.cache/forktime-models/turn-detector/, the
+# ~400 MB model from the HuggingFace cache (revision v0.4.1-intl). Without them every call
+# would fall back to Soniox's own end of turn, so refuse to ship.
+MODEL_BACKUP="$HOME/.cache/forktime-models/turn-detector"
+HF_REPO="$HOME/.cache/huggingface/hub/models--livekit--turn-detector"
+TD_REVISION="v0.4.1-intl"
+MODELS_OUT="$STAGE/models/turn-detector"
+TOKENIZER_FILES=(config.json generation_config.json special_tokens_map.json tokenizer.json tokenizer_config.json)
+for f in "${TOKENIZER_FILES[@]}" languages.json; do
+  [ -f "$MODEL_BACKUP/$f" ] || { echo "Missing $MODEL_BACKUP/$f (the turn model's files): not deploying."; exit 1; }
+done
+ONNX_SRC=""
+for c in "$MODEL_BACKUP/onnx/model_q8.onnx" "$HF_REPO/snapshots/$TD_REVISION/onnx/model_q8.onnx" \
+         "$HF_REPO/snapshots/$(cat "$HF_REPO/refs/$TD_REVISION" 2>/dev/null)/onnx/model_q8.onnx"; do
+  [ -f "$c" ] && { ONNX_SRC="$c"; break; }
+done
+[ -n "$ONNX_SRC" ] || { echo "model_q8.onnx ($TD_REVISION) not found in $MODEL_BACKUP or $HF_REPO: not deploying."; exit 1; }
+mkdir -p "$MODELS_OUT/onnx" "$MODELS_OUT/tokenizer"
+# -L: the HF cache keeps symlinks into blobs/; ship the bytes.
+cp -L "$ONNX_SRC" "$MODELS_OUT/onnx/model_q8.onnx"
+cp -L "$MODEL_BACKUP/languages.json" "$MODELS_OUT/languages.json"
+for f in "${TOKENIZER_FILES[@]}"; do cp -L "$MODEL_BACKUP/$f" "$MODELS_OUT/tokenizer/$f"; done
+
 value_of() { grep -E "^$1=" "$PKG/.env" | head -1 | cut -d= -f2- | tr -d '"'; }
 # Lisna's production Anthropic key lives in apps/api/.env as ANTHROPIC_API_KEY_PROD
 # (so local runs keep spending on the eval key).
@@ -58,7 +82,7 @@ PROD_KEY=$(grep -E "^ANTHROPIC_API_KEY_PROD=" "$ROOT/apps/api/.env" 2>/dev/null 
   if [ -n "$PROD_KEY" ]; then echo "ANTHROPIC_API_KEY=$PROD_KEY"; else echo "ANTHROPIC_API_KEY_EVAL=$(value_of ANTHROPIC_API_KEY_EVAL)"; fi
   echo "PLATFORM_AGENT_NAME=platform-agent"
   echo "PLATFORM_API_URL=$API_URL"
-  echo "TURN_DETECTOR=audio"   # as the outreach agent in production
+  echo "TURN_DETECTOR=multilingual"   # LiveKit's text turn model, as on Forktime
   ssh -o BatchMode=yes "$HOST" "grep -E '^AGENT_RUNTIME_KEY=' /opt/lisna/apps/api/.env | tr -d '\"'"
 } > "$SECRETS"
 grep -q '^AGENT_RUNTIME_KEY=.\{64\}$' "$SECRETS" || { echo "Couldn't read the signing key from the API server."; exit 1; }

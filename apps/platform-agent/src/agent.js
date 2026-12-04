@@ -13,6 +13,9 @@ require("events").EventEmitter.defaultMaxListeners = 100;
 
 const { ServerOptions, cli, defineAgent } = require("@livekit/agents");
 const silero = require("@livekit/agents-plugin-silero");
+// The text turn model (as on Forktime): loading the plugin here, in the main process, registers its model runner
+// with the worker; the call builds the detector itself.
+if (env.turnDetector() === "multilingual") require("@livekit/agents-plugin-livekit");
 
 /** The call this room is for, from the dispatch. Null when it isn't one of ours. Pure. */
 function callIdFrom(raw) {

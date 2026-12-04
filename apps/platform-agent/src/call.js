@@ -470,18 +470,24 @@ class PlatformCall {
     const hints = [...new Set(languagesOf(cfg.flow).flatMap((l) => listenFor(l)))];
     this.llm = new anthropic.LLM({ ...VOICE.llm, apiKey: env.anthropicKey() });
     this.sideLlm = new anthropic.LLM({ ...VOICE.llm, apiKey: env.anthropicKey() });
-    // Turn detection as on the outreach agent: LiveKit's audio model, with its smaller one as the fallback.
+    // Turn detection as on Forktime: LiveKit's text model, on Soniox's words (0.15: an unsure ending waits the longer
+    // delay). Its files are baked into the image (the build fails without them); if the plugin won't load, Soniox's own
+    // end of turn instead.
     const detector = env.turnDetector();
     let turnDetection = "stt";
-    if (detector === "audio") {
+    if (detector === "multilingual") {
+      try {
+        turnDetection = new (require("@livekit/agents-plugin-livekit").turnDetector.MultilingualModel)(0.15);
+      } catch (err) {
+        this.log.warn(`[Call] text turn model unavailable, using Soniox's end of turn: ${err.message}`);
+      }
+    } else if (detector === "audio") {
       try {
         turnDetection = new inference.TurnDetector({ version: "v1" });
       } catch (err) {
         this.log.warn(`[Call] audio turn detector unavailable: ${err.message}`);
         turnDetection = new inference.TurnDetector({ version: "v1-mini" });
       }
-    } else if (detector === "multilingual") {
-      turnDetection = new (require("@livekit/agents-plugin-livekit").turnDetector.MultilingualModel)(0.15);
     }
     this.session = new voice.AgentSession({
       vad: this.vad,
@@ -496,7 +502,7 @@ class PlatformCall {
         return setup.provider === "fish" ? new fishaudio.TTS(setup.options) : new elevenlabs.TTS(setup.options);
       })(),
       llm: this.llm,
-      turnHandling: { turnDetection, endpointing: VOICE.endpointing, interruption: VOICE.interruption },
+      turnHandling: { turnDetection, endpointing: VOICE.endpointing, interruption: VOICE.interruption, preemptiveGeneration: VOICE.preemptiveGeneration },
       maxToolSteps: VOICE.session.maxToolSteps,
       transcriptionTimeout: VOICE.session.transcriptionTimeout,
       userAwayTimeout: VOICE.session.userAwayTimeoutSec,

@@ -29,9 +29,14 @@ const VOICE = {
     return /-[5-9]-\d/.test(model) ? { model, maxTokens: 300 } : { model, temperature: 0.4, maxTokens: 300 };
   })(),
   vad: { activationThreshold: 0.5 },
-  endpointing: { mode: "fixed", minDelay: 750, maxDelay: 1500 },
+  // Turns as on Forktime (owner 2026-12-05, after a "Sure, go ahead" was never heard): the text turn model decides from
+  // Soniox's words whether they're done (0.6 s if so, 1 s if not), and no reply starts before the turn is theirs to end.
+  endpointing: { mode: "fixed", minDelay: 600, maxDelay: 1000 },
   phoneEndpointing: { minDelay: 2400, maxDelay: 3000 },
-  interruption: { enabled: true, mode: "vad", minDuration: 400, minWords: 2, discardAudioIfUninterruptible: false, resumeFalseInterruption: true },
+  preemptiveGeneration: { enabled: false },
+  // What they say over a line that can't be cut off (the welcome to a screener) is kept and answered after it, not
+  // dropped: a person picking up mid-welcome still gets heard. A cough's pause isn't resumed (Forktime's setting).
+  interruption: { enabled: true, mode: "vad", minDuration: 400, minWords: 2, discardAudioIfUninterruptible: false, resumeFalseInterruption: false },
   session: { maxToolSteps: 2, transcriptionTimeout: 1500, llmTimeoutMs: 15000, userAwayTimeoutSec: 12 },
 };
 
@@ -101,10 +106,10 @@ const env = {
   agentName: () => process.env.PLATFORM_AGENT_NAME || "platform-agent-local",
   apiUrl: () => (process.env.PLATFORM_API_URL || "http://localhost:4300").replace(/\/$/, ""),
   runtimeKey: () => required("AGENT_RUNTIME_KEY"),
-  /** LiveKit's audio turn detector by default, as on the outreach agent; "stt" or "multilingual" override it. */
+  /** LiveKit's text turn model by default, as on Forktime; "audio" (LiveKit's audio model) or "stt" (Soniox alone) override it. */
   turnDetector: () => {
     const d = process.env.TURN_DETECTOR;
-    return d === "multilingual" || d === "stt" ? d : "audio";
+    return d === "audio" || d === "stt" ? d : "multilingual";
   },
   /** Local and test calls spend on the eval key; a deployed agent sets ANTHROPIC_API_KEY. */
   anthropicKey: () => process.env.ANTHROPIC_API_KEY || required("ANTHROPIC_API_KEY_EVAL"),

@@ -107,6 +107,7 @@ export const ContactInputSchema = z.object({
   email: z.string().email().max(200).optional().or(z.literal("")),
   groups: z.array(short(80)).max(30),
   fields: z.record(z.string().max(64), z.string().max(2000)),
+  timezone: z.string().max(64).nullable().optional(), // read with readTimezone by the API; one it can't read is refused
 });
 
 export const TriggerSchema = z.discriminatedUnion("kind", [
@@ -128,6 +129,7 @@ export const CampaignInputSchema = z.object({
   startHour: z.number().int().min(0).max(23),
   endHour: z.number().int().min(1).max(24),
   contactTimezone: z.boolean(),
+  unknownZone: z.string().max(64).optional(), // a time zone or "skip" (checked by the API)
   concurrent: z.number().int().min(1).max(50),
   attempts: z.number().int().min(1).max(5),
   retryHours: z.number().int().min(1).max(72),
@@ -143,7 +145,7 @@ export const CampaignInputSchema = z.object({
 export type CampaignInput = z.infer<typeof CampaignInputSchema>;
 
 /** Fields that can't change while a campaign is running (pause first). */
-export const CAMPAIGN_LOCKED_WHILE_RUNNING = ["agentId", "mode", "audience", "trigger", "days", "startHour", "endHour", "contactTimezone"] as const;
+export const CAMPAIGN_LOCKED_WHILE_RUNNING = ["agentId", "mode", "audience", "trigger", "days", "startHour", "endHour", "contactTimezone", "unknownZone"] as const;
 
 export const KnowledgeInputSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.enum(["url", "sitemap", "site"]), source: z.string().url().max(500), name: short(200).optional(), availableToAll: z.boolean(), attachTo: id.optional() }),

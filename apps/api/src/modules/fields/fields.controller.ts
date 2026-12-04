@@ -7,6 +7,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post } from "@nestjs/commo
 import { InjectModel } from "@nestjs/mongoose";
 import { fieldUsage } from "@outreach/core/field-usage";
 import { FieldDefSchema } from "@outreach/core/schemas";
+import { readTimezone } from "@outreach/core/timezones";
 import type { FieldType } from "@outreach/core/types";
 import { z } from "zod";
 import { Ctx } from "../../common/decorators";
@@ -63,6 +64,44 @@ export class FieldsController {
     const { confirm: _c, ...set } = patch;
     const next = await this.fields.findOneAndUpdate({ workspaceId: ws, key }, { $set: set }, { new: true }).lean();
     return fieldOut(next!);
+  }
+
+  /**
+   * "Use as time zone" (owner 2026-12-04): an imported column holding time zones becomes every contact's own time zone
+   * (the built-in one campaigns ring people by), read in one standard form. Values it can't read are left and counted.
+   * Contacts that already have one keep it unless `overwrite`. The column itself stays (remove it after, if you like).
+   */
+  @Post(":key/as-timezone")
+  async asTimezone(@Ctx() ctx: RequestContext, @Param("key") key: string, @Body() body: unknown) {
+    const { overwrite } = parse(z.object({ overwrite: z.boolean().default(false) }), body ?? {});
+    const ws = ctx.workspaceId!;
+    if (!(await this.fields.exists({ workspaceId: ws, key }))) throw notFound("That field");
+    const path = `fields.${key}`;
+    const cursor = this.contacts.find({ workspaceId: ws, deletedAt: null, [path]: { $exists: true } }, { [path]: 1, timezone: 1 }).lean().cursor({ batchSize: 1000 });
+    const out = { set: 0, kept: 0, unreadable: 0, examples: [] as string[] };
+    let ops: Parameters<typeof this.contacts.bulkWrite>[0] = [];
+    for await (const c of cursor) {
+      const raw = plainFields({ [key]: (c.fields as Record<string, unknown>)?.[key] })[key] ?? "";
+      if (!raw.trim()) continue;
+      const zone = readTimezone(raw);
+      if (!zone) {
+        out.unreadable++;
+        if (out.examples.length < 5 && !out.examples.includes(raw)) out.examples.push(raw);
+        continue;
+      }
+      if (c.timezone && !overwrite) {
+        out.kept++;
+        continue;
+      }
+      ops.push({ updateOne: { filter: { _id: c._id }, update: { $set: { timezone: zone }, $inc: { version: 1 } } } });
+      out.set++;
+      if (ops.length >= 1000) {
+        await this.contacts.bulkWrite(ops, { ordered: false });
+        ops = [];
+      }
+    }
+    if (ops.length) await this.contacts.bulkWrite(ops, { ordered: false });
+    return out;
   }
 
   @Delete(":key")

@@ -26,7 +26,7 @@ import { InjectModel } from "@nestjs/mongoose";
 import { dataSchema } from "@outreach/core/agent-data";
 import { agentProblem, dueDate } from "@outreach/core/campaign";
 import { CRMS } from "@outreach/core/calendar";
-import { afterAttempt, localTime, nextCallTime, reached, scheduleRound, startInstant, zoneOfNumber, zonedInstant } from "@outreach/core/dialing";
+import { afterAttempt, contactZone, localTime, nextCallTime, reached, scheduleRound, startInstant, zoneOfNumber, zonedInstant } from "@outreach/core/dialing";
 import { countryOfZone, dncSet } from "@outreach/core/phone";
 import { riskyDestination } from "@outreach/core/phone-risk";
 import type { FieldDef, Flow, WorkspaceSettings } from "@outreach/core/types";
@@ -289,7 +289,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     const skip = (why: string) => this.enrollments.updateOne({ _id: e._id, state: "waiting" }, { $set: { state: "skipped", result: why } }).then(() => false);
     const later = (at: Date, why: string) => this.enrollments.updateOne({ _id: e._id, state: "waiting" }, { $set: { nextAttemptAt: at, waitReason: why } }).then(() => false);
 
-    const contact = await this.contacts.findOne({ _id: e.contactId, workspaceId: ctx.ws }, { phoneE164: 1, deletedAt: 1, name: 1 }).lean();
+    const contact = await this.contacts.findOne({ _id: e.contactId, workspaceId: ctx.ws }, { phoneE164: 1, deletedAt: 1, name: 1, timezone: 1 }).lean();
     if (!contact || contact.deletedAt) return skip("removed");
     const to = contact.phoneE164;
     if (!to) return skip("no_number");
@@ -303,7 +303,10 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
 
     const lateCallBack = e.source === "call_back" && e.nextAttemptAt && now.getTime() - new Date(e.nextAttemptAt).getTime() > CALL_BACK_LATE_MS;
     if (!cfg.anyTime && (!e.callNow || lateCallBack || e.respectHours)) {
-      const zone = cfg.contactTimezone ? zoneOfNumber(to, ctx.settings.timezone) : ctx.settings.timezone;
+      // Their clock (core contactZone): their own time zone, else their number's, else the campaign's zone for people
+      // it can't tell (older campaigns: the workspace's), or "skip" them.
+      const zone = cfg.contactTimezone ? contactZone({ timezone: contact.timezone, phoneE164: to }, cfg.unknownZone || ctx.settings.timezone).zone : ctx.settings.timezone;
+      if (!zone) return skip("no_time_zone");
       const next = nextCallTime(now, { window: { days: cfg.days, startHour: cfg.startHour, endHour: cfg.endHour }, zone });
       if (!next) return skip("no_calling_time");
       if (next.getTime() > now.getTime()) {

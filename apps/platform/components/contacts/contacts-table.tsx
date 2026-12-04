@@ -3,6 +3,7 @@
 // The Contacts table: pick columns, sort by any of them, filter with rules,
 // search, page, and act on a selection (lists, export, delete).
 
+import { timeIn, zoneName } from "@outreach/core/timezones";
 import clsx from "clsx";
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Columns3, Download, ListFilter, Search, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -243,6 +244,7 @@ function Cell({ col, value }: { col: FieldDef; value: string }) {
   if (!value) return <span className="text-fg-4">—</span>;
   if (col.key === "last_outcome") return <Badge tone={outcomeTone(value)}>{humanize(value)}</Badge>;
   if (col.key === "lists") return <span className="text-fg-2">{value}</span>;
+  if (col.key === "timezone") return <span className="whitespace-nowrap">{zoneName(value)} <span className="text-fg-3">· {timeIn(value)}</span></span>;
   if (col.type === "date") return <span className="tabular-nums">{shortDate(value)}</span>;
   if (col.type === "number") return <span className="font-mono tabular-nums">{Number(value).toLocaleString()}</span>;
   if (col.type === "phone") return <span className="font-mono text-fg-2">{value}</span>;

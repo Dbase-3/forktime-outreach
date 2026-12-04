@@ -5,6 +5,7 @@
 import { Injectable, Logger, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { callBackLabel, zoneOfNumber } from "@outreach/core/dialing";
+import { readTimezone } from "@outreach/core/timezones";
 import type { Types } from "mongoose";
 import type { M } from "../../db/models";
 import { Mailer } from "../auth/mailer";
@@ -36,11 +37,11 @@ export class CallBackNotice implements OnModuleInit {
     const theirs = call.direction === "inbound" ? call.fromNumber : call.toNumber;
     const [w, contact, agent] = await Promise.all([
       this.workspaces.findById(call.workspaceId, { name: 1, "settings.timezone": 1 }).lean(),
-      call.contactId ? this.contacts.findOne({ _id: call.contactId, workspaceId: call.workspaceId }, { name: 1 }).lean() : null,
+      call.contactId ? this.contacts.findOne({ _id: call.contactId, workspaceId: call.workspaceId }, { name: 1, timezone: 1 }).lean() : null,
       this.agents.findById(call.agentId, { "draft.agent.name": 1, "draft.name": 1 }).lean(),
     ]);
     if (!w) return 0;
-    const zone = zoneOfNumber(theirs ?? null, w.settings?.timezone || "UTC");
+    const zone = readTimezone(contact?.timezone) ?? zoneOfNumber(theirs ?? null, w.settings?.timezone || "UTC");
     const people = await this.members.find({ workspaceId: call.workspaceId, role: { $in: ["owner", "admin"] } }, { userId: 1 }).lean();
     const emails = (await this.users.find({ _id: { $in: people.map((m) => m.userId) } }, { email: 1 }).lean()).map((u) => u.email);
     const draft = (agent?.draft ?? {}) as { agent?: { name?: string }; name?: string };

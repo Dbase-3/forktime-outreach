@@ -155,3 +155,49 @@ describe("100k contacts", () => {
     expect(byName.ms).toBeLessThan(300);
   }, 120000);
 });
+
+describe("a contact's time zone (owner 2026-12-04: contacts all over the world, rung on their own clock)", () => {
+  it("is read into one standard form on create and edit; one it can't read is refused, blank clears it", async () => {
+    const { agent, ws } = await withWorkspace(app, "tz1@example.com");
+    const a = (await agent.post(`${ws}/contacts`).send({ name: "Ann", phone: "0412 555 101", groups: [], fields: {}, timezone: "australia/south" }).expect(201)).body;
+    expect(a.timezone).toBe("Australia/Adelaide");
+    await agent.post(`${ws}/contacts`).send({ name: "Bo", phone: "0412 555 102", groups: [], fields: {}, timezone: "EST" }).expect(422);
+    const edited = (await agent.patch(`${ws}/contacts/${a.id}`).send({ version: a.version, timezone: "GMT+10" }).expect(200)).body;
+    expect(edited.timezone).toBe("Etc/GMT-10");
+    expect((await agent.patch(`${ws}/contacts/${a.id}`).send({ version: edited.version, timezone: "" }).expect(200)).body.timezone).toBeNull();
+  });
+
+  it("an imported Timezone column lands on each contact; values it can't read are in the report", async () => {
+    const { agent, ws } = await withWorkspace(app, "tz2@example.com");
+    const csv = ["Name,Phone,Timezone", "Ann,+61412555111,Australia/Sydney", "Bo,+61412555112,Canada/Pacific", "Cy,+61412555113,EST"].join("\n");
+    const columns = [
+      { index: 0, name: "Name", type: "text", target: "name" },
+      { index: 1, name: "Phone", type: "phone", target: "phone" },
+      { index: 2, name: "Timezone", type: "text", target: "timezone" },
+    ];
+    const job = (await agent.post(`${ws}/imports`).send({ fileName: "t.csv", csv, columns, list: "World" }).expect(201)).body;
+    let done = job;
+    for (let i = 0; i < 50 && done.status !== "done"; i++) done = (await agent.get(`${ws}/imports/${job.id}`)).body;
+    expect(done).toMatchObject({ status: "done", created: 3, problems: 1 });
+    const rows = (await agent.post(`${ws}/contacts/query`).send({ search: "", list: "World", filter: { match: "all", rules: [] }, page: 1, pageSize: 50 }).expect(201)).body.rows as { name: string; timezone: string | null }[];
+    expect(Object.fromEntries(rows.map((r) => [r.name, r.timezone]))).toEqual({ Ann: "Australia/Sydney", Bo: "America/Vancouver", Cy: null });
+  });
+
+  it("\"Use as time zone\" turns an imported column into every contact's own time zone", async () => {
+    const { agent, ws, id } = await withWorkspace(app, "tz3@example.com");
+    const contacts = app.get(getModelToken("Contact")) as Model<Record<string, unknown>>;
+    await agent.post(`${ws}/fields`).send({ key: "tz_col", label: "Timezone", type: "choice" }).expect(201);
+    await contacts.insertMany([
+      { workspaceId: new Types.ObjectId(id), name: "A", phone: "+61412555121", phoneE164: "+61412555121", groups: [], fields: { tz_col: "Australia/South" } },
+      { workspaceId: new Types.ObjectId(id), name: "B", phone: "+61412555122", phoneE164: "+61412555122", groups: [], fields: { tz_col: "Mars/Base" } },
+      { workspaceId: new Types.ObjectId(id), name: "C", phone: "+61412555123", phoneE164: "+61412555123", groups: [], fields: { tz_col: "Europe/Berlin" }, timezone: "Asia/Tokyo" },
+    ]);
+    expect((await agent.post(`${ws}/fields/tz_col/as-timezone`).send({}).expect(201)).body).toEqual({ set: 1, kept: 1, unreadable: 1, examples: ["Mars/Base"] });
+    const byName = async () => Object.fromEntries((await contacts.find({ workspaceId: new Types.ObjectId(id) }).lean()).map((c) => [c.name, c.timezone ?? null]));
+    expect(await byName()).toEqual({ A: "Australia/Adelaide", B: null, C: "Asia/Tokyo" });
+    await agent.post(`${ws}/fields/tz_col/as-timezone`).send({ overwrite: true }).expect(201);
+    expect((await byName()).C).toBe("Europe/Berlin");
+    await agent.post(`${ws}/fields/nope/as-timezone`).send({}).expect(404);
+  });
+});
+

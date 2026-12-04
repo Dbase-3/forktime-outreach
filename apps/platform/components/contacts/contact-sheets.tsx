@@ -2,6 +2,8 @@
 
 // Panels on the Contacts page: one contact, adding one, custom fields, CSV import.
 
+import { timeIn } from "@outreach/core/timezones";
+import { TimezoneSelect } from "../timezone-select";
 import { Trash2 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -27,7 +29,7 @@ function FieldInputs({ defs, values, onChange }: { defs: FieldDef[]; values: Rec
   );
 }
 
-type Editable = Pick<Contact, "name" | "phone" | "email" | "groups" | "fields">;
+type Editable = Pick<Contact, "name" | "phone" | "email" | "timezone" | "groups" | "fields">;
 
 /** One contact, loaded from the server. Edits save in the background (with the version they were made on). */
 export function ContactSheet({ contactId, onClose, onChanged }: { contactId: string | null; onClose: () => void; onChanged?: () => void }) {
@@ -48,7 +50,7 @@ export function ContactSheet({ contactId, onClose, onChanged }: { contactId: str
     const c = loaded.data;
     if (c && draft?.id !== c.id) {
       version.current = c.version;
-      setDraft({ id: c.id, version: c.version, name: c.name, phone: c.phone, email: c.email, groups: c.groups, fields: c.fields });
+      setDraft({ id: c.id, version: c.version, name: c.name, phone: c.phone, email: c.email, timezone: c.timezone ?? null, groups: c.groups, fields: c.fields });
       setProblem(null);
       setConfirming(false);
     }
@@ -68,7 +70,7 @@ export function ContactSheet({ contactId, onClose, onChanged }: { contactId: str
         const current = (err.details as { current?: ServerContact } | undefined)?.current;
         if (current) {
           version.current = current.version;
-          setDraft({ id: current.id, version: current.version, name: current.name, phone: current.phone, email: current.email, groups: current.groups, fields: current.fields });
+          setDraft({ id: current.id, version: current.version, name: current.name, phone: current.phone, email: current.email, timezone: current.timezone ?? null, groups: current.groups, fields: current.fields });
         }
         setProblem("Someone else changed this contact just now, so it's been reloaded with their version.");
       } else setProblem(err instanceof Error ? err.message : "Couldn't save.");
@@ -147,6 +149,9 @@ export function ContactSheet({ contactId, onClose, onChanged }: { contactId: str
             </Field>
             <Field label="Phone"><input className="field" type="tel" value={contact.phone} onChange={(e) => edit({ phone: e.target.value })} /></Field>
             <Field label="Email"><input className="field" type="email" value={contact.email ?? ""} onChange={(e) => edit({ email: e.target.value })} /></Field>
+            <Field label="Time zone" hint={contact.timezone ? `It's ${timeIn(contact.timezone)} there now. Campaigns call them in this time zone.` : "Not set: campaigns use their number's time zone when it shows one."}>
+              <TimezoneSelect value={contact.timezone ?? ""} onChange={(timezone) => edit({ timezone: timezone || null })} extra={[{ value: "", label: "Not set" }]} />
+            </Field>
             <Field label="Lists" hint="Separate with commas.">
               <input className="field" value={contact.groups.join(", ")} onChange={(e) => edit({ groups: e.target.value.split(",").map((g) => g.trim()).filter(Boolean) })} />
             </Field>

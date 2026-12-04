@@ -9,7 +9,23 @@ import { CampaignRunner } from "./campaign-runner";
 import { CampaignTriggers } from "./campaign-triggers";
 import { InjectModel } from "@nestjs/mongoose";
 import { campaignIssues, defaultCampaign, dueDate } from "@outreach/core/campaign";
-import { zoneOfNumber } from "@outreach/core/dialing";
+import { contactZone, SKIP_UNKNOWN_ZONE } from "@outreach/core/dialing";
+import { readTimezone } from "@outreach/core/timezones";
+
+/** People counted for the time zone breakdown (bigger audiences show the first this many). */
+const ZONE_COUNT_MAX = 20_000;
+
+/** A campaign's zone for people whose own can't be told: "skip", or a zone it can read (stored in its current spelling). */
+function withUnknownZone<T extends { unknownZone?: string }>(config: T): T {
+  if (config.unknownZone === "") {
+    const { unknownZone: _drop, ...rest } = config; // "" = back to the workspace's zone
+    return rest as T;
+  }
+  if (config.unknownZone === undefined || config.unknownZone === SKIP_UNKNOWN_ZONE) return config;
+  const zone = readTimezone(config.unknownZone);
+  if (!zone) throw unprocessable(`"${config.unknownZone}" isn't a time zone.`);
+  return { ...config, unknownZone: zone };
+}
 import { countryOfZone, dncSet } from "@outreach/core/phone";
 import { CAMPAIGN_LOCKED_WHILE_RUNNING, CampaignInputSchema } from "@outreach/core/schemas";
 import type { Campaign } from "@outreach/core/types";
@@ -52,7 +68,7 @@ export class CampaignsController {
   }
 
   /** Who the campaign would call right now, and who it skips and why. */
-  private async audience(ws: Types.ObjectId, c: Pick<Campaign, "audience">) {
+  private async audience(ws: Types.ObjectId, c: Pick<Campaign, "audience"> & Partial<Pick<Campaign, "contactTimezone" | "unknownZone">>) {
     const settings = await this.data.settings(ws);
     const dnc = [...dncSet(settings.doNotCall, countryOfZone(settings.timezone))];
     const base = await this.people.filterFor(ws, { search: "", list: c.audience.list, filter: c.audience.filter });
@@ -61,7 +77,25 @@ export class CampaignsController {
       this.contacts.countDocuments({ $and: [base, { phoneE164: null }] } as FilterQuery<Row<"Contact">>),
       dnc.length ? this.contacts.countDocuments({ $and: [base, { phoneE164: { $in: dnc } }] } as FilterQuery<Row<"Contact">>) : 0,
     ]);
-    return { count: included, skipped: { doNotCall, badPhone }, filter: { $and: [base, { phoneE164: { $type: "string", $nin: dnc } }] } as FilterQuery<Row<"Contact">> };
+    const filter = { $and: [base, { phoneE164: { $type: "string", $nin: dnc } }] } as FilterQuery<Row<"Contact">>;
+    return { count: included, skipped: { doNotCall, badPhone }, filter, zones: c.contactTimezone ? await this.zonesOf(filter, c.unknownZone || settings.timezone) : null };
+  }
+
+  /**
+   * Whose clock each person is called on (owner 2026-12-04: "140 by their time zone · 6 by their number · 2 unknown"),
+   * shown before a campaign starts. `unknown` = people called on the campaign's zone for unknown people (or skipped).
+   */
+  private async zonesOf(filter: FilterQuery<Row<"Contact">>, unknown: string) {
+    const out = { contact: 0, number: 0, unknown: 0, skip: unknown === SKIP_UNKNOWN_ZONE, counted: 0 };
+    const cursor = this.contacts.find(filter, { timezone: 1, phoneE164: 1 }).limit(ZONE_COUNT_MAX).lean().cursor();
+    for await (const p of cursor) {
+      const { from } = contactZone({ timezone: p.timezone, phoneE164: p.phoneE164 }, unknown);
+      if (from === "contact") out.contact++;
+      else if (from === "number") out.number++;
+      else out.unknown++;
+      out.counted++;
+    }
+    return out;
   }
 
   private async load(ws: Types.ObjectId, id: string) {
@@ -71,7 +105,7 @@ export class CampaignsController {
   }
 
   private async issues(ws: Types.ObjectId, c: Campaign) {
-    const [flows, defs, settings, aud, nums] = await Promise.all([this.data.callingFlows(ws), this.data.defs(ws), this.data.settings(ws), this.audience(ws, c), this.numbers.find({ workspaceId: ws }, { _id: 1, shared: 1, provider: 1, status: 1 }).lean()]);
+    const [flows, defs, settings, aud, nums] = await Promise.all([this.data.callingFlows(ws), this.data.defs(ws), this.data.settings(ws), this.audience(ws, { audience: c.audience }), this.numbers.find({ workspaceId: ws }, { _id: 1, shared: 1, provider: 1, status: 1 }).lean()]);
     return campaignIssues(c, { flows, defs, audienceCount: aud.count, workspace: settings, numbers: nums.map((n) => ({ id: String(n._id), shared: n.shared, real: n.provider === "telnyx" && n.status === "active" && !n.shared })) });
   }
 
@@ -92,17 +126,18 @@ export class CampaignsController {
   /** Audience and start checks for a campaign as it is on screen now (before its edits have saved). */
   @Post("check")
   async check(@Ctx() ctx: RequestContext, @Body() body: unknown) {
-    const { config, status } = parse(z.object({ config: CampaignInputSchema, status: z.enum(["draft", "running", "paused", "done"]).default("draft") }), body);
+    const { config: raw, status } = parse(z.object({ config: CampaignInputSchema, status: z.enum(["draft", "running", "paused", "done"]).default("draft") }), body);
+    const config = withUnknownZone(raw);
     const c = { ...config, id: "check", status, called: 0, answered: 0, createdAt: new Date().toISOString() } as Campaign;
     const aud = await this.audience(ctx.workspaceId!, c);
-    return { audienceCount: aud.count, skipped: aud.skipped, issues: await this.issues(ctx.workspaceId!, c), upcoming: await this.dueSoon(ctx.workspaceId!, c, aud.filter) };
+    return { audienceCount: aud.count, skipped: aud.skipped, zones: aud.zones, issues: await this.issues(ctx.workspaceId!, c), upcoming: await this.dueSoon(ctx.workspaceId!, c, aud.filter) };
   }
 
   @Get(":id")
   async get(@Ctx() ctx: RequestContext, @Param("id") id: string) {
     const c = campaignOut(await this.load(ctx.workspaceId!, id));
     const aud = await this.audience(ctx.workspaceId!, c);
-    return { ...c, audienceCount: aud.count, skipped: aud.skipped, issues: await this.issues(ctx.workspaceId!, c) };
+    return { ...c, audienceCount: aud.count, skipped: aud.skipped, zones: aud.zones, issues: await this.issues(ctx.workspaceId!, c) };
   }
 
   @Patch(":id")
@@ -113,7 +148,7 @@ export class CampaignsController {
       const locked = CAMPAIGN_LOCKED_WHILE_RUNNING.filter((k) => k in patch && JSON.stringify((patch as Record<string, unknown>)[k]) !== JSON.stringify((current.config as Record<string, unknown>)[k]));
       if (locked.length) throw conflict("Pause the campaign to change who it calls, when, or with which agent.", { locked });
     }
-    const config = parse(CampaignInputSchema, { ...(current.config as object), ...patch });
+    const config = withUnknownZone(parse(CampaignInputSchema, { ...(current.config as object), ...patch }));
     const saved = campaignOut(await saveVersioned(this.campaigns, { _id: current._id, workspaceId: ctx.workspaceId! }, version, { $set: { config } }, campaignOut, "That campaign"));
     // A looser limit or "Call any time" takes effect at once for people already waiting.
     const before = current.config as { maxPerWeek?: number; anyTime?: boolean };
@@ -181,12 +216,12 @@ export class CampaignsController {
     ]);
     const cfg = campaignOut(c);
     // Use the scheduling zone for window waits and the contact's local time for other waits.
-    const soonPeople = await this.contacts.find({ _id: { $in: soon.map((e) => e.contactId) } }, { name: 1, phoneE164: 1 }).lean();
+    const soonPeople = await this.contacts.find({ _id: { $in: soon.map((e) => e.contactId) } }, { name: 1, phoneE164: 1, timezone: 1 }).lean();
     const upNext = soon.map((e) => {
       const p = soonPeople.find((x) => String(x._id) === String(e.contactId));
       const zone = e.waitReason === "campaign_hours" && !cfg.contactTimezone
         ? settings.timezone
-        : zoneOfNumber(p?.phoneE164, settings.timezone);
+        : contactZone({ timezone: p?.timezone, phoneE164: p?.phoneE164 }, cfg.unknownZone && cfg.unknownZone !== SKIP_UNKNOWN_ZONE ? cfg.unknownZone : settings.timezone).zone ?? settings.timezone;
       return { id: String(e._id), name: p?.name ?? "", at: e.nextAttemptAt.toISOString(), zone, reason: e.waitReason ?? "" };
     });
     const count = (k: string) => states.find((s) => s._id === k)?.n ?? 0;

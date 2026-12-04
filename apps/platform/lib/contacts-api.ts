@@ -28,7 +28,7 @@ export async function createContact(input: { name: string; phone: string; email?
   return c;
 }
 
-export const saveContact = (id: string, version: number, patch: Partial<Pick<Contact, "name" | "phone" | "email" | "groups" | "fields">>) => ws<ServerContact>(`/contacts/${id}`, { method: "PATCH", body: { version, ...patch } });
+export const saveContact = (id: string, version: number, patch: Partial<Pick<Contact, "name" | "phone" | "email" | "timezone" | "groups" | "fields">>) => ws<ServerContact>(`/contacts/${id}`, { method: "PATCH", body: { version, ...patch } });
 
 export async function deleteContacts(target: Target) {
   const out = await ws<{ deleted: number }>("/contacts/bulk", { body: { action: "delete", target } });
@@ -53,7 +53,7 @@ export async function exportContacts(target: Target) {
 
 /** The values a table row shows, built-ins included (as core rowValues did in the browser). */
 export function rowValuesOf(c: ServerContact): Record<string, string> {
-  return { ...c.fields, name: c.name, phone: c.phone, email: c.email ?? "", lists: c.groups.join(", "), last_call: c.lastCallAt?.slice(0, 10) ?? "", last_outcome: c.lastOutcome ?? "", created: c.createdAt.slice(0, 10) };
+  return { ...c.fields, name: c.name, phone: c.phone, email: c.email ?? "", timezone: c.timezone ?? "", lists: c.groups.join(", "), last_call: c.lastCallAt?.slice(0, 10) ?? "", last_outcome: c.lastOutcome ?? "", created: c.createdAt.slice(0, 10) };
 }
 
 export const startImport = (input: { fileName: string; csv: string; columns: unknown[]; list: string }) => ws<ImportStatus>("/imports", { body: input });

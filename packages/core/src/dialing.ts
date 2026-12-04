@@ -5,6 +5,7 @@
 // selected and the number identifies a single zone, in the contact's zone.
 
 import { parsePhoneNumberFromString } from "libphonenumber-js/min";
+import { readTimezone } from "./timezones";
 
 /** Where the person probably is. `zones` empty = nothing known: use the workspace's zone. */
 export interface Reach {
@@ -77,6 +78,19 @@ const COUNTRY_ZONES: Record<string, string[]> = {
   ES: ["Europe/Madrid"],
   IT: ["Europe/Rome"],
   NL: ["Europe/Amsterdam"],
+  // More countries that sit in one zone (2026-12-04: a Walletly list had Danish, Thai, Hungarian, Dominican and
+  // Aruban numbers that fell back to the workspace's zone). Countries spanning zones (Mexico, Brazil, Russia,
+  // Indonesia…) stay out on purpose: their numbers don't say which.
+  DK: ["Europe/Copenhagen"], SE: ["Europe/Stockholm"], NO: ["Europe/Oslo"], FI: ["Europe/Helsinki"], BE: ["Europe/Brussels"],
+  CH: ["Europe/Zurich"], AT: ["Europe/Vienna"], PL: ["Europe/Warsaw"], CZ: ["Europe/Prague"], SK: ["Europe/Bratislava"],
+  HU: ["Europe/Budapest"], GR: ["Europe/Athens"], RO: ["Europe/Bucharest"], IL: ["Asia/Jerusalem"], TR: ["Europe/Istanbul"],
+  CY: ["Asia/Nicosia"], MT: ["Europe/Malta"], LU: ["Europe/Luxembourg"], HR: ["Europe/Zagreb"], SI: ["Europe/Ljubljana"],
+  QA: ["Asia/Qatar"], KW: ["Asia/Kuwait"], BH: ["Asia/Bahrain"], OM: ["Asia/Muscat"], JO: ["Asia/Amman"], LB: ["Asia/Beirut"], EG: ["Africa/Cairo"],
+  BD: ["Asia/Dhaka"], LK: ["Asia/Colombo"], NP: ["Asia/Kathmandu"], TH: ["Asia/Bangkok"], VN: ["Asia/Ho_Chi_Minh"], KR: ["Asia/Seoul"],
+  TW: ["Asia/Taipei"], MO: ["Asia/Macau"], GH: ["Africa/Accra"], MA: ["Africa/Casablanca"],
+  DO: ["America/Santo_Domingo"], AW: ["America/Aruba"], PR: ["America/Puerto_Rico"], JM: ["America/Jamaica"], TT: ["America/Port_of_Spain"],
+  GP: ["America/Guadeloupe"], MQ: ["America/Martinique"], CR: ["America/Costa_Rica"], PA: ["America/Panama"], CO: ["America/Bogota"],
+  PE: ["America/Lima"], FJ: ["Pacific/Fiji"],
 };
 
 /** Australian landlines by prefix (after +61): 2 NSW/ACT, 3 VIC/TAS, 7 QLD, 8 SA/NT/WA (three zones). */
@@ -275,4 +289,32 @@ export function callBackLabel(at: Date, zone: string): string {
 export function zoneOfNumber(e164: string | null | undefined, fallback: string): string {
   const r = reachOf(e164);
   return r.zones.length === 1 ? r.zones[0] : fallback;
+}
+
+/** Where a contact's clock came from: their own time zone, their number, the campaign's zone for unknown people, or nowhere. */
+export type ZoneFrom = "contact" | "number" | "fallback";
+
+/** A campaign's choice for people whose time zone can't be told: a zone to call them in, or "skip" them. */
+export const SKIP_UNKNOWN_ZONE = "skip";
+/**
+ * "Call them on USA hours" (owner 2026-12-04, for the Walletly / CloudWaitress campaigns): Central sits between the
+ * coasts (9 to 6 Central = 10 to 7 Eastern, 7 to 4 Pacific). The editor offers it; a campaign's own default is the
+ * workspace's zone (unset), since a local business calling local customers mostly wants that.
+ */
+export const DEFAULT_UNKNOWN_ZONE = "America/Chicago";
+
+/**
+ * The one rule for a person's clock (owner 2026-12-04: a campaign in "each person's time zone" read only the number,
+ * and 92 of a workspace's 148 contacts fell back to the workspace's zone, Karachi, for Sydney mobiles and Danish
+ * numbers alike). In order: their own time zone (imported or edited; wins over the number, like Genesys' contact
+ * time zone), else their number when it pins one zone (US/Canada area codes, Australian landlines, one-zone
+ * countries), else `unknown` (a zone, or "skip" = null: they aren't called). Pure.
+ */
+export function contactZone(person: { timezone?: string | null; phoneE164?: string | null }, unknown: string): { zone: string | null; from: ZoneFrom | null } {
+  const own = readTimezone(person.timezone);
+  if (own) return { zone: own, from: "contact" };
+  const r = reachOf(person.phoneE164);
+  if (r.zones.length === 1) return { zone: r.zones[0], from: "number" };
+  if (unknown === SKIP_UNKNOWN_ZONE) return { zone: null, from: null };
+  return { zone: readTimezone(unknown) ?? "UTC", from: "fallback" };
 }

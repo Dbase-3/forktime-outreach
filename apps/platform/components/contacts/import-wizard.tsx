@@ -273,6 +273,7 @@ function ColumnRow({ col, defs, onChange }: { col: ImportColumn; defs: { key: st
             <option value="last_name">Last name</option>
             <option value="phone">Phone</option>
             <option value="email">Email</option>
+            <option value="timezone">Time zone</option>
           </optgroup>
           <optgroup label="Fields">
             <option value="new">New field: {col.name}</option>

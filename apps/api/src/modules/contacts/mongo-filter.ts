@@ -10,7 +10,7 @@ import type { FilterQuery } from "mongoose";
 
 type Q = FilterQuery<Record<string, unknown>>;
 
-const BUILT_IN_PATH: Record<string, string> = { name: "name", phone: "phone", email: "email", lists: "groups", created: "createdAt", last_call: "lastCallAt", last_outcome: "lastOutcome" };
+const BUILT_IN_PATH: Record<string, string> = { name: "name", phone: "phone", email: "email", timezone: "timezone", lists: "groups", created: "createdAt", last_call: "lastCallAt", last_outcome: "lastOutcome" };
 const DATE_INSTANT = new Set(["createdAt", "lastCallAt"]); // stored as real Dates, not "YYYY-MM-DD"
 
 export function pathOf(key: string): string {

@@ -21,6 +21,7 @@ import { LiveEvents } from "../../common/live-events";
 import { ApiError, conflict, notFound, unprocessable } from "../../common/errors";
 import { countryOfZone, dncSet, toE164 } from "@outreach/core/phone";
 import { callBackLabel, callBackTime, zoneOfNumber } from "@outreach/core/dialing";
+import { readTimezone } from "@outreach/core/timezones";
 import { ENV, type Env } from "../../config/env";
 import { SharedLine } from "../numbers/shared-line.service";
 import { WorkspaceData } from "../../common/workspace-data";
@@ -376,13 +377,13 @@ export class VoiceService {
       maxCallMinutes: call.maxMinutes ?? (call.test ? 10 : 15),
       voicemail: call.direction === "outbound" && call.toNumber ? await this.voicemailFor(call, values) : null,
       history: call.contactId && !unverified ? await this.historyOf(call, draft, values, zone) : null,
-      theirZone: this.zoneOf(call, draft, settings),
+      theirZone: this.zoneOf(call, draft, settings, contact?.timezone),
     };
   }
 
-  /** The person's time zone: their number's, else the agent's, else the workspace's. */
-  zoneOf(call: { direction?: string | null; fromNumber?: string | null; toNumber?: string | null }, draft: AgentDraft | undefined, settings: { timezone: string }): string {
-    return zoneOfNumber(theirNumber(call), validZone(draft?.timezone) || validZone(settings.timezone) || "UTC");
+  /** The person's time zone: the contact's own (2026-12-04), else their number's, else the agent's, else the workspace's. */
+  zoneOf(call: { direction?: string | null; fromNumber?: string | null; toNumber?: string | null }, draft: AgentDraft | undefined, settings: { timezone: string }, contactZone?: string | null): string {
+    return readTimezone(contactZone) ?? zoneOfNumber(theirNumber(call), validZone(draft?.timezone) || validZone(settings.timezone) || "UTC");
   }
 
   /**
@@ -472,7 +473,8 @@ export class VoiceService {
         const after = draft ? await this.afterCall(call.workspaceId, draft) : { lines: [], crm: [] };
         if (e.doNotCall && (await this.optOut(call))) after.lines.unshift({ who: "action", text: "Added to the do-not-call list: they asked not to be called again" });
         // They asked to be called back: the time, in their zone. A campaign books that call (campaign-runner).
-        const zone = this.zoneOf(call, draft, await this.data.settings(call.workspaceId));
+        const theirs = call.contactId ? await this.contacts.findOne({ _id: call.contactId, workspaceId: call.workspaceId }, { timezone: 1 }).lean() : null;
+        const zone = this.zoneOf(call, draft, await this.data.settings(call.workspaceId), theirs?.timezone);
         const callBackAt = e.outcome === "call_back_later" ? callBackTime(e.callBack, zone, new Date()) : null;
         if (e.outcome === "call_back_later") {
           const when = callBackAt ? callBackLabel(callBackAt, zone) : null;

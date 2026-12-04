@@ -172,6 +172,8 @@ export interface Contact {
   email?: string;
   groups: string[]; // the lists it's in
   fields: Record<string, string>;
+  /** Their time zone, an IANA name ("Australia/Sydney"): campaigns ring them in it (core dialing `contactZone`). */
+  timezone?: string | null;
   sourceId?: string; // the import or CRM sync it came from
   createdAt: string;
 }
@@ -232,6 +234,8 @@ export interface Campaign {
   startHour: number;
   endHour: number;
   contactTimezone: boolean; // hours in each contact's own time zone
+  /** With contactTimezone: the zone for people whose own zone can't be told, or "skip". Unset (older campaigns) = the workspace's zone. */
+  unknownZone?: string;
   concurrent: number; // calls at the same time
   attempts: number; // tries per contact when nobody answers
   retryHours: number;

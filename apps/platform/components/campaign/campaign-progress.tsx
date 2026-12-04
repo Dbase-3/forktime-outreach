@@ -40,6 +40,7 @@ const RESULT: Record<string, string> = {
   no_number: "No number to call",
   removed: "Contact deleted",
   no_calling_time: "No calling time fits",
+  no_time_zone: "Time zone not known (set to skip)",
   agent_unavailable: "Follow-up agent can't call",
   no_longer_matches: "No longer matches who to call",
   blocked_number: "Premium-rate or satellite number (never called)",

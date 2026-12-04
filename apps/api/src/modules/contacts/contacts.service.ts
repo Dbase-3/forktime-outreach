@@ -6,11 +6,12 @@ import { Injectable } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { allColumns } from "@outreach/core/contacts-table";
 import { countryOfZone, toE164 } from "@outreach/core/phone";
+import { readTimezone } from "@outreach/core/timezones";
 import type { ContactQuery } from "@outreach/core/schemas";
 import type { Contact, FieldDef, FieldType } from "@outreach/core/types";
 import { Types, type FilterQuery } from "mongoose";
 import { ContactChanges } from "../../common/contact-changes";
-import { conflict, notFound } from "../../common/errors";
+import { conflict, notFound, unprocessable } from "../../common/errors";
 import { saveVersioned } from "../../common/versioned";
 import { WorkspaceData } from "../../common/workspace-data";
 import type { M, Row } from "../../db/models";
@@ -26,6 +27,7 @@ export function contactOut(c: Row<"Contact">): ContactOut {
     phone: c.phone,
     phoneE164: c.phoneE164 ?? null,
     email: c.email ?? undefined,
+    timezone: c.timezone ?? null,
     groups: c.groups ?? [],
     fields: plainFields(c.fields as Record<string, unknown>),
     sourceId: c.sourceId ?? undefined,
@@ -37,6 +39,14 @@ export function contactOut(c: Row<"Contact">): ContactOut {
 }
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A contact's time zone as typed: blank = none; one that can't be read is refused (never stored as written, never guessed). */
+export function zoneOrRefuse(raw: string | null | undefined): string | null {
+  if (raw === undefined || raw === null || !raw.trim()) return null;
+  const zone = readTimezone(raw);
+  if (!zone) throw unprocessable(`"${raw.trim().slice(0, 40)}" isn't a time zone. Use a place like Australia/Sydney, or an offset like GMT+10.`);
+  return zone;
+}
 
 @Injectable()
 export class ContactsService {
@@ -101,24 +111,25 @@ export class ContactsService {
     return (await this.contacts.find({ _id: { $in: valid }, workspaceId: ws }).lean()).map(contactOut);
   }
 
-  async create(ws: Types.ObjectId, input: { name: string; phone: string; email?: string; groups: string[]; fields: Record<string, string> }) {
+  async create(ws: Types.ObjectId, input: { name: string; phone: string; email?: string; timezone?: string | null; groups: string[]; fields: Record<string, string> }) {
     const [defs, settings] = await Promise.all([this.data.defs(ws), this.data.settings(ws)]);
     const phoneE164 = toE164(input.phone, countryOfZone(settings.timezone));
     if (phoneE164) {
       const existing = await this.contacts.findOne({ workspaceId: ws, phoneE164 }).lean();
       if (existing) throw conflict(`${existing.name || "A contact"} already has that number.`, { contactId: String(existing._id) });
     }
-    const doc = await this.contacts.create({ workspaceId: ws, name: input.name, phone: input.phone, phoneE164, email: input.email || undefined, groups: input.groups, fields: storeFields(input.fields, defs) });
+    const doc = await this.contacts.create({ workspaceId: ws, name: input.name, phone: input.phone, phoneE164, email: input.email || undefined, timezone: zoneOrRefuse(input.timezone), groups: input.groups, fields: storeFields(input.fields, defs) });
     await this.changes.record(ws, [{ contactId: doc._id, before: null, after: (doc.fields ?? {}) as Record<string, unknown> }], "edit");
     return contactOut(doc.toObject());
   }
 
-  async save(ws: Types.ObjectId, id: Types.ObjectId, version: number, patch: Partial<{ name: string; phone: string; email: string; groups: string[]; fields: Record<string, string> }>) {
+  async save(ws: Types.ObjectId, id: Types.ObjectId, version: number, patch: Partial<{ name: string; phone: string; email: string; timezone: string | null; groups: string[]; fields: Record<string, string> }>) {
     const [defs, settings] = await Promise.all([this.data.defs(ws), this.data.settings(ws)]);
     const set: Record<string, unknown> = {};
     if (patch.name !== undefined) set.name = patch.name;
     if (patch.email !== undefined) set.email = patch.email || undefined;
     if (patch.groups !== undefined) set.groups = patch.groups;
+    if (patch.timezone !== undefined) set.timezone = zoneOrRefuse(patch.timezone);
     if (patch.fields !== undefined) set.fields = storeFields(patch.fields, defs);
     if (patch.phone !== undefined) {
       set.phone = patch.phone;

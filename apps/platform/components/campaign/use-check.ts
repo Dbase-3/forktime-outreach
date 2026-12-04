@@ -13,6 +13,8 @@ import { ws } from "@/lib/api";
 export interface CampaignCheck {
   audienceCount: number;
   skipped: { doNotCall: number; badPhone: number };
+  /** Whose clock each person is called on (with "each person's time zone"); null when it's off. */
+  zones: { contact: number; number: number; unknown: number; skip: boolean; counted: number } | null;
   issues: string[];
   upcoming: { total: number; next: { contact: { id: string; name: string }; due: string }[] };
 }

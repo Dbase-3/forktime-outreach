@@ -1,5 +1,6 @@
 // The Contacts table: columns, sorting, filtering, paging and export. Pure.
 
+import { readTimezone } from "./timezones";
 import { csvCell } from "./csv";
 import { dateOrderOf, groupHolds, toIsoDate } from "./conditions";
 import { toE164 } from "./phone";
@@ -13,6 +14,7 @@ export const BUILT_INS: FieldDef[] = [
   { key: "name", label: "Name", type: "text" },
   { key: "phone", label: "Phone", type: "phone" },
   { key: "email", label: "Email", type: "email" },
+  { key: "timezone", label: "Time zone", type: "text" },
   { key: "lists", label: "Lists", type: "text" },
   { key: "last_call", label: "Last call", type: "date" },
   { key: "last_outcome", label: "Last outcome", type: "text" },
@@ -31,6 +33,7 @@ export function rowValues(contact: Contact, calls: Call[]): Record<string, strin
     name: contact.name,
     phone: contact.phone,
     email: contact.email ?? "",
+    timezone: contact.timezone ?? "",
     lists: contact.groups.join(", "),
     last_call: mine[0]?.startedAt.slice(0, 10) ?? "",
     last_outcome: mine[0]?.outcome ?? "",
@@ -102,7 +105,7 @@ export function toCsv(rows: TableRow[], columns: FieldDef[]): string {
 
 // ---- Importing a CSV: every column, its samples, a guessed type and where it should go ----
 
-export type Target = "name" | "first_name" | "last_name" | "phone" | "email" | "skip" | `field:${string}`;
+export type Target = "name" | "first_name" | "last_name" | "phone" | "email" | "timezone" | "skip" | `field:${string}`;
 
 export interface ImportColumn {
   index: number;
@@ -119,6 +122,8 @@ const GUESS: [RegExp, Target][] = [
   [/^(last ?name|surname)$/i, "last_name"],
   [/phone|mobile|cell|^tel/i, "phone"],
   [/e-?mail/i, "email"],
+  // The names list tools use for a contact's time zone (Genesys: tz, time_zone, timezone).
+  [/^(time ?zone|time_zone|tz|timezone_name|iana_?(time ?zone)?)$/i, "timezone"],
 ];
 
 export function analyzeCsv(text: string, defs: FieldDef[]): { columns: ImportColumn[]; rows: string[][] } {
@@ -140,7 +145,7 @@ export function analyzeCsv(text: string, defs: FieldDef[]): { columns: ImportCol
 /** One row the import left out or could only partly read. `row` is the index into the rows given. */
 export interface ImportProblem {
   row: number;
-  reason: "no_phone" | "already_here" | "repeated" | "bad_phone" | "unreadable";
+  reason: "no_phone" | "already_here" | "repeated" | "bad_phone" | "unreadable" | "bad_timezone";
   column?: string;
   value?: string;
 }
@@ -151,6 +156,7 @@ export const IMPORT_PROBLEM_TEXT: Record<ImportProblem["reason"], string> = {
   repeated: "Same number earlier in the file: not added again",
   bad_phone: "Phone number can't be dialled: added, but campaigns skip it",
   unreadable: "Value doesn't fit the field's type: added, kept as written",
+  bad_timezone: "Time zone not recognised (use a place like Australia/Sydney, or an offset like GMT+10): added without one",
 };
 
 export interface ImportPlan {
@@ -208,7 +214,11 @@ export function planImport(columns: ImportColumn[], rows: string[][], list: stri
       if ((type === "date" && !iso) || (type === "number" && !NUMBERISH.test(value))) problems.push({ row: index, reason: "unreadable", column: c.label.trim() || c.name, value });
       fields[c.target.slice(6)] = iso ?? value;
     }
-    return [{ name, phone, email: get(at("email")) || undefined, groups: list.trim() ? [list.trim()] : [], fields, sourceId }];
+    // Their time zone in one standard form; one that can't be read is left out and reported, never guessed.
+    const zoneText = get(at("timezone"));
+    const timezone = zoneText ? readTimezone(zoneText) : null;
+    if (zoneText && !timezone) problems.push({ row: index, reason: "bad_timezone", column: columns.find((c) => c.target === "timezone")?.name, value: zoneText });
+    return [{ name, phone, email: get(at("email")) || undefined, ...(timezone ? { timezone } : {}), groups: list.trim() ? [list.trim()] : [], fields, sourceId }];
   });
   return { contacts, newFields, skipped, duplicates, problems };
 }

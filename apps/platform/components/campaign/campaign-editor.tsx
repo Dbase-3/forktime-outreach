@@ -5,6 +5,10 @@
 // Starting it really rings people from the Lisna line (Phase 4), so Start asks
 // first; once started, the progress card shows where everyone is.
 
+import { DEFAULT_UNKNOWN_ZONE, SKIP_UNKNOWN_ZONE } from "@outreach/core/dialing";
+import { zoneName } from "@outreach/core/timezones";
+import { TimezoneSelect } from "../timezone-select";
+import type { CampaignCheck } from "./use-check";
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
 import { ArrowLeft, ArrowRight, Lock, Pause, Play, Plus, Sparkles, Trash2, X } from "lucide-react";
@@ -132,7 +136,7 @@ export function CampaignEditor({ id }: { id: string }) {
         <div className="space-y-3">
           <AgentSection c={c} app={app} edit={edit} />
           <AudienceSection c={c} app={app} edit={edit} count={count} skipped={skipped} />
-          <WhenSection c={c} app={app} edit={edit} />
+          <WhenSection c={c} app={app} edit={edit} zones={check.data?.zones ?? null} />
           <FollowUpSection c={c} app={app} edit={edit} />
           <AfterCallSection c={c} app={app} edit={edit} />
           <Confirm
@@ -269,7 +273,7 @@ const TRIGGERS: { kind: Trigger["kind"]; label: string }[] = [
   { kind: "webhook", label: "From GHL or another app" },
 ];
 
-function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit }) {
+function WhenSection({ c, app, edit, zones }: { c: Campaign; app: AppState; edit: Edit; zones: CampaignCheck["zones"] }) {
   const dateFields = app.fieldDefs.filter((d) => d.type === "date");
   const hours = Array.from({ length: 24 }, (_, h) => h);
   const setTrigger = (kind: Trigger["kind"]) => {
@@ -361,7 +365,7 @@ function WhenSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit 
           <span className="text-sm text-fg-3">to</span>
           <select className="field h-9 w-auto" value={c.endHour} onChange={(e) => edit((x) => ({ ...x, endHour: Number(e.target.value) }))} aria-label="Until">{[...hours.slice(1), 24].map((h) => <option key={h} value={h}>{h === 24 ? "midnight" : hourLabel(h)}</option>)}</select>
           <label className="ml-1 flex items-center gap-2 text-sm text-fg-2"><Toggle checked={c.contactTimezone} onChange={(v) => edit((x) => ({ ...x, contactTimezone: v }))} label="In each person's time zone" /> their time zone</label>
-          {c.contactTimezone && <p className="w-full text-xs text-fg-3">Uses the workspace time zone when the number doesn’t identify a single time zone.</p>}
+          {c.contactTimezone && <UnknownZone c={c} app={app} edit={edit} zones={zones} />}
         </Row>
         </LockedWhileRunning>}
         <Row label="No answer">
@@ -628,4 +632,39 @@ function Summary({ c, app, count, issues, upcoming, called, answered }: { c: Cam
 function localInput(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/**
+ * Whose clock each person is called on (owner 2026-12-04): their own time zone, else their number's, else this
+ * choice for people it can't place (the workspace's zone, a zone picked here, or skip them), with the count of each.
+ */
+function UnknownZone({ c, app, edit, zones }: { c: Campaign; app: AppState; edit: Edit; zones: CampaignCheck["zones"] }) {
+  const workspaceZone = app.settings.timezone;
+  const value = c.unknownZone ?? "";
+  const unknownWords = value === SKIP_UNKNOWN_ZONE ? "not called" : `called on ${zoneName(value || workspaceZone)} hours`;
+  return (
+    <div className="w-full space-y-1.5">
+      <p className="text-xs text-fg-3">Each person&rsquo;s own time zone first (from their contact), then their number&rsquo;s when it shows one. People with neither:</p>
+      <TimezoneSelect
+        className="field h-9 w-full sm:w-80"
+        label="People whose time zone isn't known"
+        value={value}
+        onChange={(v) => edit((x) => ({ ...x, unknownZone: v }))}
+        extra={[
+          { value: "", label: `Your workspace's time zone (${zoneName(workspaceZone)})` },
+          { value: DEFAULT_UNKNOWN_ZONE, label: "US Central (USA hours)" },
+          { value: SKIP_UNKNOWN_ZONE, label: "Don't call them" },
+        ]}
+      />
+      {zones && zones.counted > 0 && (
+        <p className="text-xs text-fg-2" role="status">
+          {[
+            zones.contact ? `${zones.contact.toLocaleString()} by their own time zone` : "",
+            zones.number ? `${zones.number.toLocaleString()} by their number` : "",
+            zones.unknown ? `${zones.unknown.toLocaleString()} not known (${unknownWords})` : "",
+          ].filter(Boolean).join(" · ")}
+        </p>
+      )}
+    </div>
+  );
 }

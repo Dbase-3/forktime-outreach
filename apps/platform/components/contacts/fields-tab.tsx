@@ -3,7 +3,7 @@
 // Every field contacts can have: from a source, saved by calls, or added here.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2 } from "lucide-react";
+import { Clock, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { fieldUsage } from "@outreach/core/field-usage";
 import { toFieldKey } from "@outreach/core/flow-tree";
@@ -70,7 +70,7 @@ export function FieldsTab() {
               <th className="metric-label w-32 px-4 py-2.5 font-normal">Type</th>
               <th className="metric-label hidden w-40 px-4 py-2.5 font-normal md:table-cell">Comes from</th>
               <th className="metric-label hidden w-28 px-4 py-2.5 font-normal sm:table-cell">Filled in</th>
-              <th className="w-14 px-4 py-2.5" />
+              <th className="w-14 px-4 py-2.5 sm:w-auto" />
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
@@ -86,6 +86,7 @@ export function FieldsTab() {
                 <td className="hidden truncate px-4 py-2.5 text-fg-2 md:table-cell">{sourceName(def.source)}</td>
                 <td className="hidden px-4 py-2.5 font-mono text-xs text-fg-3 sm:table-cell">{filled.data ? `${used(def.key).toLocaleString()} / ${filled.data.total.toLocaleString()}` : "…"}</td>
                 <td className="px-4 py-2.5 text-right">
+                  {looksLikeTimezone(def) && <UseAsTimezone def={def} filled={used(def.key)} />}
                   <Confirm
                     title={`Remove ${def.label || def.key}?`}
                     body={`Its values on ${used(def.key)} ${used(def.key) === 1 ? "contact" : "contacts"} are kept but hidden.`}
@@ -155,5 +156,44 @@ function TypePicker({ def, uses }: { def: { key: string; label: string; type: Fi
         </div>
       )}
     </div>
+  );
+}
+
+/** A column that holds time zones, by its name (the import matches the same names to the built-in time zone). */
+function looksLikeTimezone(def: { key: string; label: string }): boolean {
+  return /time.?zone|^tz$/i.test(def.key) || /time ?zone/i.test(def.label);
+}
+
+/**
+ * "Use as time zone" (owner 2026-12-04): a column imported before imports knew time zones becomes every contact's own
+ * time zone, the one campaigns call them by. Values it can't read are left alone and counted.
+ */
+function UseAsTimezone({ def, filled }: { def: { key: string; label: string }; filled: number }) {
+  const queries = useQueryClient();
+  const [result, setResult] = useState<string | null>(null);
+  const run = async () => {
+    setResult(null);
+    try {
+      const out = await ws<{ set: number; kept: number; unreadable: number; examples: string[] }>(`/fields/${def.key}/as-timezone`, { body: {} });
+      const parts = [`${out.set.toLocaleString()} ${out.set === 1 ? "contact" : "contacts"} now have a time zone`];
+      if (out.kept) parts.push(`${out.kept.toLocaleString()} kept the one they had`);
+      if (out.unreadable) parts.push(`${out.unreadable.toLocaleString()} couldn't be read (${out.examples.join(", ")})`);
+      setResult(`${parts.join(" · ")}.`);
+      void queries.invalidateQueries({ queryKey: ["contacts"] });
+    } catch (err) {
+      setResult(err instanceof Error ? err.message : "Couldn't use it as the time zone.");
+    }
+  };
+  return (
+    <span className="mr-1 inline-flex flex-col items-end align-middle">
+      <Confirm
+        title={`Use ${def.label || def.key} as each contact's time zone?`}
+        body={`The ${filled.toLocaleString()} ${filled === 1 ? "contact" : "contacts"} with a value get it as their own time zone, and campaigns call them in it. Contacts that already have a time zone keep theirs. The column stays; remove it after if you like.`}
+        action="Use as time zone"
+        onConfirm={() => void run()}
+        trigger={<button type="button" className="btn-ghost h-8 gap-1.5 px-2 text-xs"><Clock size={13} /> Use as time zone</button>}
+      />
+      {result && <span className="mt-1 max-w-64 text-right text-xs text-fg-3" role="status">{result}</span>}
+    </span>
   );
 }

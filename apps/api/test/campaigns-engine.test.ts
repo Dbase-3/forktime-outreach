@@ -60,7 +60,11 @@ async function setup(email: string) {
     const saved = (await w.agent.patch(`${w.ws}/campaigns/${created.id}`).send({ version: created.version, ...patch }).expect(200)).body;
     return saved as { id: string; version: number };
   };
-  const start = async (c: { id: string; version: number }) => (await w.agent.post(`${w.ws}/campaigns/${c.id}/start`).send({ version: c.version }).expect(201)).body;
+  const start = async (c: { id: string; version: number }) => {
+    const res = await w.agent.post(`${w.ws}/campaigns/${c.id}/start`).send({ version: c.version });
+    if (res.status !== 201) throw new Error(`start refused: ${JSON.stringify(res.body).slice(0, 400)}`);
+    return res.body;
+  };
   const people = (list: string, numbers: string[]) => contacts.insertMany(numbers.map((phoneE164, i) => ({ workspaceId: new Types.ObjectId(w.id), name: `${list} ${i}`, phone: phoneE164, phoneE164, groups: [list], fields: {} })));
   return { w, flow, line, campaign, start, people };
 }
@@ -793,3 +797,43 @@ describe("call me back (owner 2026-12-01: Aadeel asked for a call back in an hou
     expect(rang).toEqual(["+12125551411"]);
   });
 });
+
+describe("each person's own clock (owner 2026-12-04)", () => {
+  it("rings by their time zone, else their number, else the campaign's zone for unknown people (US Central), or skips them", async () => {
+    const { w, campaign, start } = await setup("clock@example.com");
+    const ws = new Types.ObjectId(w.id);
+    // Australian mobiles carry no state: before, they fell back to the workspace's zone.
+    const [sydney, unknown, danish] = await contacts.insertMany([
+      { workspaceId: ws, name: "Sydney", phone: "+61412555201", phoneE164: "+61412555201", groups: ["Clock"], fields: {}, timezone: "Australia/Sydney" },
+      { workspaceId: ws, name: "Unknown", phone: "+61412555202", phoneE164: "+61412555202", groups: ["Clock"], fields: {} },
+      { workspaceId: ws, name: "Danish", phone: "+4532125550", phoneE164: "+4532125550", groups: ["Clock"], fields: {} },
+    ]);
+    const c = await campaign({ audience: { list: "Clock", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], startHour: 9, endHour: 18, contactTimezone: true, attempts: 1, unknownZone: "us/central" });
+    const shown = (await w.agent.get(`${w.ws}/campaigns/${c.id}`).expect(200)).body;
+    expect(shown.unknownZone).toBe("America/Chicago"); // stored in its current spelling
+    expect(shown.zones).toEqual({ contact: 1, number: 1, unknown: 1, skip: false, counted: 3 });
+    await w.agent.patch(`${w.ws}/campaigns/${c.id}`).send({ version: shown.version, unknownZone: "EST" }).expect(422);
+    await start(c);
+
+    const rang: string[] = [];
+    runner.dialer = { place: async (o) => void rang.push(o.to) };
+    // Tue 8 Dec, 00:00 UTC = 11 am in Sydney, 1 am in Copenhagen, 6 pm Monday in Chicago.
+    await runner.tick(new Date("2026-12-08T00:00:00Z"));
+    expect(rang).toEqual([sydney.phoneE164]);
+    // 09:00 UTC = 10 am in Copenhagen, 3 am in Chicago.
+    await runner.tick(new Date("2026-12-08T09:00:00Z"));
+    expect(rang).toEqual([sydney.phoneE164, danish.phoneE164]);
+    // 16:00 UTC = 10 am in Chicago: the Australian mobile with no time zone, on US Central hours.
+    await runner.tick(new Date("2026-12-08T16:00:00Z"));
+    expect(rang).toEqual([sydney.phoneE164, danish.phoneE164, unknown.phoneE164]);
+
+    // "Skip" instead: someone whose clock can't be told isn't rung at all.
+    const other = await campaign({ audience: { list: "Clock", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], startHour: 8, endHour: 21, contactTimezone: true, attempts: 1, unknownZone: "skip", maxPerWeek: 7 });
+    expect((await w.agent.get(`${w.ws}/campaigns/${other.id}`)).body.zones).toMatchObject({ unknown: 1, skip: true });
+    await calls.updateMany({ workspaceId: ws }, { $set: { live: false } });
+    await start(other);
+    await runner.tick(new Date("2026-12-09T16:00:00Z"));
+    expect(await enrollments.findOne({ campaignId: new Types.ObjectId(other.id), contactId: unknown._id }).lean()).toMatchObject({ state: "skipped", result: "no_time_zone" });
+  });
+});
+

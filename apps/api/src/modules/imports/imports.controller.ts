@@ -117,7 +117,7 @@ export class ImportsController implements OnModuleInit {
           kept += add.length;
           if (add.length) await this.imports.updateOne({ _id: job._id }, { $push: { problems: { $each: add } } });
         }
-        const docs = plan.contacts.map((c) => ({ workspaceId: ws, name: c.name, phone: c.phone, phoneE164: toE164(c.phone, country), email: c.email, groups: c.groups, fields: storeFields(c.fields, known), sourceId: String(source._id) }));
+        const docs = plan.contacts.map((c) => ({ workspaceId: ws, name: c.name, phone: c.phone, phoneE164: toE164(c.phone, country), email: c.email, timezone: c.timezone ?? null, groups: c.groups, fields: storeFields(c.fields, known), sourceId: String(source._id) }));
         let added: { _id: unknown; fields?: unknown }[] = [];
         try {
           added = (await this.contacts.insertMany(docs, { ordered: false, lean: true })) as typeof added;

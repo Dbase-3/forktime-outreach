@@ -189,6 +189,7 @@ export const ContactSchema = new Schema(
     phone: { type: String, default: "" }, // as written
     phoneE164: { type: String, default: null }, // null when it can't be dialled
     email: String,
+    timezone: { type: String, default: null }, // IANA name, read by core readTimezone; null = not known (2026-12-04)
     groups: { type: [String], default: [] },
     fields: { type: Mixed, default: {} }, // typed values: number, boolean, "YYYY-MM-DD", string
     sourceId: String,

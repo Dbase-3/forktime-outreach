@@ -74,8 +74,12 @@ export function useVoiceCall(agentId: string) {
   }, []);
 
   const [phoneTo, setPhoneTo] = useState<string | null>(null); // set while it's a phone call
+  // End pressed before the server said which call it started (owner 2026-12-04: "I click call and end call, the
+  // call still goes on"): the call is hung up the moment its id arrives, and never joined.
+  const endAsked = useRef(false);
   const start = useCallback(
     async (contactId: string | null, phone?: string) => {
+      endAsked.current = false;
       setError(null);
       setCaptions([]);
       segments.current.clear();
@@ -88,6 +92,12 @@ export function useVoiceCall(agentId: string) {
         const s = phone
           ? await ws<Started>(`/agents/${agentId}/phone-call`, { body: { to: phone, contactId } })
           : await ws<Started>(`/agents/${agentId}/test-call`, { body: { contactId } });
+        if (endAsked.current) {
+          await ws(`/calls/${s.callId}/hang-up`, { method: "POST" }).catch(() => undefined);
+          setCallId(s.callId);
+          setPhase("ended");
+          return;
+        }
         if (phone) {
           setPhoneTo(s.to ?? phone);
           setPhase("ringing");
@@ -163,6 +173,7 @@ export function useVoiceCall(agentId: string) {
 
   const end = useCallback(async () => {
     const id = callId;
+    endAsked.current = true; // still starting: start() hangs it up when the server answers
     await leave("ended");
     if (id) await ws(`/calls/${id}/hang-up`, { method: "POST" }).catch(() => undefined);
   }, [callId, leave]);

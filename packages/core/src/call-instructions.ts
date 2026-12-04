@@ -137,10 +137,15 @@ export function speakLine(language: string | undefined, gender?: "female" | "mal
  * A voice that reads delivery cues (Fish Audio S3 Pro, owner 2026-12-04) may get one now and then in the model's own
  * replies; scripted lines carry their own. Fish's advice: don't overuse them in short text, don't mix conflicting
  * ones. Any other voice is told nothing (and anything bracketed is stripped before it's spoken). Pure.
+ *
+ * Owner 2026-12-05: the scripted cues never reached the voice. The model re-says each line, and "never put anything
+ * else in square brackets" made it drop [break] and <emphasis> every time (0 of 16 offers). Saying that lines' own
+ * cues stay where they are: 6 saved Walletly turns × 3, [break] 15 of 18, <emphasis> 16 of 18, [upbeat] 14 of 18; no
+ * reply went quiet; ordinary replies kept to at most one [warm] (4 of 20).
  */
 export function deliveryCues(provider: string | undefined): string {
   if (!readsSpeechTags(provider)) return "";
-  return " Your voice can take a short delivery cue in square brackets at the start of a sentence, like [warm] or [cheerful]. Use one only where it really lifts the moment (a thank-you, good news), at most one in a reply; most replies need none. Never put anything else in square brackets.";
+  return " Your voice reads short cues in square brackets and a few tags. A line you're given to say may already hold them, like [upbeat], [break] or <emphasis>…</emphasis>: keep every one, exactly where it is, even when you put the line in your own words (they set how your voice says it and are never heard). Apart from those, you may start a sentence with a mood cue like [warm] where it really lifts the moment (a thank-you, good news), at most one in a reply; most replies need none. Never put anything else in square brackets.";
 }
 
 /** What the model is told when the workflow is at a Book step on the connected calendar. */

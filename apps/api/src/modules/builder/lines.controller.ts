@@ -1,5 +1,5 @@
 // Before a build (owner 2026-12-05): suggestions for the opening and the two closings, and hearing a line in a voice.
-//   POST /w/:ws/agent-lines        { brief } | { text } | multipart `file` (a call-script document) → suggestions
+//   POST /w/:ws/agent-lines        { brief } | { text } | multipart `file` (a call-script document, `brief` = notes) → suggestions
 //   POST /w/:ws/agent-lines/tweak  { brief, kind, text, how } → { text }
 //   POST /w/:ws/agent-lines/say    { voiceId, text, agent?, business?, speed? } → audio/mpeg
 
@@ -39,6 +39,8 @@ export class LinesController {
         if (err instanceof FileProblem) throw unprocessable(err.message);
         throw err;
       }
+      const notes = (body as { brief?: unknown } | null)?.brief;
+      if (typeof notes === "string" && notes.trim()) text = `${text}\n\nAlso from the owner:\n${notes.trim().slice(0, BRIEF_MAX)}`;
     } else {
       const input = parse(z.object({ brief: z.string().max(BRIEF_MAX).optional(), text: z.string().max(DOCUMENT_MAX_CHARS).optional() }), body ?? {});
       text = (input.brief ?? input.text ?? "").trim();

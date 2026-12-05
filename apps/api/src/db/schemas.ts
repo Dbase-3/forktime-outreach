@@ -498,6 +498,7 @@ export const AgentBuildSchema = new Schema(
     scenarios: { type: Mixed, default: null }, // the practice callers of this run: a later run replays them
     previous: { type: Mixed, default: null }, // a replay: how each of those callers' calls went last time (id → passed)
     draftHash: { type: String, default: null }, // the agent's draft (without its facts) when the build finished: "changed since?"
+    startDraft: { type: Mixed, default: null }, // a rehearsal: the agent's draft when it started (its one Undo puts it back)
     startedAt: { type: Date, default: null },
   },
   opts,

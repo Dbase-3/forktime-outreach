@@ -53,37 +53,40 @@ export const publishAgent = (id: string) => agentCall(id, "/publish");
 export const unpublishAgent = (id: string) => agentCall(id, "/unpublish");
 export const setAgentNumber = (id: string, numberId: string | null) => agentCall(id, "/number", { numberId }, "PUT");
 
-// ---- Building from a document, practice calls (owner 2026-12-03) ----
+// ---- Creating an agent, rehearsing it (owner 2026-12-03, one path and Rehearsal 2026-12-05) ----
 
-export type DocumentInput = { file: File } | { text: string; fileName?: string };
+/** What an agent is built from: what they typed, a document, or both (the document, with what they typed as notes). */
+export type BuildInput = { text: string; file?: File };
 
 /** What each build was started from, so "Try again" can send it again (this tab only, never stored). */
-const sentDocuments = new Map<string, DocumentInput>();
+const sentInputs = new Map<string, BuildInput>();
 
-/** Starts a build from a document (a file, or pasted text). Answers the build's id; the build page follows it. */
-export async function buildFromDocument(input: DocumentInput, lines?: ChosenLinesT | null): Promise<string> {
-  let body: FormData | { text: string; fileName?: string; lines?: ChosenLinesT };
-  if ("file" in input) {
-    body = new FormData();
-    body.append("file", input.file);
-    if (lines) body.append("lines", JSON.stringify(lines));
-  } else body = { text: input.text, ...(input.fileName ? { fileName: input.fileName } : {}), ...(lines ? { lines } : {}) };
+const asForm = (input: BuildInput, field: "text" | "brief", lines?: ChosenLinesT | null): FormData => {
+  const form = new FormData();
+  form.append("file", input.file!);
+  if (input.text.trim()) form.append(field, input.text.trim());
+  if (lines) form.append("lines", JSON.stringify(lines));
+  return form;
+};
+
+/** Builds a new agent from what they gave (typed or a document). Answers the build's id; the build page follows it. */
+export async function buildAgent(input: BuildInput, lines?: ChosenLinesT | null): Promise<string> {
+  const body = input.file ? asForm(input, "text", lines) : { text: input.text, ...(lines ? { lines } : {}) };
   const { buildId } = await ws<{ buildId: string }>("/agents/from-document", { body });
-  sentDocuments.set(buildId, input);
+  sentInputs.set(buildId, input);
   return buildId;
 }
 
-/** What a build is written from: a description, or a document (file or pasted text). */
-export type LinesSource = { brief: string } | DocumentInput;
+export function inputOf(buildId: string): BuildInput | null {
+  return sentInputs.get(buildId) ?? null;
+}
+
+/** What the opening and closings are written for: the same input the build gets. */
+export type LinesSource = BuildInput;
 
 /** Three openings and three of each closing for what the agent will do, one of each recommended (owner 2026-12-05). */
 export async function suggestLines(source: LinesSource): Promise<LineSuggestions> {
-  let body: FormData | { brief: string } | { text: string };
-  if ("file" in source) {
-    body = new FormData();
-    body.append("file", source.file);
-  } else body = "brief" in source ? { brief: source.brief } : { text: source.text };
-  return ws<LineSuggestions>("/agent-lines", { body });
+  return ws<LineSuggestions>("/agent-lines", { body: source.file ? asForm(source, "brief") : { brief: source.text } });
 }
 
 /** One picked line, changed one way. `brief` is what the agent does (a document's text is cut on the server). */
@@ -108,44 +111,18 @@ export async function sayLine(o: { voiceId: string; text: string; agent: string;
   return URL.createObjectURL(await res.blob());
 }
 
-/** The lines picked for a new agent, kept until its editor writes it (the editor opens on a new page). */
-const PENDING_LINES = "lisna:lines:";
-export function keepLinesFor(agentId: string, lines: ChosenLinesT): void {
-  try {
-    sessionStorage.setItem(PENDING_LINES + agentId, JSON.stringify(lines));
-  } catch {
-    // Private mode with storage off: the agent is written without them.
-  }
-}
-/** The lines picked for this agent, if it hasn't been written with them yet. */
-export function linesFor(agentId: string): ChosenLinesT | null {
-  try {
-    const raw = sessionStorage.getItem(PENDING_LINES + agentId);
-    return raw ? (JSON.parse(raw) as ChosenLinesT) : null;
-  } catch {
-    return null;
-  }
-}
-/** The agent was written with its picked lines: they're done with. */
-export function dropLinesFor(agentId: string): void {
-  try {
-    sessionStorage.removeItem(PENDING_LINES + agentId);
-  } catch {
-    // nothing kept
-  }
-}
-
-export function documentOf(buildId: string): DocumentInput | null {
-  return sentDocuments.get(buildId) ?? null;
-}
-
-/** Practice calls on an existing agent (checking → practising → fixing). Sends draft edits first, so they're practised. */
-/** Practice calls on an agent. The last report's callers are played again (a true before-and-after) unless `fresh`. */
-export async function practiseAgent(id: string, o: { fresh?: boolean; check?: boolean } = {}): Promise<string> {
+/** Rehearse an agent: draft edits are sent first, so the version on screen is the one rehearsed. Answers the id. */
+export async function rehearseAgent(id: string): Promise<string> {
   await flush();
-  // check = "Check my fixes": only the calls that went wrong last time are played again (about a minute).
-  const { buildId } = await ws<{ buildId: string }>(`/agents/${id}/practice`, { method: "POST", body: o.check ? { only: "failed" } : o.fresh ? { fresh: true } : {} });
+  const { buildId } = await ws<{ buildId: string }>(`/agents/${id}/practice`, { method: "POST", body: {} });
   return buildId;
+}
+
+/** Put the agent back as it was before a rehearsal's improvements, then take the server's copy. */
+export async function undoRehearsal(buildId: string, agentId: string): Promise<void> {
+  await flush();
+  await ws(`/agent-builds/${buildId}/undo`, { method: "POST", body: {} });
+  await refreshAgent(agentId);
 }
 
 /** The agent as the server has it now (a build made it, or its fixes changed the draft). */

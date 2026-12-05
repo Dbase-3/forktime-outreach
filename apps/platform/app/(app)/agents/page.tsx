@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, FilePlus2, FileText, Plus, Search, Sparkles, Workflow } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, FilePlus2, Plus, Search, Sparkles, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -13,7 +13,6 @@ import { PROVIDER_LABEL, voiceById } from "@outreach/core/voices";
 import type { Direction } from "@outreach/core/types";
 import { Avatar, Badge, EmptyState, PageHeader, Sheet } from "@/components/ui";
 import { CreateAgentModal } from "@/components/agent/create-agent-modal";
-import { FromDocumentSheet } from "@/components/agent/from-document";
 import { createAgent } from "@/lib/actions";
 import { ApiError } from "@/lib/api";
 import { openUpgrade } from "@/lib/upgrade";
@@ -45,22 +44,16 @@ export default function AgentsPage() {
 
   // "Start from a document" (owner 2026-12-03): a long call script → an agent, practised and fixed (from-document.tsx).
   // `text` carries a long description pasted into "What should this agent do?" over to it.
-  const [fromDocument, setFromDocument] = useState<{ text?: string } | null>(null);
-  const [describing, setDescribing] = useState(false);
-  const startDocument = (text?: string) => {
-    setPicking(false);
-    setDescribing(false);
-    if (agentLimit) return openUpgrade({ title: "Make another agent", reason: agentLimit, what: "make another agent" });
-    setFromDocument({ text });
-  };
+  const [describing, setDescribing] = useState<null | { attach: boolean }>(null);
 
-  // Home's "Create an agent" links here with ?new=1; a build's "Try again" with ?new=document.
+  // Home's "Create an agent" links here with ?new=1; a build's "Try again" (sent from another tab) with ?new=document.
   useEffect(() => {
     const asked = new URLSearchParams(window.location.search).get("new");
     if (asked === "1") setPicking(true);
     if (asked === "document") {
       window.history.replaceState(null, "", window.location.pathname);
-      startDocument();
+      if (agentLimit) openUpgrade({ title: "Make another agent", reason: agentLimit, what: "make another agent" });
+      else setDescribing({ attach: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
   }, []);
@@ -72,7 +65,7 @@ export default function AgentsPage() {
     setPicking(false);
     setProblem(null);
     if (agentLimit) return openUpgrade({ title: "Make another agent", reason: agentLimit, what: "make another agent" });
-    if (!template) return setDescribing(true);
+    if (!template) return setDescribing({ attach: false });
     try {
       const taken = flows.map((f) => f.name);
       const flow = await createAgent({ templateId: template.id, name: taken.includes(template.name) ? randomAgentName(taken) : template.name });
@@ -169,19 +162,13 @@ export default function AgentsPage() {
       )}
 
       <Sheet open={picking} onClose={() => setPicking(false)} title="New agent" size="lg">
-        <div className="mb-5 grid gap-2 sm:grid-cols-2">
+        {/* One way to create (owner 2026-12-03): describing it and uploading a call script are the same box. */}
+        <div className="mb-5">
           <button type="button" onClick={() => void create(null)} className="flex w-full items-start gap-3 rounded-xl border border-dashed border-line-strong p-3.5 text-left transition-colors hover:bg-subtle">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-fg-2"><FilePlus2 size={16} /></span>
             <span>
               <span className="block text-sm font-medium">Start from scratch</span>
-              <span className="block text-xs text-fg-3">Describe it and AI writes the instructions and workflow, or build it yourself</span>
-            </span>
-          </button>
-          <button type="button" onClick={() => startDocument()} className="flex w-full items-start gap-3 rounded-xl border border-dashed border-line-strong p-3.5 text-left transition-colors hover:bg-subtle">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-fg-2"><FileText size={16} /></span>
-            <span>
-              <span className="block text-sm font-medium">Start from a document</span>
-              <span className="block text-xs text-fg-3">Upload your call script or playbook: Lisna builds the agent, practises it and fixes what it finds</span>
+              <span className="block text-xs text-fg-3">Describe it, or attach your call script or playbook: AI builds the agent in about a minute. Or build it yourself.</span>
             </span>
           </button>
         </div>
@@ -203,8 +190,7 @@ export default function AgentsPage() {
           })}
         </div>
       </Sheet>
-      <CreateAgentModal open={describing} onClose={() => setDescribing(false)} onDocument={startDocument} />
-      <FromDocumentSheet open={fromDocument !== null} onClose={() => setFromDocument(null)} startText={fromDocument?.text} />
+      <CreateAgentModal open={describing !== null} attach={describing?.attach} onClose={() => setDescribing(null)} />
     </div>
   );
 }

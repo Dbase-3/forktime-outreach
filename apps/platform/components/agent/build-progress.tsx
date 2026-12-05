@@ -1,30 +1,24 @@
 "use client";
 
-// A build from a document, live (owner 2026-12-03). The page is the build (/agents/build/<id>): it can be left and
-// come back to. The stages walk BUILD_STAGES with a finer progress line ("Practice call 3 of 10"), checked every 2 s
-// until done or failed. Done: the readiness report (readiness.tsx: the practice score, the steps to go live, and a
-// section to act on for each) with "Open the agent" and "Talk to it"; failed: the error and "Try again".
-// Nobody waits here for the whole build (owner 2026-12-03, "they will get bored"): as soon as the agent exists and
-// can be shown (agentShowable: checking, practising, fixing), the page hands over to the agent's editor, which shows
-// it locked with the progress on top (build-strip.tsx). A finished or failed build never hands over: it stays the report.
+// Creating an agent, live (owner 2026-12-03; one creation path 2026-12-05). The page is the build (/agents/build/<id>):
+// it can be left and come back to. It walks the creation stages (reading, understanding, building) with a ring,
+// checked every 2 s; when it's done the new agent, its campaign and knowledge are loaded and the editor opens (a
+// rehearsal link opens the editor on Rehearsal). Failed: the error and "Try again".
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ArrowRight, Check, FileText, Loader2, Phone, RotateCcw, X } from "lucide-react";
+import { Check, FileText, Loader2, RotateCcw, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { BUILD_STAGES, agentShowable, buildPercent, type AgentBuildOut, type BuildStage } from "@outreach/core/agent-build";
+import { BUILD_STAGES, CREATION_STAGES, buildPercent, type AgentBuildOut, type BuildStage } from "@outreach/core/agent-build";
 import { relativeTime } from "@outreach/core/format";
-import { buildFromDocument, documentOf, practiseAgent, takeBuild } from "@/lib/actions";
-import { CHECK_ONLY, PRACTICE_ONLY, buildFinished, stageRows } from "@/lib/agent-build";
+import { buildAgent, inputOf, takeBuild } from "@/lib/actions";
+import { buildFinished, stageRows } from "@/lib/agent-build";
 import { ApiError, ws } from "@/lib/api";
-import { askToFix } from "@/lib/fix-with-ai";
-import { flush, getState, loadWorkspace, useApp } from "@/lib/store";
-import { agentBuildsKey } from "@/lib/use-agent-build";
+import { useApp } from "@/lib/store";
 import { BuildSkeleton } from "../skeleton";
 import { EmptyState, PageHeader } from "../ui";
-import { ReadinessReport } from "./readiness";
 import { ScoreRing } from "./report-parts";
 
 const notFound = (err: unknown) => err instanceof ApiError && err.status === 404;
@@ -50,8 +44,8 @@ export function useAgentBuild(id: string | null) {
 }
 
 /** The stages as a vertical list: done ✓, running (spinner and the progress line), waiting. */
-export function BuildStages({ build, lastRunning, practiceOnly }: { build: AgentBuildOut; lastRunning: BuildStage | null; practiceOnly?: boolean }) {
-  const rows = stageRows(build.status, lastRunning, build.check ? CHECK_ONLY : practiceOnly ? PRACTICE_ONLY : undefined);
+export function BuildStages({ build, lastRunning }: { build: AgentBuildOut; lastRunning: BuildStage | null }) {
+  const rows = stageRows(build.status, lastRunning, CREATION_STAGES);
   if (!rows) return null;
   return (
     <ol className="space-y-0.5" aria-label="Build stages">
@@ -84,71 +78,33 @@ export function BuildStages({ build, lastRunning, practiceOnly }: { build: Agent
 }
 
 export function BuildPage({ id }: { id: string }) {
-  const app = useApp();
   const router = useRouter();
-  const queries = useQueryClient();
   const build = useAgentBuild(id);
   const data = build.data;
-  const [taken, setTaken] = useState(false);
-  const [takeProblem, setTakeProblem] = useState<string | null>(null);
-  const [practising, setPractising] = useState(false);
-  /** Practice again from the report page: the run shows in the agent's editor (the progress strip), locked until it ends. */
-  const again = (o: { check?: boolean } = {}) => {
-    const agent = build.data?.report?.agentId;
-    if (!agent) return;
-    setPractising(true);
-    setTakeProblem(null);
-    practiseAgent(agent, o)
-      .then(() => router.push(`/agents/${agent}`))
-      .catch((err: unknown) => { if (!(err instanceof ApiError && err.code === "upgrade")) setTakeProblem(err instanceof Error ? err.message : "Couldn't start the practice calls."); })
-      .finally(() => setPractising(false));
-  };
+  const [problem, setProblem] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [retryProblem, setRetryProblem] = useState<string | null>(null);
-  const took = useRef(false);
 
-  // Done: the new agent, its campaign and knowledge into the workspace (the editor and links read them from there).
+  // Done: the new agent, its campaign and knowledge into the workspace (the editor reads them from there), then the
+  // editor. A rehearsal's link opens the agent on Rehearsal.
+  const took = useRef(false);
   const report = data?.status === "done" ? data.report : null;
   useEffect(() => {
-    if (!report || took.current) return;
+    if (!data || !report?.agentId || took.current) return;
     took.current = true;
-    void queries.invalidateQueries({ queryKey: ["billing"] }); // the free plan counts the agent and the AI builds
-    takeBuild(report)
-      .then(() => setTaken(true))
-      .catch((err) => setTakeProblem(err instanceof Error ? err.message : "Couldn't load the new agent. Reload the page."));
-  }, [report, queries]);
-
-  // The agent exists and the rest of the build is checks and practice: open it in the editor. The workspace is
-  // loaded first (the agent, its knowledge, campaign and new contact fields were made on the server), so the editor
-  // never opens on "This agent isn't here"; the build goes into the editor's cache, so it opens already locked.
-  const handing = useRef(0);
-  const showAgent = data && agentShowable(data) ? data.agentId : null;
-  useEffect(() => {
-    if (!showAgent || !data || handing.current < 0 || handing.current >= 3) return;
-    const tries = ++handing.current;
-    handing.current = -1; // one at a time
-    const workspaceId = app.workspace.id;
-    void (async () => {
-      try {
-        await flush();
-        await loadWorkspace(workspaceId);
-        if (!getState()?.flows.some((f) => f.id === showAgent)) throw new Error("not loaded yet");
-        queries.setQueryData(agentBuildsKey(workspaceId, showAgent), [data]);
-        router.replace(`/agents/${showAgent}`);
-      } catch {
-        handing.current = tries; // try again at the next check (three times at most), else this page just carries on
-      }
-    })();
-    // `data` changes with every check while the build runs, which is what retries a failed hand-over.
-  }, [showAgent, data, app.workspace.id, queries, router]);
+    const agentId = report.agentId;
+    takeBuild(data.kind === "practice" ? { agentId, campaignId: null, knowledgeId: null } : report)
+      .then(() => router.replace(`/agents/${agentId}${data.kind === "practice" ? "?rehearsal=1" : ""}`))
+      .catch((err) => setProblem(err instanceof Error ? err.message : "Couldn't load the new agent. Reload the page."));
+  }, [data, report, router]);
 
   const retry = async () => {
-    const input = documentOf(id);
-    if (!input) return router.push("/agents?new=document"); // sent from another tab or before a reload: pick it again
+    const input = inputOf(id);
+    if (!input) return router.push("/agents?new=document"); // sent from another tab or before a reload: give it again
     setRetrying(true);
     setRetryProblem(null);
     try {
-      router.replace(`/agents/build/${await buildFromDocument(input)}`);
+      router.replace(`/agents/build/${await buildAgent(input)}`);
     } catch (err) {
       if (!(err instanceof ApiError && err.code === "upgrade")) setRetryProblem(err instanceof Error ? err.message : "Couldn't start it again.");
     } finally {
@@ -157,40 +113,10 @@ export function BuildPage({ id }: { id: string }) {
   };
 
   if (build.isError && notFound(build.error)) {
-    return <EmptyState icon={<FileText size={20} />} title="This build isn't here" body="It may have been in another workspace. Start a new one from Agents." action={<Link href="/agents?new=document" className="btn-primary">Start from a document</Link>} />;
+    return <EmptyState icon={<FileText size={20} />} title="This build isn't here" body="It may have been in another workspace. Start a new one from Agents." action={<Link href="/agents?new=1" className="btn-primary">Create an agent</Link>} />;
   }
   if (!data) return <BuildSkeleton />;
-
-  const source = data.fileName ?? "Pasted text";
-  const flow = report?.agentId ? app.flows.find((f) => f.id === report.agentId) : undefined;
-
-  // Still building (before the hand-over to the editor): the stages with how far along it is.
-  if (!buildFinished(data.status)) {
-    const percent = buildPercent(data);
-    return (
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start lg:gap-8">
-        <section className="card p-5 sm:p-6">
-          <div className="mb-4 flex items-center gap-4 border-b border-line pb-5 sm:gap-5">
-            <ScoreRing share={percent / 100} size={88} label={`${percent}% built`}>
-              <span className="text-xl font-semibold tabular-nums tracking-[-0.03em] text-fg">{percent}<span className="text-sm text-fg-3">%</span></span>
-            </ScoreRing>
-            <div className="min-w-0">
-              <div className="eyebrow">{source} · started {relativeTime(data.createdAt)}</div>
-              <h1 className="mt-1 text-xl font-semibold tracking-[-0.02em] text-fg">Building your agent</h1>
-              <p className="mt-1 text-sm text-fg-2" role="status">{BUILD_STAGES.find((s) => s.stage === data.status)?.label ?? "Getting started"}{data.progress ? ` · ${data.progress}` : ""}</p>
-            </div>
-          </div>
-          <BuildStages build={data} lastRunning={build.lastRunning} />
-        </section>
-        <aside className="card space-y-3 p-4 text-sm text-fg-2">
-          <h2 className="eyebrow">While it builds</h2>
-          <p><span className="font-medium text-fg">Usually 5 to 8 minutes.</span> Lisna reads the document, builds the agent, then phones it with practice callers and fixes what goes wrong.</p>
-          <p>As soon as the agent exists this page opens it for you, so you can read it and talk to it while the practice calls run.</p>
-          <p>You can leave: the build carries on, and this page&apos;s link brings you back to it.</p>
-        </aside>
-      </div>
-    );
-  }
+  const source = data.fileName ?? "What you described";
 
   if (data.status === "failed") {
     return (
@@ -208,7 +134,7 @@ export function BuildPage({ id }: { id: string }) {
             </div>
             {retryProblem && <p className="mt-2 text-sm text-rose-700 dark:text-rose-400">{retryProblem}</p>}
           </div>
-          {stageRows(data.status, build.lastRunning) && (
+          {stageRows(data.status, build.lastRunning, CREATION_STAGES) && (
             <div className="card p-4 sm:p-5">
               <BuildStages build={data} lastRunning={build.lastRunning} />
             </div>
@@ -218,54 +144,30 @@ export function BuildPage({ id }: { id: string }) {
     );
   }
 
-  // Done: the report. The buttons wait for the agent to be in the workspace (the editor reads it from there).
-  if (!report) {
-    return (
-      <div className="max-w-3xl">
-        <PageHeader title="Your agent is built" subtitle={`${source} · started ${relativeTime(data.createdAt)}`} />
-        <p className="text-sm text-fg-2">The build finished without a report. <Link href="/agents" className="font-medium text-fg underline">Find the agent in Agents</Link>.</p>
-      </div>
-    );
-  }
-  const agentId = report.agentId;
-  const waiting = !taken && "pointer-events-none opacity-40";
+  // Building, or built and opening the agent.
+  const percent = buildPercent(data);
+  const done = data.status === "done";
   return (
-    <div>
-      {takeProblem && <p className="mb-4 text-sm text-rose-700 dark:text-rose-400" role="alert">{takeProblem}</p>}
-      <ReadinessReport
-        report={report}
-        flow={flow}
-        layout="page"
-        buildId={data.id}
-        changed={Boolean(data.agentChanged)}
-        practising={practising}
-        onCheck={agentId ? () => again({ check: true }) : undefined}
-        onPractise={agentId ? () => again() : undefined}
-        hero={{
-          name: flow?.name ?? "Your agent is built",
-          eyebrow: `Your agent is built · ${source} · ${relativeTime(data.updatedAt)}`,
-          actions: agentId ? (
-            <>
-              <Link href={`/agents/${agentId}`} className={clsx("btn-primary", waiting)} aria-disabled={!taken}>
-                {taken ? null : <Loader2 size={14} className="animate-spin" aria-hidden />} Open the agent <ArrowRight size={14} aria-hidden />
-              </Link>
-              <Link href={`/agents/${agentId}?preview=1`} className={clsx("btn-secondary", waiting)} aria-disabled={!taken}>
-                <Phone size={14} aria-hidden /> Talk to it
-              </Link>
-            </>
-          ) : null,
-        }}
-        built={{ fileName: data.fileName, at: data.updatedAt }}
-        onGoLive={() => agentId && router.push(`/agents/${agentId}`)}
-        onFix={
-          agentId
-            ? (text) => {
-                askToFix(agentId, text);
-                router.push(`/agents/${agentId}`);
-              }
-            : undefined
-        }
-      />
+    <div className="mx-auto grid max-w-4xl gap-6 lg:grid-cols-[minmax(0,1fr)_280px] lg:items-start lg:gap-8">
+      <section className="card p-5 sm:p-6">
+        <div className="mb-4 flex items-center gap-4 border-b border-line pb-5 sm:gap-5">
+          <ScoreRing share={percent / 100} size={88} label={`${percent}% built`}>
+            <span className="text-xl font-semibold tabular-nums tracking-[-0.03em] text-fg">{percent}<span className="text-sm text-fg-3">%</span></span>
+          </ScoreRing>
+          <div className="min-w-0">
+            <div className="eyebrow">{source} · started {relativeTime(data.createdAt)}</div>
+            <h1 className="mt-1 text-xl font-semibold tracking-[-0.02em] text-fg">{done ? "Your agent is built" : "Building your agent"}</h1>
+            <p className="mt-1 text-sm text-fg-2" role="status">{done ? "Opening it…" : `${BUILD_STAGES.find((s) => s.stage === data.status)?.label ?? "Getting started"}${data.progress ? ` · ${data.progress}` : ""}`}</p>
+          </div>
+        </div>
+        <BuildStages build={data} lastRunning={build.lastRunning} />
+        {problem && <p className="mt-3 text-sm text-rose-700 dark:text-rose-400" role="alert">{problem}</p>}
+      </section>
+      <aside className="card space-y-3 p-4 text-sm text-fg-2">
+        <h2 className="eyebrow">While it builds</h2>
+        <p><span className="font-medium text-fg">Usually about a minute.</span> Lisna reads what you gave it, then writes the agent: its welcome, instructions and workflow, a knowledge document with its answers, and a draft campaign if it makes calls.</p>
+        <p>Then it opens, ready to talk to in Preview. Rehearsal is there too: AI callers ring it and Lisna improves what goes wrong.</p>
+      </aside>
     </div>
   );
 }

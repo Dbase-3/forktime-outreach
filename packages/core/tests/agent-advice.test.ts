@@ -99,21 +99,19 @@ describe("cleanSpec: the two reads, made exact", () => {
   });
 });
 
-describe("a build's progress bar (owner 2026-12-03: show the steps and a percentage while it works)", () => {
-  it("moves with what has finished: the stage, then the practice calls done; never backwards", async () => {
-    const { buildPercent, agentShowable, buildRunning } = await import("../src/agent-build");
-    const seq: [string, string | null][] = [["reading", null], ["understanding", null], ["building", null], ["checking", null], ["practising", "Writing the practice callers"], ["practising", "Practice call 1 of 10"], ["practising", "Practice call 6 of 10"], ["practising", "Practice call 10 of 10"], ["fixing", "Fixing what 3 practice calls found"], ["fixing", "Practice call 1 of 10"], ["fixing", "Practice call 10 of 10"], ["fixing", "Second round of fixes: 3 calls still went wrong"], ["fixing", "Second round: practice call 1 of 10"], ["fixing", "Second round: practice call 10 of 10"]];
-    const got = seq.map(([status, progress]) => buildPercent({ status: status as never, progress }));
-    expect(got).toEqual([0, 3, 12, 25, 40, 40, 55, 67, 70, 73, 83, 84, 87, 97]);
-    const { goodToGo } = await import("../src/agent-build");
-    expect([goodToGo(8, 10), goodToGo(7, 10), goodToGo(4, 5), goodToGo(2, 2), goodToGo(0, 0)]).toEqual([true, false, true, true, false]);
-    // "Check my fixes": the bar is just its few calls.
-    expect([buildPercent({ check: true, status: "practising", progress: "Practice call 1 of 2" }), buildPercent({ check: true, status: "practising", progress: "Practice call 2 of 2" }), buildPercent({ check: true, status: "done", progress: null })]).toEqual([5, 50, 100]);
+describe("the progress bar (owner 2026-12-03: show the steps and a percentage while it works)", () => {
+  it("moves with what has finished, never backwards: a creation by its stages, a rehearsal by its calls and rounds", async () => {
+    const { buildPercent, agentShowable, buildRunning, goodToGo } = await import("../src/agent-build");
+    expect(["reading", "understanding", "building", "done"].map((status) => buildPercent({ status: status as never, progress: null }))).toEqual([2, 10, 55, 100]);
+    const seq: [string, string | null][] = [["practising", "Writing the callers"], ["practising", "Call 1 of 10"], ["practising", "Call 6 of 10"], ["practising", "Call 10 of 10"], ["fixing", "Round 1: improving what 3 calls found"], ["fixing", "Round 1: call 1 of 10"], ["fixing", "Round 1: call 10 of 10"], ["fixing", "Round 2: improving what 2 calls found"], ["fixing", "Round 2: call 5 of 10"], ["fixing", "Round 3: call 10 of 10"]];
+    const got = seq.map(([status, progress]) => buildPercent({ kind: "practice", status: status as never, progress }));
+    expect(got).toEqual([2, 2, 21, 36, 40, 44, 58, 59, 69, 96]);
     expect([...got].sort((a, b) => a - b)).toEqual(got);
-    expect([buildPercent({ status: "done", progress: null }), buildPercent({ status: "failed", progress: null })]).toEqual([100, 0]);
-    // Practice calls on an agent that exists: the bar starts at the checks.
-    expect([buildPercent({ kind: "practice", status: "checking", progress: null }), buildPercent({ kind: "practice", status: "practising", progress: "Practice call 6 of 10" })]).toEqual([0, 40]);
-    expect([agentShowable({ status: "building", agentId: "a" }), agentShowable({ status: "checking", agentId: "a" }), agentShowable({ status: "practising", agentId: null }), agentShowable({ status: "done", agentId: "a" })]).toEqual([false, true, false, false]);
+    expect([goodToGo(8, 10), goodToGo(7, 10), goodToGo(4, 5), goodToGo(2, 2), goodToGo(0, 0)]).toEqual([true, false, true, true, false]);
+    // An older "Check my fixes" run: just its few calls.
+    expect([buildPercent({ check: true, status: "practising", progress: "Practice call 1 of 2" }), buildPercent({ check: true, status: "practising", progress: "Practice call 2 of 2" })]).toEqual([5, 50]);
+    expect(buildPercent({ status: "failed", progress: null })).toBe(0);
+    expect([agentShowable({ status: "building", agentId: "a" }), agentShowable({ status: "practising", agentId: "a" }), agentShowable({ status: "practising", agentId: null }), agentShowable({ status: "done", agentId: "a" })]).toEqual([false, true, false, false]);
     expect([buildRunning("fixing"), buildRunning("done"), buildRunning("failed")]).toEqual([true, false, false]);
   });
 });

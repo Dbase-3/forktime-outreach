@@ -1,19 +1,24 @@
-// Building an agent from a client's document (owner 2026-12-03: "give them the best agent on their first attempt,
-// not all the time will I be available to help"). The API reads the document, builds the agent in stages, checks it,
-// runs practice calls against it and fixes what failed; the web app shows the stages live and the readiness report.
-// This file is the contract between them: the stages, the report, the practice results.
+// Creating an agent, and rehearsing it (owner 2026-12-03, built 2026-12-05). Creation is ONE path: what the owner typed,
+// or the text of the document they uploaded, is read (understanding) and the agent, its call guide and (for calls it
+// makes) a draft campaign are built from it: about a minute, then the editor. Rehearsal is separate and optional:
+// realistic AI callers ring the agent as it is ("before"), Lisna improves what went wrong and plays them again, a few
+// rounds at most, until it's good to go ("after"). The owner sees before and after and what was improved, never a
+// list of failed calls. This file is the contract between the API and the web app.
 
 export type BuildStage = "reading" | "understanding" | "building" | "checking" | "practising" | "fixing" | "done" | "failed";
 
-/** The stages in order, with what the screen says while each runs. */
+/** The stages in order, with what the screen says while each runs. A creation walks the first three, a rehearsal the
+ * last two. ("checking" is kept for builds and rehearsals from before 2026-12-05.) */
 export const BUILD_STAGES: { stage: Exclude<BuildStage, "done" | "failed">; label: string }[] = [
-  { stage: "reading", label: "Reading your document" },
+  { stage: "reading", label: "Reading what you gave it" },
   { stage: "understanding", label: "Working out the call: goal, flow, objections, rules" },
-  { stage: "building", label: "Building the agent, its knowledge and campaign" },
-  { stage: "checking", label: "Checking every part of the document made it in" },
-  { stage: "practising", label: "Practice calls with realistic callers" },
-  { stage: "fixing", label: "Fixing what the practice calls found" },
+  { stage: "building", label: "Writing the agent, its knowledge and campaign" },
+  { stage: "checking", label: "Checking the agent against what you asked for" },
+  { stage: "practising", label: "Rehearsal calls with realistic callers" },
+  { stage: "fixing", label: "Improving what the calls found" },
 ];
+export const CREATION_STAGES: BuildStage[] = ["reading", "understanding", "building"];
+export const REHEARSAL_STAGES: BuildStage[] = ["practising", "fixing"];
 
 /** One line of a practice call. */
 export interface PracticeLine {
@@ -81,13 +86,17 @@ export interface BuildReport {
    * `expected`: set while the first run is still going: the calls planned; `results` holds the ones finished so far.
    * `sameCallers`: this run replayed the callers of the report before it (so each call compares with `previously`). */
   practice: { passed: number; total: number; results: PracticeResult[]; before?: number; expected?: number; sameCallers?: boolean } | null;
+  /** A rehearsal's outcome (owner 2026-12-05: "show them where it stands before and after so they see the impact"):
+   * the share of calls handled well (0 to 100) on the agent as it was, and after Lisna's improvements; `good` = good
+   * to go; `rounds` of improvements kept; `undone` = the owner put the agent back as it was before the rehearsal. */
+  rehearsal?: { before: number; after: number; good: boolean; rounds: number; undone?: boolean };
 }
 
-/** "Check my fixes": only the calls that went wrong last time are played again (about a minute, 1 AI build). */
-export const CHECK_AI_USES = 1;
-/** Full practice runs (ten callers, fixes) on one agent in 24 hours: more of them keeps finding a new small thing
- * each time and never reaches ten out of ten (owner 2026-12-03: "this is a never ending loop"). */
-export const FULL_RUNS_PER_AGENT_PER_DAY = 3;
+/** Improvement rounds in a rehearsal at most (owner 2026-12-03: "a few loops until 8 things are okay… at a certain
+ * point we have to stop and let them know it's good to go"): each is kept only if the calls got better. */
+export const REHEARSAL_ROUNDS = 3;
+/** Rehearsals on one agent in 24 hours (each version is rehearsed once; this only bounds undo-and-rehearse loops). */
+export const REHEARSALS_PER_AGENT_PER_DAY = 3;
 
 /**
  * Good to go: 8 in 10 practice calls or better, at any total. The finish line: at or over it the practice step is
@@ -100,10 +109,14 @@ export function goodToGo(passed: number, total: number): boolean {
 
 export interface AgentBuildOut {
   id: string;
-  /** A build from a document, or practice calls (and fixes) on an agent that exists. */
+  /** "document": creating an agent (from typed text or a document's text). "practice": a rehearsal of one that exists. */
   kind: "document" | "practice";
-  /** A practice run that only replays the calls that went wrong last time ("Check my fixes"): no checks, no fixes. */
+  /** An older practice run that only replayed the calls that went wrong ("Check my fixes", before 2026-12-05). */
   check?: boolean;
+  /** A rehearsal: who the callers are ("Busy owner asks for a call back"), known from its start. */
+  callers?: string[];
+  /** A finished rehearsal whose improvements can be undone in one go: it changed the agent, and nothing has since. */
+  undoable?: boolean;
   /** The agent, once it exists (a document build makes it in the "building" stage). */
   agentId: string | null;
   /** On a finished build: the agent's workflow, lines or instructions were changed after it (by hand or with
@@ -119,16 +132,22 @@ export interface AgentBuildOut {
   updatedAt: string;
 }
 
-/** The most a document can hold (characters of text), and how many AI builds one document build counts as on the free plan. */
+/** The most a document (or a typed description) can hold, in characters of text. */
 export const DOCUMENT_MAX_CHARS = 120_000;
-export const DOCUMENT_BUILD_AI_USES = 5;
+/** The least that can be built from ("Say what the agent should do first"). */
+export const BUILD_MIN_CHARS = 8;
+/** On the free plan: creating an agent counts as one AI build, like Write with AI; a rehearsal (ten calls and a few
+ * rounds of improvements) as five. */
+export const BUILD_AI_USES = 1;
+export const REHEARSAL_AI_USES = 5;
 
 // ---- While a build runs (owner 2026-12-03: "they will get bored here": once the agent exists, show it, with the
 // build's progress on top; lock it so nothing gets messed up) ----
 
 export const buildRunning = (status: BuildStage): boolean => status !== "done" && status !== "failed";
 
-/** The agent exists and can be shown (read-only) while the rest of the build runs. */
+/** The agent exists and can be shown (read-only) while the rest of the build runs: a creation's agent exists only at
+ * its end; an older document build's while it was checked and practised. */
 export const agentShowable = (b: Pick<AgentBuildOut, "status" | "agentId">): boolean => Boolean(b.agentId) && (b.status === "checking" || b.status === "practising" || b.status === "fixing");
 
 /** A build with no progress for this long has died (a restart mid-build): it's marked failed and its agent unlocked. */
@@ -137,37 +156,28 @@ export const BUILD_STALE_MS = 20 * 60_000;
 /** The error code an edit gets while its agent is being built or practised (409). Filling in business facts is the
  * one edit allowed then: `PUT /w/:ws/agents/:id/facts`. */
 export const BUILDING_CODE = "building";
-export const BUILDING_MESSAGE = "This agent is still being built. You can change it when the practice calls finish.";
-
-/** Where each stage starts on the 0–100 bar (measured builds: reading the document and building take about a
- * minute, the checks another, then the practice calls and the fix round). */
-const STAGE_START: Record<Exclude<BuildStage, "failed">, number> = { reading: 0, understanding: 3, building: 12, checking: 25, practising: 40, fixing: 70, done: 100 };
-const STAGE_ORDER: Exclude<BuildStage, "failed" | "done">[] = ["reading", "understanding", "building", "checking", "practising", "fixing"];
+export const BUILDING_MESSAGE = "This agent is being rehearsed. You can change it when the rehearsal finishes.";
 
 /**
- * How far along a build is, 0 to 100, from what has really finished: the stage, and inside the practice stages the
- * calls done ("Practice call 4 of 10" = three finished). Never a clock. A practice-only run starts at "checking".
+ * How far along a build is, 0 to 100, from what has really finished. Never a clock.
+ * A creation: reading, understanding (about half the time), building. A rehearsal: the first calls (each one done
+ * moves the bar), then each improvement round (a fifth for the fix, the rest for the calls played again).
  */
 export function buildPercent(b: Pick<AgentBuildOut, "status" | "progress"> & { kind?: AgentBuildOut["kind"]; check?: boolean }): number {
   if (b.status === "done") return 100;
   if (b.status === "failed") return 0;
-  if (b.check) {
-    // "Check my fixes" is only its few calls.
-    const c = /(\d+) of (\d+)/.exec(b.progress ?? "");
-    return c && Number(c[2]) > 0 ? Math.round(Math.min(95, Math.max(5, ((Number(c[1]) - 1) / Number(c[2])) * 100))) : 5;
+  const calls = /call (\d+) of (\d+)/i.exec(b.progress ?? "");
+  const share = calls && Number(calls[2]) > 0 ? Math.min(1, Math.max(0, (Number(calls[1]) - 1) / Number(calls[2]))) : 0;
+  if (b.check) return Math.round(Math.min(95, Math.max(5, share * 100)));
+  if (b.kind === "practice" || b.status === "practising" || b.status === "fixing" || b.status === "checking") {
+    if (b.status === "checking") return 2;
+    // The first run: 2 → 40. Each round (up to REHEARSAL_ROUNDS) a share of 40 → 98 ("Round 2: call 4 of 10").
+    if (b.status === "practising") return Math.round(2 + 38 * share);
+    const round = /round (\d+)/i.exec(b.progress ?? "");
+    const r = Math.min(REHEARSAL_ROUNDS, Math.max(1, round ? Number(round[1]) : 1));
+    const span = 58 / REHEARSAL_ROUNDS;
+    const inRound = /call \d+ of/i.test(b.progress ?? "") ? 0.2 + 0.8 * share : 0;
+    return Math.round(Math.min(98, 40 + span * (r - 1) + span * inRound));
   }
-  const from = STAGE_START[b.status];
-  const next = STAGE_ORDER[STAGE_ORDER.indexOf(b.status) + 1];
-  const to = next ? STAGE_START[next] : 98;
-  const m = /(\d+) of (\d+)/.exec(b.progress ?? "");
-  const inside = m && Number(m[2]) > 0 && (b.status === "practising" || b.status === "fixing") ? Math.min(1, Math.max(0, (Number(m[1]) - 1) / Number(m[2]))) : 0;
-  // In "fixing", each round's fix is its first fifth and the calls run again fill the rest. The first round takes
-  // the stage's first half; a second one (only for a build still under "good to go") takes the other.
-  const second = b.status === "fixing" && /^second\b/i.test(b.progress ?? "");
-  const share = b.status === "fixing" ? (second ? 0.5 : 0) + 0.5 * (m ? 0.2 + 0.8 * inside : 0) : inside;
-  const raw = from + (to - from) * share;
-  // A practice-only run has no document stages: stretch checking → fixing over the whole bar.
-  const base = b.kind === "practice" ? STAGE_START.checking : 0;
-  return Math.round(Math.min(99, Math.max(0, ((raw - base) / (100 - base)) * 100)));
+  return { reading: 2, understanding: 10, building: 55 }[b.status as "reading" | "understanding" | "building"] ?? 0;
 }
-

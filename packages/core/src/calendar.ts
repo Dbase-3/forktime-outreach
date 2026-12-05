@@ -33,6 +33,16 @@ export function bookingCalendarOf(flow: Pick<Flow, "steps"> & Partial<Pick<Flow,
 }
 
 /** Whether the workflow has a Book step on this calendar (then the agent can also decline it). */
+/**
+ * A Book step with no connected calendar to book into (owner's rehearsal, 2026-12-05: every caller who agreed a time
+ * got the "not booked" goodbye, because nothing could book). Steps that name a calendar that isn't connected are
+ * reported by missingIntegrations instead.
+ */
+export function bookingWithoutCalendar(flow: Pick<Flow, "steps"> & Partial<Pick<Flow, "tools">>, connected: string[]): boolean {
+  const bare = (steps: Step[]): boolean => steps.some((s) => (s.kind === "action" && s.action === "book" && !s.integration) || (s.kind === "branch" && (bare(s.yes) || bare(s.no))));
+  return bare(flow.steps) && !bookingCalendarOf(flow, connected);
+}
+
 export function hasLiveBookingStep(steps: Step[], calendar: string): boolean {
   return steps.some((s) => isLiveBooking(s, calendar) || (s.kind === "branch" && (hasLiveBookingStep(s.yes, calendar) || hasLiveBookingStep(s.no, calendar))));
 }

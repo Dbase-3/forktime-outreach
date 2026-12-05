@@ -1,21 +1,23 @@
 "use client";
 
-// "Start from scratch" (owner 2026-11-28): one box, "What should this agent
-// do?", with example requests typing themselves into the empty box and a few to
-// click, so people see what agents can do. Build = create it and let AI write
-// it at once (the editor picks the description up); Skip = a blank agent. No
-// name or number here: it gets a random starter name and no number, both set
-// later in Config. Nothing here is required.
-// A call script or long brief (owner 2026-12-03: real scripts run 24,000+ characters, the box holds 8,000) goes to
-// "Start from a document" instead: the link under the box, or by itself when a paste wouldn't fit.
+// "Start from scratch": ONE way to create an agent (owner 2026-12-03: "don't consider document creation something
+// else, it's just an uploading mode, everything remains the same"). One box, "What should this agent do?": type a
+// sentence or two, paste a whole call script, or attach / drop a document (Word, PDF, text), with or without notes.
+// Example requests type themselves into the empty box and a few one-click starts show what agents can do.
+// Build = pick the opening and closings (owner 2026-12-05, in this same window), then the server reads it and builds
+// the agent, its call guide and (for calls it makes) a draft campaign: about a minute on the build page, then the
+// editor. Skip = a blank agent. No name or number here: both are set later in Config.
 
-import { FileText, Sparkles } from "lucide-react";
+import clsx from "clsx";
+import { FileText, Paperclip, Sparkles, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { BUILD_MIN_CHARS, DOCUMENT_MAX_CHARS } from "@outreach/core/agent-build";
+import { formatBytes } from "@outreach/core/knowledge";
 import { randomAgentName } from "@outreach/core/numbers";
-import { BRIEF_MAX } from "@outreach/core/schemas";
 import type { ChosenLinesT } from "@outreach/core/call-lines";
-import { createAgent, keepLinesFor } from "@/lib/actions";
+import { buildAgent, createAgent, type BuildInput } from "@/lib/actions";
+import { DOCUMENT_TYPES, fileProblem, textProblem } from "@/lib/agent-build";
 import { useApp } from "@/lib/store";
 import { Modal } from "../ui";
 import { useLinePicker } from "./line-picker";
@@ -31,65 +33,79 @@ export const EXAMPLE_BRIEFS = [
 
 const EXAMPLE_TEXTS = EXAMPLE_BRIEFS.map((e) => e.text); // stable, so the typing doesn't restart each render
 
-/** The minimum Write with AI accepts. */
-const MIN_BRIEF = 8;
-
-export function CreateAgentModal({ open, onClose, onDocument }: { open: boolean; onClose: () => void; onDocument?: (text?: string) => void }) {
+export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onClose: () => void; /** Open with the file picker (Home's "Start from a document"). */ attach?: boolean }) {
   const app = useApp();
   const router = useRouter();
   const [brief, setBrief] = useState("");
-  const [busy, setBusy] = useState<null | "build" | "skip">(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [over, setOver] = useState(false);
+  const [busy, setBusy] = useState<null | "skip">(null);
   const [error, setError] = useState<string | null>(null);
-  // Build first picks the opening and closings (owner 2026-12-05), then writes the agent with them.
-  const [picking, setPicking] = useState<{ brief: string } | null>(null);
+  // Build first picks the opening and closings (owner 2026-12-05), then builds the agent with them.
+  const [picking, setPicking] = useState<BuildInput | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
-  const hint = useTypingHint(open && !brief && !picking, EXAMPLE_TEXTS);
+  const picker = useRef<HTMLInputElement>(null);
+  const hint = useTypingHint(open && !brief && !file && !picking, EXAMPLE_TEXTS);
 
   useEffect(() => {
     if (!open) return;
     setBrief("");
+    setFile(null);
     setError(null);
     setBusy(null);
     setPicking(null);
-  }, [open]);
+    if (attach) setTimeout(() => picker.current?.click(), 50);
+  }, [open, attach]);
 
-  const start = async (how: "build" | "skip", lines?: ChosenLinesT) => {
-    if (busy && !lines) return;
-    const text = how === "build" ? brief.trim().slice(0, BRIEF_MAX) : "";
-    if (how === "build" && text.length < MIN_BRIEF) return;
-    if (how === "build" && !lines) return setPicking({ brief: text });
-    setBusy(how);
+  const fileBad = file ? fileProblem(file) : null;
+  const tooLong = textProblem(brief);
+  const ready = !fileBad && !tooLong && (Boolean(file) || brief.trim().length >= BUILD_MIN_CHARS);
+
+  const take = (list: FileList | null) => {
+    const f = list?.[0];
+    if (!f) return;
+    setFile(f);
+    setError(null);
+    box.current?.focus();
+  };
+  const build = () => {
+    if (!ready) return;
+    setError(null);
+    setPicking({ text: brief.trim(), ...(file ? { file } : {}) });
+  };
+  const skip = async () => {
+    if (busy) return;
+    setBusy("skip");
     setError(null);
     try {
       const flow = await createAgent({ templateId: null, name: randomAgentName(app.flows.map((f) => f.name)) });
-      if (lines) keepLinesFor(flow.id, lines);
       onClose();
-      // The editor writes the agent from `describe` straight away (and drops it from the address).
-      router.push(text ? `/agents/${flow.id}?describe=${encodeURIComponent(text)}` : `/agents/${flow.id}?blank=1`);
+      router.push(`/agents/${flow.id}?blank=1`);
     } catch (err) {
       setBusy(null);
-      if (lines) throw err; // the line picker is open: it shows the problem
       setError(err instanceof Error ? err.message : "Couldn't create the agent.");
     }
   };
-  const ready = brief.trim().length >= MIN_BRIEF;
 
   // After Build, the same window shows the opening and closing picker (owner 2026-12-05: one window, not a drawer).
-  const picker = useLinePicker({
+  const lines = useLinePicker({
     active: open && picking !== null,
     source: picking,
-    brief: picking?.brief ?? "",
+    brief: picking ? picking.text || picking.file?.name || "" : "",
     onClose,
     onBack: () => setPicking(null),
-    onDone: async (lines) => {
-      await start("build", lines);
+    onDone: async (chosen: ChosenLinesT) => {
+      if (!picking) return;
+      const buildId = await buildAgent(picking, chosen); // a problem is shown in the picker
+      onClose();
+      router.push(`/agents/build/${buildId}`);
     },
   });
 
   if (picking) {
     return (
-      <Modal open={open} onClose={onClose} title={picker.title} description={picker.description} footer={picker.footer} wide>
-        {picker.body}
+      <Modal open={open} onClose={onClose} title={lines.title} description={lines.description} footer={lines.footer} wide>
+        {lines.body}
       </Modal>
     );
   }
@@ -99,14 +115,14 @@ export function CreateAgentModal({ open, onClose, onDocument }: { open: boolean;
       open={open}
       onClose={onClose}
       title="What should this agent do?"
-      description="Describe it in a sentence or two and AI builds it. Or skip and build it yourself."
+      description="Describe it, paste your call script, or attach a document. AI builds it in about a minute."
       footer={
         <div className="flex items-center justify-between gap-2">
-          <button type="button" className="btn-ghost" onClick={() => void start("skip")} disabled={busy !== null}>
+          <button type="button" className="btn-ghost" onClick={() => void skip()} disabled={busy !== null}>
             {busy === "skip" ? "Creating…" : "Skip, start blank"}
           </button>
-          <button type="button" className="btn-primary" onClick={() => void start("build")} disabled={!ready || busy !== null}>
-            <Sparkles size={15} aria-hidden /> {busy === "build" ? "Creating…" : "Build agent"}
+          <button type="button" className="btn-primary" onClick={build} disabled={!ready || busy !== null}>
+            <Sparkles size={15} aria-hidden /> Build agent
           </button>
         </div>
       }
@@ -115,65 +131,95 @@ export function CreateAgentModal({ open, onClose, onDocument }: { open: boolean;
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          void start("build");
+          build();
         }}
       >
-        {/* The same coloured ring and wash as "Describe your agent" in the editor. */}
-        <div className="ai-ring">
-          <div className="ai-card flex gap-2.5 rounded-2xl p-3 transition-shadow focus-within:shadow-[0_0_0_3px_rgb(var(--accent)/0.12)]">
-            <Sparkles size={16} className="ai-twinkle mt-1 shrink-0 text-accent" aria-hidden />
-            <textarea
-              ref={box}
-              className="min-h-[7rem] flex-1 resize-none bg-transparent text-[16px] leading-relaxed text-fg outline-none placeholder:text-fg-4 sm:text-sm"
-              value={brief}
-              onChange={(e) => setBrief(e.target.value)}
-              onKeyDown={(e) => {
-                // Enter builds (Shift+Enter for a new line), like a chat box.
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void start("build");
-                }
-              }}
-              onPaste={(e) => {
-                // A paste that wouldn't fit is a document: carry it over rather than cut it off at the limit.
-                const pasted = e.clipboardData.getData("text");
-                const el = e.currentTarget;
-                const next = `${brief.slice(0, el.selectionStart)}${pasted}${brief.slice(el.selectionEnd)}`;
-                if (onDocument && next.length > BRIEF_MAX) {
-                  e.preventDefault();
-                  onDocument(next);
-                }
-              }}
-              maxLength={BRIEF_MAX}
-              autoFocus
-              aria-label="What this agent should do"
-              placeholder={hint}
-            />
-          </div>
-        </div>
-        <div>
-          <div className="mb-2 text-xs text-fg-3">Or start from one of these:</div>
-          <div className="flex flex-wrap gap-1.5">
-            {EXAMPLE_BRIEFS.map((e) => (
-              <button
-                key={e.label}
-                type="button"
-                className="rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-fg-2 transition-colors hover:border-line-strong hover:text-fg"
-                onClick={() => {
-                  setBrief(e.text);
-                  box.current?.focus();
+        {/* The same coloured ring and wash as "Describe your agent" in the editor. A document can be dropped on it. */}
+        <div
+          className="ai-ring"
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes("Files")) return;
+            e.preventDefault();
+            setOver(true);
+          }}
+          onDragLeave={() => setOver(false)}
+          onDrop={(e) => {
+            if (!e.dataTransfer.files.length) return;
+            e.preventDefault();
+            setOver(false);
+            take(e.dataTransfer.files);
+          }}
+        >
+          <div className={clsx("ai-card rounded-2xl p-3 transition-shadow focus-within:shadow-[0_0_0_3px_rgb(var(--accent)/0.12)]", over && "shadow-[0_0_0_3px_rgb(var(--accent)/0.25)]")}>
+            <div className="flex gap-2.5">
+              <Sparkles size={16} className="ai-twinkle mt-1 shrink-0 text-accent" aria-hidden />
+              <textarea
+                ref={box}
+                className="max-h-[40vh] min-h-[7rem] flex-1 resize-none bg-transparent text-[16px] leading-relaxed text-fg outline-none placeholder:text-fg-4 sm:text-sm"
+                value={brief}
+                onChange={(e) => setBrief(e.target.value)}
+                onKeyDown={(e) => {
+                  // Enter builds (Shift+Enter for a new line), like a chat box.
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    build();
+                  }
                 }}
-              >
-                {e.label}
-              </button>
-            ))}
+                maxLength={DOCUMENT_MAX_CHARS + 1}
+                autoFocus
+                aria-label="What this agent should do"
+                placeholder={file ? "Anything to add? (Optional: the document is enough.)" : hint}
+              />
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2 pl-[26px]">
+              {file ? (
+                <span className={clsx("inline-flex max-w-full items-center gap-2 rounded-lg border bg-surface py-1 pl-2.5 pr-1 text-sm", fileBad ? "border-rose-500/50" : "border-line")}>
+                  <FileText size={14} className="shrink-0 text-fg-3" aria-hidden />
+                  <span className="min-w-0 truncate font-medium">{file.name}</span>
+                  <span className="shrink-0 text-xs text-fg-3">{formatBytes(file.size)}</span>
+                  <button type="button" className="btn-icon h-6 w-6 shrink-0" aria-label="Remove the document" onClick={() => setFile(null)}>
+                    <X size={13} />
+                  </button>
+                </span>
+              ) : (
+                <button type="button" className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-sm text-fg-2 transition-colors hover:bg-subtle hover:text-fg" onClick={() => picker.current?.click()}>
+                  <Paperclip size={14} aria-hidden /> Attach a call script or document
+                </button>
+              )}
+              <input
+                ref={picker}
+                type="file"
+                className="sr-only"
+                tabIndex={-1}
+                accept={DOCUMENT_TYPES.join(",")}
+                onChange={(e) => {
+                  take(e.target.files);
+                  e.target.value = ""; // picking the same file again still counts
+                }}
+              />
+            </div>
           </div>
         </div>
-        {onDocument && (
-          <button type="button" className="flex w-full items-center gap-2.5 rounded-lg border border-line px-3 py-2.5 text-left text-sm text-fg-2 transition-colors hover:border-line-strong hover:bg-subtle hover:text-fg" onClick={() => onDocument()}>
-            <FileText size={15} className="shrink-0 text-fg-3" aria-hidden />
-            <span className="min-w-0 flex-1">Have a call script or playbook? <span className="font-medium text-fg">Start from a document</span></span>
-          </button>
+        {(fileBad ?? tooLong) && <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{fileBad ?? tooLong}</p>}
+        {!file && (
+          <div>
+            <div className="mb-2 text-xs text-fg-3">Or start from one of these:</div>
+            <div className="flex flex-wrap gap-1.5">
+              {EXAMPLE_BRIEFS.map((e) => (
+                <button
+                  key={e.label}
+                  type="button"
+                  className="rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-fg-2 transition-colors hover:border-line-strong hover:text-fg"
+                  onClick={() => {
+                    setBrief(e.text);
+                    box.current?.focus();
+                  }}
+                >
+                  {e.label}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
         {error && <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{error}</p>}
       </form>

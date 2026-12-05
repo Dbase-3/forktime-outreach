@@ -11,7 +11,7 @@ import type { M, Row } from "../db/models";
 import { ApiError } from "./errors";
 
 const RUNNING = { $nin: ["done", "failed"] };
-export const BUILD_DIED = "The build stopped partway (the server restarted). Nothing was lost: open the agent, or run the practice calls again.";
+export const BUILD_DIED = "It stopped partway (the server restarted). Nothing was lost: open the agent, or rehearse it again.";
 
 @Injectable()
 export class BuildLock {

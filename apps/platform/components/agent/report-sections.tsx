@@ -1,8 +1,7 @@
 "use client";
 
-// The sections of the build report (owner 2026-12-03, after the first production build: every part is something to
-// act on, not a list to read). readiness.tsx lays them out: two columns on the build page, one column in the
-// editor's Readiness panel. Practice calls are in report-practice.tsx, the blanks in build-fill-in.tsx.
+// The sections of "What was built" (owner 2026-12-03, after the first production build: every part is something to
+// act on, not a list to read). readiness.tsx lays them out in the editor's sheet; the blanks are in build-fill-in.tsx.
 
 import clsx from "clsx";
 import { ArrowDown, ArrowRight, BookOpen, Check, ChevronDown, ChevronRight, CircleHelp, Megaphone, MinusCircle, Wrench } from "lucide-react";
@@ -12,59 +11,19 @@ import type { BuildReport } from "@outreach/core/agent-build";
 import { allSteps } from "@outreach/core/flow-tree";
 import type { Campaign, Flow, KnowledgeDoc } from "@outreach/core/types";
 import { PROVIDER_LABEL, voiceById } from "@outreach/core/voices";
-import { verdictOf, type GoLiveStep } from "@/lib/agent-build";
+import type { GoLiveStep } from "@/lib/agent-build";
 import { Skeleton } from "../skeleton";
 import { Badge } from "../ui";
-import { Heading, ScoreRing } from "./report-parts";
+import { Heading } from "./report-parts";
 
-const TONE = { good: "green", nearly: "amber", needs: "red" } as const;
-/** What to do about the verdict, in one line. */
-const NEXT = {
-  good: "Fill in your details below and it's ready for real callers.",
-  nearly: "Look at the calls that went wrong, fix them with AI, then practise again.",
-  needs: "Several calls went wrong. Fix them with AI and practise again before real callers reach it.",
-} as const;
-
-/** The practice score as a ring with its verdict: big on the build page (with the agent's name and buttons), small in the panel. */
-export function ReportHero({ report, name, agentName = name, eyebrow, actions, compact }: { report: BuildReport; name?: string; /** The agent's name when it isn't shown as the heading (the panel). */ agentName?: string; eyebrow?: string; actions?: ReactNode; compact?: boolean }) {
-  const practice = report.practice && report.practice.total > 0 ? report.practice : null;
-  const verdict = practice ? verdictOf(practice.passed, practice.total) : null;
-  // The summary often opens with the agent's name, which the heading above it already says.
+/** What was built, in a line or two, under the agent's name. */
+export function ReportHero({ report, agentName }: { report: BuildReport; agentName?: string }) {
+  // The summary often opens with the agent's name, which the sheet's title already says.
   const summary = agentName && report.summary.toLowerCase().startsWith(`${agentName.toLowerCase()}:`) ? report.summary.slice(agentName.length + 1).trim() : report.summary;
-  return (
-    <header className={clsx("card flex flex-col gap-5", compact ? "p-4" : "p-5 sm:p-6 lg:flex-row lg:items-center")}>
-      {/* Phones and the panel: the ring beside the name and verdict, the summary full width under them. Wider: the summary sits beside the ring too. */}
-      <div className={clsx("grid min-w-0 flex-1 items-center gap-x-4 gap-y-3 sm:gap-x-5", practice && verdict ? "grid-cols-[auto_minmax(0,1fr)]" : "grid-cols-1")}>
-        {practice && verdict && (
-          <div className={clsx(!compact && summary && "sm:row-span-2")}>
-            <ScoreRing share={practice.passed / practice.total} tone={verdict.level} size={compact ? 72 : 104} label={`${practice.passed} of ${practice.total} practice calls passed`}>
-              <span className={clsx("font-semibold tabular-nums tracking-[-0.03em] text-fg", compact ? "text-lg" : "text-2xl")}>
-                {practice.passed}<span className="text-fg-3">/{practice.total}</span>
-              </span>
-              {!compact && <span className="text-2xs font-medium uppercase tracking-[0.06em] text-fg-3">passed</span>}
-            </ScoreRing>
-          </div>
-        )}
-        <div className={clsx("min-w-0", !compact && summary && "sm:self-end")}>
-          {eyebrow && <div className="eyebrow">{eyebrow}</div>}
-          {name && <h1 className="mt-1 text-xl font-semibold tracking-[-0.02em] text-fg">{name}</h1>}
-          {verdict ? (
-            <div className={clsx("flex flex-wrap items-center gap-x-2.5 gap-y-1", (name || eyebrow) && "mt-2")}>
-              <Badge tone={TONE[verdict.level]}>{verdict.label}</Badge>
-              <span className="text-sm text-fg-2">{NEXT[verdict.level]}</span>
-            </div>
-          ) : (
-            <p className={clsx("text-sm text-fg-2", (name || eyebrow) && "mt-2")}>No practice calls were run on this one. Run them from the agent&apos;s Readiness panel.</p>
-          )}
-        </div>
-        {summary && <p className={clsx("max-w-[70ch] text-sm leading-relaxed text-fg-2", practice && verdict && (compact ? "col-span-2" : "col-span-2 sm:col-span-1 sm:col-start-2 sm:self-start"))}>{summary}</p>}
-      </div>
-      {actions && <div className="flex shrink-0 flex-wrap gap-2 lg:flex-col lg:items-stretch">{actions}</div>}
-    </header>
-  );
+  if (!summary) return null;
+  return <p className="max-w-[70ch] text-sm leading-relaxed text-fg-2">{summary}</p>;
 }
 
-/** "Steps to go live": a numbered checklist; each row jumps to its part of the report (the last opens the agent). */
 export function GoLiveSteps({ steps, onStep }: { steps: GoLiveStep[]; onStep: (id: GoLiveStep["id"]) => void }) {
   const done = steps.filter((s) => s.done).length;
   return (
@@ -253,7 +212,7 @@ export const OpenQuestions = ({ items }: { items: string[] }) => (
 );
 
 export const FixedList = ({ items }: { items: string[] }) => (
-  <FoldedList title="Fixed automatically" sub="Changed by Lisna after the checks and practice calls. Nothing for you to do." items={items} icon={<Wrench size={14} className="text-emerald-700 dark:text-emerald-400" />} />
+  <FoldedList title="Fixed automatically" sub="Changed by Lisna while it built the agent. Nothing for you to do." items={items} icon={<Wrench size={14} className="text-emerald-700 dark:text-emerald-400" />} />
 );
 
 function PlainList({ title, items, icon, sub }: { title: string; items: string[]; icon: ReactNode; sub: string }) {
@@ -300,7 +259,7 @@ export function BuiltRail({ flow, doc, campaign, report, fileName, builtAt, onOp
     : [];
   if (report.knowledgeId) rows.push(["Knowledge", doc ? <button key="k" type="button" className="text-left font-medium text-fg underline-offset-4 hover:underline" onClick={onOpenDoc}>{doc.name}</button> : "A call guide"]);
   if (report.campaignId) rows.push(["Campaign", <Link key="c" href={`/campaigns/${report.campaignId}`} className="font-medium text-fg underline-offset-4 hover:underline">{campaign?.name ?? "Draft campaign"}</Link>]);
-  rows.push(["Built from", fileName || "Pasted text"]);
+  rows.push(["Built from", fileName || "What you described"]);
   if (builtAt && when(builtAt)) rows.push(["Built", when(builtAt)]);
   return (
     <section className="card p-4" aria-label="What was built">

@@ -1,4 +1,5 @@
-// "Start from a document" and the readiness report (owner 2026-12-03). The build runs as a job; the screen polls it.
+// Creating an agent from what the owner typed or uploaded, and rehearsing one (owner 2026-12-03, one path and
+// Rehearsal 2026-12-05). Each runs as a job; the screen polls it.
 
 import { Body, Controller, Get, HttpCode, Param, Post, Query, UploadedFile, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
@@ -35,13 +36,15 @@ export function chosenLinesOf(body: unknown): ChosenLinesT | null {
 export class DocumentController {
   constructor(private readonly builder: DocumentBuilder) {}
 
-  /** A call-script document (multipart `file`: .docx, .pdf, .txt, .md) or its text ({ text, fileName? }) → a build. */
+  /** What the agent should do → a new agent: typed text ({ text }), a document (multipart `file`: .docx, .pdf, .txt,
+   *  .md), or both (the file, with what they typed as notes). One path: a document is only another way to give it. */
   @Post("agents/from-document")
   @HttpCode(202)
   @UseInterceptors(FileInterceptor("file", { limits: { fileSize: MAX_UPLOAD, files: 1 } }))
   async fromDocument(@Ctx() ctx: RequestContext, @UploadedFile() file: Express.Multer.File | undefined, @Body() body: unknown) {
     let text: string;
     let fileName: string | null = null;
+    const notes = typeof (body as { text?: unknown } | null)?.text === "string" ? String((body as { text: string }).text).trim().slice(0, DOCUMENT_MAX_CHARS) : "";
     if (file) {
       fileName = Buffer.from(file.originalname, "latin1").toString("utf8").slice(0, 200); // multer reads names as latin1
       if (!UPLOADABLE.test(fileName) && !/\.doc$/i.test(fileName)) throw unprocessable("That kind of file can't be read. Use Word (.docx), PDF or a text file.");
@@ -51,6 +54,7 @@ export class DocumentController {
         if (err instanceof FileProblem) throw unprocessable(err.message);
         throw err;
       }
+      if (notes) text = `${text}\n\nAlso from the owner:\n${notes}`;
     } else {
       const input = parse(z.object({ text: z.string().max(DOCUMENT_MAX_CHARS, `That's over ${DOCUMENT_MAX_CHARS.toLocaleString("en")} characters. Upload the file instead, or trim the parts that aren't about the calls.`), fileName: z.string().max(200).optional(), lines: z.unknown().optional() }), body ?? {});
       text = input.text;
@@ -60,14 +64,18 @@ export class DocumentController {
     return this.builder.fromDocument(ctx.workspaceId!, ctx.userId, { text, fileName, lines: chosenLinesOf(body) });
   }
 
-  /** Practice calls (and fixes) on an agent that exists. */
+  /** Rehearse an agent that exists: once per version (409 `rehearsed`), its tools connected (422 `needs_connect`). */
   @Post("agents/:id/practice")
   @HttpCode(202)
-  practice(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
-    // By default the last report's callers are played again (a true before-and-after); `fresh` writes new ones;
-    // `only: "failed"` is "Check my fixes": just the calls that went wrong last time, no checks and no fixes.
-    const { fresh, only } = parse(z.object({ fresh: z.boolean().optional(), only: z.literal("failed").optional() }), body ?? {});
-    return this.builder.practiceAgain(ctx.workspaceId!, ctx.userId, oid(id, "That agent"), { fresh: Boolean(fresh), check: only === "failed" });
+  practice(@Ctx() ctx: RequestContext, @Param("id") id: string) {
+    return this.builder.practiceAgain(ctx.workspaceId!, ctx.userId, oid(id, "That agent"));
+  }
+
+  /** Put the agent back as it was before a rehearsal's improvements (only while nothing has changed since). */
+  @Post("agent-builds/:id/undo")
+  @HttpCode(200)
+  undo(@Ctx() ctx: RequestContext, @Param("id") id: string) {
+    return this.builder.undoRehearsal(ctx.workspaceId!, oid(id, "That rehearsal"));
   }
 
   @Get("agent-builds/:id")

@@ -8,7 +8,6 @@
 // written whole from the first message. Building lives on the left; trying
 // the agent lives on the right (Preview), so the two never mix.
 
-import { fixWasSent } from "@/lib/fix-with-ai";
 import clsx from "clsx";
 import { AlertTriangle, ArrowUp, Check, ChevronDown, ChevronUp, Loader2, Sparkles, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -35,7 +34,6 @@ export function ChangeWithAi({
   writing,
   focus,
   startWith,
-  prefill,
 }: {
   flow: Flow;
   onApply: (parts: Partial<AgentParts>) => void;
@@ -45,8 +43,6 @@ export function ChangeWithAi({
   /** A description given before the editor opened: sent once, as if typed here (a blank agent), or put in the box
    * ready to send (an agent that's already written: it's a change, and theirs to send). */
   startWith?: string | null;
-  /** A request to put in the box, ready to send ("Fix with AI" on a practice call). A new `n` puts it in again. */
-  prefill?: { text: string; n: number } | null;
 }) {
   const app = useApp();
   const [text, setText] = useState("");
@@ -110,10 +106,6 @@ export function ChangeWithAi({
     // Only when a description arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startWith]);
-  useEffect(() => {
-    if (prefill) offer(prefill.text);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- each new request, once
-  }, [prefill?.n]);
   // The box grows with what's in it, typed or put there.
   useEffect(() => {
     const el = box.current;
@@ -150,7 +142,6 @@ export function ChangeWithAi({
       const before = partsOf(flow);
       if (res.changes.length) {
         onApply(res.draft);
-        fixWasSent(message); // a "Fix with AI" from the report: those calls now show "Fix sent"
       }
       setTurns((t) => [...t.map((x) => (x.who === "ai" ? { ...x, undo: null } : x)), { who: "ai", reply: res.reply, changes: res.changes, undo: res.changes.length ? before : null }]);
     } catch (err) {

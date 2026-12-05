@@ -1,19 +1,20 @@
 "use client";
 
 // One agent, on a split screen (owner 2026-11-26): its setup on the left
-// (Config first, then Knowledge, Data, Tools) and on the right two tabs,
-// Workflow (canvas or list; a clicked step opens on the left) and
-// Preview (talk to it by voice, ElevenLabs-style, or by text). Under the setup
-// sits "Change with AI": a blank agent is written whole from a description,
-// then every change can be asked for in plain words.
-// While the agent is being built from a document or practised (owner 2026-12-03) it is LOCKED: a strip under the
-// header shows the progress (build-strip.tsx), every setup field is read-only (locked-fields.tsx), Change with AI,
-// going live, publishing, deleting and adding steps are off, and no edit reaches the store (`edit` below, and the
-// store itself drops them). Tabs, the canvas, opening a step and Preview all still work.
+// (Config first, then Knowledge, Data, Tools) and on the right three tabs,
+// Workflow (canvas or list; a clicked step opens on the left), Preview (talk
+// to it by voice, ElevenLabs-style, or by text) and Rehearsal (AI callers ring
+// it and Lisna improves what goes wrong: rehearsal.tsx). Under the setup sits
+// "Change with AI": a blank agent is written whole from a description, then
+// every change can be asked for in plain words.
+// While the agent is being rehearsed (owner 2026-12-03) it is LOCKED: a strip under the header shows the progress
+// (build-strip.tsx), every setup field is read-only (locked-fields.tsx), Change with AI, going live, publishing,
+// deleting and adding steps are off, and no edit reaches the store (`edit` below, and the store itself drops them).
+// Tabs, the canvas, opening a step and Preview all still work.
 
 import { voiceById, voiceFor } from "@outreach/core/voices";
 import clsx from "clsx";
-import { AlertTriangle, ArrowLeft, CheckCircle2, ClipboardCheck, Lightbulb, Loader2, Lock, MessageSquareText, PauseCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, Lightbulb, Loader2, Lock, MessageSquareText, PauseCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -26,8 +27,8 @@ import { TOP, allSteps, findStep, flowIssues, insertStep, makeStep, moveStep, re
 import { useQuery } from "@tanstack/react-query";
 import type { Contact } from "@outreach/core/types";
 import { ApiError, ws } from "@/lib/api";
-import { dropLinesFor, linesFor, publishAgent, unpublishAgent } from "@/lib/actions";
-import { takeFix } from "@/lib/fix-with-ai";
+import { publishAgent, unpublishAgent } from "@/lib/actions";
+import { creationOf } from "@/lib/agent-build";
 import { getState, nowIso, update, useApp } from "@/lib/store";
 import { useAgentBuilds } from "@/lib/use-agent-build";
 import { humanize } from "@outreach/core/format";
@@ -50,16 +51,16 @@ import { ToolsTab } from "./tools-tab";
 import { GoLiveButton } from "./go-live";
 import { useLiveHeld } from "../billing";
 import { openUpgrade } from "@/lib/upgrade";
-import { BuildDetailsSheet } from "./build-details";
 import { BuildStrip } from "./build-strip";
 import { ChangeWithAi } from "./change-with-ai";
 import { StepPanel, TabBar } from "./editor-parts";
 import { LockedFields } from "./locked-fields";
-import { ReadinessSheet } from "./readiness";
+import { BuiltSheet } from "./readiness";
+import { RehearsalPanel } from "./rehearsal";
 import { SplitDivider, useSplit } from "./split-divider";
 
 type SetupTab = "config" | "knowledge" | "data" | "tools" | "step";
-type MainTab = "workflow" | "preview";
+type MainTab = "workflow" | "preview" | "rehearsal";
 type View = "canvas" | "list";
 
 function saveFlow(id: string, fn: (flow: Flow) => Flow): void {
@@ -84,9 +85,7 @@ export function AgentEditor({ id }: { id: string }) {
   const [drawn, setDrawn] = useState(0); // bumps when AI (or undo) replaces the workflow, so the canvas refits
   const [startWith, setStartWith] = useState<string | null>(null); // a description to write the agent from on open
   const [focusBrief, setFocusBrief] = useState(false); // "Start from scratch": the cursor waits in "Change with AI"
-  const [prefill, setPrefill] = useState<{ text: string; n: number } | null>(null); // "Fix with AI": a request put in the Change with AI box, ready to send
-  const [readiness, setReadiness] = useState(false); // the readiness report and practice calls (readiness.tsx)
-  const [details, setDetails] = useState(false); // the running build: stages, blanks to fill in, practice calls so far
+  const [builtOpen, setBuiltOpen] = useState(false); // "What was built" (readiness.tsx), for an agent Lisna built
   // The build changed the draft on the server and it was loaded again: redraw the workflow, and close a step or an
   // undo that belonged to the old draft.
   const selectedNow = useRef(selectedId);
@@ -136,17 +135,16 @@ export function AgentEditor({ id }: { id: string }) {
       setStartWith(described);
       params.delete("describe");
     }
-    // "Talk to it" on the build report: land on Preview (phones open on Setup otherwise).
+    // Land on Preview or Rehearsal when asked (phones open on Setup otherwise).
     const preview = params.get("preview") === "1";
-    if (preview) {
-      setMainTab("preview");
+    const rehearsal = params.get("rehearsal") === "1";
+    if (preview || rehearsal) {
+      setMainTab(rehearsal ? "rehearsal" : "preview");
       setPhoneSetup(false);
       params.delete("preview");
+      params.delete("rehearsal");
     }
-    if (described || preview) window.history.replaceState(null, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`);
-    // "Fix with AI" on the build report (lib/fix-with-ai.ts): the problem waits in the Change with AI box.
-    const fix = takeFix(id);
-    if (fix) setPrefill({ text: fix, n: 1 });
+    if (described || preview || rehearsal) window.history.replaceState(null, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the editor opens
   }, []);
 
@@ -227,11 +225,8 @@ export function AgentEditor({ id }: { id: string }) {
   /** A blank agent, written whole from what the owner described. Returns a problem to show, or null. */
   const writeAgent = async (brief: string): Promise<string | null> => {
     if (locked) return BUILDING_MESSAGE;
-    // The opening and closings picked before it was made (owner 2026-12-05), kept word for word.
-    const lines = linesFor(id);
-    const draft = await writer.writeAgent({ brief, business: app.settings.businessName, fields: draftFields(app), connected: app.integrations.filter((i) => i.connected).map((i) => i.id), language: flow.agent.language, lines });
+    const draft = await writer.writeAgent({ brief, business: app.settings.businessName, fields: draftFields(app), connected: app.integrations.filter((i) => i.connected).map((i) => i.id), language: flow.agent.language });
     if (!draft) return writer.lastError() ?? "Couldn't write the agent. Try describing it differently.";
-    if (lines) dropLinesFor(id);
     setSelectedId(null);
     setDrawn((n) => n + 1);
     const { agentName, language, ...parts } = draft;
@@ -340,9 +335,6 @@ export function AgentEditor({ id }: { id: string }) {
             )}
           </Popover>
         )}
-        <button type="button" className="btn-ghost h-8 px-2" onClick={() => setReadiness(true)} title="Practice calls and the readiness report" aria-label="Readiness">
-          <ClipboardCheck size={15} /> <span className="max-md:hidden">Readiness</span>
-        </button>
         <AgentMenu flow={flow} locked={locked} afterDelete={() => router.push("/agents")} />
         {flow.status === "live" ? (
           <>
@@ -380,7 +372,7 @@ export function AgentEditor({ id }: { id: string }) {
         )}
       </div>
 
-      <BuildStrip latest={build.latest} onDetails={() => setDetails(true)} onReport={() => setReadiness(true)} />
+      <BuildStrip builds={build.builds} agent={{ id: flow.id, name: flow.name, hasSteps: flow.steps.length > 0 }} onRehearsal={() => showMain("rehearsal")} onBuilt={() => setBuiltOpen(true)} />
 
       {goProblem && (
         <div role="alert" className="flex items-center gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-800 dark:text-amber-300">
@@ -394,7 +386,7 @@ export function AgentEditor({ id }: { id: string }) {
         <Segmented<"setup" | MainTab>
           value={phoneSetup ? "setup" : mainTab}
           onChange={(v) => (v === "setup" ? setPhoneSetup(true) : showMain(v))}
-          options={[{ value: "setup", label: "Setup" }, { value: "workflow", label: "Workflow" }, { value: "preview", label: "Preview" }]}
+          options={[{ value: "setup", label: "Setup" }, { value: "workflow", label: "Workflow" }, { value: "preview", label: "Preview" }, { value: "rehearsal", label: "Rehearse" }]}
         />
       </div>
 
@@ -451,19 +443,19 @@ export function AgentEditor({ id }: { id: string }) {
           </div>
           {locked ? (
             <p className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-2.5 text-sm text-fg-3">
-              <Lock size={14} className="shrink-0" aria-hidden /> Change with AI is back when the practice calls finish.
+              <Lock size={14} className="shrink-0" aria-hidden /> Change with AI is back when the rehearsal finishes.
             </p>
           ) : (
-            <ChangeWithAi flow={flow} onApply={applyParts} onWriteWhole={writeAgent} writing={writer.busy === "agent"} focus={focusBrief} startWith={startWith} prefill={prefill} />
+            <ChangeWithAi flow={flow} onApply={applyParts} onWriteWhole={writeAgent} writing={writer.busy === "agent"} focus={focusBrief} startWith={startWith} />
           )}
         </aside>
 
         <SplitDivider container={panes} pct={split} onChange={setSplit} />
 
-        {/* Right: Workflow | Preview */}
+        {/* Right: Workflow | Preview | Rehearsal */}
         <section className={clsx("flex min-w-0 flex-1 flex-col lg:min-w-[320px]", phoneSetup && "max-md:hidden")}>
           <div className="flex shrink-0 items-center gap-3 border-b border-line pr-3 max-md:hidden">
-            <TabBar tabs={[{ id: "workflow", label: "Workflow", count: allSteps(flow.steps).length }, { id: "preview", label: "Preview" }]} value={mainTab} onChange={setMainTab} bare />
+            <TabBar tabs={[{ id: "workflow", label: "Workflow", count: allSteps(flow.steps).length }, { id: "preview", label: "Preview" }, { id: "rehearsal", label: "Rehearsal" }]} value={mainTab} onChange={setMainTab} bare />
             {mainTab === "workflow" && (
               <div className="ml-auto">
                 <Segmented<View> value={view} onChange={setView} options={[{ value: "canvas", label: "Canvas" }, { value: "list", label: "List" }]} />
@@ -505,33 +497,37 @@ export function AgentEditor({ id }: { id: string }) {
             <div className={clsx("absolute inset-0 bg-background", mainTab !== "preview" && "invisible")}>
               <PreviewPanel flow={flow} business={businessOf(flow, app.settings.businessName)} contacts={sampleContacts.data ?? []} onActiveStep={setActiveId} />
             </div>
+
+            {/* Rehearsal: AI callers ring it, Lisna improves what goes wrong (owner 2026-12-03) */}
+            {mainTab === "rehearsal" && (
+              <div className="absolute inset-0 bg-background">
+                <RehearsalPanel
+                  flow={flow}
+                  builds={build.builds}
+                  onUndone={() => {
+                    setDrawn((n) => n + 1);
+                    setUndo(null);
+                    select(null);
+                  }}
+                  onFacts={() => showConfig("agent-facts")}
+                  onBuilt={() => setBuiltOpen(true)}
+                />
+              </div>
+            )}
           </div>
         </section>
       </div>
 
       <AddStepSheet open={adding !== null && !locked} onClose={() => setAdding(null)} onPick={pick} />
-      <ReadinessSheet
+      <BuiltSheet
+        report={creationOf(build.builds)?.report ?? null}
         flow={flow}
-        open={readiness}
-        onClose={() => setReadiness(false)}
-        onFix={(text) => {
-          setReadiness(false);
-          setPhoneSetup(true);
-          // Once the panel has slid away and handed focus back to its button: the box takes the cursor last.
-          setTimeout(() => setPrefill((p) => ({ text, n: (p?.n ?? 0) + 1 })), 350);
-        }}
-      />
-      <BuildDetailsSheet
-        open={details}
-        onClose={() => setDetails(false)}
-        build={build.latest}
-        flow={flow}
-        lastRunning={build.lastRunning}
-        percent={build.percent}
-        onReport={() => {
-          setDetails(false);
-          setReadiness(true);
-        }}
+        open={builtOpen}
+        onClose={() => setBuiltOpen(false)}
+        onGoLive={() => setBuiltOpen(false)}
+        locked={locked}
+        fileName={creationOf(build.builds)?.fileName ?? null}
+        builtAt={creationOf(build.builds)?.updatedAt ?? ""}
       />
     </div>
   );

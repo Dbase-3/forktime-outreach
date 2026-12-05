@@ -844,6 +844,8 @@ export async function practise(
     round: 1 | 2;
     scenarios?: PracticeScenario[];
     onProgress?: (text: string) => void;
+    /** The callers, once they're known (written or given), before any call starts. */
+    onScenarios?: (scenarios: PracticeScenario[]) => void;
     /** Each call as it's judged (they finish out of order), with how many calls this run has. */
     onResult?: (result: PracticeResult, total: number) => void;
     count?: number;
@@ -855,15 +857,16 @@ export async function practise(
   const progress = o.onProgress ?? (() => undefined);
   let scenarios = o.scenarios;
   if (!scenarios) {
-    progress("Writing the practice callers");
+    progress("Writing the callers");
     scenarios = await makeScenarios(client, models.writer ?? models.appeal ?? models.judge, o.spec, o.draft, o.count ?? 10);
   }
   const list = scenarios;
+  o.onScenarios?.(list);
   const results: PracticeResult[] = new Array(list.length);
   let started = 0;
   const one = async (i: number) => {
     const scenario = list[i];
-    progress(`Practice call ${++started} of ${list.length}`);
+    progress(`Call ${++started} of ${list.length}`);
     try {
       const call = await runPracticeCall(client, models, { draft: o.draft, business: o.business, values: o.values, knowledge: o.knowledge, scenario, now: o.now, maxTurns: o.maxTurns, connected: o.connected });
       const judged = { draft: o.draft, scenario, transcript: call.transcript, outcome: call.outcome, saved: call.saved, values: { ...o.values, ...(scenario.values ?? {}) }, knowledge: fillKnown(o.knowledge, { ...o.values, ...(scenario.values ?? {}) }) };

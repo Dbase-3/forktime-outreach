@@ -131,10 +131,10 @@ beforeAll(async () => {
     LIVEKIT_URL: "ws://127.0.0.1:9",
     LIVEKIT_API_KEY: "test-key",
     LIVEKIT_API_SECRET: "test-secret-test-secret-test-secret",
-    LISNA_LINE: "+14375633151",
-    LISNA_OUTBOUND_TRUNK: "ST_out",
+    MINTI_LINE: "+14375633151",
+    MINTI_OUTBOUND_TRUNK: "ST_out",
     PLATFORM_AGENT_NAME: "platform-agent-test",
-    LISNA_TEAM_EMAILS: "someone@else.com, Team@Example.com",
+    MINTI_TEAM_EMAILS: "someone@else.com, Team@Example.com",
   });
   ({ app, stop } = await startApp());
   const buying = app.get(NumberBuying);
@@ -147,7 +147,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await stop();
-  for (const k of ["STRIPE_SECRET_KEY", "NUMBER_BUY", "TELNYX_API_KEY", "TELNYX_CONNECTION_ID", "NUMBER_MAX_MONTHLY_USD", "LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "LISNA_LINE", "LISNA_OUTBOUND_TRUNK", "PLATFORM_AGENT_NAME", "LISNA_TEAM_EMAILS"]) delete process.env[k];
+  for (const k of ["STRIPE_SECRET_KEY", "NUMBER_BUY", "TELNYX_API_KEY", "TELNYX_CONNECTION_ID", "NUMBER_MAX_MONTHLY_USD", "LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "MINTI_LINE", "MINTI_OUTBOUND_TRUNK", "PLATFORM_AGENT_NAME", "MINTI_TEAM_EMAILS"]) delete process.env[k];
 });
 
 /** A sample workspace with a working subscription (as the webhook would leave it). */
@@ -194,13 +194,13 @@ describe("real numbers (owner 2026-12-02)", () => {
     expect((await s.agent.post(`${s.ws}/numbers`).send({ e164: "+12125550111" })).status).toBe(422);
   });
 
-  it("buys onto the Telnyx connection, puts it on Lisna's own LiveKit trunk, and charges from the second number", async () => {
+  it("buys onto the Telnyx connection, puts it on Minti's own LiveKit trunk, and charges from the second number", async () => {
     const w = await subscribed("buy@example.com");
     stock.set("+12125550121", 1).set("+12125550122", 1);
     await w.agent.post(`${w.ws}/numbers/search`).send({ country: "US", kind: "local" }).expect(201);
     const first = (await w.agent.post(`${w.ws}/numbers`).send({ e164: "+12125550121" }).expect(201)).body;
     expect(first).toMatchObject({ e164: "+12125550121", real: true, country: "US", kind: "local" });
-    expect(telnyx.orders.at(-1)).toEqual({ e164: "+12125550121", connectionId: "conn_1", reference: `lisna:${w.id}` });
+    expect(telnyx.orders.at(-1)).toEqual({ e164: "+12125550121", connectionId: "conn_1", reference: `minti:${w.id}` });
     // The trunk is made with the number and a rule that names it, sending calls to the platform agent as inbound.
     const [[trunkId, trunk]] = [...sip.trunks];
     expect(trunk).toEqual({ name: "lisna", numbers: ["+12125550121"] });
@@ -387,7 +387,7 @@ describe("real numbers (owner 2026-12-02)", () => {
 describe("numbers bought by hand for a request (countries that need documents)", () => {
   const asked = async (w: { agent: Awaited<ReturnType<typeof signIn>>; ws: string }, body: object) => (await w.agent.post(`${w.ws}/numbers/requests`).send(body).expect(201)).body.id as string;
 
-  it("only the Lisna team sees every workspace's requests", async () => {
+  it("only the Minti team sees every workspace's requests", async () => {
     const someone = await withWorkspace(app, "not-team@example.com");
     expect((await someone.agent.get("/me")).body.team).toBe(false);
     expect((await someone.agent.get("/team/number-requests")).status).toBe(403);
@@ -398,7 +398,7 @@ describe("numbers bought by hand for a request (countries that need documents)",
     expect((await team.get("/team/number-requests")).status).toBe(200);
   });
 
-  it("attaches a number bought in Telnyx: checked, moved onto Lisna's connection, answered, charged as extra after the first, and the request closed", async () => {
+  it("attaches a number bought in Telnyx: checked, moved onto Minti's connection, answered, charged as extra after the first, and the request closed", async () => {
     const w = await subscribed("au-request@example.com");
     const first = await asked(w, { country: "AU", kind: "local", area: "2", note: "Sydney please" });
     const second = await asked(w, { country: "AU", kind: "local", area: "3" });
@@ -429,10 +429,10 @@ describe("numbers bought by hand for a request (countries that need documents)",
     expect((await attach(first, "+61291230005")).status).toBe(409); // closed already
     expect((await w.agent.get(`${w.ws}/numbers/requests`)).body.map((r: { id: string }) => r.id)).toEqual([second]);
 
-    // One already on a connection (even Lisna's: Forktime's numbers ride it too) is refused (review 2026-12-02).
+    // One already on a connection (even Minti's: Forktime's numbers ride it too) is refused (review 2026-12-02).
     telnyx.account.set("+61391230007", { id: "pn_au_3", connectionId: "conn_1", status: "active" });
     expect((await attach(second, "+61391230007")).status).toBe(409);
-    // The second number is an extra one, bought for the request with no connection and moved onto Lisna's.
+    // The second number is an extra one, bought for the request with no connection and moved onto Minti's.
     telnyx.account.set("+61391230006", { id: "pn_au_2", connectionId: null, status: "active" });
     await attach(second, "+61391230006").expect(201);
     expect(telnyx.moved).toHaveLength(2);

@@ -156,7 +156,7 @@ export interface CampaignContext {
   audienceCount: number;
   now?: Date;
   workspace?: Pick<WorkspaceSettings, "callingDays" | "callingStart" | "callingEnd">;
-  /** The workspace's numbers: only one that can really call (the Lisna line or a bought one) can run a campaign. Left out: not checked. */
+  /** The workspace's numbers: only one that can really call (the Minti line or a bought one) can run a campaign. Left out: not checked. */
   numbers?: Pick<PhoneNumber, "id" | "shared">[];
 }
 

@@ -2,7 +2,7 @@
 
 // A real voice call with an agent, from the browser: the API files a test call
 // and sends the agent into a LiveKit room; we join it with the microphone. Or a
-// phone call (owner 2026-11-28): the API rings a real phone from the Lisna line
+// phone call (owner 2026-11-28): the API rings a real phone from the Minti line
 // and the browser only follows along: status and captions, no microphone and no
 // sound (the conversation is on the phone alone; playing it here too echoed).
 // The orb follows the agent's own state, captions come from LiveKit's live

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Deploys Lisna's voice agent to LiveKit Cloud as "platform-agent" (the
+# Deploys Minti's voice agent to LiveKit Cloud as "platform-agent" (the
 # ground-labs project, beside the outreach agent: LiveKit only sends it rooms
-# the Lisna API asks for by that name).
+# the Minti API asks for by that name).
 #
 #   pnpm deploy:platform-agent
 #
@@ -12,11 +12,13 @@
 set -euo pipefail
 PKG=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 ROOT=$(cd "$PKG/../.." && pwd)
-HOST="${LISNA_HOST:-root@204.48.28.201}"
-API_URL="${LISNA_API_URL:-https://api.digicoinx.com}"
+HOST="${MINTI_HOST:-root@204.48.28.201}"
+API_URL="${MINTI_API_URL:-https://api.minti.ai}"
+# Calls can't start or be saved if the agent can't reach the API: never ship an address that doesn't answer.
+curl -fsS -m 10 "$API_URL/healthz" >/dev/null || { echo "REFUSED: $API_URL doesn't answer. Until api.minti.ai is set up: MINTI_API_URL=https://api.digicoinx.com"; exit 1; }
 command -v lk >/dev/null || { echo "LiveKit CLI (lk) not found: brew install livekit-cli"; exit 1; }
 
-# Never touch another product's agent (2026-11-27: Lisna deploys landed on Forktime's
+# Never touch another product's agent (2026-11-27: Minti deploys landed on Forktime's
 # production agent CA_ujSbWTQYGe4c for four hours, because its id was copied in by
 # mistake). Refuse ids that Forktime or outreach use, and any agent carrying
 # Forktime-only secrets.
@@ -26,11 +28,11 @@ guard() {
   [ -n "$id" ] || return 0
   for f in "$ROOT/../forktime-core/packages/agent/livekit.toml" "$ROOT/apps/agent/livekit.toml"; do
     other=$(agent_id "$f")
-    [ -n "$other" ] && [ "$id" = "$other" ] && { echo "REFUSED: $id is the agent in $f, not Lisna's."; exit 1; }
+    [ -n "$other" ] && [ "$id" = "$other" ] && { echo "REFUSED: $id is the agent in $f, not Minti's."; exit 1; }
   done
   [ "$id" = "CA_ujSbWTQYGe4c" ] && { echo "REFUSED: $id is Forktime's production agent."; exit 1; }
   if lk agent secrets --id "$id" 2>/dev/null | grep -qE '(JEV_|TELNYX_|KIOSK_)'; then
-    echo "REFUSED: agent $id has Forktime secrets: it isn't Lisna's."; exit 1
+    echo "REFUSED: agent $id has Forktime secrets: it isn't Minti's."; exit 1
   fi
   return 0
 }
@@ -81,7 +83,7 @@ cp -L "$EN_SNAP/onnx/model_q8.onnx" "$MODELS_OUT/en/onnx/model_q8.onnx"
 cp -L "$EN_SNAP/languages.json" "$MODELS_OUT/en/languages.json"
 
 value_of() { grep -E "^$1=" "$PKG/.env" | head -1 | cut -d= -f2- | tr -d '"'; }
-# Lisna's production Anthropic key lives in apps/api/.env as ANTHROPIC_API_KEY_PROD
+# Minti's production Anthropic key lives in apps/api/.env as ANTHROPIC_API_KEY_PROD
 # (so local runs keep spending on the eval key).
 PROD_KEY=$(grep -E "^ANTHROPIC_API_KEY_PROD=" "$ROOT/apps/api/.env" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d ' ')
 {
@@ -94,31 +96,31 @@ PROD_KEY=$(grep -E "^ANTHROPIC_API_KEY_PROD=" "$ROOT/apps/api/.env" 2>/dev/null 
 } > "$SECRETS"
 grep -q '^AGENT_RUNTIME_KEY=.\{64\}$' "$SECRETS" || { echo "Couldn't read the signing key from the API server."; exit 1; }
 
-LISNA_ID=$(agent_id "$PKG/livekit.toml")
-guard "$LISNA_ID"
+MINTI_ID=$(agent_id "$PKG/livekit.toml")
+guard "$MINTI_ID"
 
 # --secrets-only: replace the running agent's secrets and restart it (no rebuild).
 if [ "${1:-}" = "--secrets-only" ]; then
-  [ -n "$LISNA_ID" ] || { echo "No Lisna agent id in livekit.toml yet."; exit 1; }
+  [ -n "$MINTI_ID" ] || { echo "No Minti agent id in livekit.toml yet."; exit 1; }
   # lk asks to confirm the overwrite, even non-interactively: answer y.
-  cd "$PKG" && expect -c "set timeout 120; spawn lk agent update-secrets --id $LISNA_ID --secrets-file $SECRETS --overwrite; expect -re {\[y/N\]|\(y/n\)|\?} { send \"y\r\" }; expect eof" >/dev/null
+  cd "$PKG" && expect -c "set timeout 120; spawn lk agent update-secrets --id $MINTI_ID --secrets-file $SECRETS --overwrite; expect -re {\[y/N\]|\(y/n\)|\?} { send \"y\r\" }; expect eof" >/dev/null
   exit 0
 fi
 
 cd "$STAGE"
-if [ -n "$LISNA_ID" ]; then
+if [ -n "$MINTI_ID" ]; then
   # `lk agent deploy` has no --id: it deploys to the id in ./livekit.toml. Make sure the
   # staged copy is the guarded one before anything is sent.
-  [ "$(agent_id livekit.toml)" = "$LISNA_ID" ] || { echo "REFUSED: the staged livekit.toml doesn't name $LISNA_ID."; exit 1; }
-  echo "Deploying to Lisna's agent ${LISNA_ID}..."
-  LOG="${LISNA_DEPLOY_LOG:-/tmp/lisna-agent-deploy.log}"; echo "Progress: $LOG"
+  [ "$(agent_id livekit.toml)" = "$MINTI_ID" ] || { echo "REFUSED: the staged livekit.toml doesn't name $MINTI_ID."; exit 1; }
+  echo "Deploying to Minti's agent ${MINTI_ID}..."
+  LOG="${MINTI_DEPLOY_LOG:-/tmp/minti-agent-deploy.log}"; echo "Progress: $LOG"
   # Answer the project confirmation if it asks; stop following logs once the new worker is ready.
   expect -c "set timeout 900; log_file -noappend $LOG; spawn lk agent deploy --secrets-file $SECRETS; expect { -re {y Yes} { send y; exp_continue } -re {\\[y/N\\]|\\(y/n\\)} { send \"y\\r\" ; exp_continue } -re {ready \\(platform-agent\\)} { send \"\\003\" ; exp_continue } eof }" >/dev/null || true
   grep -E -i "error|fail|deployed|ready \(platform-agent\)" "$LOG" | grep -v -i secret | tail -5
 else
-  echo "First deploy: creating a NEW Lisna agent on LiveKit Cloud (us-east)."
+  echo "First deploy: creating a NEW Minti agent on LiveKit Cloud (us-east)."
   BEFORE=$(lk agent list 2>/dev/null | grep -oE 'CA_[A-Za-z0-9]+' | sort -u)
-  LOG="${LISNA_CREATE_LOG:-/tmp/lisna-agent-create.log}"; echo "Progress: $LOG"
+  LOG="${MINTI_CREATE_LOG:-/tmp/minti-agent-create.log}"; echo "Progress: $LOG"
   # The project confirmation is a selector ("y Yes • n Select another"): answer y. Plain [y/N] prompts too.
   # It follows the new agent's logs after the build: stop once the worker says it's ready.
   expect -c "set timeout 1500; log_file -noappend $LOG; spawn lk agent create --project ground-labs --region us-east --secrets-file $SECRETS --silent; expect { -re {y Yes} { send y; exp_continue } -re {\\[y/N\\]|\\(y/n\\)} { send \"y\\r\" ; exp_continue } -re {ready \\(platform-agent\\)} { send \"\\003\" ; exp_continue } eof }" >/dev/null || true
@@ -126,5 +128,5 @@ else
   # The id must be one that didn't exist before this run.
   if [ -z "$NEW_ID" ] || echo "$BEFORE" | grep -qx "$NEW_ID"; then echo "No NEW agent id came back (got '${NEW_ID:-none}'): livekit.toml left unchanged."; exit 1; fi
   cp livekit.toml "$PKG/livekit.toml"
-  echo "Lisna agent created: $NEW_ID (saved in apps/platform-agent/livekit.toml)"
+  echo "Minti agent created: $NEW_ID (saved in apps/platform-agent/livekit.toml)"
 fi

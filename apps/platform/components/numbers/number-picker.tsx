@@ -3,7 +3,7 @@
 // Choosing an agent's phone number. A number belongs to one agent: picking one
 // that's taken shows who has it (owner 2026-11-26). "Decide later" never blocks
 // anyone. Real numbers (owner 2026-12-02) are bought on Numbers and make and
-// answer calls; the shared Lisna line only makes them; old made-up sample
+// answer calls; the shared Minti line only makes them; old made-up sample
 // numbers are listed apart, as samples that can't call.
 
 import clsx from "clsx";
@@ -31,12 +31,12 @@ const countryName = (code: string) => {
 };
 
 export function describeNumber(n: PhoneNumber): string {
-  if (n.shared) return "Lisna line · makes calls, doesn't take them";
+  if (n.shared) return "Minti line · makes calls, doesn't take them";
   if (n.sample) return "Sample number · can't call";
   return `${KIND_LABEL[n.kind]} · ${countryName(n.country)}${n.real ? " · makes and answers calls" : ""}`;
 }
 
-/** Your own numbers first, then the Lisna line, samples last. */
+/** Your own numbers first, then the Minti line, samples last. */
 const rank = (n: PhoneNumber) => (n.real ? 0 : n.shared ? 1 : n.sample ? 3 : 2);
 export const byUse = (a: PhoneNumber, b: PhoneNumber) => rank(a) - rank(b);
 
@@ -108,10 +108,10 @@ export function NumberPicker({
           {current?.real
             ? "It calls from this number, and answers calls to it."
             : current?.shared
-              ? "It calls from the Lisna line. Calls to the Lisna line aren't answered: get your own number on Numbers for that."
+              ? "It calls from the Minti line. Calls to the Minti line aren't answered: get your own number on Numbers for that."
               : current?.sample
-                ? `A sample number can't call. Pick your own number${hasLine ? " or the Lisna line" : ""}.`
-                : `It needs a number before it goes live. Get your own on Numbers${hasLine ? ", or use the Lisna line to make calls" : ""}.`}
+                ? `A sample number can't call. Pick your own number${hasLine ? " or the Minti line" : ""}.`
+                : `It needs a number before it goes live. Get your own on Numbers${hasLine ? ", or use the Minti line to make calls" : ""}.`}
         </p>
       )}
     </div>
@@ -237,7 +237,7 @@ export function GetNumber({ onAdded, forAgent }: { onAdded: (n: PhoneNumber) => 
   );
 }
 
-/** The carrier needs documents for numbers here: say what, and ask the Lisna team to set one up. */
+/** The carrier needs documents for numbers here: say what, and ask the Minti team to set one up. */
 function NeedsDocuments({ error, asked, forAgent }: { error: ApiError; asked: { country: string; kind: NumberKind; area: string }; forAgent?: { id: string; name: string } }) {
   const documents = ((error.details as { documents?: string[] } | undefined)?.documents ?? []).slice(0, 6);
   const [note, setNote] = useState("");
@@ -261,7 +261,7 @@ function NeedsDocuments({ error, asked, forAgent }: { error: ApiError; asked: { 
           {documents.map((d) => <li key={d}>{d}</li>)}
         </ul>
       )}
-      <textarea className="field min-h-16 text-sm" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Anything we should know (the area you want, your business address)" aria-label="Note for the Lisna team" />
+      <textarea className="field min-h-16 text-sm" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Anything we should know (the area you want, your business address)" aria-label="Note for the Minti team" />
       <button
         type="button"
         className="btn-primary h-8 px-3 text-sm"

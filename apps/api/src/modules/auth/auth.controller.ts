@@ -58,7 +58,7 @@ export class AuthController {
     const spaces = await this.workspaces.find({ _id: { $in: mine.map((m) => m.workspaceId) } }, { name: 1 }).lean();
     return {
       user: { id: String(ctx.userId), email: ctx.email, name: user?.name ?? "" },
-      /** The Lisna team (LISNA_TEAM_EMAILS): sees the number requests from every workspace. */
+      /** The Minti team (MINTI_TEAM_EMAILS): sees the number requests from every workspace. */
       team: isTeam(this.env, ctx.email),
       workspaces: spaces.map((w) => ({ id: String(w._id), name: w.name, role: mine.find((m) => String(m.workspaceId) === String(w._id))?.role })),
     };

@@ -1,6 +1,6 @@
 "use client";
 
-// The Lisna subscription on screen (owner 2026-12-02: one plan, 200 a month in USD/AUD/CAD, 250 call
+// The Minti subscription on screen (owner 2026-12-02: one plan, 200 a month in USD/AUD/CAD, 250 call
 // minutes, one number included, extra numbers 10 a month, no top-ups). The rules are in
 // @outreach/core/billing; Stripe does the paying (Checkout) and the managing (its portal).
 // Free plan (owner 2026-12-03): nobody is locked out. A new workspace builds and tests for free (one agent, a test
@@ -142,7 +142,7 @@ function PlanEndedBanner({ info }: { info: BillingInfo }) {
         {failed ? "Your last payment didn't go through, so your plan has stopped." : "Your plan has ended."} Your agents aren&apos;t taking calls and campaigns are paused; everything you built is still here.
         {info.numbersKeptUntil ? ` Your numbers are kept until ${day(info.numbersKeptUntil)}.` : ""}
       </span>
-      <button type="button" className="font-medium underline underline-offset-2" onClick={() => openUpgrade({ title: failed ? "Update your card" : "Renew Lisna" })}>
+      <button type="button" className="font-medium underline underline-offset-2" onClick={() => openUpgrade({ title: failed ? "Update your card" : "Renew Minti" })}>
         {failed ? "Update card" : "Renew"}
       </button>
     </div>
@@ -205,7 +205,7 @@ export function MinutesLeft({ compact = false }: { compact?: boolean }) {
     const chip = (
       <button
         type="button"
-        onClick={() => openUpgrade(ended ? { title: "Renew Lisna" } : {})}
+        onClick={() => openUpgrade(ended ? { title: "Renew Minti" } : {})}
         className={clsx("flex items-center gap-1.5 rounded font-mono text-2xs font-medium uppercase tracking-[0.08em] text-accent transition-opacity hover:opacity-80", compact && "px-2")}
       >
         <Sparkles size={12} aria-hidden />
@@ -274,7 +274,7 @@ export function UpgradeSheet({ info }: { info: BillingInfo }) {
   const ended = stage === "ended";
   const open = Boolean(ask) && (onFreePlan(info) || info.status === "past_due");
   const price = `${money(PLAN.monthly, info.currency)} a month`;
-  const title = ask?.title ?? (failed ? "Update your card" : ended ? "Renew Lisna" : "Upgrade to go live");
+  const title = ask?.title ?? (failed ? "Update your card" : ended ? "Renew Minti" : "Upgrade to go live");
   const askOwners = async () => {
     setAsked("busy");
     setAskProblem(null);
@@ -294,7 +294,7 @@ export function UpgradeSheet({ info }: { info: BillingInfo }) {
     <Sheet open={open} onClose={close} title={title}>
       {ask?.reason && <p className="mb-4 rounded-lg bg-subtle px-3.5 py-2.5 text-sm text-fg-2">{ask.reason}</p>}
       <div className="rounded-xl border border-line bg-surface p-5">
-        <div className="metric-label">The Lisna plan</div>
+        <div className="metric-label">The Minti plan</div>
         <div className="mt-1.5 flex items-baseline gap-1.5">
           <span className="text-3xl font-semibold tracking-[-0.02em]">{money(PLAN.monthly, info.currency)}</span>
           <span className="text-sm text-fg-3">a month</span>
@@ -419,7 +419,7 @@ export function BillingPanel() {
           <div>
             <div className="metric-label">Plan</div>
             <div className="mt-1 text-base font-medium">
-              Lisna · {money(PLAN.monthly, info.currency)} a month
+              Minti · {money(PLAN.monthly, info.currency)} a month
             </div>
           </div>
           <Badge tone={status.tone} dot>{status.label}</Badge>
@@ -439,7 +439,7 @@ export function BillingPanel() {
                 </button>
               )
             ) : (
-              <button type="button" className="btn-primary" onClick={() => openUpgrade(stageOf(info) === "ended" ? { title: "Renew Lisna" } : {})}>
+              <button type="button" className="btn-primary" onClick={() => openUpgrade(stageOf(info) === "ended" ? { title: "Renew Minti" } : {})}>
                 <Sparkles size={14} /> {stageOf(info) === "ended" ? "Renew" : "Upgrade"}
               </button>
             )}

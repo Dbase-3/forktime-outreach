@@ -2,7 +2,7 @@
 // Creation (kind "document"): what the owner typed, or a document's text, is read (understanding → AgentSpec) and the
 // agent, its call guide and (for calls it makes) a draft campaign are built from it. Nothing else: about a minute.
 // Rehearsal (kind "practice", on an agent that exists, optional): realistic AI callers ring the agent as it is
-// (before), Lisna improves what went wrong (with the document's own material as the authority) and plays every call
+// (before), Minti improves what went wrong (with the document's own material as the authority) and plays every call
 // again, keeping a round only if the calls got better, up to REHEARSAL_ROUNDS rounds or until it's good to go
 // (after). Once per version of the agent; its improvements can be undone in one go. Nothing here goes live.
 

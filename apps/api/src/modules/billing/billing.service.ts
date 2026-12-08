@@ -1,4 +1,4 @@
-// The Lisna subscription (owner 2026-12-02): Stripe Checkout to subscribe, Stripe's portal to change
+// The Minti subscription (owner 2026-12-02): Stripe Checkout to subscribe, Stripe's portal to change
 // the card, see invoices or cancel, webhooks to keep the workspace's copy right. Stripe is the truth:
 // every sync reads the subscription fresh, so events arriving twice or out of order do no harm.
 // Minutes are phone-call talk time this period, counted from our calls (no metering at Stripe: no top-ups).
@@ -51,7 +51,7 @@ export class BillingService {
 
   private stripe(): Stripe {
     if (!this.env.STRIPE_SECRET_KEY) throw new ApiError(503, "billing_off", "Billing isn't set up on this server.");
-    this.client ??= new Stripe(this.env.STRIPE_SECRET_KEY, { maxNetworkRetries: 2, appInfo: { name: "Lisna" } });
+    this.client ??= new Stripe(this.env.STRIPE_SECRET_KEY, { maxNetworkRetries: 2, appInfo: { name: "Minti" } });
     return this.client;
   }
 
@@ -61,7 +61,7 @@ export class BillingService {
       .then((r) => {
         const plan = r.data.find((p) => p.lookup_key === PRICE_KEYS.plan);
         const extraNumber = r.data.find((p) => p.lookup_key === PRICE_KEYS.extraNumber);
-        if (!plan || !extraNumber) throw new ApiError(503, "billing_off", "Lisna's prices aren't set up in Stripe yet (run scripts/stripe-setup.mjs).");
+        if (!plan || !extraNumber) throw new ApiError(503, "billing_off", "Minti's prices aren't set up in Stripe yet (run scripts/stripe-setup.mjs).");
         return { plan, extraNumber };
       })
       .catch((e) => {
@@ -266,13 +266,13 @@ export class BillingService {
     return { url: session.url };
   }
 
-  /** Lisna's own portal settings (tagged app=lisna by scripts/stripe-setup.mjs): the account's default ones are Forktime's. */
+  /** Minti's own portal settings (tagged app=lisna by scripts/stripe-setup.mjs): the account's default ones are Forktime's. */
   private portalId: string | null = null;
   private async portalSettings(): Promise<string> {
     if (this.portalId) return this.portalId;
     const all = await this.stripe().billingPortal.configurations.list({ active: true, limit: 100 });
     const mine = all.data.find((c) => c.metadata?.app === "lisna");
-    if (!mine) throw new ApiError(503, "billing_off", "Lisna's billing portal isn't set up in Stripe yet (run scripts/stripe-setup.mjs).");
+    if (!mine) throw new ApiError(503, "billing_off", "Minti's billing portal isn't set up in Stripe yet (run scripts/stripe-setup.mjs).");
     return (this.portalId = mine.id);
   }
 

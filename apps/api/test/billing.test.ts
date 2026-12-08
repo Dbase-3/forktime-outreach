@@ -1,4 +1,4 @@
-// The Lisna subscription (owner 2026-12-02): Stripe is faked at the client (no network), but its
+// The Minti subscription (owner 2026-12-02): Stripe is faked at the client (no network), but its
 // webhook signatures are the real SDK's. Real app, real database, real gates.
 
 import type { INestApplication } from "@nestjs/common";
@@ -11,7 +11,7 @@ import { BillingService } from "../src/modules/billing/billing.service";
 import { MinutesAlerts } from "../src/modules/billing/minutes-alerts";
 import { startApp, withWorkspace } from "./helpers";
 
-const WHSEC = "whsec_lisna_test_secret";
+const WHSEC = "whsec_minti_test_secret";
 let app: INestApplication;
 let stop: () => Promise<void>;
 let billing: BillingService;
@@ -35,7 +35,7 @@ const fakeStripe = {
   },
   subscriptions: { retrieve: async (id: string) => subs.get(id), list: async (o: { customer: string }) => ({ data: [...subs.values()].filter((x) => (x as { customer: string }).customer === o.customer) }) },
   billingPortal: {
-    configurations: { list: async () => ({ data: [{ id: "bpc_forktime", metadata: {} }, { id: "bpc_lisna", metadata: { app: "lisna" } }] }) },
+    configurations: { list: async () => ({ data: [{ id: "bpc_forktime", metadata: {} }, { id: "bpc_minti", metadata: { app: "lisna" } }] }) },
     sessions: { create: async (o: { configuration: string }) => ({ url: `https://billing.stripe.test/${o.configuration}` }) },
   },
 };
@@ -63,8 +63,8 @@ beforeAll(async () => {
   process.env.LIVEKIT_URL = "ws://127.0.0.1:9";
   process.env.LIVEKIT_API_KEY = "test-key";
   process.env.LIVEKIT_API_SECRET = "test-secret-test-secret-test-secret";
-  process.env.LISNA_LINE = "+14375633151";
-  process.env.LISNA_OUTBOUND_TRUNK = "ST_test";
+  process.env.MINTI_LINE = "+14375633151";
+  process.env.MINTI_OUTBOUND_TRUNK = "ST_test";
   ({ app, stop } = await startApp());
   billing = app.get(BillingService);
   (billing as unknown as { client: unknown }).client = fakeStripe;
@@ -73,7 +73,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await stop();
-  for (const k of ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "LISNA_LINE", "LISNA_OUTBOUND_TRUNK"]) delete process.env[k];
+  for (const k of ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "MINTI_LINE", "MINTI_OUTBOUND_TRUNK"]) delete process.env[k];
 });
 
 describe("subscriptions (owner 2026-12-02: one plan, 200 a month, 250 minutes)", () => {
@@ -91,7 +91,7 @@ describe("subscriptions (owner 2026-12-02: one plan, 200 a month, 250 minutes)",
     // It can't go live, call a phone, or start a campaign: the plan is needed.
     const live = await agent.post(`${ws}/agents/${made1.id}/publish`).send({ version: made1.version });
     expect([live.status, live.body.error?.code]).toEqual([402, "upgrade"]);
-    expect(live.body.error.message).toMatch(/Going live needs the Lisna plan/);
+    expect(live.body.error.message).toMatch(/Going live needs the Minti plan/);
     expect((await agent.post(`${ws}/agents/${made1.id}/phone-call`).send({ to: "+61400000001" })).status).toBe(402);
     // AI building is counted (the builder's own errors after the count don't matter here); past 25 it's refused.
     await workspaces.updateOne({ _id: wsId }, { $set: { "billing.freeAi": 24 } });
@@ -141,8 +141,8 @@ describe("subscriptions (owner 2026-12-02: one plan, 200 a month, 250 minutes)",
     const info = (await agent.get(`${ws}/billing`).expect(200)).body;
     expect(info).toMatchObject({ active: true, status: "active", currency: "aud", cancelAtPeriodEnd: false, numbers: { included: 1, extra: 2 } });
     expect(new Date(info.periodEnd).getTime()).toBe((now + 29 * 86_400) * 1000);
-    // Lisna's own portal settings, never the account's default (Forktime's).
-    expect((await agent.post(`${ws}/billing/portal`).expect(201)).body.url).toBe("https://billing.stripe.test/bpc_lisna");
+    // Minti's own portal settings, never the account's default (Forktime's).
+    expect((await agent.post(`${ws}/billing/portal`).expect(201)).body.url).toBe("https://billing.stripe.test/bpc_minti");
   });
 
   it("back from checkout copies the subscription at once, without waiting for the webhook", async () => {
@@ -270,7 +270,7 @@ describe("subscriptions (owner 2026-12-02: one plan, 200 a month, 250 minutes)",
     expect((await agent.post(`${ws}/billing/checkout`)).status).toBe(409);
   });
 
-  it("the shared Lisna line is only for workspaces that don't pay; a paying one loses an unused copy, never one an agent uses", async () => {
+  it("the shared Minti line is only for workspaces that don't pay; a paying one loses an unused copy, never one an agent uses", async () => {
     const numbers = app.get(getModelToken("PhoneNumber")) as typeof workspaces;
     const agents = app.get(getModelToken("Agent")) as typeof workspaces;
     const lineOf = async (a: Awaited<ReturnType<typeof withWorkspace>>) => ((await a.agent.get(`${a.ws}/numbers`).expect(200)).body as { e164: string; shared?: boolean }[]).filter((n) => n.shared);

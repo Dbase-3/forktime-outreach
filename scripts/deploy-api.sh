@@ -1,14 +1,17 @@
 #!/bin/bash
-# Deploys apps/api (Lisna's backend) to its droplet. It builds here (the 1 GB
+# Deploys apps/api (Minti's backend) to its droplet. It builds here (the 1 GB
 # droplet can't compile comfortably), copies the build and the workspace's
 # package manifests, installs production packages there, and (re)starts it
 # under pm2. The server's .env (production settings) is never touched.
 #
-#   pnpm deploy:api            (LISNA_HOST overrides the server)
+#   pnpm deploy:api            (MINTI_HOST overrides the server)
 set -euo pipefail
-HOST="${LISNA_HOST:-root@204.48.28.201}"
-DIR=/opt/lisna
+HOST="${MINTI_HOST:-root@204.48.28.201}"
+DIR=/opt/lisna   # the folder and the pm2 name are from when Minti was called Lisna
 cd "$(dirname "$0")/.."
+
+# The settings were LISNA_* until 2026-12-08. Without the new names the shared line and the team page would be off.
+ssh "$HOST" "grep -q '^MINTI_LINE=' $DIR/apps/api/.env" || { echo "REFUSED: the server's .env has no MINTI_LINE (rename LISNA_* to MINTI_*)."; exit 1; }
 
 pnpm --filter @outreach/api build   # builds @outreach/core first (prebuild)
 

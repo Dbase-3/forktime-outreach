@@ -1,4 +1,4 @@
-// Forktime's Telnyx account, for Lisna's numbers: search, order, find, release (Telnyx API v2,
+// Forktime's Telnyx account, for Minti's numbers: search, order, find, release (Telnyx API v2,
 // the same calls forktime-core's TelnyxProvisioningService makes). Plain fetch; errors carry
 // Telnyx's own words and the HTTP status (4xx = Telnyx refused, safe to try another number).
 

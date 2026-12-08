@@ -171,7 +171,7 @@ describe("saving to GHL", () => {
     expect(note.body.title).toBe("Phone call with Maya: done");
     expect(note.body.body).toMatch(/Bo wants a consult\.\n\nAnswers:\n- .*: Bo Diaz/);
     // Tags a GHL workflow can branch on.
-    expect(seen.tags.at(-1)).toEqual({ contactId: "ct_9", body: { tags: ["lisna", "lisna-done"] } });
+    expect(seen.tags.at(-1)).toEqual({ contactId: "ct_9", body: { tags: ["minti", "minti-done"] } });
   });
 
   it("a CRM step during the call saves with the answers so far", async () => {

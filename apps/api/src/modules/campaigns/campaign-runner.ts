@@ -1,7 +1,7 @@
 // The campaign engine (Phase 4). A tick every few seconds, in the process that
 // runs jobs, does for every running campaign:
 //
-//   1. check its agent can still call (live, the Lisna line, makes calls), else pause it with the reason;
+//   1. check its agent can still call (live, the Minti line, makes calls), else pause it with the reason;
 //   2. enrol its people: "call everyone once" fixes them at the first start; "keep calling"
 //      looks for new ones every minute (who joined, whose field now matches, whose date is due,
 //      or the schedule's next round);
@@ -49,7 +49,7 @@ import { VoiceService } from "../voice/voice.service";
 /** Sends one webhook request (the SSRF-guarded HTTPS client in real life; tests swap in a fake). */
 export type WebhookPost = (url: string, o: { body: string; headers: Record<string, string> }) => Promise<{ status: number }>;
 
-/** `X-Lisna-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>" with the workspace's secret>` (Stripe-style). */
+/** `X-Minti-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>" with the workspace's secret>` (Stripe-style). */
 export function webhookSignature(secret: string, body: string, t: number): string {
   return `t=${t},v1=${createHmac("sha256", secret).update(`${t}.${body}`).digest("hex")}`;
 }
@@ -328,7 +328,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     if (e.agentId && agentProblem(ctx.flows.find((f) => f.id === agentId), ctx.defs, "The agent", ctx.numbers)) return skip("agent_unavailable");
     const agentDoc = await this.agents.findOne({ _id: new Types.ObjectId(agentId), workspaceId: ctx.ws, deletedAt: null }, { publishedVersionId: 1, draft: 1, numberId: 1 }).lean();
     if (!agentDoc?.publishedVersionId) return skip("agent_unavailable");
-    // The agent's own bought number when it has one (owner 2026-12-02), else the shared Lisna line.
+    // The agent's own bought number when it has one (owner 2026-12-02), else the shared Minti line.
     const own = ctx.numbers.find((n) => n.id === String(agentDoc.numberId));
     const fromNumber = own?.real ? own.e164 : this.line.number!;
 
@@ -351,7 +351,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     this.live.emit(ctx.ws, { type: "campaign", id: String(c._id) });
     this.live.emit(ctx.ws, { type: "call", id: String(callId) });
     try {
-      await this.dialer.place({ callId: String(callId), to, from: fromNumber, name: (agentDoc.draft as { name?: string })?.name ?? "Lisna" });
+      await this.dialer.place({ callId: String(callId), to, from: fromNumber, name: (agentDoc.draft as { name?: string })?.name ?? "Minti" });
       this.log.log(`campaign ${String(c._id)}: ringing ${to.slice(0, -4)}•••• (try ${claimed.attempt})`);
       await this.campaigns.updateOne({ _id: c._id }, { $set: { dialFailures: 0, lastDialAt: now } });
     } catch (err) {
@@ -573,7 +573,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
       contact: person ? { id: person.id, name: person.name, phone: person.phone, email: person.email ?? null, fields: person.fields } : null,
     });
     const signature = webhookSignature(await this.secretOf(c.workspaceId), body, Math.floor(Date.now() / 1000));
-    const res = await this.webhookPost(url, { body, headers: { "content-type": "application/json", "user-agent": "Lisna-Webhooks/1.0", "x-lisna-event": "call.ended", "x-lisna-signature": signature } });
+    const res = await this.webhookPost(url, { body, headers: { "content-type": "application/json", "user-agent": "Minti-Webhooks/1.0", "x-minti-event": "call.ended", "x-minti-signature": signature } });
     if (res.status < 200 || res.status >= 300) throw new Error(`the webhook answered ${res.status}`);
     await this.calls.updateOne({ _id: call._id }, { $push: { transcript: { who: "action", text: `Campaign: sent to your webhook (${res.status})` } } });
   }

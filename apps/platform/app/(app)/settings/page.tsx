@@ -122,7 +122,7 @@ function BillingSummary() {
   return (
     <>
       <p className="text-sm text-fg-2">
-        {data.required ? `Lisna · ${money(PLAN.monthly, data.currency)} a month` : data.exempt ? "Included: this workspace doesn't pay." : "Not charged on this server."} · {minutesOf(data.usedSeconds)} of {data.includedSeconds / 60} minutes used this month
+        {data.required ? `Minti · ${money(PLAN.monthly, data.currency)} a month` : data.exempt ? "Included: this workspace doesn't pay." : "Not charged on this server."} · {minutesOf(data.usedSeconds)} of {data.includedSeconds / 60} minutes used this month
       </p>
       <Link href="/settings/billing" className="btn-secondary w-fit">Billing</Link>
     </>

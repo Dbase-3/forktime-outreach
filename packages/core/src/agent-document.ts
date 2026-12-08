@@ -1,6 +1,6 @@
 // Reading a client's document into an agent (owner 2026-12-03). Two model passes:
 //  1. understand: the whole document → AgentSpec (structured): goal, persona, the call flow, objections, rules,
-//     the facts it leaves blank, fields, outcomes, voicemail, calling settings, open questions, what Lisna can't do.
+//     the facts it leaves blank, fields, outcomes, voicemail, calling settings, open questions, what Minti can't do.
 //  2. build: the spec → an agent (the AgentDraft shape Write with AI uses), with DOCUMENT_BUILD_RULES added.
 // Long reference parts (objection answers, terms, rules in detail) go into a knowledge document (`guideText`),
 // so the agent's instructions stay short enough to follow on a call.
@@ -166,7 +166,7 @@ export function guideText(spec: AgentSpecT): string {
   return parts.join("\n");
 }
 
-/** What the document needs that Lisna can't do yet, in plain words (from needsTools and the calling notes). */
+/** What the document needs that Minti can't do yet, in plain words (from needsTools and the calling notes). */
 /** What the document asks for that a call can't do, each with what the agent does in its place. */
 export function insteadOf(spec: AgentSpecT): { asked: string; does: string }[] {
   const out: { asked: string; does: string }[] = [];

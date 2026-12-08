@@ -13,7 +13,7 @@ const EnvSchema = z.object({
   RESEND_API_KEY: z.string().optional(),
   /** Base URL for email images (the logo); defaults to APP_URL. Local: the live app's address. */
   EMAIL_ASSETS_URL: z.string().optional(),
-  EMAIL_FROM: z.string().default("Lisna <hello@mail.digicoinx.com>"), // temporary domain (owner 2026-11-27), verified in Resend
+  EMAIL_FROM: z.string().default("Minti <hello@minti.ai>"), // must be a domain verified in Resend
   DEV_LOGIN_CODE: z.string().regex(/^\d{6}$/).optional().or(z.literal("")),
   WORKER_IN_PROCESS: z.string().optional(),
   ANTHROPIC_API_KEY_EVAL: z.string().optional(),
@@ -52,31 +52,31 @@ const EnvSchema = z.object({
    * The one real phone number (owner 2026-11-28): shared by every workspace, outbound only, a demo line.
    * Unset: no phone calls. E.164.
    */
-  LISNA_LINE: z.string().regex(/^\+[1-9]\d{7,14}$/).optional(),
-  /** The LiveKit outbound SIP trunk that carries LISNA_LINE (it must list the number). */
-  LISNA_OUTBOUND_TRUNK: z.string().optional(),
+  MINTI_LINE: z.string().regex(/^\+[1-9]\d{7,14}$/).optional(),
+  /** The LiveKit outbound SIP trunk that carries MINTI_LINE (it must list the number). */
+  MINTI_OUTBOUND_TRUNK: z.string().optional(),
   /** Phone calls ringing or talking at once across the whole platform. */
   PHONE_CALLS_MAX: z.coerce.number().int().min(1).max(50).default(3),
   /**
    * Buying real numbers (owner 2026-12-02: one comes with the subscription, extra ones 10 a month, any country
    * Telnyx sells in). On Forktime's Telnyx account; a bought number is put on TELNYX_CONNECTION_ID (the
-   * connection that sends calls to LiveKit) and on Lisna's own LiveKit inbound trunk (made on the first buy).
+   * connection that sends calls to LiveKit) and on Minti's own LiveKit inbound trunk (made on the first buy).
    * NUMBER_BUY=on to spend money; otherwise production refuses and elsewhere sample numbers are handed out.
    */
   TELNYX_API_KEY: z.string().optional(),
   /** Who hears about requests for numbers that need documents (comma-separated emails). Unset: only logged. */
-  LISNA_TEAM_EMAILS: z.string().optional(),
+  MINTI_TEAM_EMAILS: z.string().optional(),
   TELNYX_CONNECTION_ID: z.string().optional(),
   NUMBER_BUY: z.enum(["on", "off"]).default("off"),
   /** The most a number may cost us a month (USD), so an expensive country can't slip through. */
   NUMBER_MAX_MONTHLY_USD: z.coerce.number().min(0.5).max(100).default(8),
-  /** Numbers bought across Lisna in 24 hours, at most. */
+  /** Numbers bought across Minti in 24 hours, at most. */
   NUMBER_BUY_DAILY_CAP: z.coerce.number().int().min(1).max(500).default(20),
   /** "on" lets a server on Stripe's test mode buy real numbers anyway (normally refused: a test card would pay). */
   NUMBER_BUY_TEST_MODE: z.string().optional(),
   /**
    * Call recordings (owner 2026-12-01: every welcome says the call is recorded): LiveKit Egress writes
-   * each call's audio to this S3-compatible bucket (the outreach agent's), under lisna/. Unset = not recorded.
+   * each call's audio to this S3-compatible bucket (the outreach agent's), under minti/. Unset = not recorded.
    */
   EGRESS_S3_BUCKET: z.string().optional(),
   EGRESS_S3_ACCESS_KEY: z.string().optional(),

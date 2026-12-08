@@ -1,7 +1,7 @@
-// Number requests for the Lisna team (owner 2026-12-02). Countries whose numbers need documents (Australia,
+// Number requests for the Minti team (owner 2026-12-02). Countries whose numbers need documents (Australia,
 // the UK, NZ…) can't be bought in the app: the customer asks (POST /w/:ws/numbers/requests), the team collects
 // the documents and buys the number in Telnyx by hand, then gives it to the workspace here. Attaching does
-// everything a purchase in the app does (Lisna's inbound trunk, the extra-number charge) and emails whoever asked.
+// everything a purchase in the app does (Minti's inbound trunk, the extra-number charge) and emails whoever asked.
 
 import { Body, Controller, Get, Param, Post, UseGuards } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";

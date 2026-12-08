@@ -93,7 +93,7 @@ export function CampaignSection({ report, campaign }: { report: BuildReport; cam
 
         {rules.length > 0 && (
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-900 dark:text-amber-200">
-            <div className="font-medium">Rules from your document that Lisna can&apos;t apply by itself</div>
+            <div className="font-medium">Rules from your document that Minti can&apos;t apply by itself</div>
             <ul className="mt-2 list-disc space-y-1 pl-5">
               {rules.map((rule, i) => (
                 <li key={i}>{rule}</li>
@@ -131,7 +131,7 @@ export function CampaignSection({ report, campaign }: { report: BuildReport; cam
  */
 export function InsteadSection({ report }: { report: BuildReport }) {
   const instead = report.instead ?? [];
-  if (report.instead === undefined && report.campaign === undefined) return <PlainList title="Not available in Lisna yet" items={report.notSupported} icon={<MinusCircle size={14} className="text-fg-3" />} sub="The document asks for these, but the agent can't do them yet. Handle them another way for now." />;
+  if (report.instead === undefined && report.campaign === undefined) return <PlainList title="Not available in Minti yet" items={report.notSupported} icon={<MinusCircle size={14} className="text-fg-3" />} sub="The document asks for these, but the agent can't do them yet. Handle them another way for now." />;
   if (instead.length === 0) return null;
   return (
     <section>
@@ -212,7 +212,7 @@ export const OpenQuestions = ({ items }: { items: string[] }) => (
 );
 
 export const FixedList = ({ items }: { items: string[] }) => (
-  <FoldedList title="Fixed automatically" sub="Changed by Lisna while it built the agent. Nothing for you to do." items={items} icon={<Wrench size={14} className="text-emerald-700 dark:text-emerald-400" />} />
+  <FoldedList title="Fixed automatically" sub="Changed by Minti while it built the agent. Nothing for you to do." items={items} icon={<Wrench size={14} className="text-emerald-700 dark:text-emerald-400" />} />
 );
 
 function PlainList({ title, items, icon, sub }: { title: string; items: string[]; icon: ReactNode; sub: string }) {

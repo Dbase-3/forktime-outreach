@@ -1,7 +1,7 @@
 "use client";
 
 // Talk to the agent for real: its own voice, your microphone, the same runtime
-// that takes phone calls. Or have it ring a real phone from the Lisna line
+// that takes phone calls. Or have it ring a real phone from the Minti line
 // (owner 2026-11-28) and listen in here. The step it's on lights up on the
 // Workflow tab and what it saves fills in below, read from the call record.
 
@@ -18,7 +18,7 @@ import { FREE_PLAN, freeLimitBlock, freeTestSecondsLeft, onFreePlan } from "@out
 import { useBilling } from "../billing";
 import { useVoiceCall, type VoicePhase } from "@/lib/voice-call";
 
-const LAST_NUMBER = "lisna.phone-call.to";
+const LAST_NUMBER = "minti.phone-call.to";
 const readLast = () => {
   try {
     return window.localStorage.getItem(LAST_NUMBER) ?? "";
@@ -131,7 +131,7 @@ export function LiveVoice({ flow, contactId, onActiveStep, onSaved }: { flow: Fl
           <p className="mt-3 text-xs text-fg-3">{Math.max(1, Math.floor(testLeft / 60))} of {FREE_PLAN.testMinutes} free test minutes left</p>
         )}
 
-        {v.phoneTo && inCall && <p className="mt-3 font-mono text-xs text-fg-3">Calling {v.phoneTo} from {line?.real ? line.display : "the Lisna line"} · the call is on the phone only; captions show here</p>}
+        {v.phoneTo && inCall && <p className="mt-3 font-mono text-xs text-fg-3">Calling {v.phoneTo} from {line?.real ? line.display : "the Minti line"} · the call is on the phone only; captions show here</p>}
 
         {!inCall && (
           <div className="mt-6 w-full border-t border-line pt-4 text-left">
@@ -155,7 +155,7 @@ export function LiveVoice({ flow, contactId, onActiveStep, onSaved }: { flow: Fl
                 </button>
               </form>
             ) : (
-              <p className="text-xs text-fg-3">To ring a real phone, give {flow.agent.name} {app.numbers.some((n) => n.shared) ? "a real number (yours, or the Lisna line)" : "your own number (get one on Numbers)"} in Config → Number.</p>
+              <p className="text-xs text-fg-3">To ring a real phone, give {flow.agent.name} {app.numbers.some((n) => n.shared) ? "a real number (yours, or the Minti line)" : "your own number (get one on Numbers)"} in Config → Number.</p>
             )}
             {line && !free && <p className="mt-1.5 text-xs text-fg-3">{flow.agent.name} calls from {line.display}. The conversation happens on that phone only; this page shows its progress and captions. Include the country code.</p>}
           </div>

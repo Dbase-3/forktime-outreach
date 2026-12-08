@@ -1,7 +1,7 @@
 // Creating an agent, and rehearsing it (owner 2026-12-03, built 2026-12-05). Creation is ONE path: what the owner typed,
 // or the text of the document they uploaded, is read (understanding) and the agent, its call guide and (for calls it
 // makes) a draft campaign are built from it: about a minute, then the editor. Rehearsal is separate and optional:
-// realistic AI callers ring the agent as it is ("before"), Lisna improves what went wrong and plays them again, a few
+// realistic AI callers ring the agent as it is ("before"), Minti improves what went wrong and plays them again, a few
 // rounds at most, until it's good to go ("after"). The owner sees before and after and what was improved, never a
 // list of failed calls. This file is the contract between the API and the web app.
 
@@ -74,12 +74,12 @@ export interface BuildReport {
   contactColumns?: { key: string; label: string; example: string }[];
   /** Questions the document itself leaves open ("voucher type to confirm"). */
   toConfirm: string[];
-  /** What the document asks for that Lisna can't do yet (texts, a do-not-call register check…). Older builds only;
+  /** What the document asks for that Minti can't do yet (texts, a do-not-call register check…). Older builds only;
    * newer ones carry `instead` and `campaign`. */
   notSupported: string[];
   /** What the document asks for that a call can't do, and what the agent does in its place. */
   instead?: { asked: string; does: string }[];
-  /** The draft campaign: what was set from the document, and the document's calling rules Lisna can't apply by
+  /** The draft campaign: what was set from the document, and the document's calling rules Minti can't apply by
    * itself (the owner keeps those: e.g. washing the list against a do-not-call register). */
   campaign?: { summary: string; rules: string[] };
   /** `before`: how many passed in the first run, when fixes were made and kept (every call was then run again).
@@ -87,7 +87,7 @@ export interface BuildReport {
    * `sameCallers`: this run replayed the callers of the report before it (so each call compares with `previously`). */
   practice: { passed: number; total: number; results: PracticeResult[]; before?: number; expected?: number; sameCallers?: boolean } | null;
   /** A rehearsal's outcome (owner 2026-12-05: "show them where it stands before and after so they see the impact"):
-   * the share of calls handled well (0 to 100) on the agent as it was, and after Lisna's improvements; `good` = good
+   * the share of calls handled well (0 to 100) on the agent as it was, and after Minti's improvements; `good` = good
    * to go; `rounds` of improvements kept; `undone` = the owner put the agent back as it was before the rehearsal. */
   rehearsal?: { before: number; after: number; good: boolean; rounds: number; undone?: boolean };
 }

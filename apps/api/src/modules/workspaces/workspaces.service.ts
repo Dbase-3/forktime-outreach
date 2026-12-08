@@ -66,7 +66,7 @@ export class WorkspacesService {
   /** Everything the screens need up front. Contacts and calls are paged separately. */
   async bootstrap(ws: Types.ObjectId, role: Role) {
     const live = { workspaceId: ws, deletedAt: null };
-    await this.line.ensure(ws); // the Lisna line: workspaces that don't pay have it (SharedLine)
+    await this.line.ensure(ws); // the Minti line: workspaces that don't pay have it (SharedLine)
     const [workspace, agents, numbers, knowledge, fields, sources, campaigns, integrations, contactCount, callCount] = await Promise.all([
       this.get(ws, role),
       this.agents.find(live).sort({ updatedAt: -1 }).lean(),
@@ -103,7 +103,7 @@ export class WorkspacesService {
 
   async invite(ws: Types.ObjectId, byUser: Types.ObjectId, byEmail: string, email: string, role: Role, byRole: Role) {
     if (role === "owner" && byRole !== "owner") throw forbidden("Only owners can invite owners.");
-    // Invites are emails from Lisna's domain with the workspace's name in them: capped, so they can't be used
+    // Invites are emails from Minti's domain with the workspace's name in them: capped, so they can't be used
     // to spam or phish (review 2026-12-02).
     const sent = await this.invites.countDocuments({ workspaceId: ws, updatedAt: { $gt: new Date(Date.now() - 86_400_000) } });
     if (sent >= INVITES_PER_DAY) throw new ApiError(429, "too_many", `That's ${INVITES_PER_DAY} invites today. Try again tomorrow, or ask us to raise it.`);

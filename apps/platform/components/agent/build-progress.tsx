@@ -165,8 +165,8 @@ export function BuildPage({ id }: { id: string }) {
       </section>
       <aside className="card space-y-3 p-4 text-sm text-fg-2">
         <h2 className="eyebrow">While it builds</h2>
-        <p><span className="font-medium text-fg">Usually about a minute.</span> Lisna reads what you gave it, then writes the agent: its welcome, instructions and workflow, a knowledge document with its answers, and a draft campaign if it makes calls.</p>
-        <p>Then it opens, ready to talk to in Preview. Rehearsal is there too: AI callers ring it and Lisna improves what goes wrong.</p>
+        <p><span className="font-medium text-fg">Usually about a minute.</span> Minti reads what you gave it, then writes the agent: its welcome, instructions and workflow, a knowledge document with its answers, and a draft campaign if it makes calls.</p>
+        <p>Then it opens, ready to talk to in Preview. Rehearsal is there too: AI callers ring it and Minti improves what goes wrong.</p>
       </aside>
     </div>
   );

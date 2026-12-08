@@ -52,7 +52,7 @@ export const WorkspaceSchema = new Schema(
     createdBy: ObjectId,
     webhookSecret: { type: String, select: false }, // signs campaign webhooks (made on first use); shown to admins only
     /**
-     * The Lisna subscription, copied from Stripe by webhooks and after checkout (Stripe is the truth).
+     * The Minti subscription, copied from Stripe by webhooks and after checkout (Stripe is the truth).
      * `exempt`: never pays (set by hand, or by BILLING_EXEMPT_BEFORE for workspaces made before billing).
      */
     billing: {
@@ -134,7 +134,7 @@ export const NumberSchema = new Schema(
     provider: { type: String, default: "fake" }, // "telnyx" in Phase 3
     providerId: String,
     status: { type: String, enum: ["active", "releasing"], default: "active" },
-    /** The Lisna line: one real number every workspace has a copy of (owner 2026-11-28). Outbound only for now. */
+    /** The Minti line: one real number every workspace has a copy of (owner 2026-11-28). Outbound only for now. */
     shared: { type: Boolean, default: false },
     /** A bought number (provider "telnyx"): what Telnyx charges us a month (USD), and when it was bought. */
     monthlyUsd: Number,
@@ -142,13 +142,13 @@ export const NumberSchema = new Schema(
   },
   opts,
 );
-// A number belongs to one workspace, except the shared Lisna line, which every workspace has.
+// A number belongs to one workspace, except the shared Minti line, which every workspace has.
 NumberSchema.index({ e164: 1 }, { unique: true, partialFilterExpression: { shared: false }, name: "e164_unique_unless_shared" });
 NumberSchema.index({ workspaceId: 1, e164: 1 }, { unique: true });
 
 /**
  * A number someone asked for where the carrier needs documents first (owner 2026-12-02: Australia,
- * the UK, New Zealand, most of Europe). The Lisna team sets it up with them by hand for now.
+ * the UK, New Zealand, most of Europe). The Minti team sets it up with them by hand for now.
  */
 export const NumberRequestSchema = new Schema(
   {
@@ -171,7 +171,7 @@ export const NumberRequestSchema = new Schema(
   opts,
 );
 
-/** Small platform-wide records the API keeps for itself, by key (e.g. Lisna's LiveKit inbound trunk and rule ids). */
+/** Small platform-wide records the API keeps for itself, by key (e.g. Minti's LiveKit inbound trunk and rule ids). */
 export const PlatformStateSchema = new Schema({ key: { type: String, required: true, unique: true }, value: { type: Schema.Types.Mixed, default: {} } }, opts);
 
 // ---- Contacts ----
@@ -457,7 +457,7 @@ export const IntegrationSchema = new Schema(
 IntegrationSchema.index({ workspaceId: 1, providerId: 1 }, { unique: true });
 
 /**
- * Every Telnyx number order Lisna places (review 2026-12-02): the daily caps count orders, not numbers still held
+ * Every Telnyx number order Minti places (review 2026-12-02): the daily caps count orders, not numbers still held
  * (a buy-and-release loop no longer slips past them), and an order Telnyx didn't confirm in time is kept here
  * (`pending`) so the worker can check it and give the number to the workspace once it's really bought.
  */

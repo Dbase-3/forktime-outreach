@@ -2,7 +2,7 @@
 
 // The strip across the top of the agent's editor (owner 2026-12-03; Rehearsal 2026-12-05). While a rehearsal runs:
 // what it's doing, a bar and a percentage, and "Watch" (the Rehearsal tab); the agent is locked meanwhile. For a day
-// after: how it went (before → after), or, for an agent Lisna just built, "What was built" and "Rehearse". An agent
+// after: how it went (before → after), or, for an agent Minti just built, "What was built" and "Rehearse". An agent
 // with a workflow that was never rehearsed is invited to be, once (dismissed per agent). Everything finished can be
 // dismissed (remembered in this browser). What it shows is decided by stripState() in lib/agent-build.ts (tested).
 
@@ -11,7 +11,7 @@ import { useState } from "react";
 import type { AgentBuildOut } from "@outreach/core/agent-build";
 import { stripState } from "@/lib/agent-build";
 
-const DISMISSED_KEY = "lisna.buildStrip.dismissed";
+const DISMISSED_KEY = "minti.buildStrip.dismissed";
 
 function readDismissed(): string[] {
   try {
@@ -119,7 +119,7 @@ export function BuildStrip({ builds, agent, onRehearsal, onBuilt }: {
         {state.kind === "built" ? <Sparkles size={15} className="mt-[3px] shrink-0 text-accent" aria-hidden /> : <PhoneCall size={15} className="mt-[3px] shrink-0 text-fg-3" aria-hidden />}
         <p className="min-w-0 text-sm">
           <span className="font-medium text-fg">{state.kind === "built" ? "Your agent is built." : `Rehearse ${name} before real calls.`}</span>
-          <span className="text-fg-2"> {state.kind === "built" ? "Rehearse it before real calls: AI" : "AI"} callers ring it and Lisna improves what goes wrong.</span>
+          <span className="text-fg-2"> {state.kind === "built" ? "Rehearse it before real calls: AI" : "AI"} callers ring it and Minti improves what goes wrong.</span>
         </p>
       </div>
       {state.kind === "built" && <button type="button" className="btn-ghost h-7 shrink-0 px-2.5 text-xs" onClick={onBuilt}>What was built</button>}

@@ -1,6 +1,6 @@
-// Calls TO Lisna's bought numbers (owner 2026-12-02): Lisna has its own LiveKit inbound trunk ("lisna")
+// Calls TO Minti's bought numbers (owner 2026-12-02): Minti has its own LiveKit inbound trunk ("lisna")
 // and dispatch rule, like the childcare and outreach products, so its calls never reach Forktime's agent
-// and Forktime's never reach Lisna's. The trunk lists exactly the numbers Lisna has bought; the rule sends
+// and Forktime's never reach Minti's. The trunk lists exactly the numbers Minti has bought; the rule sends
 // those calls to PLATFORM_AGENT_NAME with {kind: "platform", inbound: true}, and the agent asks the API
 // which call it is (/runtime/inbound).
 //
@@ -14,6 +14,7 @@ import { RoomAgentDispatch, RoomConfiguration, SipClient } from "livekit-server-
 import { ENV, type Env } from "../../config/env";
 import type { M } from "../../db/models";
 
+// Names from when Minti was called Lisna: the live trunk, rule and rooms have them, so they stay.
 const STATE_KEY = "lisna-inbound";
 export const INBOUND_ROOM_PREFIX = "lisna-in-";
 type State = { trunkId?: string; ruleId?: string; agentName?: string };
@@ -55,7 +56,7 @@ export class InboundLine {
       if (st.ruleId) await sip.deleteSipDispatchRule(st.ruleId).catch((e) => this.log.warn(`rule ${st.ruleId}: ${e instanceof Error ? e.message : e}`));
       if (st.trunkId) await sip.deleteSipTrunk(st.trunkId).catch((e) => this.log.warn(`trunk ${st.trunkId}: ${e instanceof Error ? e.message : e}`));
       if (row) await this.state.deleteOne({ key: STATE_KEY });
-      if (st.trunkId) this.log.log("no bought numbers: Lisna's inbound trunk and rule removed");
+      if (st.trunkId) this.log.log("no bought numbers: Minti's inbound trunk and rule removed");
       return;
     }
     if (!st.trunkId) {
@@ -71,7 +72,7 @@ export class InboundLine {
           },
         );
         await this.state.updateOne({ key: STATE_KEY }, { $set: { value: { trunkId: trunk.sipTrunkId, ruleId: rule.sipDispatchRuleId, agentName } } }, { upsert: true });
-        this.log.log(`Lisna's inbound trunk ${trunk.sipTrunkId} and rule ${rule.sipDispatchRuleId} made (${want.length} numbers → ${agentName})`);
+        this.log.log(`Minti's inbound trunk ${trunk.sipTrunkId} and rule ${rule.sipDispatchRuleId} made (${want.length} numbers → ${agentName})`);
       } catch (err) {
         await sip.deleteSipTrunk(trunk.sipTrunkId).catch(() => undefined); // never leave a trunk without its rule
         throw err;
@@ -80,15 +81,15 @@ export class InboundLine {
     }
     const [trunk] = await sip.listSipInboundTrunk({ trunkIds: [st.trunkId] });
     if (!trunk) {
-      // Deleted outside Lisna: drop the rule too (a rule naming a missing trunk) and make both again.
+      // Deleted outside Minti: drop the rule too (a rule naming a missing trunk) and make both again.
       if (st.ruleId) await sip.deleteSipDispatchRule(st.ruleId).catch(() => undefined);
       await this.state.deleteOne({ key: STATE_KEY });
-      this.log.warn(`Lisna's inbound trunk ${st.trunkId} was gone: making it again`);
+      this.log.warn(`Minti's inbound trunk ${st.trunkId} was gone: making it again`);
       return this.doSync();
     }
     const have = [...(trunk?.numbers ?? [])].sort();
     if (have.join() === want.join()) return;
     await sip.updateSipInboundTrunkFields(st.trunkId, { numbers: { set: want, add: [], remove: [] } as never });
-    this.log.log(`Lisna's inbound trunk now has ${want.length} numbers`);
+    this.log.log(`Minti's inbound trunk now has ${want.length} numbers`);
   }
 }

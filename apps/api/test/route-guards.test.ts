@@ -15,7 +15,7 @@ beforeAll(async () => ({ app, stop } = await startApp()));
 afterAll(() => stop());
 
 const PERSONAL = new Set(["/me", "/workspaces"]);
-// The Lisna team's routes (every workspace's number requests): signed in AND on LISNA_TEAM_EMAILS (TeamGuard, numbers.test.ts).
+// The Minti team's routes (every workspace's number requests): signed in AND on MINTI_TEAM_EMAILS (TeamGuard, numbers.test.ts).
 const TEAM = /^\/team\//;
 const PUBLIC = new Set(["/auth/code", "/auth/verify", "/auth/logout", "/healthz"]);
 // A campaign's link for other apps (GHL): no session; the secret in the path is the key, tested in campaigns-engine.test.ts.

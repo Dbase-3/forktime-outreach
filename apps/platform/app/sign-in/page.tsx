@@ -139,7 +139,7 @@ export default function SignInPage() {
       <AuthCard
         title="Sign in"
         footer={
-          // Plain text until Lisna's own terms and privacy pages exist (digicoinx.com has none yet).
+          // Plain text until Minti's own terms and privacy pages exist (minti.ai has none yet).
           <>By continuing you agree to our terms of service and privacy policy.</>
         }
       >

@@ -1,8 +1,8 @@
-// Lisna's emails, in the product's own look (owner 2026-11-27): the ℓ tile and
-// wordmark, monochrome, hairline borders, rounded card, small mono upper-case
+// Minti's emails, in the product's own look (owner 2026-11-27): the yellow M and
+// wordmark (2026-12-08), otherwise monochrome, hairline borders, rounded card, small mono upper-case
 // labels. Tables and inline styles only (what every email app renders), a
 // hidden preheader, and a plain-text version of each. The logo is a PNG served
-// by the web app (apps/platform/public/email/lisna-logo.png): Gmail won't show SVG.
+// by the web app (apps/platform/public/email/minti-logo.png): Gmail won't show SVG.
 // Anything a person typed (names, workspaces) is escaped.
 
 // The app's light theme (apps/platform/app/globals.css), as hex.
@@ -20,7 +20,7 @@ export interface Email {
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
 
 function layout(o: { appUrl: string; preheader: string; label: string; title: string; body: string; to: string }): string {
-  const logo = `${o.appUrl.replace(/\/$/, "")}/email/lisna-logo.png`;
+  const logo = `${o.appUrl.replace(/\/$/, "")}/email/minti-logo.png`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -37,7 +37,7 @@ function layout(o: { appUrl: string; preheader: string; label: string; title: st
   <tr><td align="center" style="padding:40px 16px;">
     <table role="presentation" width="480" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:480px;">
       <tr><td style="padding:0 4px 24px;">
-        <img src="${logo}" width="88" height="32" alt="lisna" style="display:block;border:0;outline:none;width:88px;height:32px;">
+        <img src="${logo}" width="88" height="32" alt="Minti" style="display:block;border:0;outline:none;width:88px;height:32px;">
       </td></tr>
       <tr><td style="background:${C.card};border:1px solid ${C.line};border-radius:16px;padding:32px;">
         <p style="margin:0 0 12px;font-family:${MONO};font-size:11px;line-height:16px;font-weight:500;letter-spacing:0.08em;text-transform:uppercase;color:${C.fg4};">${esc(o.label)}</p>
@@ -45,7 +45,7 @@ function layout(o: { appUrl: string; preheader: string; label: string; title: st
         ${o.body}
       </td></tr>
       <tr><td style="padding:24px 4px 0;font-family:${SANS};font-size:12px;line-height:18px;color:${C.fg4};">
-        Lisna &middot; AI phone agents that answer and call for your business.<br>
+        Minti &middot; AI phone agents that answer and call for your business.<br>
         Sent to ${esc(o.to)}
       </td></tr>
     </table>
@@ -62,32 +62,32 @@ export function codeEmail(o: { code: string; to: string; appUrl: string }): Emai
   // The gap is padding, not a character: copying the code gives just the 6 digits (owner 2026-11-28).
   const spaced = `<span style="padding-right:0.4em;">${o.code.slice(0, 3)}</span>${o.code.slice(3)}`;
   const body = [
-    p("Enter this code on the sign-in page to continue to Lisna."),
+    p("Enter this code on the sign-in page to continue to Minti."),
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px;"><tr>
       <td align="center" style="background:${C.subtle};border:1px solid ${C.line};border-radius:12px;padding:18px 12px;font-family:${MONO};font-size:34px;line-height:40px;font-weight:500;letter-spacing:0.18em;color:${C.fg};">${spaced}</td>
     </tr></table>`,
     small("It works for 10 minutes. If you didn&rsquo;t ask for it, you can ignore this email: nobody can sign in without it."),
   ].join("\n");
   return {
-    subject: `${o.code} is your Lisna sign-in code`,
+    subject: `${o.code} is your Minti sign-in code`,
     html: layout({ appUrl: o.appUrl, preheader: `${o.code} is your sign-in code. It works for 10 minutes.`, label: "Sign-in code", title: "Your code is ready", body, to: o.to }),
-    text: `Your Lisna sign-in code is ${o.code}.\n\nIt works for 10 minutes. If you didn't ask for it, you can ignore this email.\n\nLisna · AI phone agents that answer and call for your business.`,
+    text: `Your Minti sign-in code is ${o.code}.\n\nIt works for 10 minutes. If you didn't ask for it, you can ignore this email.\n\nMinti · AI phone agents that answer and call for your business.`,
   };
 }
 
 export function inviteEmail(o: { to: string; workspace: string; inviter: string; appUrl: string }): Email {
   const url = `${o.appUrl.replace(/\/$/, "")}/sign-in`;
   const body = [
-    p(`${esc(o.inviter)} added you to <strong style="color:${C.fg};font-weight:600;">${esc(o.workspace)}</strong> on Lisna, to build and run its AI phone agents together.`),
+    p(`${esc(o.inviter)} added you to <strong style="color:${C.fg};font-weight:600;">${esc(o.workspace)}</strong> on Minti, to build and run its AI phone agents together.`),
     `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px;"><tr>
       <td style="background:${C.fg};border-radius:10px;"><a href="${url}" style="display:inline-block;padding:12px 20px;font-family:${SANS};font-size:14px;line-height:20px;font-weight:500;color:#ffffff;text-decoration:none;">Join ${esc(o.workspace)}</a></td>
     </tr></table>`,
     small(`Sign in with this email address (${esc(o.to)}) and you&rsquo;ll be in. No password needed.`),
   ].join("\n");
   return {
-    subject: `${o.inviter} invited you to ${o.workspace} on Lisna`,
-    html: layout({ appUrl: o.appUrl, preheader: `Join ${o.workspace} on Lisna.`, label: "Invitation", title: `Join ${o.workspace}`, body, to: o.to }),
-    text: `${o.inviter} invited you to ${o.workspace} on Lisna.\n\nSign in with this email address to join: ${url}\n\nLisna · AI phone agents that answer and call for your business.`,
+    subject: `${o.inviter} invited you to ${o.workspace} on Minti`,
+    html: layout({ appUrl: o.appUrl, preheader: `Join ${o.workspace} on Minti.`, label: "Invitation", title: `Join ${o.workspace}`, body, to: o.to }),
+    text: `${o.inviter} invited you to ${o.workspace} on Minti.\n\nSign in with this email address to join: ${url}\n\nMinti · AI phone agents that answer and call for your business.`,
   };
 }
 
@@ -121,7 +121,7 @@ export function minutesEmail(o: { to: string; workspace: string; level: "low" | 
   return {
     subject: low ? `${o.workspace}: ${left} call minutes left this month` : `${o.workspace}: this month's call minutes are used up`,
     html: layout({ appUrl: o.appUrl, preheader: low ? `${o.usedMin} of ${o.includedMin} minutes used. They renew on ${o.renews}.` : `Calls wait until ${o.renews}.`, label: "Call minutes", title: low ? "Your minutes are running low" : "Your minutes are used up", body, to: o.to }),
-    text: `${say(o.workspace, (s) => s).join("\n\n")}\n\nBilling: ${url}\n\nLisna · AI phone agents that answer and call for your business.`,
+    text: `${say(o.workspace, (s) => s).join("\n\n")}\n\nBilling: ${url}\n\nMinti · AI phone agents that answer and call for your business.`,
   };
 }
 
@@ -142,19 +142,19 @@ export function callBackEmail(o: { to: string; workspace: string; agent: string;
     `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px;"><tr>
       <td style="background:${C.fg};border-radius:10px;"><a href="${url}" style="display:inline-block;padding:12px 20px;font-family:${SANS};font-size:14px;line-height:20px;font-weight:500;color:#ffffff;text-decoration:none;">Open Calls</a></td>
     </tr></table>`,
-    small(`${esc(o.agent)} told them the team will call back. Lisna doesn&rsquo;t call back by itself outside a campaign.`),
+    small(`${esc(o.agent)} told them the team will call back. Minti doesn&rsquo;t call back by itself outside a campaign.`),
   ].join("\n");
   return {
     subject: `${o.workspace}: ${o.who} asked to be called back`,
     html: layout({ appUrl: o.appUrl, preheader: `${o.who} asked to be called back ${when}.`, label: "Call back", title: "Please call them back", body, to: o.to }),
-    text: `${lines.join("\n\n")}\n\nCalls: ${url}\n\nLisna · AI phone agents that answer and call for your business.`,
+    text: `${lines.join("\n\n")}\n\nCalls: ${url}\n\nMinti · AI phone agents that answer and call for your business.`,
   };
 }
 
 /** A member wants to go live, but only owners and admins can pay (owner 2026-12-03: free plan). */
 export function upgradeAskEmail(o: { to: string; workspace: string; by: string; what: string; appUrl: string }): Email {
   const url = `${o.appUrl.replace(/\/$/, "")}/settings/billing`;
-  const line = `${o.by} would like to ${o.what} in ${o.workspace}. That needs the Lisna plan, and only owners and admins can start it.`;
+  const line = `${o.by} would like to ${o.what} in ${o.workspace}. That needs the Minti plan, and only owners and admins can start it.`;
   const body = [
     p(esc(line)),
     `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px;"><tr>
@@ -165,7 +165,7 @@ export function upgradeAskEmail(o: { to: string; workspace: string; by: string; 
   return {
     subject: `${o.workspace}: ${o.by} would like to go live`,
     html: layout({ appUrl: o.appUrl, preheader: line, label: "Upgrade", title: "Ready to go live", body, to: o.to }),
-    text: `${line}\n\nThe plan: ${url}\n\nLisna · AI phone agents that answer and call for your business.`,
+    text: `${line}\n\nThe plan: ${url}\n\nMinti · AI phone agents that answer and call for your business.`,
   };
 }
 
@@ -183,6 +183,6 @@ export function numberReadyEmail(o: { to: string; workspace: string; display: st
   return {
     subject: `Your ${o.country} number is ready`,
     html: layout({ appUrl: o.appUrl, preheader: `${o.display} is in ${o.workspace}.`, label: "Phone number", title: "Your number is ready", body, to: o.to }),
-    text: `Your ${o.country} number for ${o.workspace} is ready: ${o.display}\n\nGive it to an agent and calls to it reach that agent: ${url}\n\nLisna · AI phone agents that answer and call for your business.`,
+    text: `Your ${o.country} number for ${o.workspace} is ready: ${o.display}\n\nGive it to an agent and calls to it reach that agent: ${url}\n\nMinti · AI phone agents that answer and call for your business.`,
   };
 }

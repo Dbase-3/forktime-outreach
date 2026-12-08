@@ -1,6 +1,6 @@
 "use strict";
 
-// Phone calls from the Lisna line (owner 2026-11-28). The API rings the phone
+// Phone calls from the Minti line (owner 2026-11-28). The API rings the phone
 // into the room as participant "phone" (named in the room's metadata) and
 // returns at once; LiveKit marks that participant with `sip.callStatus`:
 // dialing, ringing, active, hangup. "active" is the pickup. Others in the room

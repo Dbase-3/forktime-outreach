@@ -139,9 +139,9 @@ export class VoiceService {
   ) {}
 
   /**
-   * The owner has the agent's draft ring a real phone from the Lisna line (owner 2026-11-28: outbound
+   * The owner has the agent's draft ring a real phone from the Minti line (owner 2026-11-28: outbound
    * only, a demo line). A test call like the browser one (draft, `test`), but over the phone; the
-   * owner can listen in from the browser. One at a time per workspace; PHONE_CALLS_MAX across Lisna.
+   * owner can listen in from the browser. One at a time per workspace; PHONE_CALLS_MAX across Minti.
    */
   async startPhone(ws: Types.ObjectId, agentId: Types.ObjectId, user: { id: Types.ObjectId; email: string }, o: { to: string; contactId: string | null }) {
     this.livekit.ready();
@@ -162,7 +162,7 @@ export class VoiceService {
     const recent = { live: true, toNumber: { $exists: true }, startedAt: { $gte: new Date(Date.now() - 15 * 60_000) } };
     // One test phone call per workspace (a running campaign's calls don't block it); the line's limit counts every call.
     if (await this.calls.exists({ ...recent, workspaceId: ws, test: true })) throw conflict("A phone call is going already. End it first.");
-    if ((await this.calls.countDocuments(recent)) >= this.env.PHONE_CALLS_MAX) throw conflict("Lisna is placing a lot of calls right now. Try again in a minute.");
+    if ((await this.calls.countDocuments(recent)) >= this.env.PHONE_CALLS_MAX) throw conflict("Minti is placing a lot of calls right now. Try again in a minute.");
     // The contact picked in Preview, else whoever in Contacts has this number (their details fill the variables).
     const contact =
       (o.contactId && Types.ObjectId.isValid(o.contactId) ? await this.contacts.findOne({ _id: new Types.ObjectId(o.contactId), workspaceId: ws, deletedAt: null }, { _id: 1 }).lean() : null) ??
@@ -173,9 +173,9 @@ export class VoiceService {
     try {
       await this.livekit.startRoom(roomOf(callId), callId, { phone: true });
       await this.record(callId);
-      await this.livekit.dial(roomOf(callId), { to, from: from.e164, trunk: this.env.LISNA_OUTBOUND_TRUNK!, name: draft.name });
+      await this.livekit.dial(roomOf(callId), { to, from: from.e164, trunk: this.env.MINTI_OUTBOUND_TRUNK!, name: draft.name });
       const pass = await this.livekit.listenerPass(roomOf(callId), `listen-${String(user.id)}`, user.email);
-      this.log.log(`call ${callId}: ringing ${to.slice(0, -4)}•••• from ${from.shared ? "the Lisna line" : "its own number"}`);
+      this.log.log(`call ${callId}: ringing ${to.slice(0, -4)}•••• from ${from.shared ? "the Minti line" : "its own number"}`);
       return { callId, room: roomOf(callId), to, ...pass };
     } catch (err) {
       await this.calls.updateOne({ _id: call._id }, { $set: { live: false, endReason: "failed", outcome: "failed" } });
@@ -236,11 +236,11 @@ export class VoiceService {
   /** Ring a campaign call's phone (its call record exists): the room with the agent, then the phone. Throws if it can't be placed. */
   async ring(o: { callId: string; to: string; from: string; name: string }): Promise<void> {
     this.livekit.ready();
-    if (!this.line.ready) throw new Error("the Lisna line isn't set up on this server");
+    if (!this.line.ready) throw new Error("the Minti line isn't set up on this server");
     await this.livekit.startRoom(roomOf(o.callId), o.callId, { phone: true });
     await this.record(o.callId);
     try {
-      await this.livekit.dial(roomOf(o.callId), { to: o.to, from: o.from, trunk: this.env.LISNA_OUTBOUND_TRUNK!, name: o.name });
+      await this.livekit.dial(roomOf(o.callId), { to: o.to, from: o.from, trunk: this.env.MINTI_OUTBOUND_TRUNK!, name: o.name });
     } catch (err) {
       await this.livekit.closeRoom(roomOf(o.callId)).catch(() => undefined);
       throw err;
@@ -254,7 +254,7 @@ export class VoiceService {
    */
   private async record(callId: string, room = roomOf(callId)): Promise<void> {
     try {
-      const rec = await this.livekit.startRecording(room, `lisna/${callId}-${randomBytes(12).toString("hex")}.mp3`);
+      const rec = await this.livekit.startRecording(room, `minti/${callId}-${randomBytes(12).toString("hex")}.mp3`);
       if (rec) await this.calls.updateOne({ _id: new Types.ObjectId(callId) }, { $set: { recording: { url: rec.url, egressId: rec.egressId, durationSec: 0 } } });
     } catch (err) {
       this.log.warn(`call ${callId}: recording didn't start: ${err instanceof Error ? err.message : err}`);
@@ -602,8 +602,8 @@ export class VoiceService {
       const tz = validZone(draft.timezone) || validZone(settings.timezone) || "UTC";
       const note = callNote({ agent: draft.agent.name, when: whenLabel((call.startedAt ?? new Date()).toISOString(), tz), outcome: o.outcome, summary: o.summary, saved: o.saved, schema: dataSchema(draft), keys: o.keys });
       await crm.addNote(id, note.title, note.body);
-      // Tags a GHL workflow can branch on ("lisna-booked": stop; "lisna-not-now": wait a month).
-      if (crm.addTags && o.outcome && o.outcome !== "in progress") await crm.addTags(id, ["lisna", `lisna-${o.outcome.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`]);
+      // Tags a GHL workflow can branch on ("minti-booked": stop; "minti-not-now": wait a month).
+      if (crm.addTags && o.outcome && o.outcome !== "in progress") await crm.addTags(id, ["minti", `minti-${o.outcome.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`]);
       return `saved ${person.name || person.phone || person.email} to ${name}, with a note of the call${call.test ? " (test call, really saved)" : ""}`;
     } catch (err) {
       const why = err instanceof ProviderError ? err.message : "it didn't answer";
@@ -722,7 +722,7 @@ export class VoiceService {
     const contact = call.contactId ? await this.contacts.findOne({ _id: call.contactId, workspaceId: call.workspaceId }, { name: 1, phoneE164: 1, email: 1 }).lean() : null;
     const person = personOf({ contact, saved: (call.saved ?? {}) as Record<string, string>, fromNumber: theirNumber(call) });
     try {
-      const booked = await cal.client.book({ calendarId: cal.eventType.id, minutes: cal.eventType.minutes, start, name, timeZone, email: email || person.email || undefined, phone: person.phone, metadata: { lisnaCallId: String(callId), ...(call.test ? { test: "yes" } : {}) } });
+      const booked = await cal.client.book({ calendarId: cal.eventType.id, minutes: cal.eventType.minutes, start, name, timeZone, email: email || person.email || undefined, phone: person.phone, metadata: { mintiCallId: String(callId), ...(call.test ? { test: "yes" } : {}) } });
       const when = whenLabel(booked.start || start, timeZone);
       await this.calls.updateOne({ _id: callId }, { $addToSet: { bookingRefs: booked.id } });
       this.log.log(`call ${String(callId)} booked ${booked.id} for ${when}`);

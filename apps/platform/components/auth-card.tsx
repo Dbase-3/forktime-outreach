@@ -1,7 +1,7 @@
 // The frame for sign-in and first-run screens (LiveKit-style, owner 2026-11-27):
 // on the left, everything centred under the logo and a hairline; on the right
 // (wide screens only), a live illustration of calls happening.
-import { LisnaLogo } from "./brand";
+import { MintiLogo } from "./brand";
 import type { ReactNode } from "react";
 import { LivePanel } from "./auth/live-panel";
 
@@ -10,7 +10,7 @@ export function AuthCard({ title, subtitle, children, footer }: { title: string;
     <div className="flex min-h-dvh bg-background">
       <div className="flex w-full flex-col items-center px-6 py-10 sm:px-10 lg:w-[480px] lg:shrink-0 lg:border-r lg:border-line xl:w-[540px]">
         <div className="flex w-full flex-1 flex-col items-center justify-center">
-          <LisnaLogo size={40} />
+          <MintiLogo size={40} />
           <div className="my-9 h-px w-full max-w-[360px] bg-gradient-to-r from-transparent via-line-strong to-transparent" aria-hidden />
 
           <div className="w-full max-w-[360px]">
@@ -20,7 +20,7 @@ export function AuthCard({ title, subtitle, children, footer }: { title: string;
             {footer && <div className="mt-8 text-center text-xs leading-relaxed text-fg-3">{footer}</div>}
           </div>
         </div>
-        <p className="mt-10 text-xs text-fg-4">© {new Date().getFullYear()} Lisna</p>
+        <p className="mt-10 text-xs text-fg-4">© {new Date().getFullYear()} Minti</p>
       </div>
 
       <div className="sticky top-0 hidden h-dvh min-w-0 flex-1 lg:block">

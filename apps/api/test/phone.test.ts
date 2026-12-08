@@ -1,4 +1,4 @@
-// The Lisna line (owner 2026-11-28): one real number every workspace has, outbound only, and
+// The Minti line (owner 2026-11-28): one real number every workspace has, outbound only, and
 // the route that rings a phone from it. LiveKit points at a closed port, so everything up to
 // placing the call is real and the dial itself fails the way an outage would.
 
@@ -15,18 +15,18 @@ beforeAll(async () => {
   process.env.LIVEKIT_URL = "ws://127.0.0.1:9";
   process.env.LIVEKIT_API_KEY = "test-key";
   process.env.LIVEKIT_API_SECRET = "test-secret-test-secret-test-secret";
-  process.env.LISNA_LINE = LINE;
-  process.env.LISNA_OUTBOUND_TRUNK = "ST_test";
+  process.env.MINTI_LINE = LINE;
+  process.env.MINTI_OUTBOUND_TRUNK = "ST_test";
   ({ app, stop } = await startApp());
 });
 afterAll(async () => {
-  for (const k of ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "LISNA_LINE", "LISNA_OUTBOUND_TRUNK"]) delete process.env[k];
+  for (const k of ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "MINTI_LINE", "MINTI_OUTBOUND_TRUNK"]) delete process.env[k];
   await stop();
 });
 
 type Num = { id: string; e164: string; display: string; shared?: boolean; outboundOnly?: boolean };
 
-describe("the Lisna line", () => {
+describe("the Minti line", () => {
   it("every workspace has it, shared and outbound only, and it can't be removed", async () => {
     const a = await withWorkspace(app, "line-a@example.com");
     const b = await withWorkspace(app, "line-b@example.com", { sample: true });

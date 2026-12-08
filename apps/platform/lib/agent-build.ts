@@ -30,7 +30,7 @@ export function stageRows(status: BuildStage, lastRunning: BuildStage | null, on
   return stages.map((s, j) => ({ ...s, state: j < i ? "done" : j === i ? "running" : "waiting" }));
 }
 
-/** The files Lisna reads. */
+/** The files Minti reads. */
 export const DOCUMENT_TYPES = [".docx", ".pdf", ".txt", ".md"] as const;
 /** The same ceiling as knowledge uploads. */
 export const DOCUMENT_MAX_BYTES = 15 * 1024 * 1024;
@@ -38,7 +38,7 @@ export const DOCUMENT_MAX_BYTES = 15 * 1024 * 1024;
 /** Why this file can't be sent, or null. */
 export function fileProblem(file: { name: string; size: number }): string | null {
   const name = file.name.toLowerCase();
-  if (!DOCUMENT_TYPES.some((t) => name.endsWith(t))) return name.endsWith(".doc") ? "Older Word files (.doc) can't be read. Save it as .docx and try again." : "Lisna reads Word (.docx), PDF, text (.txt) and Markdown (.md) files.";
+  if (!DOCUMENT_TYPES.some((t) => name.endsWith(t))) return name.endsWith(".doc") ? "Older Word files (.doc) can't be read. Save it as .docx and try again." : "Minti reads Word (.docx), PDF, text (.txt) and Markdown (.md) files.";
   if (file.size === 0) return "That file is empty.";
   if (file.size > DOCUMENT_MAX_BYTES) return "That file is over 15 MB. Save it without pictures, or paste its text instead.";
   return null;
@@ -46,7 +46,7 @@ export function fileProblem(file: { name: string; size: number }): string | null
 
 /** Why this text can't be sent, or null (blank is not a problem: the button just waits). */
 export function textProblem(text: string): string | null {
-  if (text.length > DOCUMENT_MAX_CHARS) return `That's ${(text.length - DOCUMENT_MAX_CHARS).toLocaleString("en")} characters over the ${DOCUMENT_MAX_CHARS.toLocaleString("en")} Lisna can read. Leave out parts the agent doesn't need, like the cover page or contents, or attach the file instead.`;
+  if (text.length > DOCUMENT_MAX_CHARS) return `That's ${(text.length - DOCUMENT_MAX_CHARS).toLocaleString("en")} characters over the ${DOCUMENT_MAX_CHARS.toLocaleString("en")} Minti can read. Leave out parts the agent doesn't need, like the cover page or contents, or attach the file instead.`;
   return null;
 }
 
@@ -97,7 +97,7 @@ export function rehearsalOf(builds: AgentBuildOut[] | null | undefined): { last:
   return { last, running, current: Boolean(last && last.agentChanged === false && !last.report?.rehearsal?.undone) };
 }
 
-/** The latest creation build with its report (what was built, the blanks it left), if the agent was built by Lisna. */
+/** The latest creation build with its report (what was built, the blanks it left), if the agent was built by Minti. */
 export const creationOf = (builds: AgentBuildOut[] | null | undefined): AgentBuildOut | null => (builds ?? []).find((b) => b.kind === "document" && b.status === "done" && b.report) ?? null;
 
 /** The blanks still empty on the agent: the ones it says on calls first (going live needs those), then the ones

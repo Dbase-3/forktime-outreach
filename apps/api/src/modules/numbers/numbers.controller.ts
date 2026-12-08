@@ -1,4 +1,4 @@
-// Phone numbers. Every workspace has the shared Lisna line (SharedLine, owner 2026-11-28; outbound only).
+// Phone numbers. Every workspace has the shared Minti line (SharedLine, owner 2026-11-28; outbound only).
 // Real numbers (owner 2026-12-02) are bought from Telnyx when NUMBER_BUY=on (NumberBuying): any country,
 // one included with the subscription, extra ones 10 a month. With buying off, production refuses and
 // elsewhere (tests, local) sample numbers from fictional ranges (@outreach/core numbers.ts) are handed out.
@@ -40,7 +40,7 @@ export class NumbersController {
 
   /** Buying is off here: production says so; elsewhere sample numbers stand in. */
   private noBuying() {
-    if (this.env.NODE_ENV === "production") throw unprocessable("New numbers aren't available yet. Agents use the Lisna line for now.");
+    if (this.env.NODE_ENV === "production") throw unprocessable("New numbers aren't available yet. Agents use the Minti line for now.");
   }
 
   @Get()
@@ -87,8 +87,8 @@ export class NumbersController {
   }
 
   /**
-   * Ask the Lisna team for a number the carrier needs documents for (owner 2026-12-02). Saved, and the
-   * team is emailed (LISNA_TEAM_EMAILS); they set it up with the person and give the number to the workspace.
+   * Ask the Minti team for a number the carrier needs documents for (owner 2026-12-02). Saved, and the
+   * team is emailed (MINTI_TEAM_EMAILS); they set it up with the person and give the number to the workspace.
    */
   @Post("requests")
   @Roles("owner", "admin")
@@ -107,7 +107,7 @@ export class NumbersController {
       documents.length ? `The phone company needs: ${documents.join("; ")}.` : "",
       `Request ${String(doc._id)}.`,
     ].filter(Boolean);
-    void this.mailer.sendTeamNote(`Lisna: number request (${q.country} ${q.kind})`, lines.join("\n\n"));
+    void this.mailer.sendTeamNote(`Minti: number request (${q.country} ${q.kind})`, lines.join("\n\n"));
     return { requested: true, id: String(doc._id) };
   }
 
@@ -119,7 +119,7 @@ export class NumbersController {
       await this.buying.release(ctx.workspaceId!, _id);
       return { released: true };
     }
-    if (await this.numbers.exists({ _id, workspaceId: ctx.workspaceId, shared: true })) throw unprocessable("The Lisna line can't be removed.");
+    if (await this.numbers.exists({ _id, workspaceId: ctx.workspaceId, shared: true })) throw unprocessable("The Minti line can't be removed.");
     // A real number can only go back through the phone company and Stripe (review 2026-12-02: deleting it here left it
     // on Telnyx, still paid for, and the extra-number charge unchanged).
     if (await this.numbers.exists({ _id, workspaceId: ctx.workspaceId, provider: "telnyx" })) throw unprocessable("Phone numbers can't be released right now. Try again later, or ask us to release it.");

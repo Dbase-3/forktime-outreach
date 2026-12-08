@@ -1,10 +1,10 @@
-// The Lisna subscription (owner 2026-12-02): one plan, 200 a month (the same number in US, Australian
+// The Minti subscription (owner 2026-12-02): one plan, 200 a month (the same number in US, Australian
 // or Canadian dollars), 250 call minutes a month, one phone number included, each extra number 10 a
 // month. No top-ups: when the minutes are used up, phone calls wait for the next month.
 // Pure: the API decides with these, the web app shows them.
 
 export const PLAN = {
-  name: "Lisna",
+  name: "Minti",
   monthly: 200,
   minutes: 250,
   includedNumbers: 1,
@@ -12,6 +12,7 @@ export const PLAN = {
 } as const;
 
 /** Stripe lookup keys of the two prices (made by apps/api/scripts/stripe-setup.mjs). */
+// The prices' ids in Stripe, from when Minti was called Lisna: live subscriptions carry them, nobody sees them.
 export const PRICE_KEYS = { plan: "lisna_monthly", extraNumber: "lisna_extra_number" } as const;
 
 export const CURRENCIES = ["usd", "aud", "cad"] as const;
@@ -94,7 +95,7 @@ export function goLiveBlock(b: Pick<BillingInfo, "required" | "active" | "status
   const s = stageOf(b);
   if (s === "unlimited" || s === "active") return null;
   if (b.status === "unpaid" || b.status === "past_due") return "Your last payment didn't go through. Update your card in Settings → Billing to go live again.";
-  return s === "ended" ? "Your plan has ended. Renew it to go live again." : "Going live needs the Lisna plan: it comes with your phone number and call minutes.";
+  return s === "ended" ? "Your plan has ended. Renew it to go live again." : "Going live needs the Minti plan: it comes with your phone number and call minutes.";
 }
 
 /** Why a free workspace can't do this one more time (agents, test minutes, AI building), or null. */
@@ -147,12 +148,12 @@ export function minutesState(b: Pick<BillingInfo, "usedSeconds" | "includedSecon
 
 const day = (iso: string) => new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(iso));
 
-/** Why the workspace can't use Lisna at all right now (not subscribed), or null. */
+/** Why the workspace can't use Minti at all right now (not subscribed), or null. */
 export function subscribeBlock(b: BillingInfo): string | null {
   if (!b.required || b.active) return null;
   return b.status === "past_due" || b.status === "unpaid"
-    ? "Your last payment didn't go through. Update your card in Settings → Billing to keep using Lisna."
-    : "You need a Lisna subscription for this. Subscribe in Settings → Billing.";
+    ? "Your last payment didn't go through. Update your card in Settings → Billing to keep using Minti."
+    : "You need a Minti subscription for this. Subscribe in Settings → Billing.";
 }
 
 /** Why a phone call can't be made right now (not subscribed, or this month's minutes are used up), or null. */

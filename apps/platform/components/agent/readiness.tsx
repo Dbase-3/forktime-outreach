@@ -1,7 +1,7 @@
 "use client";
 
 // "What was built" (owner 2026-12-03, "what can the end user do with this?"; practice calls moved to Rehearsal
-// 2026-12-05): an agent Lisna built from what the owner typed or uploaded, and what's left between it and real
+// 2026-12-05): an agent Minti built from what the owner typed or uploaded, and what's left between it and real
 // callers. A numbered "Steps to go live", then one section per step: the blanks still to fill in (a few at a time),
 // the campaign with the rules that stay the owner's, what the agent does instead of what a call can't do, the
 // knowledge document, and the open questions. The decisions are pure functions in lib/agent-build.ts (tested).

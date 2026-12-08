@@ -120,7 +120,7 @@ export function randomAgentName(taken: string[], rand: () => number = Math.rando
 // ---- Real numbers (owner 2026-12-02: one number comes with the subscription, each extra one is
 // 10 a month; any country the carrier sells in) ----
 
-/** A number that can really make calls: the shared Lisna line, or one bought from the carrier. */
+/** A number that can really make calls: the shared Minti line, or one bought from the carrier. */
 export const canCall = (n: Pick<PhoneNumber, "shared" | "real">) => Boolean(n.shared || n.real);
 
 /** How many bought numbers are paid for on top of the plan, when the workspace has `owned`. */

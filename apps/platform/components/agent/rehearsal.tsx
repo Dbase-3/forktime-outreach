@@ -1,11 +1,11 @@
 "use client";
 
 // Rehearsal (owner 2026-12-03, built 2026-12-05), the editor's tab beside Workflow and Preview. Optional, after the
-// agent exists: realistic AI callers ring it as it is (before), Lisna improves what went wrong and plays them all
+// agent exists: realistic AI callers ring it as it is (before), Minti improves what went wrong and plays them all
 // again, a few rounds at most, until it's good to go (after). The owner sees where it stood before and after and what
-// Lisna improved, with one Undo, never a list of failed calls or a Fix button per call ("that shows our weakness…
+// Minti improved, with one Undo, never a list of failed calls or a Fix button per call ("that shows our weakness…
 // they press the fix button, we get the prompt, we improve their instructions: unnecessary, it gives them doubts").
-// Once per version: "Rehearse again" only after the agent changes. What Lisna can't fix by itself (a tool to connect)
+// Once per version: "Rehearse again" only after the agent changes. What Minti can't fix by itself (a tool to connect)
 // is asked for before it starts; blanks are filled with sample details until the owner fills them in.
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -39,7 +39,7 @@ export function RehearsalPanel({ flow, builds, onUndone, onFacts, onBuilt }: {
   onUndone: () => void;
   /** Config, at its business facts. */
   onFacts: () => void;
-  /** "What was built" (an agent Lisna built from a description or document). */
+  /** "What was built" (an agent Minti built from a description or document). */
   onBuilt?: () => void;
 }) {
   const app = useApp();
@@ -98,7 +98,7 @@ export function RehearsalPanel({ flow, builds, onUndone, onFacts, onBuilt }: {
                   <div className="min-w-0">
                     <h2 className="text-lg font-semibold tracking-[-0.02em] text-fg">{last ? `Rehearse ${name} again` : `Rehearse ${name} before real calls`}</h2>
                     <p className="mt-1 text-sm leading-relaxed text-fg-2">
-                      Ten AI callers ring it: someone busy, a price question, someone who isn&apos;t interested. Lisna listens to every call, improves what went wrong and plays them all again, until it&apos;s good to go. About 3 to 5 minutes.
+                      Ten AI callers ring it: someone busy, a price question, someone who isn&apos;t interested. Minti listens to every call, improves what went wrong and plays them all again, until it&apos;s good to go. About 3 to 5 minutes.
                     </p>
                   </div>
                 </div>
@@ -199,7 +199,7 @@ function Running({ build, name }: { build: AgentBuildOut; name: string }) {
   );
 }
 
-/** A finished rehearsal: before and after, what Lisna improved (with one Undo), and who called. */
+/** A finished rehearsal: before and after, what Minti improved (with one Undo), and who called. */
 function Result({ build, onUndone }: { build: AgentBuildOut; onUndone: () => void }) {
   const app = useApp();
   const queries = useQueryClient();
@@ -211,8 +211,8 @@ function Result({ build, onUndone }: { build: AgentBuildOut; onUndone: () => voi
   const verdict = r.good
     ? { tone: "green" as const, label: "Good to go", line: unchanged ? "It handled the callers well. Nothing needed changing." : "It handles callers well now. Fill in any details it still needs, then put it live." }
     : r.rounds === 0
-      ? { tone: "amber" as const, label: "Nearly there", line: "Lisna tried a few improvements, but none made the calls go better, so the agent is as you left it. Try a call in Preview, and tell Change with AI anything it should do differently: you can rehearse it again after." }
-      : { tone: "amber" as const, label: "Nearly there", line: "Lisna improved what it could on its own. Try a call in Preview, and tell Change with AI anything it should do differently: you can rehearse it again after." };
+      ? { tone: "amber" as const, label: "Nearly there", line: "Minti tried a few improvements, but none made the calls go better, so the agent is as you left it. Try a call in Preview, and tell Change with AI anything it should do differently: you can rehearse it again after." }
+      : { tone: "amber" as const, label: "Nearly there", line: "Minti improved what it could on its own. Try a call in Preview, and tell Change with AI anything it should do differently: you can rehearse it again after." };
   const undo = async () => {
     if (!build.agentId) return;
     setUndoing(true);
@@ -247,7 +247,7 @@ function Result({ build, onUndone }: { build: AgentBuildOut; onUndone: () => voi
         <section className="card p-5">
           <div className="mb-3 flex items-start justify-between gap-3">
             <div>
-              <h3 className="flex items-center gap-2 text-base font-semibold tracking-[-0.01em] text-fg"><Wand2 size={15} className="text-accent" aria-hidden /> What Lisna improved</h3>
+              <h3 className="flex items-center gap-2 text-base font-semibold tracking-[-0.01em] text-fg"><Wand2 size={15} className="text-accent" aria-hidden /> What Minti improved</h3>
               <p className="mt-0.5 text-sm text-fg-3">{r.undone ? "You undid these. The agent is as it was before the rehearsal." : "Kept because the calls went better with them."}</p>
             </div>
             {build.undoable && (

@@ -1,4 +1,4 @@
-# Lisna's voice agent, for LiveKit Cloud (`pnpm deploy:platform-agent`).
+# Minti's voice agent, for LiveKit Cloud (`pnpm deploy:platform-agent`).
 # Built from a staging folder that scripts/deploy.sh fills: src/, a package.json
 # whose @outreach/core points at ./core, core/ (its package.json + dist), and
 # models/turn-detector/ (the text turn model, from this machine's cache).

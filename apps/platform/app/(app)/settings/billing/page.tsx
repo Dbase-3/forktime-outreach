@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/ui";
 export default function BillingPage() {
   return (
     <div className="max-w-2xl">
-      <PageHeader title="Billing" subtitle="Your Lisna subscription, minutes and numbers." />
+      <PageHeader title="Billing" subtitle="Your Minti subscription, minutes and numbers." />
       <Suspense fallback={<div className="skeleton h-56 w-full rounded-xl" />}>
         <BillingPanel />
       </Suspense>

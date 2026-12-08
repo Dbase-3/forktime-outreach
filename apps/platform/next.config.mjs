@@ -1,3 +1,8 @@
+// The app moved to app.minti.ai (2026-12-08). MOVED_TO (set on Vercel once that address works) sends the old
+// address there. Not /api: campaign links other apps already hold (GHL) keep posting to the old address.
+const MOVED_FROM = "app.digicoinx.com";
+const MOVED_TO = process.env.MOVED_TO?.replace(/\/$/, "");
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -11,6 +16,7 @@ const nextConfig = {
   },
   async redirects() {
     return [
+      ...(MOVED_TO ? [{ source: "/:path((?!api/).*)", has: [{ type: "host", value: MOVED_FROM }], destination: `${MOVED_TO}/:path`, permanent: false }] : []),
       { source: "/flows", destination: "/agents", permanent: true },
       { source: "/flows/:id", destination: "/agents/:id", permanent: true },
       { source: "/automations", destination: "/campaigns", permanent: false },

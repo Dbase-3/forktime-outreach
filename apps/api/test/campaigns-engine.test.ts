@@ -26,13 +26,15 @@ let voice: VoiceService;
 type AnyModel = Model<Record<string, unknown>>;
 let calls: AnyModel, enrollments: AnyModel, contacts: AnyModel, agents: AnyModel, campaigns: AnyModel, workspaces: AnyModel;
 
+// The fixed dates below are in December 2037, not 2026: the same weekdays, but never in the past. People are due from the real
+// "now", so a date that has gone by rings nobody (the 2026 ones ran out on 2026-12-08).
 beforeAll(async () => {
   process.env.AGENT_RUNTIME_KEY = "k".repeat(40);
   process.env.LIVEKIT_URL = "ws://127.0.0.1:9";
   process.env.LIVEKIT_API_KEY = "test-key";
   process.env.LIVEKIT_API_SECRET = "test-secret-test-secret-test-secret";
-  process.env.LISNA_LINE = LINE;
-  process.env.LISNA_OUTBOUND_TRUNK = "ST_test";
+  process.env.MINTI_LINE = LINE;
+  process.env.MINTI_OUTBOUND_TRUNK = "ST_test";
   process.env.PHONE_CALLS_MAX = "10";
   ({ app, stop } = await startApp());
   runner = app.get(CampaignRunner);
@@ -41,11 +43,11 @@ beforeAll(async () => {
   [calls, enrollments, contacts, agents, campaigns, workspaces] = ["Call", "Enrollment", "Contact", "Agent", "Campaign", "Workspace"].map(m);
 });
 afterAll(async () => {
-  for (const k of ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "LISNA_LINE", "LISNA_OUTBOUND_TRUNK", "PHONE_CALLS_MAX"]) delete process.env[k];
+  for (const k of ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "MINTI_LINE", "MINTI_OUTBOUND_TRUNK", "PHONE_CALLS_MAX"]) delete process.env[k];
   await stop();
 });
 
-/** A sample workspace whose first calling agent is live on the Lisna line; its contacts in `list`. */
+/** A sample workspace whose first calling agent is live on the Minti line; its contacts in `list`. */
 async function setup(email: string) {
   const w = await withWorkspace(app, email, { sample: true });
   const flows = (await w.agent.get(`${w.ws}/agents`).expect(200)).body as (Flow & { version: number })[];
@@ -83,7 +85,7 @@ describe("the load test: 1,000 people in three time zones", () => {
     await start(c);
 
     // The fake phone: who it rang and when; each call ends on the next tick (or never, for the "crashed" ones).
-    let clock = new Date("2026-12-07T00:00:00Z"); // Sunday evening in the US
+    let clock = new Date("2037-12-07T00:00:00Z"); // Sunday evening in the US
     runner.now = () => clock;
     const placed: { callId: string; to: string; at: Date }[] = [];
     const live = new Set<string>();
@@ -182,7 +184,7 @@ describe("the runner's rules", () => {
     const c = await campaign({ audience: { list: "P", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [] });
     await start(c);
     await agents.updateOne({ _id: new Types.ObjectId(flow.id) }, { $set: { numberId: null } });
-    await runner.tick(new Date("2026-12-08T15:00:00Z"));
+    await runner.tick(new Date("2037-12-08T15:00:00Z"));
     const doc = await campaigns.findById(c.id).lean();
     expect(doc).toMatchObject({ status: "paused" });
     expect(doc!.pausedReason).toMatch(/no phone number/);
@@ -196,7 +198,7 @@ describe("the runner's rules", () => {
     // The owner clears the welcome to retype it (autosaved): the draft has a problem, the published version doesn't.
     await agents.updateOne({ _id: new Types.ObjectId(flow.id) }, { $set: { "draft.greeting": "" } });
     runner.dialer = { place: async () => undefined };
-    await runner.tick(new Date("2026-12-08T15:00:00Z"));
+    await runner.tick(new Date("2037-12-08T15:00:00Z"));
     expect(await campaigns.findById(c.id).lean()).toMatchObject({ status: "running" });
     await campaigns.updateOne({ _id: new Types.ObjectId(c.id) }, { $set: { status: "paused" } }); // don't ring in later tests
   });
@@ -226,12 +228,12 @@ describe("the runner's rules", () => {
     const c = await campaign({ audience: { list: "R", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], attempts: 2, retryHours: 4, writeBacks: [{ from: "km_now", to: "km" }], followUps: [{ id: "fu", outcome, action: "call", afterDays: 2 }] });
     await start(c);
 
-    let now = new Date("2026-12-08T15:00:00Z"); // Tuesday 10 am in New York
+    let now = new Date("2037-12-08T15:00:00Z"); // Tuesday 10 am in New York
     runner.now = () => now;
     const rang: string[] = [];
     runner.dialer = { place: async (o) => void rang.push(o.to) };
     // Both are enrolled at midnight (nobody is rung then); one goes on the do-not-call list before their turn.
-    await runner.tick(new Date("2026-12-08T05:00:00Z"));
+    await runner.tick(new Date("2037-12-08T05:00:00Z"));
     expect(rang).toEqual([]);
     await workspaces.updateOne({ _id: new Types.ObjectId(w.id) }, { $set: { "settings.doNotCall": ["+1 212 555 0202"] } });
     await runner.tick(now);
@@ -268,7 +270,7 @@ describe("the runner's rules", () => {
     await start(c);
     const rang: string[] = [];
     runner.dialer = { place: async (o) => void rang.push(o.to) };
-    let now = new Date("2026-12-08T15:00:00Z");
+    let now = new Date("2037-12-08T15:00:00Z");
     runner.now = () => now;
     await runner.tick(now);
     expect(rang).toEqual(["+12125550301"]);
@@ -292,7 +294,7 @@ describe("after the call: opt-outs, webhooks, voicemail", () => {
     const second = await campaign({ ...base, startHour: 15 });
     await start(first);
     await start(second);
-    const now = new Date("2026-12-08T15:00:00Z");
+    const now = new Date("2037-12-08T15:00:00Z");
     runner.now = () => now;
     runner.dialer = { place: async () => undefined };
     await runner.tick(now);
@@ -314,12 +316,12 @@ describe("after the call: opt-outs, webhooks, voicemail", () => {
   it("every finished call goes to the campaign's webhook, signed with the workspace's secret; a refusal is logged, not thrown", async () => {
     const { w, campaign, start, people } = await setup("webhook@example.com");
     const [p] = await people("H", ["+12125550501"]);
-    const c = await campaign({ audience: { list: "H", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [], webhook: "https://hooks.example.com/lisna" });
+    const c = await campaign({ audience: { list: "H", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [], webhook: "https://hooks.example.com/minti" });
     await start(c);
     const sent: { url: string; body: string; headers: Record<string, string> }[] = [];
     let status = 200;
     runner.webhookPost = async (url, o) => (sent.push({ url, ...o }), { status });
-    const now = new Date("2026-12-08T15:00:00Z");
+    const now = new Date("2037-12-08T15:00:00Z");
     runner.now = () => now;
     runner.dialer = { place: async () => undefined };
     await runner.tick(now);
@@ -332,8 +334,8 @@ describe("after the call: opt-outs, webhooks, voicemail", () => {
     expect(body).toMatchObject({ event: "call.ended", campaign: { id: c.id }, call: { id: String(call!._id), answered: false, endReason: "no_answer", attempt: 1, to: "+12125550501" }, contact: { name: "H 0" } });
     const { secret } = (await w.agent.get(`${w.ws}/campaigns/webhook-secret`).expect(200)).body;
     expect(secret).toMatch(/^whsec_/);
-    const t = Number(/t=(\d+)/.exec(sent[0].headers["x-lisna-signature"])![1]);
-    expect(sent[0].headers["x-lisna-signature"]).toBe(webhookSignature(secret, sent[0].body, t));
+    const t = Number(/t=(\d+)/.exec(sent[0].headers["x-minti-signature"])![1]);
+    expect(sent[0].headers["x-minti-signature"]).toBe(webhookSignature(secret, sent[0].body, t));
     expect(((await calls.findById(call!._id).lean())!.transcript as { text: string }[]).some((l) => /sent to your webhook \(200\)/.test(l.text))).toBe(true);
 
     // The receiver refuses the second try's call: nothing breaks (the queue retries in production).
@@ -353,7 +355,7 @@ describe("after the call: opt-outs, webhooks, voicemail", () => {
     const [p, q] = await people("V", ["+12125550601", "+12125550602"]);
     const c = await campaign({ audience: { list: "V", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [], attempts: 3, retryHours: 4, voicemail: "leave_message", voicemailText: "Hi {first_name}, it's {agent}. We'll try you again soon." });
     await start(c);
-    let now = new Date("2026-12-08T15:00:00Z");
+    let now = new Date("2037-12-08T15:00:00Z");
     runner.now = () => now;
     runner.dialer = { place: async () => undefined };
     await runner.tick(now);
@@ -384,7 +386,7 @@ describe("when a field changes", () => {
     await start(c);
     const rang: string[] = [];
     runner.dialer = { place: async (o) => void rang.push(o.to) };
-    let now = new Date("2026-12-08T15:00:00Z");
+    let now = new Date("2037-12-08T15:00:00Z");
     runner.now = () => now;
     await runner.tick(now);
     expect(rang).toEqual([]); // already Gold before the start: not a change
@@ -424,7 +426,7 @@ describe("live updates", () => {
     const [p] = await people("L", ["+12125550901"]);
     const c = await campaign({ audience: { list: "L", filter: { match: "all", rules: [] } }, days: [1, 2, 3, 4, 5], followUps: [], writeBacks: [] });
     await start(c);
-    const now = new Date("2026-12-08T15:00:00Z");
+    const now = new Date("2037-12-08T15:00:00Z");
     runner.now = () => now;
     runner.dialer = { place: async () => undefined };
     await runner.tick(now);
@@ -519,7 +521,7 @@ describe("from another app (a GHL workflow step calls the campaign's link)", () 
     const { w, c, hit, start } = await linkCampaign("link3@example.com");
     await start((await w.agent.get(`${w.ws}/campaigns/${c.id}`)).body);
     const first = (await hit(ghlBody({ phone: "+12125551010", customData: { purpose: "New lead from the website" } })).expect(202)).body;
-    let now = new Date("2026-12-08T15:00:00Z");
+    let now = new Date("2037-12-08T15:00:00Z");
     runner.now = () => now;
     runner.dialer = { place: async () => undefined };
     await enrollments.updateOne({ _id: new Types.ObjectId(first.enrollmentId) }, { $set: { nextAttemptAt: now } });
@@ -555,10 +557,10 @@ describe("who to call is checked again before each dial", () => {
     await start(c);
     const rang: string[] = [];
     runner.dialer = { place: async (o) => void rang.push(o.to) };
-    await runner.tick(new Date("2026-12-08T05:00:00Z")); // midnight in New York: enrolled, nobody rung
+    await runner.tick(new Date("2037-12-08T05:00:00Z")); // midnight in New York: enrolled, nobody rung
     await contacts.updateOne({ _id: gold._id }, { $set: { "fields.tier": "Silver" } });
     await contacts.updateOne({ _id: leaver._id }, { $set: { groups: [] } });
-    const now = new Date("2026-12-08T15:00:00Z");
+    const now = new Date("2037-12-08T15:00:00Z");
     runner.now = () => now;
     await runner.tick(now);
     expect(rang).toEqual(["+12125551203"]);
@@ -575,7 +577,7 @@ describe("campaign calling windows", () => {
     const url = (await w.agent.get(`${w.ws}/campaigns/${c.id}/link`)).body.url as string;
     const token = new URL(url).pathname.split("/").at(-1)!;
     const triggers = app.get(CampaignTriggers);
-    const now = new Date("2026-12-06T06:00:00Z"); // Sunday 5 pm Sydney, 1 am New York.
+    const now = new Date("2037-12-06T06:00:00Z"); // Sunday 5 pm Sydney, 1 am New York.
     runner.now = () => now;
     const au = "+61412345678";
     const us = "+12125551301";
@@ -586,9 +588,9 @@ describe("campaign calling windows", () => {
     await runner.tick(now);
     expect(rang).toEqual([au]);
     const progress = (await w.agent.get(`${w.ws}/campaigns/${c.id}/progress`).expect(200)).body;
-    expect(progress.upNext).toEqual([expect.objectContaining({ zone: "America/New_York", reason: "delay", at: "2026-12-06T06:05:00.000Z" })]);
+    expect(progress.upNext).toEqual([expect.objectContaining({ zone: "America/New_York", reason: "delay", at: "2037-12-06T06:05:00.000Z" })]);
     await ended((await calls.findOne({ campaignId: new Types.ObjectId(c.id), toNumber: au }).lean())!._id, "caller_hung_up", "done");
-    await runner.tick(new Date("2026-12-06T06:05:00Z"));
+    await runner.tick(new Date("2037-12-06T06:05:00Z"));
     expect(rang).toEqual([au, us]);
     await ended((await calls.findOne({ campaignId: new Types.ObjectId(c.id), toNumber: us }).lean())!._id, "caller_hung_up", "done");
   });
@@ -602,11 +604,11 @@ describe("campaign calling windows", () => {
     await start(c);
     const rang: string[] = [];
     runner.dialer = { place: async (o) => void (o.to === mobile && rang.push(o.to)) };
-    await runner.tick(new Date("2026-12-05T21:55:00Z")); // Sunday 8:55 am Sydney
+    await runner.tick(new Date("2037-12-05T21:55:00Z")); // Sunday 8:55 am Sydney
     expect(rang).toEqual([]);
     const progress = (await w.agent.get(`${w.ws}/campaigns/${c.id}/progress`).expect(200)).body;
-    expect(progress.upNext[0]).toMatchObject({ zone: "Australia/Sydney", reason: "campaign_hours", at: "2026-12-05T22:00:00.000Z" });
-    await runner.tick(new Date("2026-12-05T22:00:00Z"));
+    expect(progress.upNext[0]).toMatchObject({ zone: "Australia/Sydney", reason: "campaign_hours", at: "2037-12-05T22:00:00.000Z" });
+    await runner.tick(new Date("2037-12-05T22:00:00Z"));
     expect(rang).toEqual([mobile]);
     await ended((await calls.findOne({ campaignId: new Types.ObjectId(c.id), toNumber: mobile }).lean())!._id, "caller_hung_up", "done");
   });
@@ -618,8 +620,8 @@ describe("campaign calling windows", () => {
     const url = (await w.agent.get(`${w.ws}/campaigns/${c.id}/link`)).body.url as string;
     const token = new URL(url).pathname.split("/").at(-1)!;
     const triggers = app.get(CampaignTriggers);
-    const now = new Date("2026-12-06T06:00:00Z");
-    const nextDay = new Date("2026-12-07T06:00:00Z");
+    const now = new Date("2037-12-06T06:00:00Z");
+    const nextDay = new Date("2037-12-07T06:00:00Z");
     const queued = await triggers.receive(token, {}, { phone: "+61434567890" }, now);
     const delayed = await triggers.receive(token, { delay: "24h" }, { phone: "+61412345679" }, now);
     await enrollments.updateOne({ _id: queued.enrollmentId }, { $set: { waitReason: "legal_hours", nextAttemptAt: nextDay } });
@@ -639,7 +641,7 @@ describe("hours changed while paused", () => {
     await start(c);
     const rang: string[] = [];
     runner.dialer = { place: async (o) => void rang.push(o.to) };
-    const at3am = new Date("2026-12-07T22:00:00Z");
+    const at3am = new Date("2037-12-07T22:00:00Z");
     runner.now = () => at3am;
     await runner.tick(at3am);
     expect(rang).toEqual([]);
@@ -655,7 +657,7 @@ describe("the weekly limit: across campaigns, but not for links; Call now; chang
   it("a person spoken to by another campaign this week waits in a list campaign, is called from a link, and Call now rings them", async () => {
     const { w, campaign, start, people } = await setup("weekly@example.com");
     const [p] = await people("W", ["+923001234570"]);
-    const now = new Date("2026-12-08T10:00:00Z");
+    const now = new Date("2037-12-08T10:00:00Z");
     runner.now = () => now;
     // Answered yesterday by some other campaign.
     await calls.create({ workspaceId: new Types.ObjectId(w.id), agentId: new Types.ObjectId(), contactId: p._id, direction: "outbound", startedAt: new Date(now.getTime() - 86_400_000), live: false, test: false, endReason: "caller_hung_up", outcome: "done", campaignId: new Types.ObjectId() });
@@ -800,6 +802,7 @@ describe("call me back (owner 2026-12-01: Aadeel asked for a call back in an hou
 
 describe("each person's own clock (owner 2026-12-04)", () => {
   it("rings by their time zone, else their number, else the campaign's zone for unknown people (US Central), or skips them", async () => {
+    await campaigns.updateMany({ status: "running" }, { $set: { status: "paused" } }); // earlier tests' people are due by these dates
     const { w, campaign, start } = await setup("clock@example.com");
     const ws = new Types.ObjectId(w.id);
     // Australian mobiles carry no state: before, they fell back to the workspace's zone.
@@ -818,13 +821,13 @@ describe("each person's own clock (owner 2026-12-04)", () => {
     const rang: string[] = [];
     runner.dialer = { place: async (o) => void rang.push(o.to) };
     // Tue 8 Dec, 00:00 UTC = 11 am in Sydney, 1 am in Copenhagen, 6 pm Monday in Chicago.
-    await runner.tick(new Date("2026-12-08T00:00:00Z"));
+    await runner.tick(new Date("2037-12-08T00:00:00Z"));
     expect(rang).toEqual([sydney.phoneE164]);
     // 09:00 UTC = 10 am in Copenhagen, 3 am in Chicago.
-    await runner.tick(new Date("2026-12-08T09:00:00Z"));
+    await runner.tick(new Date("2037-12-08T09:00:00Z"));
     expect(rang).toEqual([sydney.phoneE164, danish.phoneE164]);
     // 16:00 UTC = 10 am in Chicago: the Australian mobile with no time zone, on US Central hours.
-    await runner.tick(new Date("2026-12-08T16:00:00Z"));
+    await runner.tick(new Date("2037-12-08T16:00:00Z"));
     expect(rang).toEqual([sydney.phoneE164, danish.phoneE164, unknown.phoneE164]);
 
     // "Skip" instead: someone whose clock can't be told isn't rung at all.
@@ -832,7 +835,7 @@ describe("each person's own clock (owner 2026-12-04)", () => {
     expect((await w.agent.get(`${w.ws}/campaigns/${other.id}`)).body.zones).toMatchObject({ unknown: 1, skip: true });
     await calls.updateMany({ workspaceId: ws }, { $set: { live: false } });
     await start(other);
-    await runner.tick(new Date("2026-12-09T16:00:00Z"));
+    await runner.tick(new Date("2037-12-09T16:00:00Z"));
     expect(await enrollments.findOne({ campaignId: new Types.ObjectId(other.id), contactId: unknown._id }).lean()).toMatchObject({ state: "skipped", result: "no_time_zone" });
   });
 });

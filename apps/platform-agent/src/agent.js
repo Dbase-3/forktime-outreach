@@ -28,7 +28,7 @@ function callIdFrom(raw) {
   }
 }
 
-/** A call to one of Lisna's bought numbers, sent here by the "lisna" dispatch rule. Pure. */
+/** A call to one of Minti's bought numbers, sent here by the "lisna" dispatch rule. Pure. */
 function isInbound(raw) {
   try {
     const meta = JSON.parse(raw || "");

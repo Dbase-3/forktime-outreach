@@ -5,7 +5,7 @@ describe("what a link receives", () => {
   it("reads GHL's standard webhook body, with its Custom Data", () => {
     const ghl = {
       contact_id: "abc123", first_name: "Sam", last_name: "Lee", full_name: "Sam Lee", email: "sam@example.com", phone: "+14165550123", tags: "lead,website",
-      location: { id: "loc1", name: "Lisna Test" }, workflow: { id: "wf1", name: "New lead" },
+      location: { id: "loc1", name: "Minti Test" }, workflow: { id: "wf1", name: "New lead" },
       customData: { delay: "5m", purpose: "New lead from the website", budget: "40000", consent: "yes", consent_source: "website form" },
       car_model: "Kluger",
     };

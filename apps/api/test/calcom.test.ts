@@ -172,7 +172,7 @@ describe("booking during a call", () => {
     const res = await signedPost(`/runtime/calls/${callId}/calendar/book`, { start, name: "Ann Lee" }).expect(200);
     expect(res.body).toMatchObject({ ok: true });
     expect(res.body.when).toMatch(/ at 9 am$/);
-    expect(seen.bookings.at(-1)).toMatchObject({ eventTypeId: 11, start: new Date(start).toISOString(), attendee: { name: "Ann Lee", timeZone: "Australia/Sydney", phoneNumber: "+61400111222" }, metadata: { lisnaCallId: callId, test: "yes" } });
+    expect(seen.bookings.at(-1)).toMatchObject({ eventTypeId: 11, start: new Date(start).toISOString(), attendee: { name: "Ann Lee", timeZone: "Australia/Sydney", phoneNumber: "+61400111222" }, metadata: { mintiCallId: callId, test: "yes" } });
   });
 
   it("answers the event type's required title and notes questions (a required title refused every booking from a call)", async () => {

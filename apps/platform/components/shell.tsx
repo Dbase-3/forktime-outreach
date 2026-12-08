@@ -6,7 +6,7 @@
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
 import { BarChart3, BookOpen, Home, LogOut, Megaphone, Monitor, Moon, MoreHorizontal, Phone, PhoneCall, Plug, Plus, Search, Settings, Sun, Users, Workflow, type LucideIcon } from "lucide-react";
-import { LisnaLogo } from "./brand";
+import { MintiLogo } from "./brand";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useEffect, useState, type ReactNode } from "react";
@@ -114,7 +114,7 @@ function LoadProblem({ message }: { message: string }) {
 function Brand() {
   return (
     <Link href="/" className="flex items-center gap-2">
-      <LisnaLogo size={24} />
+      <MintiLogo size={24} />
     </Link>
   );
 }

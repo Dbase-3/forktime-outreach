@@ -1,4 +1,4 @@
-// Single-turn checks of the call instructions against the real call model (Haiku 4.5, like the Lisna
+// Single-turn checks of the call instructions against the real call model (Haiku 4.5, like the Minti
 // agent), using packages/core/dist (build core first). Each case is a conversation so far plus a judge of
 // the next reply: read-backs wait for a yes, a reply to the welcome isn't noted as an answer, weekdays map
 // to the right date. Eval key only (ANTHROPIC_API_KEY_EVAL from apps/platform-agent/.env); prints no keys.

@@ -80,7 +80,7 @@ export class CampaignTriggers {
     if (this.limited(token)) throw new ApiError(429, "too_many", "Too many requests to this link. Slow down and try again in a minute.");
     const cfg = campaignOut(c);
     if (cfg.mode !== "always" || cfg.trigger.kind !== "webhook") throw conflict("This campaign isn't set to take people from a link any more.");
-    if (c.status === "draft") throw conflict("The campaign hasn't been started yet. Start it in Lisna first.");
+    if (c.status === "draft") throw conflict("The campaign hasn't been started yet. Start it in Minti first.");
     if (c.status === "done") throw conflict("The campaign has finished.");
 
     const input = readTriggerRequest(query, body);

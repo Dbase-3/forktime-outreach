@@ -2,7 +2,7 @@
 
 // One campaign. The basics are always there (agent, who, when); conditions,
 // triggers, follow-ups and what happens after the call are added as needed.
-// Starting it really rings people from the Lisna line (Phase 4), so Start asks
+// Starting it really rings people from the Minti line (Phase 4), so Start asks
 // first; once started, the progress card shows where everyone is.
 
 import { DEFAULT_UNKNOWN_ZONE, SKIP_UNKNOWN_ZONE } from "@outreach/core/dialing";
@@ -91,12 +91,12 @@ export function CampaignEditor({ id }: { id: string }) {
     if (billing.data && onFreePlan(billing.data)) openUpgrade({ title: `Put ${name} live`, reason: `This campaign calls with ${name}, which isn't live yet. ${goLiveBlock(billing.data) ?? ""}`.trim(), next, what: `start the campaign “${c.name}”` });
     else router.push(next);
   };
-  // The agent's own number, else the shared Lisna line (what the runner dials from).
+  // The agent's own number, else the shared Minti line (what the runner dials from).
   const own = app.numbers.find((n) => n.id === agent?.numberId && n.real);
   const line = own ?? app.numbers.find((n) => n.shared);
   const startBody = (
     <>
-      {agent?.name ?? "The agent"} will ring {c.mode === "once" ? `${count} ${count === 1 ? "person" : "people"}` : "the people in it"} from {own ? own.display : `the Lisna line${line ? ` (${line.display})` : ""}`}, only {daysWords(c.days).toLowerCase()}, {hourLabel(c.startHour)} to {c.endHour === 24 ? "midnight" : hourLabel(c.endHour)}{c.contactTimezone ? " in each person's time zone" : ""}. These are real calls. You can pause any time.
+      {agent?.name ?? "The agent"} will ring {c.mode === "once" ? `${count} ${count === 1 ? "person" : "people"}` : "the people in it"} from {own ? own.display : `the Minti line${line ? ` (${line.display})` : ""}`}, only {daysWords(c.days).toLowerCase()}, {hourLabel(c.startHour)} to {c.endHour === 24 ? "midnight" : hourLabel(c.endHour)}{c.contactTimezone ? " in each person's time zone" : ""}. These are real calls. You can pause any time.
     </>
   );
 
@@ -548,7 +548,7 @@ function CampaignLink({ c }: { c: Campaign }) {
           <li>Under Custom Data you can add <span className="font-mono text-xs">delay</span> (like 5m, 2h, 3d), <span className="font-mono text-xs">purpose</span> (like &quot;1-week check-in&quot;, the agent hears it), <span className="font-mono text-xs">consent</span>, and any of your contact fields by name.</li>
           <li>For follow-ups, add a Webhook action at each step that should call (after 1 week, 1 month…). Each call knows what was said on the earlier ones. To use another agent for a step, point it at that campaign&apos;s link.</li>
         </ol>
-        <p className="mt-2 text-fg-3">After each call, GoHighLevel gets a note and the tags <span className="font-mono text-xs">lisna</span> and <span className="font-mono text-xs">lisna-&lt;outcome&gt;</span> when the agent saves to GoHighLevel, so your workflow can stop once someone has booked.</p>
+        <p className="mt-2 text-fg-3">After each call, GoHighLevel gets a note and the tags <span className="font-mono text-xs">minti</span> and <span className="font-mono text-xs">minti-&lt;outcome&gt;</span> when the agent saves to GoHighLevel, so your workflow can stop once someone has booked.</p>
       </div>
     </div>
   );
@@ -569,7 +569,7 @@ function WebhookSecret() {
   return (
     <div className="w-full space-y-1.5 text-xs text-fg-3">
       <p>
-        Each finished call is sent as JSON (<span className="font-mono">call.ended</span>), signed in the <span className="font-mono">X-Lisna-Signature</span> header: <span className="font-mono">t=…,v1=…</span>, where v1 is the HMAC-SHA256 of <span className="font-mono">t.body</span> with your signing secret. A send that fails is tried again.
+        Each finished call is sent as JSON (<span className="font-mono">call.ended</span>), signed in the <span className="font-mono">X-Minti-Signature</span> header: <span className="font-mono">t=…,v1=…</span>, where v1 is the HMAC-SHA256 of <span className="font-mono">t.body</span> with your signing secret. A send that fails is tried again.
       </p>
       {!canManage ? (
         <p>Only owners and admins can see the signing secret.</p>

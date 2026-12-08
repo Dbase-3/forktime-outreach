@@ -63,7 +63,7 @@ export class Ghl implements CalendarClient, CrmClient {
       ...(c.name ? { name: c.name.trim(), firstName, ...(rest.length ? { lastName: rest.join(" ") } : {}) } : {}),
       ...(c.phone ? { phone: c.phone } : {}),
       ...(c.email ? { email: c.email } : {}),
-      source: "Lisna phone call",
+      source: "Minti phone call",
     });
     if (!d.contact?.id) throw new Error("GoHighLevel didn't return the contact.");
     return d.contact.id;

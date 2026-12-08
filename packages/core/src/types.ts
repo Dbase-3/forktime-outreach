@@ -339,7 +339,7 @@ export interface PhoneNumber {
   kind: "local" | "mobile" | "tollfree";
   area?: string;
   addedAt: string;
-  /** The Lisna line, shared by every workspace (outbound only for now). */
+  /** The Minti line, shared by every workspace (outbound only for now). */
   shared?: boolean;
   /** Can place calls but not take them yet. */
   outboundOnly?: boolean;

@@ -4,7 +4,7 @@
 // (Config first, then Knowledge, Data, Tools) and on the right three tabs,
 // Workflow (canvas or list; a clicked step opens on the left), Preview (talk
 // to it by voice, ElevenLabs-style, or by text) and Rehearsal (AI callers ring
-// it and Lisna improves what goes wrong: rehearsal.tsx). Under the setup sits
+// it and Minti improves what goes wrong: rehearsal.tsx). Under the setup sits
 // "Change with AI": a blank agent is written whole from a description, then
 // every change can be asked for in plain words.
 // While the agent is being rehearsed (owner 2026-12-03) it is LOCKED: a strip under the header shows the progress
@@ -85,7 +85,7 @@ export function AgentEditor({ id }: { id: string }) {
   const [drawn, setDrawn] = useState(0); // bumps when AI (or undo) replaces the workflow, so the canvas refits
   const [startWith, setStartWith] = useState<string | null>(null); // a description to write the agent from on open
   const [focusBrief, setFocusBrief] = useState(false); // "Start from scratch": the cursor waits in "Change with AI"
-  const [builtOpen, setBuiltOpen] = useState(false); // "What was built" (readiness.tsx), for an agent Lisna built
+  const [builtOpen, setBuiltOpen] = useState(false); // "What was built" (readiness.tsx), for an agent Minti built
   // The build changed the draft on the server and it was loaded again: redraw the workflow, and close a step or an
   // undo that belonged to the old draft.
   const selectedNow = useRef(selectedId);
@@ -350,7 +350,7 @@ export function AgentEditor({ id }: { id: string }) {
                 type="button"
                 className="btn-secondary h-8 text-fg-2"
                 title="Your plan has ended, so it isn't taking calls"
-                onClick={() => openUpgrade({ title: "Renew Lisna", reason: `Your plan has ended, so ${flow.name.trim() || "this agent"} isn't taking calls. Renew and it's live again straight away.`, what: `put ${flow.name.trim() || "this agent"} back live` })}
+                onClick={() => openUpgrade({ title: "Renew Minti", reason: `Your plan has ended, so ${flow.name.trim() || "this agent"} isn't taking calls. Renew and it's live again straight away.`, what: `put ${flow.name.trim() || "this agent"} back live` })}
               >
                 <PauseCircle size={15} /> Paused · plan ended
               </button>
@@ -498,7 +498,7 @@ export function AgentEditor({ id }: { id: string }) {
               <PreviewPanel flow={flow} business={businessOf(flow, app.settings.businessName)} contacts={sampleContacts.data ?? []} onActiveStep={setActiveId} />
             </div>
 
-            {/* Rehearsal: AI callers ring it, Lisna improves what goes wrong (owner 2026-12-03) */}
+            {/* Rehearsal: AI callers ring it, Minti improves what goes wrong (owner 2026-12-03) */}
             {mainTab === "rehearsal" && (
               <div className="absolute inset-0 bg-background">
                 <RehearsalPanel

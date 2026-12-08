@@ -1,8 +1,8 @@
 "use client";
 
 // Numbers that need documents (Australia, the UK, NZ…; owner 2026-12-02). The customer asks from Get a number;
-// the Lisna team buys the number in Telnyx by hand and gives it to the workspace on /numbers/requests.
-// `WaitingRequests` is the customer's view, `TeamRequests` the team's (LISNA_TEAM_EMAILS only; the API checks).
+// the Minti team buys the number in Telnyx by hand and gives it to the workspace on /numbers/requests.
+// `WaitingRequests` is the customer's view, `TeamRequests` the team's (MINTI_TEAM_EMAILS only; the API checks).
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, Inbox, Loader2 } from "lucide-react";
@@ -83,10 +83,10 @@ type TeamRow = {
 
 const TEAM_KEY = ["team", "number-requests"];
 
-/** /numbers/requests: every workspace's requests, for the Lisna team. */
+/** /numbers/requests: every workspace's requests, for the Minti team. */
 export function TeamRequests() {
   const { data, error } = useQuery({ queryKey: TEAM_KEY, queryFn: () => request<TeamRow[]>("/team/number-requests"), refetchOnWindowFocus: true, retry: false });
-  if (error) return <p className="text-sm text-rose-700 dark:text-rose-400">{error instanceof ApiError && error.status === 403 ? "This page is for the Lisna team." : error.message}</p>;
+  if (error) return <p className="text-sm text-rose-700 dark:text-rose-400">{error instanceof ApiError && error.status === 403 ? "This page is for the Minti team." : error.message}</p>;
   if (!data) return <div className="skeleton h-48 w-full rounded-xl" />;
   const open = data.filter((r) => r.status === "open");
   const closed = data.filter((r) => r.status !== "open");
@@ -170,7 +170,7 @@ function OpenRequest({ r }: { r: TeamRow }) {
           {r.documents.join(" · ")}
         </div>
       )}
-      <p className="text-sm text-fg-3">{next}. Buy it in Telnyx with its requirement group and no connection (Lisna moves it onto its own), then attach it here.</p>
+      <p className="text-sm text-fg-3">{next}. Buy it in Telnyx with its requirement group and no connection (Minti moves it onto its own), then attach it here.</p>
       {result ? (
         <p className="text-sm text-emerald-700 dark:text-emerald-400" role="status">{result}</p>
       ) : (

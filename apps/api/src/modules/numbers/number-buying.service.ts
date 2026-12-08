@@ -1,7 +1,7 @@
 // Buying and giving back real numbers (owner 2026-12-02): any country Telnyx sells in, on Forktime's
 // Telnyx account. One number comes with the subscription; each extra one is added to the workspace's
 // Stripe subscription at 10 a month (BillingService.setExtraNumbers). Spends money, so: NUMBER_BUY=on,
-// a subscription (or an exempt workspace), a cap on what a number may cost us, a daily cap across Lisna,
+// a subscription (or an exempt workspace), a cap on what a number may cost us, a daily cap across Minti,
 // one purchase at a time in this process, and only numbers this workspace was just shown in a search.
 
 import { Inject, Injectable, Logger } from "@nestjs/common";
@@ -78,7 +78,7 @@ export class NumberBuying {
   }
 
   private owned(ws: Types.ObjectId) {
-    // The shared Lisna line is a Telnyx number too: never counted as bought.
+    // The shared Minti line is a Telnyx number too: never counted as bought.
     return this.numbers.countDocuments({ workspaceId: ws, provider: "telnyx", status: "active", shared: { $ne: true } });
   }
 
@@ -140,14 +140,14 @@ export class NumberBuying {
     // Orders placed, not numbers still held: buying and releasing over and over still counts (review 2026-12-02).
     const since = new Date(Date.now() - DAY_MS);
     const [today, mineToday] = await Promise.all([this.orders.countDocuments({ createdAt: { $gte: since } }), this.orders.countDocuments({ workspaceId: ws, createdAt: { $gte: since } })]);
-    if (today >= this.env.NUMBER_BUY_DAILY_CAP) throw new ApiError(429, "slow_down", "Lisna has bought a lot of numbers today. Try again tomorrow, or contact us.");
+    if (today >= this.env.NUMBER_BUY_DAILY_CAP) throw new ApiError(429, "slow_down", "Minti has bought a lot of numbers today. Try again tomorrow, or contact us.");
     if (mineToday >= BUYS_PER_WORKSPACE_DAY) throw new ApiError(429, "slow_down", `That's ${BUYS_PER_WORKSPACE_DAY} numbers today for this workspace. Try again tomorrow, or contact us.`);
 
     const telnyx = this.telnyxFactory();
     const log = await this.orders.create({ workspaceId: ws, e164, status: "placed", offer: { country: offer.country, kind: offer.kind, area: offer.area ?? null, monthlyUsd: offer.monthlyUsd } });
     let order: { orderId: string; status: string };
     try {
-      order = await telnyx.order({ e164, connectionId: this.env.TELNYX_CONNECTION_ID!, reference: `lisna:${String(ws)}` });
+      order = await telnyx.order({ e164, connectionId: this.env.TELNYX_CONNECTION_ID!, reference: `minti:${String(ws)}` });
     } catch (err) {
       if (err instanceof TelnyxError && err.status < 500) {
         await this.orders.updateOne({ _id: log._id }, { $set: { status: "failed" } });
@@ -189,7 +189,7 @@ export class NumberBuying {
   }
 
   /**
-   * After a number arrives or goes: Lisna's inbound trunk lists exactly the bought numbers, and the
+   * After a number arrives or goes: Minti's inbound trunk lists exactly the bought numbers, and the
    * subscription charges the extras. False only when the card was refused for an added number (the caller
    * takes it back); any other failure is logged and the number stays (the charge is fixed by hand).
    */
@@ -207,7 +207,7 @@ export class NumberBuying {
 
   /**
    * Give a workspace a number the team bought by hand in Telnyx (countries that need documents, owner
-   * 2026-12-02). It must be on Forktime's Telnyx account and working; it's moved onto Lisna's connection if
+   * 2026-12-02). It must be on Forktime's Telnyx account and working; it's moved onto Minti's connection if
    * it isn't, then treated exactly like a bought one: calls to it reach the agent, and it's charged as extra
    * when it isn't the workspace's first.
    */
@@ -220,11 +220,11 @@ export class NumberBuying {
   private async doAttach(ws: Types.ObjectId, e164: string, o: { country: string; kind: NumberKind; area?: string }) {
     if (!this.on) throw unprocessable("Numbers can't be given out on this server (NUMBER_BUY is off, or Telnyx or LiveKit isn't set up).");
     this.refuseTestMode();
-    if (e164 === this.env.LISNA_LINE) throw conflict("That's the Lisna line.");
+    if (e164 === this.env.MINTI_LINE) throw conflict("That's the Minti line.");
     const country = phoneParts(e164)?.country;
     if (country !== o.country) throw unprocessable(`That's ${country ? `a ${countryName(country)} number` : "not a number we can read"}; the request is for ${countryName(o.country)}.`);
     const mine = await this.numbers.findOne({ e164 }, { workspaceId: 1, shared: 1 }).lean();
-    if (mine) throw conflict(mine.shared ? "That's the Lisna line." : String(mine.workspaceId) === String(ws) ? "This workspace has that number already." : "Another workspace has that number.");
+    if (mine) throw conflict(mine.shared ? "That's the Minti line." : String(mine.workspaceId) === String(ws) ? "This workspace has that number already." : "Another workspace has that number.");
     await this.billing.assertSubscribed(ws);
     const telnyx = this.telnyxFactory();
     const found = await telnyx.find(e164).catch(() => {
@@ -233,7 +233,7 @@ export class NumberBuying {
     if (!found) throw unprocessable("That number isn't on the Telnyx account. Buy it there first (with its requirement group), then attach it.");
     if (found.status && found.status !== "active") throw unprocessable(`Telnyx has it as "${found.status}". Attach it once Telnyx shows it active.`);
     // Forktime's own numbers live on this account, several on this very connection: only a number with NO
-    // connection is taken (bought for this request), then moved onto Lisna's (review 2026-12-02: one already on
+    // connection is taken (bought for this request), then moved onto Minti's (review 2026-12-02: one already on
     // getfork-connection could be Forktime's).
     if (found.connectionId) throw conflict("That number is already on a Telnyx connection, so it may be one of Forktime's. Buy the number for this request with no connection, then attach it.");
     await telnyx.setConnection(found.id, this.env.TELNYX_CONNECTION_ID!).catch((err) => {
@@ -352,7 +352,7 @@ export class NumberBuying {
   private async doRelease(ws: Types.ObjectId, id: Types.ObjectId): Promise<void> {
     const n = await this.numbers.findOne({ _id: id, workspaceId: ws }).lean();
     if (!n) throw notFound("That number");
-    if (n.shared) throw unprocessable("The Lisna line can't be removed.");
+    if (n.shared) throw unprocessable("The Minti line can't be removed.");
     const user = await this.agents.findOne({ workspaceId: ws, numberId: id, deletedAt: null }).lean();
     if (user) throw conflict(`${(user.draft as { name: string }).name} uses this number. Give it another number first.`);
     if (n.provider === "telnyx") {

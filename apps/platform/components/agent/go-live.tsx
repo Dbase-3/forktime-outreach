@@ -86,7 +86,7 @@ export function GoLiveButton({ flow, blocked, busy, publish }: { flow: Flow; blo
   const firstNumber = !app.numbers.some((n) => n.real);
   return (
     <>
-      <button type="button" className="btn-primary h-8" disabled={Boolean(blocked) || busy || working || !billing} title={blocked ?? (free ? "Going live needs the Lisna plan" : undefined)} onClick={() => void start()}>
+      <button type="button" className="btn-primary h-8" disabled={Boolean(blocked) || busy || working || !billing} title={blocked ?? (free ? "Going live needs the Minti plan" : undefined)} onClick={() => void start()}>
         {busy || working ? <Loader2 size={14} className="animate-spin" /> : free ? <Sparkles size={14} /> : null}
         {busy ? "Going live…" : "Go live"}
       </button>

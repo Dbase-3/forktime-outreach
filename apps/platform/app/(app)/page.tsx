@@ -109,7 +109,7 @@ function Agents({ app, data, now, onOpen }: { app: Loaded; data?: HomeData; now:
     <section>
       <SectionHead title="Your agents" action={<Link href="/agents" className="btn-secondary h-7 px-2.5 text-xs">All agents{app.flows.length > 3 ? ` (${app.flows.length})` : ""}</Link>} />
       {flows.length === 0 && (
-        <EmptyState icon={<Bot size={18} />} title="No agents yet" body="Create your first agent: describe what it should do, and Lisna writes it for you." action={<Link href="/agents?new=1" className="btn-primary">Create an agent</Link>} />
+        <EmptyState icon={<Bot size={18} />} title="No agents yet" body="Create your first agent: describe what it should do, and Minti writes it for you." action={<Link href="/agents?new=1" className="btn-primary">Create an agent</Link>} />
       )}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {flows.map((flow, i) => (

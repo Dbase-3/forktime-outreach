@@ -16,7 +16,7 @@ const base: BillingInfo = {
   canManage: true,
 };
 
-describe("the Lisna plan", () => {
+describe("the Minti plan", () => {
   it("charges in the workspace's dollars: AUD in Australia, CAD in Canada, USD elsewhere", () => {
     expect([currencyOf("AU"), currencyOf("CA"), currencyOf("US"), currencyOf("GB"), currencyOf(null)]).toEqual(["aud", "cad", "usd", "usd", "usd"]);
     expect(money(200, "aud")).toBe("$200 AUD");
@@ -36,15 +36,15 @@ describe("the Lisna plan", () => {
   });
 
   it("asks to subscribe when there's no subscription, and to fix the card when a payment failed for good", () => {
-    expect(callBlock({ ...base, status: "none", active: false })).toMatch(/need a Lisna subscription/);
+    expect(callBlock({ ...base, status: "none", active: false })).toMatch(/need a Minti subscription/);
     expect(callBlock({ ...base, status: "unpaid", active: false })).toMatch(/payment didn't go through/);
-    expect(callBlock({ ...base, status: "canceled", active: false })).toMatch(/need a Lisna subscription/);
+    expect(callBlock({ ...base, status: "canceled", active: false })).toMatch(/need a Minti subscription/);
   });
 
   it("stops phone calls when the month's minutes are used up, saying when they come back", () => {
     expect(callBlock({ ...base, usedSeconds: 250 * 60 - 1 })).toBeNull();
     expect(callBlock({ ...base, usedSeconds: 250 * 60 })).toBe("This month's 250 minutes are used up. Calls start again on 2 January, when your subscription renews.");
-    expect(subscribeBlock({ ...base, usedSeconds: 250 * 60 })).toBeNull(); // the rest of Lisna still works
+    expect(subscribeBlock({ ...base, usedSeconds: 250 * 60 })).toBeNull(); // the rest of Minti still works
   });
 
   it("emails about minutes once at 80% used and once when used up, each period (owner 2026-12-02)", () => {
@@ -74,7 +74,7 @@ describe("the Lisna plan", () => {
 
   it("the free plan: build and test up to an allowance, never live (owner 2026-12-03)", () => {
     const free = { ...base, status: "none" as const, active: false, stage: "free" as const, free: { agents: 0, testSecondsUsed: 0, aiUsed: 0 } };
-    expect(goLiveBlock(free)).toMatch(/Going live needs the Lisna plan/);
+    expect(goLiveBlock(free)).toMatch(/Going live needs the Minti plan/);
     expect(goLiveBlock({ ...free, stage: "ended", status: "canceled" })).toMatch(/plan has ended/);
     expect(goLiveBlock({ ...free, stage: "ended", status: "unpaid" })).toMatch(/payment didn't go through/);
     expect(goLiveBlock({ ...base, stage: "active" })).toBeNull();

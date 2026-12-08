@@ -60,7 +60,7 @@ export class CampaignsController {
     private readonly triggers: CampaignTriggers,
   ) {}
 
-  /** The secret that signs campaign webhooks (X-Lisna-Signature), for the receiver to check them. Made on first use. */
+  /** The secret that signs campaign webhooks (X-Minti-Signature), for the receiver to check them. Made on first use. */
   @Get("webhook-secret")
   @Roles("owner", "admin")
   async webhookSecret(@Ctx() ctx: RequestContext) {

@@ -1,4 +1,4 @@
-// The Lisna line (owner 2026-11-28): one real Telnyx number, LISNA_LINE, shared: each workspace that has it
+// The Minti line (owner 2026-11-28): one real Telnyx number, MINTI_LINE, shared: each workspace that has it
 // has its own copy. Outbound only (it's on no inbound trunk, so calls to it reach no agent); within a
 // workspace one agent at a time uses it, like any number. Since subscriptions (owner 2026-12-02: "stop giving
 // it to new workspaces"), only workspaces that don't pay keep it (made before subscriptions, or exempt): a
@@ -40,12 +40,12 @@ export class SharedLine implements OnModuleInit {
   }
 
   get number(): string | null {
-    return this.env.LISNA_LINE ?? null;
+    return this.env.MINTI_LINE ?? null;
   }
 
   /** Phone calls can be placed: the line, its trunk and LiveKit are set. */
   get ready(): boolean {
-    return Boolean(this.env.LISNA_LINE && this.env.LISNA_OUTBOUND_TRUNK && this.env.LIVEKIT_URL);
+    return Boolean(this.env.MINTI_LINE && this.env.MINTI_OUTBOUND_TRUNK && this.env.LIVEKIT_URL);
   }
 
   /** Whether this workspace has the line: billing off, or a workspace that doesn't pay. */
@@ -60,7 +60,7 @@ export class SharedLine implements OnModuleInit {
    * (a copy an agent uses stays, so nothing stops working). Once per load; safe to call every time.
    */
   async ensure(ws: Types.ObjectId): Promise<void> {
-    const e164 = this.env.LISNA_LINE;
+    const e164 = this.env.MINTI_LINE;
     if (!e164) return;
     if (!(await this.keeps(ws))) {
       const copy = await this.numbers.findOne({ workspaceId: ws, e164, shared: true }, { _id: 1 }).lean();
@@ -76,7 +76,7 @@ export class SharedLine implements OnModuleInit {
       );
     } catch (err) {
       // Never let the line stop a workspace from loading (e.g. an old unique index still in place).
-      this.log.warn(`couldn't add the Lisna line to ${String(ws)}: ${err instanceof Error ? err.message : err}`);
+      this.log.warn(`couldn't add the Minti line to ${String(ws)}: ${err instanceof Error ? err.message : err}`);
     }
   }
 }

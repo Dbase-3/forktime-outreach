@@ -114,9 +114,9 @@ export class Mailer {
     return sent.reduce<number>((a, b) => a + b, 0);
   }
 
-  /** A plain note to the Lisna team (LISNA_TEAM_EMAILS). Never throws: a request is saved either way. */
+  /** A plain note to the Minti team (MINTI_TEAM_EMAILS). Never throws: a request is saved either way. */
   async sendTeamNote(subject: string, text: string): Promise<void> {
-    const to = (this.env.LISNA_TEAM_EMAILS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    const to = (this.env.MINTI_TEAM_EMAILS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     if (!this.resend || !to.length) {
       this.log.warn(`Team note (not emailed): ${subject}`);
       return;

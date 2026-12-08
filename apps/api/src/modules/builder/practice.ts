@@ -1,4 +1,4 @@
-// Practice calls (owner 2026-12-03): before a client's first agent goes live, Lisna plays ~10 realistic callers
+// Practice calls (owner 2026-12-03): before a client's first agent goes live, Minti plays ~10 realistic callers
 // taken from their document against it, in text, and judges each call. A practice call must behave like a real
 // one, so the agent's side follows apps/platform-agent/src/call.js as closely as text allows:
 //  - the welcome is spoken by the code first;

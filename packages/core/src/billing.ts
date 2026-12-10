@@ -3,13 +3,38 @@
 // month. No top-ups: when the minutes are used up, phone calls wait for the next month.
 // Pure: the API decides with these, the web app shows them.
 
-export const PLAN = {
-  name: "Minti",
-  monthly: 200,
-  minutes: 250,
-  includedNumbers: 1,
-  extraNumberMonthly: 10,
-} as const;
+// Every plan's limits in one place (owner 2026-12-11, before top-ups and AppSumo tiers): a new plan is one row in
+// PLANS, and every check (agents, test minutes, AI builds, call minutes, numbers, going live) reads `planOf`.
+export type PlanId = "free" | "minti";
+export interface PlanLimits {
+  id: PlanId;
+  name: string;
+  /** Price a month (the same number in USD, AUD or CAD); null = not sold by the month. */
+  monthly: number | null;
+  /** Phone-call minutes a month (calls to or from a phone number). */
+  minutes: number;
+  /** Browser test-call minutes in all; null = no limit (they don't use the plan's minutes either). */
+  testMinutes: number | null;
+  /** Agents; null = no limit. */
+  agents: number | null;
+  /** AI builds (Write with AI, Change with AI, translating, rehearsals); null = no limit. */
+  aiUses: number | null;
+  includedNumbers: number;
+  /** Each number past the included ones, a month; null = can't have numbers. */
+  extraNumberMonthly: number | null;
+  /** Agents take and make real calls, campaigns run. */
+  goLive: boolean;
+}
+
+export const PLANS: Record<PlanId, PlanLimits> = {
+  /** Sign up, build and test free; pay to go live (owner 2026-12-03). */
+  free: { id: "free", name: "Free", monthly: null, minutes: 0, testMinutes: 30, agents: 1, aiUses: 25, includedNumbers: 0, extraNumberMonthly: null, goLive: false },
+  /** The subscription (owner 2026-12-02). */
+  minti: { id: "minti", name: "Minti", monthly: 200, minutes: 250, testMinutes: null, agents: null, aiUses: null, includedNumbers: 1, extraNumberMonthly: 10, goLive: true },
+};
+
+/** The paid plan, as the screens and Stripe know it. */
+export const PLAN = PLANS.minti as PlanLimits & { monthly: number; extraNumberMonthly: number };
 
 /** Stripe lookup keys of the two prices (made by apps/api/scripts/stripe-setup.mjs). */
 // The prices' ids in Stripe, from when Minti was called Lisna: live subscriptions carry them, nobody sees them.
@@ -69,8 +94,8 @@ export interface BillingInfo {
 
 export type BillingStage = "unlimited" | "free" | "active" | "ended";
 
-/** The free plan (owner 2026-12-03): one agent, browser test calls and AI building up to an allowance; nothing live. */
-export const FREE_PLAN = { agents: 1, testMinutes: 30, aiUses: 25 } as const;
+/** The free plan's allowances (from PLANS.free). */
+export const FREE_PLAN = { agents: PLANS.free.agents!, testMinutes: PLANS.free.testMinutes!, aiUses: PLANS.free.aiUses! } as const;
 
 export interface FreeUsage {
   agents: number;
@@ -82,6 +107,12 @@ export interface FreeUsage {
 export function stageOf(b: Pick<BillingInfo, "required" | "active"> & { stage?: BillingStage }): BillingStage {
   if (b.stage) return b.stage;
   return !b.required ? "unlimited" : b.active ? "active" : "free";
+}
+
+/** The plan whose limits apply: free and ended workspaces the free plan, paying (or not charged) ones the Minti plan. */
+export function planOf(b: Pick<BillingInfo, "required" | "active"> & { stage?: BillingStage }): PlanLimits {
+  const st = stageOf(b);
+  return st === "free" || st === "ended" ? PLANS.free : PLANS.minti;
 }
 
 /** True when the free plan's limits apply (not paying now, and billing applies). */
@@ -101,16 +132,19 @@ export function goLiveBlock(b: Pick<BillingInfo, "required" | "active" | "status
 /** Why a free workspace can't do this one more time (agents, test minutes, AI building), or null. */
 export function freeLimitBlock(b: Pick<BillingInfo, "required" | "active"> & { stage?: BillingStage; free?: FreeUsage | null }, what: "agent" | "test_call" | "ai"): string | null {
   if (!onFreePlan(b) || !b.free) return null;
-  if (what === "agent" && b.free.agents >= FREE_PLAN.agents) return `The free plan has ${FREE_PLAN.agents} agent. Upgrade to make more.`;
-  if (what === "test_call" && b.free.testSecondsUsed >= FREE_PLAN.testMinutes * 60) return `You've used the free plan's ${FREE_PLAN.testMinutes} minutes of test calls. Upgrade to keep testing.`;
-  if (what === "ai" && b.free.aiUsed >= FREE_PLAN.aiUses) return `You've used the free plan's ${FREE_PLAN.aiUses} AI builds. Upgrade to keep building with AI.`;
+  const p = planOf(b);
+  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  if (what === "agent" && p.agents != null && b.free.agents >= p.agents) return `The free plan has ${plural(p.agents, "agent")}. Upgrade to make more.`;
+  if (what === "test_call" && p.testMinutes != null && b.free.testSecondsUsed >= p.testMinutes * 60) return `You've used the free plan's ${p.testMinutes} minutes of test calls. Upgrade to keep testing.`;
+  if (what === "ai" && p.aiUses != null && b.free.aiUsed >= p.aiUses) return `You've used the free plan's ${p.aiUses} AI builds. Upgrade to keep building with AI.`;
   return null;
 }
 
 /** Free test-call seconds left (null = no limit). */
 export function freeTestSecondsLeft(b: Pick<BillingInfo, "required" | "active"> & { stage?: BillingStage; free?: FreeUsage | null }): number | null {
-  if (!onFreePlan(b) || !b.free) return null;
-  return Math.max(0, FREE_PLAN.testMinutes * 60 - b.free.testSecondsUsed);
+  const limit = planOf(b).testMinutes;
+  if (!onFreePlan(b) || !b.free || limit == null) return null;
+  return Math.max(0, limit * 60 - b.free.testSecondsUsed);
 }
 
 /** Days a workspace keeps its own phone numbers after its subscription ends (review 2026-12-02: they were never given back). */
@@ -163,8 +197,8 @@ export function callBlock(b: BillingInfo): string | null {
   if (b.required && b.usedSeconds >= b.includedSeconds) {
     // A cancelled subscription doesn't renew (review 2026-12-02: it said it would).
     return b.cancelAtPeriodEnd
-      ? `This month's ${PLAN.minutes} minutes are used up, and the subscription ends on ${day(b.periodEnd)}, so calls won't start again unless you renew it in Settings → Billing.`
-      : `This month's ${PLAN.minutes} minutes are used up. Calls start again on ${day(b.periodEnd)}, when your subscription renews.`;
+      ? `This month's ${Math.round(b.includedSeconds / 60)} minutes are used up, and the subscription ends on ${day(b.periodEnd)}, so calls won't start again unless you renew it in Settings → Billing.`
+      : `This month's ${Math.round(b.includedSeconds / 60)} minutes are used up. Calls start again on ${day(b.periodEnd)}, when your subscription renews.`;
   }
   return null;
 }

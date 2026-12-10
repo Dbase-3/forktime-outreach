@@ -10,7 +10,8 @@ import { dataSchema, structuredResult } from "@outreach/core/agent-data";
 import { INLINE_KNOWLEDGE_CHARS, callOutcomes, type CallHistory, type CallSetup } from "@outreach/core/call-instructions";
 import { AFTER_CALL_LABELS, integrationName, needsConnection } from "@outreach/core/connections";
 import { CRMS, addDays, bookingCalendarOf, dateIn, describeSlots, whenLabel } from "@outreach/core/calendar";
-import { riskyDestination } from "@outreach/core/phone-risk";
+import { lineOf, riskyDestination } from "@outreach/core/phone-risk";
+import { bytesPerChar, callCost, type CallUsage } from "@outreach/core/call-cost";
 import { callNote, personOf } from "@outreach/core/crm";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { fill, fillKnown } from "@outreach/core/variables";
@@ -62,6 +63,12 @@ export interface RuntimeConfig extends CallSetup {
 }
 
 const Line = z.object({ who: z.enum(["agent", "caller", "action"]), text: z.string().min(1).max(4000), at: z.number().min(0).max(36000).optional() });
+const count = z.number().min(0).max(1e9);
+const Usage = z.object({
+  llm: z.object({ model: z.string().max(80), input: count, cachedInput: count, cacheWrite: count.optional(), output: count, requests: count }).optional(),
+  tts: z.object({ provider: z.string().max(40), chars: count }).optional(),
+  sttSeconds: count.optional(),
+});
 const Event = z.discriminatedUnion("type", [
   z.object({ type: z.literal("answered"), atMs: z.number().optional() }),
   z.object({ type: z.literal("line"), line: Line }),
@@ -80,6 +87,8 @@ const Event = z.discriminatedUnion("type", [
     messageLeft: z.boolean().optional(),
     /** They asked to be called back: after a length of time, or at a day and time (theirs). */
     callBack: z.object({ inMinutes: z.number().positive().max(60 * 24 * 60).optional(), at: z.string().max(40).optional() }).optional(),
+    /** What the call used (apps/platform-agent/src/usage.js): priced into `Call.cost`, team-only. */
+    usage: Usage.optional(),
   }),
 ]);
 export const EventsBody = z.object({ events: z.array(Event).min(1).max(200) });
@@ -539,7 +548,11 @@ export class VoiceService {
           after.lines.unshift({ who: "action", text: when ? `Asked to be called back: ${when} their time${call.campaignId ? "" : " (only campaign calls call back)"}` : "Asked to be called back (no time given)" });
         }
         await this.calls.updateOne({ _id: callId }, { $set: { live: false, outcome: e.outcome, summary: e.summary, endReason: e.endReason, durationSec: Math.round(e.durationSec), missing, messageLeft: Boolean(e.messageLeft), ...(callBackAt ? { callBackAt } : {}) }, ...(after.lines.length ? { $push: { transcript: { $each: after.lines } } } : {}) });
-        void this.finishRecording(callId, !["no_answer", "busy", "failed"].includes(e.endReason), e.durationSec).catch((err) => this.log.warn(`call ${String(callId)}: recording: ${err instanceof Error ? err.message : err}`));
+        // Priced once the recording's length is known (it's billed too).
+        void this.finishRecording(callId, !["no_answer", "busy", "failed"].includes(e.endReason), e.durationSec)
+          .catch((err) => this.log.warn(`call ${String(callId)}: recording: ${err instanceof Error ? err.message : err}`))
+          .then(() => this.priceCall(callId, e.usage, draft))
+          .catch((err) => this.log.warn(`call ${String(callId)}: cost: ${err instanceof Error ? err.message : err}`));
         this.log.log(`call ${String(callId)} ended: ${e.outcome} (${e.endReason}, ${Math.round(e.durationSec)} s)`);
         // A phone call: make sure the line is hung up (the agent does it first; this is the backstop).
         if (call.toNumber) void this.livekit.closeRoom(call.room || roomOf(String(callId))).catch(() => undefined);
@@ -552,6 +565,36 @@ export class VoiceService {
     this.live.emit(call.workspaceId, { type: "call", id: String(callId) });
     if (call.campaignId) this.live.emit(call.workspaceId, { type: "campaign", id: String(call.campaignId) });
     return { ok: true };
+  }
+
+  /** What the call cost us (core call-cost), stored on the call for the team. A call with no usage report is estimated. */
+  async priceCall(callId: Types.ObjectId, usage: CallUsage | undefined, draft: AgentDraft | undefined) {
+    const call = await this.calls.findById(callId, { durationSec: 1, direction: 1, toNumber: 1, fromNumber: 1, recording: 1, transcript: 1 }).lean();
+    if (!call) return;
+    const agentLines = ((call.transcript ?? []) as { who?: string; text?: string }[]).filter((l) => l.who === "agent").map((l) => l.text ?? "");
+    const spoken = agentLines.join(" ");
+    let voiceProvider: string | undefined;
+    try {
+      voiceProvider = draft?.agent?.voiceId ? voiceById(draft.agent.voiceId).provider : undefined;
+    } catch {
+      voiceProvider = undefined;
+    }
+    // The carrier charges by our number's country on a call in, by theirs on a call out: `toNumber` either way.
+    const line = call.toNumber ? lineOf(call.toNumber) : null;
+    const rec = call.recording as { durationSec?: number } | null | undefined;
+    const cost = callCost(
+      {
+        durationSec: call.durationSec ?? 0,
+        usage: usage ?? null,
+        phone: line ? { direction: call.direction === "inbound" ? "inbound" : "outbound", country: line.country, mobile: line.mobile ?? undefined } : null,
+        recordedSec: rec?.durationSec ?? 0,
+        agentChars: spoken.length,
+        agentTurns: agentLines.length,
+        voiceProvider,
+      },
+      { bytesPerChar: bytesPerChar(spoken.slice(0, 2000)) },
+    );
+    await this.calls.updateOne({ _id: callId }, { $set: { cost, ...(usage ? { usage } : {}) } });
   }
 
   /**

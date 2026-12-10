@@ -13,9 +13,13 @@ let stop: () => Promise<void>;
 beforeAll(async () => {
   process.env.AGENT_RUNTIME_KEY = KEY;
   process.env.LIVEKIT_URL = "";
+  process.env.MINTI_TEAM_EMAILS = "costs-team@example.com";
   ({ app, stop } = await startApp());
 });
-afterAll(() => stop());
+afterAll(async () => {
+  delete process.env.MINTI_TEAM_EMAILS;
+  await stop();
+});
 
 /** A request signed the way the agent signs it. */
 function signed(method: "GET" | "POST", path: string, body?: object, key = KEY) {
@@ -113,6 +117,33 @@ describe("the agent's door (/runtime)", () => {
     expect(call).toMatchObject({ outcome: "not_now", summary: "They're happy.", endReason: "agent_ended", durationSec: 42, test: true });
     expect(call.live).toBeUndefined();
     await signed("POST", path, { events: [{ type: "answered" }] }).req.expect(409);
+  });
+
+  it("prices the call from what it used, and never shows the cost to the workspace (owner 2026-12-11)", async () => {
+    const { agent, ws, callId } = await liveCall();
+    const usage = { llm: { model: "claude-haiku-4-5", input: 36_000, cachedInput: 0, cacheWrite: 0, output: 360, requests: 6 }, tts: { provider: "elevenlabs", chars: 800 }, sttSeconds: 60 };
+    await signed("POST", `/runtime/calls/${callId}/events`, { events: [{ type: "ended", outcome: "not_now", summary: "", endReason: "agent_ended", durationSec: 60, usage }] }).req.expect(200);
+    const calls: Model<unknown> = app.get(getModelToken("Call"));
+    type Stored = { cost?: { usd: number; estimated: boolean; parts: Record<string, number> }; usage?: unknown } | null;
+    let stored = null as Stored;
+    for (let i = 0; i < 50 && !stored?.cost; i++) {
+      stored = (await calls.findById(callId).select("+cost +usage").lean()) as Stored;
+      if (!stored?.cost) await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(stored?.usage).toEqual(usage);
+    // A browser test call: no phone leg, no recording. Haiku 4.5 uncached 0.036 + 0.0018, voice 0.032, listening 0.002, LiveKit 0.01.
+    expect(stored?.cost).toMatchObject({ estimated: false, parts: { model: 0.0378, voice: 0.032, listening: 0.002, agent: 0.01, phone: 0, recording: 0 } });
+    expect(stored?.cost?.usd).toBeCloseTo(0.0818, 4);
+    const shown = JSON.stringify((await agent.get(`${ws}/calls/${callId}`)).body);
+    expect(shown).not.toMatch(/"cost"|"usage"|perMinute|cachedInput/);
+    const listed = JSON.stringify((await agent.post(`${ws}/calls/query`).send({})).body);
+    expect(listed).not.toMatch(/"cost"|"usage"|perMinute/);
+    // Only the Minti team sees what calls cost.
+    expect((await agent.get("/team/costs")).status).toBe(403);
+    const team = await withWorkspace(app, "costs-team@example.com");
+    const costs = (await team.agent.get("/team/costs?days=7").expect(200)).body;
+    expect(costs.recent.find((r: { id: string }) => r.id === callId)).toMatchObject({ kind: "browser", voice: "elevenlabs", usd: 0.0818, perMinute: 0.0818, estimated: false });
+    expect(costs.byKind.find((k: { key: string }) => k.key === "browser").calls).toBeGreaterThan(0);
   });
 
   it("searches the knowledge the agent may use", async () => {

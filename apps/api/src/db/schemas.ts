@@ -427,10 +427,14 @@ export const CallSchema = new Schema(
     config: Mixed, // a test call's agent draft, as it was when the call started
     path: [String], // the workflow steps the call walked
     missing: [String], // required answers it didn't get
+    // What the call used and what it cost US (owner 2026-12-11; core call-cost): team-only, never sent to a workspace.
+    usage: { type: Mixed, select: false }, // the agent's report: model tokens, voice characters, seconds listened
+    cost: { type: Mixed, select: false }, // { usd, perMinute, parts, estimated, asOf }
   },
   opts,
 );
 CallSchema.index({ workspaceId: 1, startedAt: -1 });
+CallSchema.index({ "cost.asOf": 1, startedAt: -1 }, { sparse: true });
 CallSchema.index({ workspaceId: 1, contactId: 1, startedAt: -1 });
 CallSchema.index({ workspaceId: 1, agentId: 1, startedAt: -1 });
 CallSchema.index({ campaignId: 1, startedAt: -1 }, { sparse: true });

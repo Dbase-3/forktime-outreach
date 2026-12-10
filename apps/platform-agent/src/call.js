@@ -25,6 +25,7 @@ const { switchDescription } = require("./switch-language");
 const { wrapUp, callBackOf } = require("./wrapup");
 const { asksForPhoneNumber, isIncompletePhoneReply } = require("./phone-input");
 const { troubleLines } = require("./model-trouble");
+const { Usage } = require("./usage");
 
 /**
  * The conversation without tool calls that have no result yet, and without results whose call isn't there. The SDK
@@ -205,6 +206,8 @@ class PlatformCall {
     this.replyText = "";
     this.lineChecked = false;
     this.doNotCall = false;
+    /** What the call used of each paid service (tokens, voice characters, listening seconds): sent with `ended`. */
+    this.usage = new Usage();
     this.hangingUp = false;
     this.modelFailures = 0;
     /** Tool work still running (a booking, a CRM save): its lines are reported before the call's end. */
@@ -514,14 +517,15 @@ class PlatformCall {
     this.session.on(Events.UserStateChanged, (e) => this.onUserState(e.newState));
     this.session.on(Events.AgentStateChanged, (e) => this.onAgentState(e.newState));
     this.session.on(Events.FunctionToolsExecuted, () => this.runPending());
-    // Where each turn's time goes (PLATFORM_METRICS=1): end of their words → transcript → model → voice.
-    if (process.env.PLATFORM_METRICS) {
-      this.session.on(Events.MetricsCollected, ({ metrics: m }) => {
-        if (m.type === "eou_metrics") this.log.log(`[Metrics] turn end ${Math.round(m.endOfUtteranceDelayMs)} ms, transcript ${Math.round(m.transcriptionDelayMs)} ms`);
-        else if (m.type === "llm_metrics") this.log.log(`[Metrics] model first word ${Math.round(m.ttftMs)} ms, whole ${Math.round(m.durationMs)} ms, prompt ${m.promptTokens} (cached ${m.promptCachedTokens})`);
-        else if (m.type === "tts_metrics") this.log.log(`[Metrics] voice first audio ${Math.round(m.ttfbMs)} ms`);
-      });
-    }
+    // Every call counts what it used (its cost); PLATFORM_METRICS=1 also logs where each turn's time goes: end of
+    // their words → transcript → model → voice.
+    this.session.on(Events.MetricsCollected, ({ metrics: m }) => {
+      this.usage.add(m);
+      if (!process.env.PLATFORM_METRICS) return;
+      if (m.type === "eou_metrics") this.log.log(`[Metrics] turn end ${Math.round(m.endOfUtteranceDelayMs)} ms, transcript ${Math.round(m.transcriptionDelayMs)} ms`);
+      else if (m.type === "llm_metrics") this.log.log(`[Metrics] model first word ${Math.round(m.ttftMs)} ms, whole ${Math.round(m.durationMs)} ms, prompt ${m.promptTokens} (cached ${m.promptCachedTokens})`);
+      else if (m.type === "tts_metrics") this.log.log(`[Metrics] voice first audio ${Math.round(m.ttfbMs)} ms`);
+    });
     this.session.on(Events.Error, (e) => this.onSessionError(e));
     // We close the session only after finalize has started; any other close is the room or job going, or an error.
     this.session.on(Events.Close, (e) => this.finalize(this.closedReason(e.error ? "error" : "gone")));
@@ -613,6 +617,18 @@ class PlatformCall {
 
   secondsIn() {
     return this.startedAt ? Math.max(0, (Date.now() - this.startedAt) / 1000) : 0;
+  }
+
+  /** `{ usage }` for the `ended` event, or nothing when the call used nothing (it never got going). */
+  usageEvent() {
+    let voiceProvider = "";
+    try {
+      voiceProvider = voiceById(this.cfg.flow.agent.voiceId).provider || "";
+    } catch {
+      // an unknown voice: priced as the default
+    }
+    const usage = this.usage.toEvent({ model: VOICE.llm.model, voiceProvider });
+    return usage ? { usage } : {};
   }
 
   onItem(item) {
@@ -1027,7 +1043,7 @@ class PlatformCall {
       filed = { outcome: "no_answer", summary: "Their phone's call screening answered; the agent said who was calling, but they didn't pick up." };
     }
     filed = filed || { outcome: lines.some((l) => l.who === "caller") ? "other" : "no_answer", summary: "" };
-    const delivered = this.api.report({ type: "ended", outcome: filed.outcome, summary: filed.summary || "", endReason, durationSec: this.secondsIn(), ...(this.doNotCall ? { doNotCall: true } : {}), ...(this.messageLeft ? { messageLeft: true } : {}), ...(this.callBack && filed.outcome === "call_back_later" ? { callBack: this.callBack } : {}) });
+    const delivered = this.api.report({ type: "ended", outcome: filed.outcome, summary: filed.summary || "", endReason, durationSec: this.secondsIn(), ...(this.doNotCall ? { doNotCall: true } : {}), ...(this.messageLeft ? { messageLeft: true } : {}), ...(this.callBack && filed.outcome === "call_back_later" ? { callBack: this.callBack } : {}), ...this.usageEvent() });
     // The caller is let go at once; the end keeps being sent (up to a minute while the API restarts). The job's
     // shutdown callback waits on this same promise (finalize), so the process stays until it's delivered.
     if (this.session) await this.session.close().catch(() => undefined);

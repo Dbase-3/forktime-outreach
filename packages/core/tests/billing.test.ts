@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FREE_PLAN, callBlock, calendarMonth, currencyOf, currentPeriod, freeLimitBlock, freeTestSecondsLeft, goLiveBlock, stageOf, minutesAlertDue, minutesLeft, minutesOf, minutesState, money, subscribeBlock, type BillingInfo } from "../src/billing";
+import { FREE_PLAN, PLAN, PLANS, callBlock, planOf, calendarMonth, currencyOf, currentPeriod, freeLimitBlock, freeTestSecondsLeft, goLiveBlock, stageOf, minutesAlertDue, minutesLeft, minutesOf, minutesState, money, subscribeBlock, type BillingInfo } from "../src/billing";
 
 const base: BillingInfo = {
   required: true,
@@ -130,5 +130,26 @@ describe("minutesState", () => {
     expect(at(249)).toBe("low"); // 1 left
     expect(at(249.5)).toBe("out"); // 30 s left: no whole minute
     expect(at(300)).toBe("out");
+  });
+});
+
+describe("every plan's limits in one place (owner 2026-12-11)", () => {
+  it("free and ended workspaces get the free plan, paying and uncharged ones the Minti plan", () => {
+    expect(planOf({ required: true, active: false, stage: "free" }).id).toBe("free");
+    expect(planOf({ required: true, active: false, stage: "ended" }).id).toBe("free");
+    expect(planOf({ required: true, active: true }).id).toBe("minti");
+    expect(planOf({ required: false, active: true }).id).toBe("minti");
+  });
+
+  it("the old names read the same table", () => {
+    expect(PLAN).toBe(PLANS.minti);
+    expect(FREE_PLAN).toEqual({ agents: PLANS.free.agents, testMinutes: PLANS.free.testMinutes, aiUses: PLANS.free.aiUses });
+    expect(PLANS.free.goLive).toBe(false);
+    expect(PLANS.minti.goLive).toBe(true);
+  });
+
+  it("the minutes-used-up message says the period's own minutes", () => {
+    const b = { required: true, active: true, status: "active", stage: "active", usedSeconds: 400 * 60, includedSeconds: 400 * 60, cancelAtPeriodEnd: false, periodEnd: "2027-01-02T00:00:00Z" } as unknown as Parameters<typeof callBlock>[0];
+    expect(callBlock(b)).toMatch(/^This month's 400 minutes are used up/);
   });
 });

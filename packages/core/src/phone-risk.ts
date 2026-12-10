@@ -18,3 +18,12 @@ export function riskyDestination(e164: string): string | null {
   if (type && RISKY_TYPES.has(type)) return "Minti doesn't call premium-rate or shared-cost numbers.";
   return null;
 }
+
+/** The country and whether it's a mobile (for what the carrier charges: core call-cost). Unknown parts are null. */
+export function lineOf(e164: string | null | undefined): { country: string | null; mobile: boolean | null } {
+  const parsed = e164 ? parsePhoneNumberFromString(e164) : undefined;
+  if (!parsed) return { country: null, mobile: null };
+  const type = parsed.getType();
+  // NANP numbers are "FIXED_LINE_OR_MOBILE" and cost the same either way.
+  return { country: parsed.country ?? null, mobile: type === "MOBILE" ? true : type === "FIXED_LINE" ? false : null };
+}

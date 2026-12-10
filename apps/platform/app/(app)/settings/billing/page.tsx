@@ -2,12 +2,12 @@
 
 import { Suspense } from "react";
 import { BillingPanel } from "@/components/billing";
-import { PageHeader } from "@/components/ui";
+import { SettingsTitle } from "@/components/settings/settings-ui";
 
 export default function BillingPage() {
   return (
-    <div className="max-w-2xl">
-      <PageHeader title="Billing" subtitle="Your Minti subscription, minutes and numbers." />
+    <div>
+      <SettingsTitle />
       <Suspense fallback={<div className="skeleton h-56 w-full rounded-xl" />}>
         <BillingPanel />
       </Suspense>

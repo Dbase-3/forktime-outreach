@@ -1,5 +1,5 @@
-import { FormSkeleton } from "@/components/skeleton";
+import { SettingsCardsSkeleton } from "@/components/skeleton";
 
 export default function Loading() {
-  return <FormSkeleton />;
+  return <SettingsCardsSkeleton />;
 }

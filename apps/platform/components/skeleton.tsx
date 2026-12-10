@@ -134,23 +134,47 @@ export function EditorSkeleton() {
   );
 }
 
-export function FormSkeleton() {
+/** A settings page's cards (inside the settings layout, which already shows the title and menu). */
+export function SettingsCardsSkeleton() {
   return (
-    <div className="max-w-4xl">
-      <Header action={false} />
-      <div className="space-y-4">
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="card grid gap-6 p-5 md:grid-cols-[240px_1fr]">
-            <div className="space-y-2">
-              <Skeleton className="h-4 w-28" />
-              <Skeleton className="h-3 w-44" />
-            </div>
-            <div className="space-y-3">
-              <Skeleton className="h-9 w-full rounded-lg" />
-              <Skeleton className="h-9 w-2/3 rounded-lg" />
-            </div>
+    <div className="space-y-5">
+      <div className="space-y-2">
+        <Skeleton className="h-5 w-32" />
+        <Skeleton className="h-3.5 w-64" />
+      </div>
+      {[0, 1].map((i) => (
+        <div key={i} className="card overflow-hidden">
+          <div className="space-y-2 border-b border-line px-5 py-3.5">
+            <Skeleton className="h-4 w-28" />
+            <Skeleton className="h-3 w-56" />
           </div>
-        ))}
+          {[0, 1].map((j) => (
+            <div key={j} className="grid gap-3 border-b border-line px-5 py-4 last:border-0 sm:grid-cols-[1fr_300px] sm:items-center">
+              <div className="space-y-2">
+                <Skeleton className="h-3.5 w-32" />
+                <Skeleton className="h-3 w-48" />
+              </div>
+              <Skeleton className="h-9 w-full rounded-lg" />
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Settings before the app has loaded: the title, the menu and the cards. */
+export function SettingsSkeleton() {
+  return (
+    <div className="max-w-5xl">
+      <Header action={false} />
+      <div className="grid gap-5 md:grid-cols-[188px_minmax(0,1fr)] md:gap-10">
+        <div className="hidden space-y-2 md:block">
+          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-7 w-full rounded-md" />)}
+        </div>
+        <div className="max-w-3xl">
+          <SettingsCardsSkeleton />
+        </div>
       </div>
     </div>
   );
@@ -219,6 +243,6 @@ export function SkeletonFor({ pathname }: { pathname: string }) {
   if (/^\/(agents|campaigns|integrations)/.test(pathname)) return <CardsSkeleton />;
   if (pathname.startsWith("/knowledge")) return <ListSkeleton />;
   if (pathname.startsWith("/numbers")) return <ListSkeleton filters={false} />;
-  if (pathname.startsWith("/settings")) return <FormSkeleton />;
+  if (pathname.startsWith("/settings")) return <SettingsSkeleton />;
   return <ListSkeleton />;
 }

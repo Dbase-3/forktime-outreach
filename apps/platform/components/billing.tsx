@@ -419,7 +419,7 @@ export function BillingPanel() {
           <div>
             <div className="metric-label">Plan</div>
             <div className="mt-1 text-base font-medium">
-              Minti · {money(PLAN.monthly, info.currency)} a month
+              {stageOf(info) === "free" ? `Free plan · upgrade for ${money(PLAN.monthly, info.currency)} a month` : `Minti · ${money(PLAN.monthly, info.currency)} a month`}
             </div>
           </div>
           <Badge tone={status.tone} dot>{status.label}</Badge>

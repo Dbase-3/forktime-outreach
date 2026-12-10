@@ -1,0 +1,49 @@
+// Prompt caching for the call model (owner 2026-12-11: "fix the caching"). The LiveKit Anthropic plugin 1.9.2 sends
+// no cache markers, so every reply paid full price for the whole prompt (about half a browser call's cost). The
+// plugin takes a ready-made client (`client`), so we give it one whose messages.create marks where the instructions
+// stop being the same from turn to turn (core `splitForCache`: before "# This call"). Anthropic caches the tools and
+// that part for 5 minutes; later replies read it at a tenth of the price, and usually start sooner.
+// Haiku 4.5 only caches a prefix of 4,096 tokens or more: a small agent's prompt isn't cached, and costs nothing extra.
+
+const path = require("path");
+const { splitForCache } = require("@outreach/core/call-instructions");
+
+/** The Anthropic SDK the plugin itself uses (not a dependency of ours, so the versions can't drift apart). */
+function sdk() {
+  const plugin = path.dirname(require.resolve("@livekit/agents-plugin-anthropic"));
+  const mod = require(require.resolve("@anthropic-ai/sdk", { paths: [plugin] }));
+  return mod.default || mod.Anthropic || mod;
+}
+
+/** The request with the unchanging part of the instructions marked for caching (unchanged when there's no such part). */
+function withCache(params) {
+  if (!params || !params.system) return params;
+  const blocks = typeof params.system === "string" ? [{ type: "text", text: params.system }] : params.system;
+  if (!Array.isArray(blocks)) return params;
+  const system = [];
+  let marked = false;
+  for (const b of blocks) {
+    if (!marked && b && b.type === "text" && typeof b.text === "string") {
+      const [same, changes] = splitForCache(b.text);
+      if (same) {
+        system.push({ type: "text", text: same, cache_control: { type: "ephemeral" } });
+        if (changes) system.push({ type: "text", text: changes });
+        marked = true;
+        continue;
+      }
+    }
+    system.push(b);
+  }
+  return marked ? { ...params, system } : params;
+}
+
+/** An Anthropic client for the plugin (`new anthropic.LLM({ client })`) that caches the instructions. */
+function cachingClient({ apiKey, maxRetries = 0 }) {
+  const Anthropic = sdk();
+  const client = new Anthropic({ apiKey, maxRetries });
+  const create = client.messages.create.bind(client.messages);
+  client.messages.create = (params, options) => create(withCache(params), options);
+  return client;
+}
+
+module.exports = { withCache, cachingClient };

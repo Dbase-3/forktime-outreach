@@ -15,6 +15,18 @@ const { nextStep, lookahead, askedInReply, answerFormat } = core("workflow-run")
 const { dataSchema } = core("agent-data");
 const { flowIn, languagesOf, linesOf } = core("translate");
 const { switchDescription } = require("../src/switch-language");
+// Requests go out as on real calls: the instructions' unchanging part marked for caching (src/llm-cache.js).
+const { withCache } = require("../src/llm-cache");
+const USAGE = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, requests: 0 };
+const count = (r) => {
+  const u = r.usage || {};
+  USAGE.input += u.input_tokens || 0;
+  USAGE.cacheWrite += u.cache_creation_input_tokens || 0;
+  USAGE.cacheRead += u.cache_read_input_tokens || 0;
+  USAGE.output += u.output_tokens || 0;
+  USAGE.requests++;
+  return r;
+};
 
 const env = Object.fromEntries(fs.readFileSync(`${ROOT}/apps/platform-agent/.env`, "utf8").split("\n").filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).replace(/^"|"$/g, "")]));
 const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY_EVAL });
@@ -67,7 +79,7 @@ async function withNoteRound(c, messages, r) {
   const result = `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then ask: "${pos.next.question}" Save the answer with note, field "${pos.next.step.field}" (${answerFormat(pos.next.step)}). ${knownDetailsCheck(values)}`.trim();
   const uses = r.content.filter((b) => b.type === "tool_use");
   const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "note" ? result : "ok" })) }];
-  const r2 = await client.messages.create({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow), messages: more });
+  const r2 = count(await client.messages.create(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow), messages: more })));
   return { ...r2, content: [...r.content, ...r2.content] };
 }
 const tools = (flow) => [
@@ -338,7 +350,7 @@ const CASES = [
     const messages = c.convo.map(([w, t]) => ({ role: w === "a" || w === "tool" ? "assistant" : w === "result" ? "user" : "user", content: w === "tool" ? [{ type: "tool_use", id: t.id, name: t.name, input: t.input }] : w === "result" ? [{ type: "tool_result", tool_use_id: t.id, content: t.text }] : t }));
     const out = [];
     for (let i = 0; i < RUNS; i++) {
-      const r = await withNoteRound(c, messages, await client.messages.create({ model: MODEL, max_tokens: 300, system, tools: tools(c.flow), messages }));
+      const r = await withNoteRound(c, messages, count(await client.messages.create(withCache({ model: MODEL, max_tokens: 300, system, tools: tools(c.flow), messages }))));
       const v = c.pass(r);
       total++; if (v.startsWith("FAIL")) fails++;
       out.push(v + (v.startsWith("FAIL") ? ` | said: "${text(r).slice(0, 90)}" notes=${JSON.stringify(notes(r))}` : ""));
@@ -346,4 +358,7 @@ const CASES = [
     console.log(`\n${c.name}`); out.forEach((o) => console.log(`   ${o}`));
   }
   console.log(`\n${label} FAILS: ${fails}/${total}`);
+  // Haiku 4.5: input $1, cache write $1.25, cache read $0.10, output $5 per million tokens.
+  const cost = (USAGE.input * 1 + USAGE.cacheWrite * 1.25 + USAGE.cacheRead * 0.1 + USAGE.output * 5) / 1e6;
+  console.log(`Model use: ${USAGE.requests} requests, input ${USAGE.input}, cache written ${USAGE.cacheWrite}, cache read ${USAGE.cacheRead}, output ${USAGE.output} tokens: $${cost.toFixed(3)}`);
 })();

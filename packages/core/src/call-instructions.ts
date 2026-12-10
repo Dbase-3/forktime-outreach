@@ -281,6 +281,18 @@ export function comingDays(timeZone: string, now = new Date(), count = 14): stri
  * the nine bad turns 3 times each (apps/api/scripts/turn-replay.cjs): 25 of 27 replies failed before, 6 after
  * (with the template describing its designer call). The receptionist case is the call-back rule's "isn't there".
  */
+/**
+ * Where the part of the instructions that changes during a call begins (the call's clock and values, Right now).
+ * Everything before it is the same on every turn, so the agent caches it (apps/platform-agent/src/llm-cache.js).
+ */
+export const CHANGES_FROM = "# This call";
+
+/** The instructions split where they start changing: [same all call, changes each turn]. No marker = all of it changes. */
+export function splitForCache(text: string): [string, string] {
+  const i = text.lastIndexOf(`\n\n${CHANGES_FROM}\n`);
+  return i < 0 ? ["", text] : [text.slice(0, i), text.slice(i + 2)];
+}
+
 export function callInstructions(setup: CallSetup, position: Position, ahead?: Ahead | null, now = new Date()): string {
   const { flow, values, schema } = setup;
   const persona = fill(flow.prompt, values).trim();
@@ -294,6 +306,8 @@ export function callInstructions(setup: CallSetup, position: Position, ahead?: A
     ? setup.knowledge.inline.map((d) => `<document name="${d.name}">\n${d.text}\n</document>`).join("\n")
     : "";
 
+  // Everything the same for the whole call first, what changes turn by turn last (owner 2026-12-11, prompt
+  // caching): the agent caches up to CHANGES_FROM, so the time, the call's values and Right now come after it.
   return [
     persona,
     `# On the phone
@@ -305,13 +319,6 @@ You are speaking on a live phone call as ${values.agent}, the AI assistant for $
 - Never promise anything after this call that no tool or instruction arranges: no emails, texts, information sent, follow-ups or anyone getting in touch, also when they turn you down. Everything said on this call is saved for the team, so "I'll note that" is true, but "they'll get back to you" is not. The one thing you can arrange is a call back at a time that suits them (see below). Never say something is booked, saved or sent unless a tool result told you it was.
 - Answer what they ask honestly, even when it's awkward ("Is this a sales call?" Yes, it is), then carry on.
 - ${callBackRule(setup.callBackBy === "campaign" ? "campaign" : "team")}`,
-    `# This call
-- ${setup.direction === "inbound" ? "They called you." : "You called them."}
-- Business: ${setup.business}
-- ${comingDays(validZone(setup.zone) || validZone(setup.flow.timezone) || "UTC", now)}
-  Work out any day they name ("next Monday", "this Friday") from this list, never in your head.
-- ${timeNow(setup.theirZone || setup.zone || setup.flow.timezone || "UTC", now)}
-${facts}${setup.test ? "\n- This is a test call by the business owner. Act exactly as on a real call." : ""}`,
     historySection(setup.history),
     `# The workflow
 The call follows a workflow that the system runs. You never pick the next step yourself.
@@ -328,9 +335,7 @@ The call follows a workflow that the system runs. You never pick the next step y
       listen.length
         ? `\n- Also listen for these, and note them whenever they come up:\n${listen.map((f) => `  - ${f.key}: ${f.description || f.label}`).join("\n")}`
         : ""
-    }
-
-Right now: ${rightNow(setup, position)}${known}${ahead ? `\n${describeAhead(ahead, knownChecks(values))}` : ""}${askedBefore(setup.history, position, ahead)}`,
+    }`,
     setup.calendar
       ? `# Booking
 You can book into ${setup.calendar.name}. check_times gives the free times; book_time books one.
@@ -340,6 +345,14 @@ You can book into ${setup.calendar.name}. check_times gives the free times; book
 - To check, move or cancel a booking they already have: find_booking, then move_booking (to a time from check_times) or cancel_booking. Repeat the day and time back before changing anything.`
       : "",
     knowledge ? `# What you know\nAnswer questions from these documents only.\n${knowledge}` : setup.knowledge.searchable ? "# What you know\nFor questions about the business, call search_knowledge first and answer from what it returns." : "",
+    `${CHANGES_FROM}
+- ${setup.direction === "inbound" ? "They called you." : "You called them."}
+- Business: ${setup.business}
+- ${comingDays(validZone(setup.zone) || validZone(setup.flow.timezone) || "UTC", now)}
+  Work out any day they name ("next Monday", "this Friday") from this list, never in your head.
+- ${timeNow(setup.theirZone || setup.zone || setup.flow.timezone || "UTC", now)}
+${facts}${setup.test ? "\n- This is a test call by the business owner. Act exactly as on a real call." : ""}`,
+    `Right now: ${rightNow(setup, position)}${known}${ahead ? `\n${describeAhead(ahead, knownChecks(values))}` : ""}${askedBefore(setup.history, position, ahead)}`,
   ]
     .filter(Boolean)
     .join("\n\n");

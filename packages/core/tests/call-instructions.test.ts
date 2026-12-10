@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CALL_BACK_RULE, callBackRule, callInstructions, callOutcomes, historySection, noteValue, type CallSetup } from "../src/call-instructions";
+import { CALL_BACK_RULE, callBackRule, callInstructions, callOutcomes, historySection, noteValue, splitForCache, CHANGES_FROM, type CallSetup } from "../src/call-instructions";
 import { dataSchema } from "../src/agent-data";
 import { nextStep } from "../src/workflow-run";
 import type { Flow, Step } from "../src/types";
@@ -134,5 +134,25 @@ describe("earlier calls with them", () => {
     expect(historySection({ callNumber: 1, lastCall: null, calls: [], known: [], purpose: "New lead from the website" })).toBe("# Earlier calls with them\n- You haven't spoken with them before.\n- The purpose of this call: New lead from the website");
     expect(historySection({ callNumber: 1, lastCall: null, calls: [], known: [], purpose: "" })).toBe("");
     expect(historySection(null)).toBe("");
+  });
+});
+
+describe("the instructions are laid out for prompt caching (owner 2026-12-11)", () => {
+  it("everything before 'This call' is the same from turn to turn: the clock, saved answers and Right now come after it", () => {
+    const first = callInstructions(setup(), nextStep(steps, { first_name: "Sam" }), null, new Date("2026-11-26T06:00:00Z"));
+    const later = callInstructions(setup({ values: { ...setup().values, party: "4" } }), nextStep(steps, { first_name: "Sam", party: "4" }), null, new Date("2026-11-26T06:07:00Z"));
+    const [same1, changes1] = splitForCache(first);
+    const [same2, changes2] = splitForCache(later);
+    expect(same1).toBe(same2);
+    expect(same1).toContain("# What you know");
+    expect(same1).not.toMatch(/Right now:|It's now|party/);
+    expect(changes1.startsWith(CHANGES_FROM)).toBe(true);
+    expect(changes1).toMatch(/Right now: Ask: "How many people, Sam\?"/);
+    expect(changes1).not.toBe(changes2);
+    expect(`${same1}\n\n${changes1}`).toBe(first);
+  });
+
+  it("text without the marker is all treated as changing", () => {
+    expect(splitForCache("just words")).toEqual(["", "just words"]);
   });
 });

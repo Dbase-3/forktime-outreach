@@ -26,6 +26,7 @@ const { wrapUp, callBackOf } = require("./wrapup");
 const { asksForPhoneNumber, isIncompletePhoneReply } = require("./phone-input");
 const { troubleLines } = require("./model-trouble");
 const { Usage } = require("./usage");
+const { cachingClient } = require("./llm-cache");
 
 /**
  * The conversation without tool calls that have no result yet, and without results whose call isn't there. The SDK
@@ -471,7 +472,8 @@ class PlatformCall {
     const { cfg } = this;
     // All its languages (it may switch), plus English (numbers, emails and names come in English).
     const hints = [...new Set(languagesOf(cfg.flow).flatMap((l) => listenFor(l)))];
-    this.llm = new anthropic.LLM({ ...VOICE.llm, apiKey: env.anthropicKey() });
+    // The instructions' unchanging part is cached (llm-cache.js); the side checks are short and aren't.
+    this.llm = new anthropic.LLM({ ...VOICE.llm, apiKey: env.anthropicKey(), client: cachingClient({ apiKey: env.anthropicKey() }) });
     this.sideLlm = new anthropic.LLM({ ...VOICE.llm, apiKey: env.anthropicKey() });
     // Turn detection as on Forktime: LiveKit's text model, on Soniox's words (0.15: an unsure ending waits the longer
     // delay). Its files are baked into the image (the build fails without them); if the plugin won't load, Soniox's own

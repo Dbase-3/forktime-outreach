@@ -1,6 +1,6 @@
 // Minutes emails (owner 2026-12-02): after every phone call that used minutes, the workspace's owners and admins
 // get one email at 80% of the month's minutes and one when they're used up (calls and campaigns then wait for
-// the renewal; there are no top-ups). Which one is due is `minutesAlertDue` in core; the workspace records what
+// the renewal or bought minutes). Which one is due is `minutesAlertDue` in core; the workspace records what
 // went this period (`billing.minutesAlert`), claimed atomically so two calls ending together send it once.
 // Provided by VoiceModule (it listens to VoiceService's ended calls; BillingModule can't import VoiceModule).
 
@@ -36,6 +36,9 @@ export class MinutesAlerts implements OnModuleInit {
     const call = await this.calls.findById(callId, { workspaceId: 1, toNumber: 1, fromNumber: 1, durationSec: 1 }).lean();
     // Only phone calls use minutes (browser test calls have no number on either side).
     if (!call || !(call.toNumber || call.fromNumber) || !call.durationSec) return null;
+    // Bought minutes first (owner 2026-12-11): take what went past the plan's, top up if it's on and running low.
+    await this.billing.settleTopups(call.workspaceId);
+    await this.billing.maybeRecharge(call.workspaceId);
     return this.check(call.workspaceId);
   }
 

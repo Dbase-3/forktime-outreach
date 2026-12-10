@@ -1,6 +1,6 @@
 // The Minti subscription (owner 2026-12-02): one plan, 200 a month (the same number in US, Australian
 // or Canadian dollars), 250 call minutes a month, one phone number included, each extra number 10 a
-// month. No top-ups: when the minutes are used up, phone calls wait for the next month.
+// month. Extra minutes come in packs (top-ups, owner 2026-12-11), used once the month's minutes are gone.
 // Pure: the API decides with these, the web app shows them.
 
 // Every plan's limits in one place (owner 2026-12-11, before top-ups and AppSumo tiers): a new plan is one row in
@@ -35,6 +35,29 @@ export const PLANS: Record<PlanId, PlanLimits> = {
 
 /** The paid plan, as the screens and Stripe know it. */
 export const PLAN = PLANS.minti as PlanLimits & { monthly: number; extraNumberMonthly: number };
+
+/**
+ * Minute packs (owner 2026-12-11: "go with your top-up prices"): Dialora sells top-ups at $0.15 a minute; ours start
+ * there and get cheaper on bigger packs. Always in US dollars (owner: "we lock minutes in USD"): Stripe shows and
+ * charges each customer in their own currency at the day's rate and we receive the dollars (Checkout's Adaptive
+ * Pricing; auto top-up charges dollars and their bank converts). The same number in AUD lost money on Australian
+ * mobiles (A$100 ≈ US$65 for 770 minutes). Bought minutes never expire and are used once the plan's are gone.
+ */
+export const PACK_CURRENCY = "usd" as const;
+export const MINUTE_PACKS = [
+  { id: "p20", price: 20, minutes: 140 },
+  { id: "p50", price: 50, minutes: 360 },
+  { id: "p100", price: 100, minutes: 770 },
+] as const;
+export type PackId = (typeof MINUTE_PACKS)[number]["id"];
+export const packOf = (id: string | null | undefined) => MINUTE_PACKS.find((p) => p.id === id) ?? null;
+/** "$0.14" a minute, for the pack picker. */
+export const packPerMinute = (p: { price: number; minutes: number }) => Math.round((p.price / p.minutes) * 1000) / 1000;
+
+/** Auto top-up buys the chosen pack when fewer than this many minutes are left (10% of the plan's 250)… */
+export const AUTO_RECHARGE_BELOW_MINUTES = 25;
+/** …at most this many times a day, so a stuck loop can't keep charging a card. */
+export const AUTO_RECHARGES_PER_DAY = 3;
 
 /** Stripe lookup keys of the two prices (made by apps/api/scripts/stripe-setup.mjs). */
 // The prices' ids in Stripe, from when Minti was called Lisna: live subscriptions carry them, nobody sees them.
@@ -90,6 +113,12 @@ export interface BillingInfo {
   stage?: BillingStage;
   /** What's used of the free allowance (free and ended workspaces only). */
   free?: FreeUsage | null;
+  /** Bought minutes not used yet, in seconds (top-ups; used after the month's plan minutes). */
+  topupSeconds?: number;
+  /** Auto top-up: the pack bought when minutes run low, or null when it's off. */
+  autoRecharge?: PackId | null;
+  /** The last auto top-up the card refused (it was turned off then), to show why. */
+  autoRechargeFailed?: { at: string; message: string } | null;
 }
 
 export type BillingStage = "unlimited" | "free" | "active" | "ended";
@@ -151,8 +180,15 @@ export function freeTestSecondsLeft(b: Pick<BillingInfo, "required" | "active"> 
 export const NUMBERS_GRACE_DAYS = 7;
 
 export const minutesOf = (seconds: number) => Math.ceil(Math.max(0, seconds) / 60);
-/** Whole minutes left this period (0 once used up). */
-export const minutesLeft = (b: Pick<BillingInfo, "usedSeconds" | "includedSeconds">) => Math.max(0, Math.floor((b.includedSeconds - b.usedSeconds) / 60));
+/** Seconds of calls left: what's left of this period's plan minutes, plus bought minutes. */
+export const secondsLeft = (b: Pick<BillingInfo, "usedSeconds" | "includedSeconds" | "topupSeconds">) => Math.max(0, b.includedSeconds - b.usedSeconds) + Math.max(0, b.topupSeconds ?? 0);
+/** Whole minutes left (0 once used up): the plan's this period plus bought ones. */
+export const minutesLeft = (b: Pick<BillingInfo, "usedSeconds" | "includedSeconds" | "topupSeconds">) => Math.floor(secondsLeft(b) / 60);
+/** Bought minutes taken by a period's calls past its plan minutes (what top-ups pay for). */
+export const overflowSeconds = (usedSeconds: number, includedSeconds: number) => Math.max(0, Math.round(usedSeconds - includedSeconds));
+/** Auto top-up should buy its pack now: it's on and fewer than AUTO_RECHARGE_BELOW_MINUTES are left. */
+export const autoRechargeDue = (b: Pick<BillingInfo, "required" | "active" | "usedSeconds" | "includedSeconds" | "topupSeconds" | "autoRecharge">) =>
+  Boolean(b.required && b.active && packOf(b.autoRecharge) && secondsLeft(b) < AUTO_RECHARGE_BELOW_MINUTES * 60);
 
 export type MinutesAlert = "low" | "out";
 /** Share of the month's minutes used when the "running low" email goes. */
@@ -162,9 +198,10 @@ export const MINUTES_ALERT_AT = 0.8;
  * Which minutes email is due now (owner 2026-12-02): "low" from 80% used, "out" once used up (when calls stop,
  * as `callBlock`), each at most once a period, and never "low" after "out". `sent` = what this period already got.
  */
-export function minutesAlertDue(b: Pick<BillingInfo, "required" | "active" | "usedSeconds" | "includedSeconds" | "periodStart">, sent: { periodStart: string; level: MinutesAlert } | null): MinutesAlert | null {
+export function minutesAlertDue(b: Pick<BillingInfo, "required" | "active" | "usedSeconds" | "includedSeconds" | "periodStart" | "topupSeconds">, sent: { periodStart: string; level: MinutesAlert } | null): MinutesAlert | null {
   if (!b.required || !b.active) return null;
-  const level: MinutesAlert | null = b.usedSeconds >= b.includedSeconds ? "out" : b.usedSeconds >= b.includedSeconds * MINUTES_ALERT_AT ? "low" : null;
+  const left = secondsLeft(b);
+  const level: MinutesAlert | null = left <= 0 ? "out" : left <= b.includedSeconds - b.includedSeconds * MINUTES_ALERT_AT ? "low" : null;
   if (!level || !sent || sent.periodStart !== b.periodStart) return level;
   return sent.level === "low" && level === "out" ? "out" : null;
 }
@@ -174,8 +211,8 @@ export function minutesAlertDue(b: Pick<BillingInfo, "required" | "active" | "us
  * or less left: time to watch), or used up (phone calls wait for the renewal).
  */
 export type MinutesState = "plenty" | "low" | "out";
-export function minutesState(b: Pick<BillingInfo, "usedSeconds" | "includedSeconds">): MinutesState {
-  const left = b.includedSeconds - b.usedSeconds;
+export function minutesState(b: Pick<BillingInfo, "usedSeconds" | "includedSeconds" | "topupSeconds">): MinutesState {
+  const left = secondsLeft(b);
   if (left < 60) return "out";
   return left <= b.includedSeconds / 4 ? "low" : "plenty";
 }
@@ -190,15 +227,15 @@ export function subscribeBlock(b: BillingInfo): string | null {
     : "You need a Minti subscription for this. Subscribe in Settings → Billing.";
 }
 
-/** Why a phone call can't be made right now (not subscribed, or this month's minutes are used up), or null. */
+/** Why a phone call can't be made right now (not subscribed, or this month's minutes and bought ones are used up), or null. */
 export function callBlock(b: BillingInfo): string | null {
   const sub = subscribeBlock(b);
   if (sub) return sub;
-  if (b.required && b.usedSeconds >= b.includedSeconds) {
+  if (b.required && secondsLeft(b) <= 0) {
     // A cancelled subscription doesn't renew (review 2026-12-02: it said it would).
     return b.cancelAtPeriodEnd
-      ? `This month's ${Math.round(b.includedSeconds / 60)} minutes are used up, and the subscription ends on ${day(b.periodEnd)}, so calls won't start again unless you renew it in Settings → Billing.`
-      : `This month's ${Math.round(b.includedSeconds / 60)} minutes are used up. Calls start again on ${day(b.periodEnd)}, when your subscription renews.`;
+      ? `This month's ${Math.round(b.includedSeconds / 60)} minutes are used up, and the subscription ends on ${day(b.periodEnd)}, so calls won't start again unless you renew it in Settings → Plan and usage.`
+      : `This month's ${Math.round(b.includedSeconds / 60)} minutes are used up. Buy more minutes in Settings → Plan and usage, or calls start again on ${day(b.periodEnd)}, when your subscription renews.`;
   }
   return null;
 }

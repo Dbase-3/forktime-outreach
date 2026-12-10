@@ -19,18 +19,40 @@ let workspaces: Model<Record<string, unknown>>, calls: Model<Record<string, unkn
 const real = new Stripe("sk_test_not_a_real_key");
 const made: { sessions: Record<string, unknown>[]; customers: number; open: string[]; expired: string[] } = { sessions: [], customers: 0, open: [], expired: [] };
 const subs = new Map<string, unknown>();
+/** Customers with a card on file, ones whose card is refused, and the off-session charges made. */
+const cards = new Set<string>();
+const declined = new Set<string>();
+const charges: Record<string, unknown>[] = [];
 const now = Math.floor(Date.now() / 1000);
 
 const fakeStripe = {
   webhooks: real.webhooks,
   prices: { list: async () => ({ data: [{ id: "price_plan", lookup_key: "lisna_monthly" }, { id: "price_extra", lookup_key: "lisna_extra_number" }] }) },
-  customers: { create: async (o: { metadata: { workspaceId: string } }) => (made.customers++, { id: `cus_${o.metadata.workspaceId}` }) },
+  customers: { create: async (o: { metadata: { workspaceId: string } }) => (made.customers++, { id: `cus_${o.metadata.workspaceId}` }), retrieve: async (id: string) => ({ id, invoice_settings: { default_payment_method: null } }) },
   checkout: {
     sessions: {
-      create: async (o: Record<string, unknown>) => (made.sessions.push(o), { id: "cs_test_1", url: "https://checkout.stripe.test/cs_test_1" }),
-      retrieve: async (id: string) => ({ id, client_reference_id: made.sessions.at(-1)?.client_reference_id, subscription: "sub_1" }),
+      create: async (o: Record<string, unknown>) => {
+        made.sessions.push(o);
+        if (o.mode === "payment") return { id: `cs_min_${made.sessions.length}`, url: `https://checkout.stripe.test/cs_min_${made.sessions.length}` };
+        return { id: "cs_test_1", url: "https://checkout.stripe.test/cs_test_1" };
+      },
+      retrieve: async (id: string) => {
+        if (id.startsWith("cs_min_")) {
+          const o = made.sessions[Number(id.slice(7)) - 1] as { client_reference_id: string; metadata: Record<string, string> };
+          return { id, mode: "payment", payment_status: "paid", client_reference_id: o.client_reference_id, metadata: o.metadata, payment_intent: `pi_${id}` };
+        }
+        return { id, client_reference_id: made.sessions.at(-1)?.client_reference_id, subscription: "sub_1" };
+      },
       list: async () => ({ data: made.open.map((id) => ({ id })) }),
       expire: async (id: string) => void (made.expired.push(id), (made.open = made.open.filter((x) => x !== id))),
+    },
+  },
+  paymentMethods: { list: async (o: { customer: string }) => ({ data: cards.has(o.customer) ? [{ id: `pm_${o.customer}` }] : [] }) },
+  paymentIntents: {
+    create: async (o: Record<string, unknown>, opts: { idempotencyKey: string }) => {
+      charges.push({ ...o, key: opts.idempotencyKey });
+      if (declined.has(o.customer as string)) throw Object.assign(new Error("Your card was declined."), { statusCode: 402, type: "StripeCardError" });
+      return { id: `pi_auto_${charges.length}`, status: "succeeded" };
     },
   },
   subscriptions: { retrieve: async (id: string) => subs.get(id), list: async (o: { customer: string }) => ({ data: [...subs.values()].filter((x) => (x as { customer: string }).customer === o.customer) }) },
@@ -170,7 +192,7 @@ describe("subscriptions (owner 2026-12-02: one plan, 200 a month, 250 minutes)",
     await calls.create({ ...base, toNumber: "+61400000003", fromNumber: "+14375633151", durationSec: 61 });
     const res = await agent.post(`${ws}/agents/${String(new Types.ObjectId())}/phone-call`).send({ to: "+61400000001" });
     expect(res.status).toBe(402);
-    expect(res.body.error.message).toMatch(/This month's 250 minutes are used up\. Calls start again on/);
+    expect(res.body.error.message).toMatch(/This month's 250 minutes are used up\. Buy more minutes in Settings → Plan and usage, or calls start again on/);
     // A browser test call needs a subscription, not minutes: it gets past billing (and then finds no agent).
     expect((await agent.post(`${ws}/agents/${String(new Types.ObjectId())}/test-call`).send({})).status).toBe(404);
     (billing as unknown as { cache: Map<string, unknown> }).cache.clear();
@@ -295,3 +317,92 @@ describe("subscriptions (owner 2026-12-02: one plan, 200 a month, 250 minutes)",
   });
 });
 
+
+describe("minute packs and auto top-up (owner 2026-12-11)", () => {
+  async function paying(email: string) {
+    const w = await withWorkspace(app, email);
+    const wsId = new Types.ObjectId(w.id);
+    subs.set(`sub_${w.id}`, subscription(`sub_${w.id}`, w.id, "active"));
+    await workspaces.updateOne({ _id: wsId }, { $set: { "billing.customerId": `cus_${w.id}` } });
+    await billing.syncSubscription(`sub_${w.id}`);
+    return { ...w, wsId };
+  }
+  const phoneCall = (wsId: Types.ObjectId, minutes: number) => calls.create({ workspaceId: wsId, agentId: new Types.ObjectId(), direction: "outbound", live: false, startedAt: new Date(), toNumber: "+61400000009", fromNumber: "+14375633151", durationSec: minutes * 60 });
+
+  it("sells a pack through Checkout in US dollars (Stripe converts for the customer), keeps the card, and credits it once", async () => {
+    const free = await withWorkspace(app, "packs-free@example.com");
+    const refused = await free.agent.post(`${free.ws}/billing/minutes`).send({ pack: "p20" });
+    expect([refused.status, refused.body.error?.code]).toEqual([402, "upgrade"]);
+
+    const { agent, ws, id, wsId } = await paying("packs@example.com");
+    const { url } = (await agent.post(`${ws}/billing/minutes`).send({ pack: "p50" }).expect(201)).body;
+    const sessionId = url.split("/").pop();
+    expect(made.sessions.at(-1)).toMatchObject({
+      mode: "payment",
+      currency: "usd",
+      adaptive_pricing: { enabled: true },
+      customer: `cus_${id}`,
+      line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: 5000, product_data: { name: "360 call minutes" } } }],
+      payment_intent_data: { setup_future_usage: "off_session" },
+      metadata: { workspaceId: id, kind: "minutes", pack: "p50" },
+    });
+    expect((await agent.post(`${ws}/billing/minutes`).send({ pack: "p999" })).status).toBe(404);
+
+    // Back from Checkout, then the webhook for the same payment: credited once.
+    const back = (await agent.post(`${ws}/billing/after-checkout`).send({ sessionId }).expect(201)).body;
+    expect(back.topupSeconds).toBe(360 * 60);
+    const session = await fakeStripe.checkout.sessions.retrieve(sessionId);
+    const { payload, header } = signed({ id: "evt_min", object: "event", type: "checkout.session.completed", data: { object: { ...session, object: "checkout.session" } } });
+    await request(app.getHttpServer()).post("/billing/stripe/webhook").set("content-type", "application/json").set("stripe-signature", header).send(payload).expect(200);
+    expect((await workspaces.findById(wsId).lean())?.billing).toMatchObject({ topupSeconds: 360 * 60 });
+  });
+
+  it("calls past the plan's minutes take bought minutes, each second once, and keep calls going", async () => {
+    const { agent, ws, wsId } = await paying("overflow@example.com");
+    await workspaces.updateOne({ _id: wsId }, { $set: { "billing.topupSeconds": 140 * 60 } });
+    await phoneCall(wsId, 250);
+    await billing.settleTopups(wsId);
+    expect((await agent.get(`${ws}/billing`)).body.topupSeconds).toBe(140 * 60); // the plan's own minutes first
+    await phoneCall(wsId, 10);
+    await Promise.all([billing.settleTopups(wsId), billing.settleTopups(wsId), billing.settleTopups(wsId)]);
+    const info = (await agent.get(`${ws}/billing`)).body;
+    expect(info.topupSeconds).toBe(130 * 60);
+    expect(info.usedSeconds).toBe(260 * 60);
+    (billing as unknown as { cache: Map<string, unknown> }).cache.clear();
+    expect(await billing.dialBlock(wsId)).toBeNull(); // 130 bought minutes left: calls go on
+    // More than was bought: the balance ends at nothing, and a later pack isn't eaten by it.
+    await phoneCall(wsId, 200);
+    await billing.settleTopups(wsId);
+    expect((await agent.get(`${ws}/billing`)).body.topupSeconds).toBe(0);
+    await billing.creditPack(wsId, "p20", "pi_after");
+    await billing.settleTopups(wsId);
+    expect((await agent.get(`${ws}/billing`)).body.topupSeconds).toBe(140 * 60);
+  });
+
+  it("auto top-up needs a card, buys its pack once when under 25 minutes, and turns off when the card is refused", async () => {
+    const { agent, ws, id, wsId } = await paying("auto@example.com");
+    const noCard = await agent.put(`${ws}/billing/auto-recharge`).send({ pack: "p20" });
+    expect([noCard.status, noCard.body.error.message]).toEqual([409, expect.stringMatching(/no card on file/)]);
+    cards.add(`cus_${id}`);
+    expect((await agent.put(`${ws}/billing/auto-recharge`).send({ pack: "p20" }).expect(200)).body.autoRecharge).toBe("p20");
+    expect(charges.filter((c) => c.customer === `cus_${id}`)).toHaveLength(0); // 250 minutes left: nothing yet
+
+    await phoneCall(wsId, 240);
+    const results = await Promise.all([billing.maybeRecharge(wsId), billing.maybeRecharge(wsId)]);
+    expect(results.filter((r) => r === "charged")).toHaveLength(1);
+    const mine = charges.filter((c) => c.customer === `cus_${id}`);
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ amount: 2000, currency: "usd", payment_method: `pm_cus_${id}`, off_session: true, confirm: true });
+    expect((await agent.get(`${ws}/billing`)).body.topupSeconds).toBe(140 * 60);
+
+    // Used up again with a refused card: turned off, and why is shown.
+    await workspaces.updateOne({ _id: wsId }, { $set: { "billing.topupSeconds": 0 } });
+    declined.add(`cus_${id}`);
+    (billing as unknown as { cache: Map<string, unknown> }).cache.clear();
+    expect(await billing.maybeRecharge(wsId)).toBe("failed");
+    const info = (await agent.get(`${ws}/billing`)).body;
+    expect(info.autoRecharge).toBeNull();
+    expect(info.autoRechargeFailed.message).toMatch(/declined/);
+    expect((await agent.put(`${ws}/billing/auto-recharge`).send({ pack: null }).expect(200)).body.autoRecharge).toBeNull();
+  });
+});

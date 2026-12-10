@@ -73,6 +73,17 @@ export const WorkspaceSchema = new Schema(
       askedOwnersAt: Date,
       /** The minutes email this period already got ("low" at 80%, "out" used up), so each goes once (MinutesAlerts). */
       minutesAlert: { periodStart: Date, level: String },
+      // Minute packs (owner 2026-12-11; core MINUTE_PACKS). Bought minutes left, in seconds (used after the plan's).
+      topupSeconds: { type: Number, default: 0 },
+      /** The last Stripe payments credited (a payment is credited once, whichever of the webhook or the return comes first). */
+      topupPayments: { type: [String], default: [] },
+      /** Bought seconds this period's calls have already taken (calls past the plan's minutes), so each is taken once. */
+      overflow: { periodStart: Date, seconds: Number },
+      /** Auto top-up: the pack to buy when minutes run low, or unset. */
+      autoRecharge: String,
+      autoRechargeFailed: { at: Date, message: String },
+      /** Auto top-ups today (AUTO_RECHARGES_PER_DAY at most). */
+      recharges: { day: String, count: Number },
     },
   },
   opts,

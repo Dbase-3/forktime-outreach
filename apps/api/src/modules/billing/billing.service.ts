@@ -1,13 +1,14 @@
 // The Minti subscription (owner 2026-12-02): Stripe Checkout to subscribe, Stripe's portal to change
 // the card, see invoices or cancel, webhooks to keep the workspace's copy right. Stripe is the truth:
 // every sync reads the subscription fresh, so events arriving twice or out of order do no harm.
-// Minutes are phone-call talk time this period, counted from our calls (no metering at Stripe: no top-ups).
+// Minutes are phone-call talk time this period, counted from our calls. Past the plan's minutes, calls take
+// bought minutes (packs, owner 2026-12-11): paid through Checkout or, with auto top-up, charged to the saved card.
 
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Types } from "mongoose";
 import Stripe from "stripe";
-import { CURRENCIES, FREE_PLAN, NUMBERS_GRACE_DAYS, PLAN, PRICE_KEYS, WORKING_STATUSES, calendarMonth, currentPeriod, callBlock, currencyOf, freeLimitBlock, freeTestSecondsLeft, goLiveBlock, onFreePlan, subscribeBlock, type BillingInfo, type BillingStage, type Currency, type FreeUsage, type SubscriptionStatus } from "@outreach/core/billing";
+import { AUTO_RECHARGES_PER_DAY, CURRENCIES, PACK_CURRENCY, FREE_PLAN, autoRechargeDue, overflowSeconds, packOf, type PackId, NUMBERS_GRACE_DAYS, PLAN, PRICE_KEYS, WORKING_STATUSES, calendarMonth, currentPeriod, callBlock, currencyOf, freeLimitBlock, freeTestSecondsLeft, goLiveBlock, onFreePlan, subscribeBlock, type BillingInfo, type BillingStage, type Currency, type FreeUsage, type SubscriptionStatus } from "@outreach/core/billing";
 import { Mailer } from "../auth/mailer";
 import { countryOfZone } from "@outreach/core/phone";
 import { ENV, type Env } from "../../config/env";
@@ -118,6 +119,9 @@ export class BillingService {
       numbers: { included: PLAN.includedNumbers, extra: b.extraNumbers ?? 0 },
       canManage: role === "owner" || role === "admin",
       hasBillingAccount: Boolean(b.customerId),
+      topupSeconds: Math.max(0, Math.round(b.topupSeconds ?? 0)),
+      autoRecharge: (packOf(b.autoRecharge)?.id ?? null) as PackId | null,
+      autoRechargeFailed: b.autoRechargeFailed?.at ? { at: b.autoRechargeFailed.at.toISOString(), message: b.autoRechargeFailed.message ?? "" } : null,
       numbersKeptUntil: required && b.endedAt && !(WORKING_STATUSES as readonly string[]).includes(status) ? new Date(b.endedAt.getTime() + NUMBERS_GRACE_DAYS * 86_400_000).toISOString() : null,
     };
   }
@@ -280,8 +284,192 @@ export class BillingService {
   async afterCheckout(ws: Types.ObjectId, sessionId: string): Promise<void> {
     const session = await this.stripe().checkout.sessions.retrieve(sessionId);
     if (session.client_reference_id !== String(ws)) throw notFound("That checkout");
+    if (session.mode === "payment") return void (await this.creditSession(session));
     const sub = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
     if (sub) await this.syncSubscription(sub);
+  }
+
+  // ---- minute packs (owner 2026-12-11) ----
+
+  /**
+   * A Stripe Checkout page for a pack of minutes. Priced in US dollars (owner 2026-12-11); Adaptive Pricing shows and
+   * charges it in the customer's own currency, converted by Stripe, and we receive the dollars. The card is kept for
+   * auto top-up.
+   */
+  async buyMinutes(ws: Types.ObjectId, user: { email: string }, packId: string): Promise<{ url: string }> {
+    const pack = packOf(packId);
+    if (!pack) throw notFound("That pack");
+    const info = await this.info(ws);
+    if (!info.required) throw conflict(info.exempt ? "This workspace doesn't pay for minutes." : "Billing isn't set up on this server.");
+    if (!info.active) throw payment("Minutes come with the Minti plan: subscribe first, then buy more when you need them.");
+    const customer = await this.customerOf(ws, user.email);
+    const app = this.env.APP_URL.replace(/\/$/, "");
+    const meta = { workspaceId: String(ws), kind: "minutes", pack: pack.id };
+    const session = await this.stripe().checkout.sessions.create({
+      mode: "payment",
+      customer,
+      client_reference_id: String(ws),
+      currency: PACK_CURRENCY,
+      adaptive_pricing: { enabled: true },
+      line_items: [{ quantity: 1, price_data: { currency: PACK_CURRENCY, unit_amount: pack.price * 100, product_data: { name: `${pack.minutes} call minutes`, description: "Minti call minutes. They don't expire and are used once your plan's monthly minutes are gone." } } }],
+      // Saved on the customer, so auto top-up can charge it later without them there.
+      payment_intent_data: { setup_future_usage: "off_session", metadata: meta, description: `${pack.minutes} Minti call minutes` },
+      metadata: meta,
+      success_url: `${app}/settings/billing?minutes={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${app}/settings/billing`,
+    });
+    if (!session.url) throw new ApiError(502, "stripe", "Stripe didn't return a checkout page. Try again.");
+    return { url: session.url };
+  }
+
+  /** A paid minutes Checkout: credit its pack (once). */
+  private async creditSession(session: Stripe.Checkout.Session): Promise<boolean> {
+    if (session.metadata?.kind !== "minutes" || session.payment_status !== "paid") return false;
+    const ws = session.metadata.workspaceId;
+    const payment = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id ?? session.id;
+    if (!ws || !Types.ObjectId.isValid(ws)) return false;
+    return this.creditPack(new Types.ObjectId(ws), session.metadata.pack ?? "", payment);
+  }
+
+  /** Add a pack's minutes for a payment, once per payment (one atomic update: the webhook and the return can't both credit it). */
+  async creditPack(ws: Types.ObjectId, packId: string, paymentId: string): Promise<boolean> {
+    const pack = packOf(packId);
+    if (!pack) {
+      this.log.warn(`payment ${paymentId}: unknown pack ${packId}`);
+      return false;
+    }
+    const res = await this.workspaces.updateOne(
+      { _id: ws, "billing.topupPayments": { $ne: paymentId } },
+      // A fresh minutes email can go once these run low too.
+      { $inc: { "billing.topupSeconds": pack.minutes * 60 }, $push: { "billing.topupPayments": { $each: [paymentId], $slice: -50 } }, $unset: { "billing.minutesAlert": "" } },
+    );
+    this.cache.delete(String(ws));
+    if (res.modifiedCount) this.log.log(`workspace ${String(ws)}: +${pack.minutes} minutes (${paymentId})`);
+    return res.modifiedCount > 0;
+  }
+
+  /** Talk time of this period's finished phone calls (live ones aren't settled yet). */
+  private async endedSeconds(ws: Types.ObjectId, start: Date, end: Date): Promise<number> {
+    const [used] = await this.calls.aggregate<{ s: number }>([{ $match: { workspaceId: ws, live: { $ne: true }, startedAt: { $gte: start, $lt: end }, ...BILLABLE_CALL } }, { $group: { _id: null, s: { $sum: { $ifNull: ["$durationSec", 0] } } } }]);
+    return used?.s ?? 0;
+  }
+
+  /**
+   * After a phone call: take what this period's calls used past the plan's minutes off the bought minutes. The
+   * period's total taken is kept (`billing.overflow`), so each second is taken once whatever order calls end in;
+   * the update only applies if nobody else changed the balance meanwhile (else it reads again).
+   */
+  async settleTopups(ws: Types.ObjectId, now = new Date()): Promise<void> {
+    if (!this.on) return;
+    for (let i = 0; i < 4; i++) {
+      const w = await this.workspaces.findById(ws, { billing: 1, createdAt: 1 }).lean();
+      if (!w || this.exempt(w)) return;
+      const b = w.billing ?? ({} as NonNullable<WorkspaceRow["billing"]>);
+      const status = (b.status || "none") as SubscriptionStatus;
+      const working = (WORKING_STATUSES as readonly string[]).includes(status);
+      const { start, end } = b.periodStart && b.periodEnd && (b.periodEnd > now || working) ? currentPeriod(b.periodStart, b.periodEnd, now) : calendarMonth(now);
+      const total = overflowSeconds(await this.endedSeconds(ws, start, end), PLAN.minutes * 60);
+      const samePeriod = b.overflow?.periodStart && new Date(b.overflow.periodStart).getTime() === start.getTime();
+      const taken = samePeriod ? (b.overflow?.seconds ?? 0) : 0;
+      if (total <= taken) return;
+      const balance = Math.max(0, b.topupSeconds ?? 0);
+      // Past what was bought (calls already going when it ran out): not taken from the next pack.
+      const take = Math.min(total - taken, balance);
+      const res = await this.workspaces.updateOne(
+        { _id: ws, "billing.topupSeconds": b.topupSeconds == null ? { $in: [null, 0] } : b.topupSeconds, ...(b.overflow?.periodStart ? { "billing.overflow.periodStart": b.overflow.periodStart, "billing.overflow.seconds": b.overflow.seconds } : { "billing.overflow.periodStart": { $exists: false } }) },
+        { $set: { "billing.overflow": { periodStart: start, seconds: total }, "billing.topupSeconds": balance - take } },
+      );
+      if (res.modifiedCount) {
+        this.cache.delete(String(ws));
+        return;
+      }
+    }
+    this.log.warn(`workspace ${String(ws)}: bought minutes not settled (kept changing)`);
+  }
+
+  /** Turn auto top-up on (a pack) or off (null). It needs a card on file: one used to subscribe or buy minutes. */
+  async setAutoRecharge(ws: Types.ObjectId, packId: string | null): Promise<void> {
+    if (packId === null) {
+      await this.workspaces.updateOne({ _id: ws }, { $unset: { "billing.autoRecharge": "" } });
+      return void this.cache.delete(String(ws));
+    }
+    const pack = packOf(packId);
+    if (!pack) throw notFound("That pack");
+    const info = await this.info(ws);
+    if (!info.required) throw conflict("This workspace doesn't pay for minutes.");
+    if (!info.active) throw payment("Auto top-up comes with the Minti plan: subscribe first.");
+    const w = await this.workspaces.findById(ws, { billing: 1 }).lean();
+    if (!w?.billing?.customerId || !(await this.cardOf(w.billing.customerId, w.billing.subscriptionId))) throw conflict("There's no card on file yet. Buy a pack of minutes once, and auto top-up uses that card.");
+    await this.workspaces.updateOne({ _id: ws }, { $set: { "billing.autoRecharge": pack.id }, $unset: { "billing.autoRechargeFailed": "" } });
+    this.cache.delete(String(ws));
+    await this.maybeRecharge(ws); // already low: top up now
+  }
+
+  /** The card to charge without them there: the subscription's, else the customer's default, else their newest card. */
+  private async cardOf(customer: string, subscriptionId?: string | null): Promise<string | null> {
+    const stripe = this.stripe();
+    const id = (x: string | { id: string } | null | undefined) => (typeof x === "string" ? x : x?.id ?? null);
+    if (subscriptionId) {
+      const sub = await stripe.subscriptions.retrieve(subscriptionId).catch(() => null);
+      const pm = id(sub?.default_payment_method as string | { id: string } | null | undefined);
+      if (pm) return pm;
+    }
+    const c = await stripe.customers.retrieve(customer).catch(() => null);
+    const pm = c && !("deleted" in c && c.deleted) ? id((c as Stripe.Customer).invoice_settings?.default_payment_method as string | { id: string } | null | undefined) : null;
+    if (pm) return pm;
+    const cards = await stripe.paymentMethods.list({ customer, type: "card", limit: 1 }).catch(() => null);
+    return cards?.data[0]?.id ?? null;
+  }
+
+  /**
+   * Auto top-up: when it's on and fewer than 25 minutes are left, charge the saved card for its pack and add the
+   * minutes. Claimed atomically (two calls ending together charge once) and at most AUTO_RECHARGES_PER_DAY a day.
+   * A refused card turns it off and says why on Plan and usage.
+   */
+  async maybeRecharge(ws: Types.ObjectId): Promise<"charged" | "failed" | null> {
+    if (!this.on) return null;
+    const info = await this.info(ws);
+    if (!autoRechargeDue(info)) return null;
+    const pack = packOf(info.autoRecharge)!;
+    const w = await this.workspaces.findById(ws, { billing: 1 }).lean();
+    const b = w?.billing;
+    if (!b?.customerId) return null;
+    const day = new Date().toISOString().slice(0, 10);
+    const count = b.recharges?.day === day ? (b.recharges.count ?? 0) : 0;
+    if (count >= AUTO_RECHARGES_PER_DAY) return null;
+    const claim = await this.workspaces.updateOne(
+      { _id: ws, "billing.autoRecharge": pack.id, ...(count ? { "billing.recharges.day": day, "billing.recharges.count": count } : { "billing.recharges.day": { $ne: day } }) },
+      { $set: { "billing.recharges": { day, count: count + 1 } } },
+    );
+    if (!claim.modifiedCount) return null;
+    const fail = async (message: string) => {
+      await this.workspaces.updateOne({ _id: ws }, { $unset: { "billing.autoRecharge": "" }, $set: { "billing.autoRechargeFailed": { at: new Date(), message } } });
+      this.cache.delete(String(ws));
+      this.log.warn(`workspace ${String(ws)}: auto top-up failed: ${message}`);
+      return "failed" as const;
+    };
+    const card = await this.cardOf(b.customerId, b.subscriptionId);
+    if (!card) return fail("There's no card on file.");
+    try {
+      const pi = await this.stripe().paymentIntents.create(
+        {
+          amount: pack.price * 100,
+          currency: PACK_CURRENCY,
+          customer: b.customerId,
+          payment_method: card,
+          off_session: true,
+          confirm: true,
+          description: `${pack.minutes} Minti call minutes (auto top-up)`,
+          metadata: { workspaceId: String(ws), kind: "minutes", pack: pack.id, auto: "yes" },
+        },
+        { idempotencyKey: `minti-recharge-${String(ws)}-${day}-${count + 1}` },
+      );
+      if (pi.status !== "succeeded") return fail("The bank asked to confirm the payment, so it didn't go through.");
+      await this.creditPack(ws, pack.id, pi.id);
+      return "charged";
+    } catch (err) {
+      return fail(isCardRefusal(err) ? "The card was declined." : err instanceof Error ? err.message.slice(0, 200) : "The payment didn't go through.");
+    }
   }
 
   private async customerOf(ws: Types.ObjectId, email: string): Promise<string> {
@@ -367,6 +555,10 @@ export class BillingService {
       event = this.stripe().webhooks.constructEvent(rawBody ?? Buffer.alloc(0), signature ?? "", this.env.STRIPE_WEBHOOK_SECRET);
     } catch {
       throw new ApiError(400, "bad_signature", "That isn't a signed Stripe event.");
+    }
+    if ((event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") && event.data.object.mode === "payment") {
+      await this.creditSession(event.data.object);
+      return;
     }
     const sub = subscriptionOfEvent(event);
     if (sub) await this.syncSubscription(sub);

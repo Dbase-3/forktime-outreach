@@ -1,7 +1,8 @@
 "use client";
 
 // The Minti subscription on screen (owner 2026-12-02: one plan, 200 a month in USD/AUD/CAD, 250 call
-// minutes, one number included, extra numbers 10 a month, no top-ups). The rules are in
+// minutes, one number included, extra numbers 10 a month; minute packs and auto top-up since 2026-12-11, in
+// components/minute-packs.tsx). The rules are in
 // @outreach/core/billing; Stripe does the paying (Checkout) and the managing (its portal).
 // Free plan (owner 2026-12-03): nobody is locked out. A new workspace builds and tests for free (one agent, a test
 // and AI allowance) and meets the plan at the point of going live: the upgrade sheet (`UpgradeSheet`, opened with
@@ -20,6 +21,7 @@ import { askToPickNumber, resumeGoLiveFrom } from "@/lib/pick-number";
 import { getState, useApp } from "@/lib/store";
 import { Badge, Sheet, type Tone } from "./ui";
 import Link from "next/link";
+import { MinutePacks } from "./minute-packs";
 
 export function useBilling() {
   const app = useApp();
@@ -222,11 +224,12 @@ export function MinutesLeft({ compact = false }: { compact?: boolean }) {
   if (!data.active) return null;
   const left = minutesLeft(data);
   const tone = MINUTES_TONE[minutesState(data)];
-  const label = `${left} of ${PLAN.minutes} call minutes left this month`;
+  const bought = Math.floor((data.topupSeconds ?? 0) / 60);
+  const label = bought ? `${left} call minutes left, ${bought} of them bought` : `${left} of ${PLAN.minutes} call minutes left this month`;
   const link = (
     <Link href="/settings/billing" title={label} aria-label={label} className={clsx("flex items-center gap-1.5 rounded font-mono text-2xs font-medium uppercase tracking-[0.08em] transition-opacity hover:opacity-80", tone.text, compact && "px-2")}>
       <span className={clsx("h-1.5 w-1.5 rounded-[1px]", tone.dot)} />
-      {compact ? `${left} min` : `${left} / ${data.includedSeconds / 60} min left`}
+      {compact ? `${left} min` : bought ? `${left} min left` : `${left} / ${data.includedSeconds / 60} min left`}
     </Link>
   );
   if (compact) return link;
@@ -464,12 +467,13 @@ export function BillingPanel() {
           <div className="text-sm text-fg-3">Resets on {day(info.periodEnd)}</div>
         </div>
         <div className="mt-2 text-base font-medium">
-          {used} of {included} used{info.required ? ` · ${left} left` : ""}
+          {used} of {included} used{info.required ? ` · ${left} left${info.topupSeconds ? " with extra minutes" : ""}` : ""}
         </div>
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={included} aria-valuenow={used} aria-label="Minutes used">
           <div className={clsx("h-full rounded-full", MINUTES_TONE[minutesState(info)].bar)} style={{ width: `${Math.round(share * 100)}%` }} />
         </div>
-        <p className="mt-3 text-sm text-fg-3">Phone-call talk time, from when they pick up. Trying an agent in the browser doesn&apos;t count. When the minutes are used up, phone calls and campaigns wait until it resets.</p>
+        <p className="mt-3 text-sm text-fg-3">Phone-call talk time, from when they pick up. Trying an agent in the browser doesn&apos;t count. When the minutes are used up, phone calls and campaigns wait until it resets, unless you have extra minutes.</p>
+        {info.required && info.active && <MinutePacks info={info} />}
       </section>
       )}
 

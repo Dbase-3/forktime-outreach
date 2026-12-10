@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FREE_PLAN, PLAN, PLANS, callBlock, planOf, calendarMonth, currencyOf, currentPeriod, freeLimitBlock, freeTestSecondsLeft, goLiveBlock, stageOf, minutesAlertDue, minutesLeft, minutesOf, minutesState, money, subscribeBlock, type BillingInfo } from "../src/billing";
+import { FREE_PLAN, MINUTE_PACKS, PLAN, PLANS, autoRechargeDue, overflowSeconds, packOf, packPerMinute, callBlock, planOf, calendarMonth, currencyOf, currentPeriod, freeLimitBlock, freeTestSecondsLeft, goLiveBlock, stageOf, minutesAlertDue, minutesLeft, minutesOf, minutesState, money, subscribeBlock, type BillingInfo } from "../src/billing";
 
 const base: BillingInfo = {
   required: true,
@@ -43,7 +43,7 @@ describe("the Minti plan", () => {
 
   it("stops phone calls when the month's minutes are used up, saying when they come back", () => {
     expect(callBlock({ ...base, usedSeconds: 250 * 60 - 1 })).toBeNull();
-    expect(callBlock({ ...base, usedSeconds: 250 * 60 })).toBe("This month's 250 minutes are used up. Calls start again on 2 January, when your subscription renews.");
+    expect(callBlock({ ...base, usedSeconds: 250 * 60 })).toBe("This month's 250 minutes are used up. Buy more minutes in Settings → Plan and usage, or calls start again on 2 January, when your subscription renews.");
     expect(subscribeBlock({ ...base, usedSeconds: 250 * 60 })).toBeNull(); // the rest of Minti still works
   });
 
@@ -151,5 +151,37 @@ describe("every plan's limits in one place (owner 2026-12-11)", () => {
   it("the minutes-used-up message says the period's own minutes", () => {
     const b = { required: true, active: true, status: "active", stage: "active", usedSeconds: 400 * 60, includedSeconds: 400 * 60, cancelAtPeriodEnd: false, periodEnd: "2027-01-02T00:00:00Z" } as unknown as Parameters<typeof callBlock>[0];
     expect(callBlock(b)).toMatch(/^This month's 400 minutes are used up/);
+  });
+});
+
+describe("minute packs (owner 2026-12-11)", () => {
+  const plan = { required: true, active: true, status: "active", stage: "active", usedSeconds: 0, includedSeconds: 250 * 60, cancelAtPeriodEnd: false, periodStart: "2026-12-02T00:00:00Z", periodEnd: "2027-01-02T00:00:00Z" } as unknown as BillingInfo;
+
+  it("sells three packs, cheaper per minute as they grow, starting at Dialora's $0.15", () => {
+    expect(MINUTE_PACKS.map((p) => [p.price, p.minutes])).toEqual([[20, 140], [50, 360], [100, 770]]);
+    const per = MINUTE_PACKS.map(packPerMinute);
+    expect(per[0]).toBeLessThanOrEqual(0.15);
+    expect([...per].sort((a, b) => b - a)).toEqual(per);
+    expect(packOf("p50")?.minutes).toBe(360);
+    expect(packOf("nope")).toBeNull();
+  });
+
+  it("bought minutes are used after the plan's and keep calls going", () => {
+    const out = { ...plan, usedSeconds: 250 * 60 };
+    expect(callBlock(out)).toMatch(/used up/);
+    expect(callBlock({ ...out, topupSeconds: 140 * 60 })).toBeNull();
+    expect(minutesLeft({ ...plan, usedSeconds: 100 * 60, topupSeconds: 140 * 60 })).toBe(290);
+    expect(minutesLeft({ ...plan, usedSeconds: 300 * 60, topupSeconds: 90 * 60 })).toBe(90); // the overflow was already taken off the balance
+    expect(minutesState({ ...out, topupSeconds: 140 * 60 })).toBe("plenty");
+    expect(minutesAlertDue({ ...out, topupSeconds: 140 * 60 }, null)).toBeNull();
+    expect(overflowSeconds(260 * 60, 250 * 60)).toBe(600);
+    expect(overflowSeconds(100, 250 * 60)).toBe(0);
+  });
+
+  it("auto top-up is due only when it's on and fewer than 25 minutes are left", () => {
+    expect(autoRechargeDue({ ...plan, usedSeconds: 240 * 60, autoRecharge: "p20" })).toBe(true);
+    expect(autoRechargeDue({ ...plan, usedSeconds: 240 * 60, autoRecharge: null })).toBe(false);
+    expect(autoRechargeDue({ ...plan, usedSeconds: 240 * 60, topupSeconds: 30 * 60, autoRecharge: "p20" })).toBe(false);
+    expect(autoRechargeDue({ ...plan, usedSeconds: 240 * 60, autoRecharge: "p20", active: false })).toBe(false);
   });
 });

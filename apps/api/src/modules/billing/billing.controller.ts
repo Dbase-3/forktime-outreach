@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, Post, Req } from "@nestjs/common";
+import { Body, Controller, Get, Headers, HttpCode, Post, Put, Req } from "@nestjs/common";
 import type { RawBodyRequest } from "@nestjs/common";
 import type { Request } from "express";
 import { z } from "zod";
@@ -46,9 +46,27 @@ export class BillingController {
     return this.billing.portal(ctx.workspaceId!);
   }
 
+  /** A pack of minutes (owner 2026-12-11): a Stripe Checkout page. */
+  @Post("w/:ws/billing/minutes")
+  @Roles("owner", "admin")
+  buyMinutes(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const { pack } = parse(z.object({ pack: z.string().max(20) }), body);
+    return this.billing.buyMinutes(ctx.workspaceId!, { email: ctx.email }, pack);
+  }
+
+  /** Auto top-up on (a pack) or off (null). */
+  @Put("w/:ws/billing/auto-recharge")
+  @Roles("owner", "admin")
+  async autoRecharge(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const { pack } = parse(z.object({ pack: z.string().max(20).nullable() }), body);
+    await this.billing.setAutoRecharge(ctx.workspaceId!, pack);
+    return this.billing.info(ctx.workspaceId!, ctx.role!);
+  }
+
   /** Back from Stripe Checkout: copy the new subscription at once (the webhook may come later). */
   @Post("w/:ws/billing/after-checkout")
   async afterCheckout(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    // A subscription or a pack of minutes.
     const { sessionId } = parse(z.object({ sessionId: z.string().regex(/^cs_[A-Za-z0-9_]+$/) }), body);
     await this.billing.afterCheckout(ctx.workspaceId!, sessionId);
     return this.billing.info(ctx.workspaceId!, ctx.role!);

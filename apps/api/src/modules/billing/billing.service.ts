@@ -156,6 +156,17 @@ export class BillingService {
   }
 
   /** Refuse (402) a phone call the workspace can't make now. */
+  /**
+   * Can a call put someone through (live transfer rings a real phone, on our account)? "plan" on the free plan
+   * (a browser test call there is free), "minutes" when a paying plan's minutes are gone; null = yes. Cached 20 s.
+   */
+  async transferBlock(ws: Types.ObjectId): Promise<"plan" | "minutes" | null> {
+    if (!this.on) return null;
+    const info = await this.cached(ws);
+    if (goLiveBlock(info)) return "plan";
+    return callBlock(info) ? "minutes" : null;
+  }
+
   async assertCanCall(ws: Types.ObjectId): Promise<void> {
     if (!this.on) return;
     const info = await this.info(ws);

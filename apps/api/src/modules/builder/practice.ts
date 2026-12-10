@@ -28,6 +28,7 @@ import { answerFormat, askedInReply, lookahead, nextStep, type Ahead, type Posit
 import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
 import { integrationName, needsConnection } from "@outreach/core/connections";
+import { TRANSFER_TOOL, nextOpenWords, transferFailedWords, transferNow, transferOfStep, transferOpen } from "@outreach/core/transfer";
 import { CRMS, addDays, bookingCalendarOf, dateIn, describeSlots, hasLiveBookingStep, isLiveBooking, whenLabel } from "@outreach/core/calendar";
 import { allSteps } from "@outreach/core/flow-tree";
 import type { Step } from "@outreach/core/types";
@@ -284,7 +285,7 @@ function namedIntegrations(draft: AgentDraft): string[] {
 }
 
 type Outcome = { outcome: string; summary: string | null };
-type Pending = { goodbye: string; how: "workflow" | "end_call"; afterReply?: boolean };
+type Pending = { goodbye: string; how: "workflow" | "end_call" | "transfer"; afterReply?: boolean };
 export type PracticeEnd = "workflow" | "end_call" | "hung_up" | "turn_cap";
 
 interface CallOptions {
@@ -431,6 +432,7 @@ class AgentSide {
       );
     }
     if (this.setup.calendar) this.calendarTools(add);
+    this.transferTool(add);
     defs.sort((a, b) => a.name.localeCompare(b.name)); // LiveKit sends tools sorted by name
     return { defs, run };
   }
@@ -505,6 +507,46 @@ class AgentSide {
     }
   }
 
+  /**
+   * transfer_call, as on a call (put-through.js), with nobody rung: someone taking calls "picks up" and the call ends
+   * there, filed as put through; someone outside their hours is refused with the call's own words.
+   */
+  private transferTool(add: <S extends z.ZodType>(name: string, description: string, schema: S, exec: (input: z.infer<S>) => string | undefined) => void) {
+    const list = (this.setup.flow.transfers ?? []).filter((t) => t.id && t.name && t.phone);
+    if (!list.length) return;
+    const zone = this.setup.flow.timezone || this.setup.zone || "UTC";
+    add(
+      "transfer_call",
+      TRANSFER_TOOL.description,
+      z.object({ to: z.enum(["skip", ...list.map((t) => t.id)] as [string, ...string[]]).describe(TRANSFER_TOOL.to), say: z.string().describe(TRANSFER_TOOL.say), reason: z.string().describe(TRANSFER_TOOL.reason) }),
+      ({ to, say }) => {
+        if (to === "skip") {
+          this.action("Not put through: they didn't want it");
+          return this.finishTransferStep("Not put through: they didn't want it.") ?? undefined;
+        }
+        const target = list.find((t) => t.id === to)!;
+        if (!transferOpen(target, zone, this.now)) {
+          const words = transferFailedWords(target.name, "closed", nextOpenWords(target, zone, this.now));
+          this.action(`Not put through to ${target.name}: not taking calls now`);
+          return this.finishTransferStep(words) ?? words;
+        }
+        this.action(`Put through to ${target.name} (${PRACTICE_NOTE})`);
+        this.filed = { outcome: "transferred", summary: null };
+        this.pending = { goodbye: say, how: "transfer" };
+        return undefined;
+      },
+    );
+  }
+
+  /** The workflow is waiting at a Transfer step: it's done, so carry on (call.js `finishTransferStep`). Null when it isn't there. */
+  private finishTransferStep(prefix: string): string | undefined | null {
+    const { next } = this.position;
+    if (next.kind !== "action" || !transferOfStep(next.step, this.setup.flow.transfers)) return null;
+    for (const s of this.position.say) this.done.add(s.id);
+    this.done.add(next.step.id);
+    return this.advance(prefix);
+  }
+
   /** Plausible free times (the API's wording): three working days from tomorrow (or the day asked), four times each. */
   private freeTimes(from: string | undefined, zone: string): string {
     const today = dateIn(zone, this.now);
@@ -568,7 +610,7 @@ class AgentSide {
       this.position = nextStep(this.setup.flow.steps, this.values, this.done, this.now);
       const { next } = this.position;
       say.push(...this.position.say.map((s) => s.text));
-      if (next.kind !== "action" || this.isBookingStep(next.step)) break;
+      if (next.kind !== "action" || this.isBookingStep(next.step) || transferOfStep(next.step, this.setup.flow.transfers)) break;
       for (const s of this.position.say) this.done.add(s.id);
       this.done.add(next.step.id);
       parts.push(this.runAction(next.step, next.detail));
@@ -583,7 +625,9 @@ class AgentSide {
     }
     this.current = this.instructions();
     if (say.length) parts.push(`Say: "${say.join(" ")}"`);
-    if (next.kind === "action") parts.push(`Then: ${BOOK_NOW}`);
+    const target = next.kind === "action" ? transferOfStep(next.step, this.setup.flow.transfers) : null;
+    if (target) parts.push(`Then: ${transferNow(target)}`);
+    else if (next.kind === "action") parts.push(`Then: ${BOOK_NOW}`);
     else if (next.kind === "ask") parts.push(`Then ask: "${next.question}" Save the answer with note, field "${next.step.field}" (${answerFormat(next.step)}). ${knownDetailsCheck(this.values)}`.trim());
     else parts.push("The workflow has no more steps. Help with anything else they need, then call end_call.");
     return parts.join(" ");
@@ -665,7 +709,7 @@ class AgentSide {
   hangUp() {
     const p = this.pending as Pending;
     this.speak(p.goodbye);
-    this.ended = p.how;
+    this.ended = p.how === "transfer" ? "end_call" : p.how; // put through: the transcript says so (an action line)
   }
 }
 

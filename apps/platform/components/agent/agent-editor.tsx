@@ -193,6 +193,7 @@ export function AgentEditor({ id }: { id: string }) {
     () => ({
       defs: app.fieldDefs,
       questions,
+      transfers: flow?.transfers,
       selectedId,
       activeId,
       issueIds: new Set(issues.flatMap((i) => (i.stepId ? [i.stepId] : []))),
@@ -200,7 +201,7 @@ export function AgentEditor({ id }: { id: string }) {
       onAdd: (container, index) => !locked && setAdding({ container, index }),
       onSelect: (sid) => select(sid),
     }),
-    [app.fieldDefs, questions, selectedId, activeId, issues, select, locked],
+    [app.fieldDefs, questions, flow?.transfers, selectedId, activeId, issues, select, locked],
   );
 
   if (!flow) {
@@ -268,7 +269,7 @@ export function AgentEditor({ id }: { id: string }) {
     { id: "config", label: "Config" },
     { id: "knowledge", label: "Knowledge", count: docsForAgent(app, flow).length },
     { id: "data", label: "Data", count: dataSchema(flow).length },
-    { id: "tools", label: "Tools", count: flow.tools.length || undefined },
+    { id: "tools", label: "Tools", count: flow.tools.length + (flow.transfers?.length ?? 0) || undefined },
     ...(selected ? [{ id: "step" as const, label: metaOf(selected).label }] : []),
   ];
 
@@ -430,6 +431,7 @@ export function AgentEditor({ id }: { id: string }) {
                 step={selected}
                 fields={decisionFields(flow.steps, app.fieldDefs)}
                 facts={flow.facts}
+                transfers={flow.transfers}
                 locked={locked}
                 onChange={(patch) => setSteps((s) => updateStep(s, selected.id, patch))}
                 onMove={(d) => setSteps((s) => moveStep(s, selected.id, d))}

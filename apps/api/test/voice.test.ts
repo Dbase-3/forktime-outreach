@@ -6,6 +6,7 @@ import { signRuntime } from "../src/common/runtime-signature";
 import { startApp, withWorkspace } from "./helpers";
 import { VoiceService } from "../src/modules/voice/voice.service";
 import { LiveKitService } from "../src/modules/voice/livekit.service";
+import { SharedLine } from "../src/modules/numbers/shared-line.service";
 
 const KEY = "k".repeat(40);
 let app: INestApplication;
@@ -206,3 +207,45 @@ describe("delivery cues reach a Fish Audio voice only (owner 2026-12-04)", () =>
   });
 });
 
+
+describe("putting a call through (live transfer, owner 2026-12-11)", () => {
+  const sales = { id: "tr_sales", name: "Sales", phone: "+61412345678", extension: "204", when: "they want a quote", hours: null as null | { days: number[]; from: string; to: string } };
+
+  async function transferCall(transfers: unknown[]) {
+    const { callId, ws } = await liveCall();
+    const calls = app.get(getModelToken("Call")) as Model<Record<string, unknown>>;
+    const numbers = app.get(getModelToken("PhoneNumber")) as Model<Record<string, unknown>>;
+    const agents = app.get(getModelToken("Agent")) as Model<Record<string, unknown>>;
+    const call = (await calls.findById(callId).lean())!;
+    // The agent rings from its own number on a browser test call.
+    const num = await numbers.create({ workspaceId: call.workspaceId, e164: `+1437555${String(Math.floor(Math.random() * 9000) + 1000)}`, display: "test", country: "CA", kind: "local", status: "active", provider: "telnyx" });
+    await agents.updateOne({ _id: call.agentId }, { $set: { numberId: num._id } });
+    await calls.updateOne({ _id: callId }, { $set: { "config.transfers": transfers } });
+    return { callId, ws, calls, from: num.e164 as string };
+  }
+
+  it("rings the person from the agent's number, presses the extension, and files who it went to", async () => {
+    const { callId, calls, from } = await transferCall([sales]);
+    const livekit = app.get(LiveKitService);
+    const line = jest.spyOn(app.get(SharedLine), "ready", "get").mockReturnValue(true);
+    const ring = jest.spyOn(livekit, "ringIn").mockResolvedValue("answered");
+    const res = await signed("POST", `/runtime/calls/${callId}/transfer`, { to: "tr_sales", reason: "a quote" }).req.expect(200);
+    expect(res.body).toEqual({ ok: true });
+    expect(ring).toHaveBeenCalledWith(`pf-${callId}`, expect.objectContaining({ to: "+61412345678", from, name: "Sales", dtmf: "ww204" }));
+    expect(await calls.findById(callId).lean()).toMatchObject({ transferTo: "person", transfer: { id: "tr_sales", name: "Sales", phone: "+61412345678" } });
+    ring.mockResolvedValue("busy");
+    expect((await signed("POST", `/runtime/calls/${callId}/transfer`, { to: "tr_sales" }).req.expect(200)).body).toEqual({ ok: false, why: "busy" });
+    ring.mockRestore();
+    line.mockRestore();
+  });
+
+  it("refuses without ringing: someone not on the list, or outside their hours (with when they're back)", async () => {
+    const closed = { ...sales, hours: { days: [], from: "09:00", to: "17:00" } };
+    const { callId } = await transferCall([closed]);
+    const ring = jest.spyOn(app.get(LiveKitService), "ringIn");
+    expect((await signed("POST", `/runtime/calls/${callId}/transfer`, { to: "tr_nobody" }).req.expect(200)).body).toEqual({ ok: false, why: "unknown" });
+    expect((await signed("POST", `/runtime/calls/${callId}/transfer`, { to: "tr_sales" }).req.expect(200)).body).toEqual({ ok: false, why: "closed", back: null });
+    expect(ring).not.toHaveBeenCalled();
+    ring.mockRestore();
+  });
+});

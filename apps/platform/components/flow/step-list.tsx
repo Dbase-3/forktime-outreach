@@ -6,12 +6,13 @@
 import clsx from "clsx";
 import { AlertCircle, ChevronRight, Plus } from "lucide-react";
 import type { Container } from "@outreach/core/flow-tree";
-import type { FieldDef, Step } from "@outreach/core/types";
+import type { FieldDef, Step, TransferTarget } from "@outreach/core/types";
 import { footnote, metaOf, summarize } from "./meta";
 
 export interface StepListContext {
   defs: FieldDef[];
   questions: Record<string, string>; // saved field → the question that asks it
+  transfers?: TransferTarget[]; // who Transfer steps put callers through to
   selectedId: string | null;
   activeId?: string | null; // the step a test call is on
   issueIds: Set<string>;
@@ -77,7 +78,7 @@ export function StepCard({ step, ctx }: { step: Step; ctx: StepListContext }) {
           {meta.label}
           {hasIssue && <AlertCircle size={13} className="text-amber-500" />}
         </span>
-        <span className="mt-0.5 line-clamp-2 block text-sm leading-snug text-fg">{summarize(step, ctx.defs, ctx.questions)}</span>
+        <span className="mt-0.5 line-clamp-2 block text-sm leading-snug text-fg">{summarize(step, ctx.defs, ctx.questions, ctx.transfers)}</span>
         {note && <span className="mt-1 block truncate font-mono text-2xs text-fg-4">{note}</span>}
       </span>
       <ChevronRight size={15} className="mt-1.5 shrink-0 text-fg-4 opacity-0 transition group-hover:opacity-100" />

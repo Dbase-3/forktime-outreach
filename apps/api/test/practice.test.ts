@@ -241,6 +241,27 @@ describe("practice calls: the call loop", () => {
     expect(result).toContain("Noted for the team: Sends a text: Send the brochure.");
     expect(result).toContain('Then ask: "What\'s your email?"');
   });
+
+  it("a Transfer step to one of the agent's people waits for transfer_call, which puts them through (nobody rung) and ends the call", async () => {
+    const transfers = [{ id: "tr_sales", name: "Sales", phone: "+61412345678", when: "they want a quote", hours: null }];
+    const steps = [
+      { id: "a1", kind: "ask", question: "Are you the homeowner?", field: "homeowner", answerType: "yesno" },
+      { id: "t1", kind: "action", action: "transfer", detail: "", transferId: "tr_sales" },
+      { id: "e2", kind: "end", outcome: "done", text: "Bye!" },
+    ] as AgentDraft["steps"];
+    const { client, seen } = fake({
+      caller: ["yes"],
+      agent: [[tool("note", { field: "homeowner", value: "yes" })], [tool("transfer_call", { to: "tr_sales", say: "Great, putting you through to Sales now.", reason: "a quote" })]],
+    });
+    const call = await runPracticeCall(client, MODELS, { draft: draft({ steps, transfers }), ...base });
+    expect(String(toolResults(seen.agent[1])[0].content)).toContain('Then: Put them through to Sales now');
+    expect(seen.agent[1].tools?.map((t) => t.name)).toContain("transfer_call");
+    expect(call.transcript.slice(-2)).toEqual([
+      { who: "action", text: "Put through to Sales (practice call, nothing was really done)" },
+      { who: "agent", text: "Great, putting you through to Sales now." },
+    ]);
+    expect(call).toMatchObject({ outcome: "transferred", ended: "end_call" });
+  });
 });
 
 describe("practice calls: messages as the LiveKit plugin builds them", () => {

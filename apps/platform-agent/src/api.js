@@ -9,7 +9,8 @@
 const { createHash, createHmac, randomBytes } = require("crypto");
 
 /** How long each kind of request may take before it counts as not answered. */
-const TIMEOUTS = { setup: 8000, tool: 10000, events: 10000, inbound: 8000 };
+// A transfer rings for up to 25 s and LiveKit waits for the pickup (core TRANSFER_RING_SEC; the API's own limit is 40 s).
+const TIMEOUTS = { setup: 8000, tool: 10000, events: 10000, inbound: 8000, transfer: 55000 };
 
 /**
  * Waits between tries of a batch. The batch that ends the call keeps trying for about a minute
@@ -164,6 +165,8 @@ function createApi({ baseUrl, key, callId, fetchImpl = fetch, log = console, tim
     saveToCrm: (provider, saved) => send("POST", `${base}/crm`, { provider, saved }),
     /** Book a time: { ok, text, when }. A refusal is words for the model, not an error. */
     book: (booking) => send("POST", `${base}/calendar/book`, booking),
+    /** Put the caller through to one of the agent's people: { ok: true } once they pick up, else { ok: false, why, back }. */
+    transfer: (to, reason) => send("POST", `${base}/transfer`, { to, reason: reason || "" }, timeouts.transfer),
     /** Queue a report; it goes within a second, or at once for the end of the call. */
     report(event) {
       if (closed) return;

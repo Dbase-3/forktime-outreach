@@ -1,6 +1,6 @@
 "use client";
 
-// What the agent can reach beyond talking: the actions its workflow uses (and
+// What the agent can reach beyond talking: the people it puts calls through to, the actions its workflow uses (and
 // which connected app runs each), plus MCP servers and APIs, coming soon.
 // Tools added now are saved and connect when the backend lands.
 
@@ -14,6 +14,7 @@ import { INTEGRATIONS, integrationInfo, type IntegrationCategory } from "@outrea
 import type { ActionKind, AgentTool, AppState, Flow } from "@outreach/core/types";
 import { IntegrationLogo } from "../integrations";
 import { Badge, Field, Sheet } from "../ui";
+import { TransfersSection } from "./transfers";
 
 const RUNS_ON: Partial<Record<ActionKind, { categories: IntegrationCategory[]; missing: string }>> = {
   book: { categories: ["calendar", "crm"], missing: "Connect a calendar" },
@@ -27,6 +28,8 @@ export function ToolsTab({ flow, app, onEdit }: { flow: Flow; app: AppState; onE
 
   return (
     <div className="space-y-6 p-4">
+      <TransfersSection flow={flow} app={app} onEdit={onEdit} />
+
       <section>
         <h3 className="eyebrow mb-2">Used by the workflow</h3>
         {used.length === 0 ? (

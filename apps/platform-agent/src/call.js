@@ -27,6 +27,8 @@ const { asksForPhoneNumber, isIncompletePhoneReply } = require("./phone-input");
 const { troubleLines } = require("./model-trouble");
 const { Usage } = require("./usage");
 const { cachingClient } = require("./llm-cache");
+const { TRANSFER_IDENTITY, transferTool, notPutThroughLine } = require("./put-through");
+const { TRANSFER_MAX_SEC, nextOpenWords, transferFailedWords, transferNow, transferOfStep, transferOpen } = require("@outreach/core/transfer");
 
 /**
  * The conversation without tool calls that have no result yet, and without results whose call isn't there. The SDK
@@ -439,7 +441,9 @@ class PlatformCall {
     }
     const room = this.ctx.room;
     room.on("participantDisconnected", (p) => {
-      if (p.identity === participant.identity) this.finalize("caller_hung_up");
+      if (p.identity === participant.identity) this.finalize(this.transferred ? "transferred" : "caller_hung_up");
+      // Put through, and the person they were put through to hung up: the call is over for the caller too.
+      else if (p.identity === TRANSFER_IDENTITY && this.transferred) this.finalize("transferred");
     });
     // They may have gone already (review 2026-12-02: an inbound caller who hangs up in the first second or
     // two, while the call is looked up and set up, left the agent talking to an empty room).
@@ -581,7 +585,7 @@ class PlatformCall {
   }
 
   async onModelFailed() {
-    if (this.ended || this.pending || !this.session || (this.screening && this.screening.waiting)) return;
+    if (this.ended || this.pending || this.transferred || !this.session || (this.screening && this.screening.waiting)) return;
     this.modelFailures += 1;
     const lines = troubleLines(this.language);
     this.log.warn(`[Call] the model didn't answer (${this.modelFailures} in a row)`);
@@ -603,7 +607,7 @@ class PlatformCall {
    */
   armQuietTimer() {
     this.clearQuietTimer();
-    if (this.ended || this.userState !== "away" || this.agentState !== "listening") return;
+    if (this.ended || this.transferred || this.userState !== "away" || this.agentState !== "listening") return;
     this.quietTimer = setTimeout(() => {
       this.quietTimer = null;
       if (this.ended || this.userState !== "away" || this.agentState !== "listening") return;
@@ -729,6 +733,8 @@ class PlatformCall {
       });
     }
     if (cfg.calendar) Object.assign(tools, this.calendarTools());
+    const transfer = transferTool(this);
+    if (transfer) tools.transfer_call = transfer;
     if (cfg.knowledge.searchable) {
       tools.search_knowledge = llm.tool({
         description: "Look up facts about the business (hours, prices, policies, services) before answering a question about them.",
@@ -751,6 +757,86 @@ class PlatformCall {
   /** A Book step on the calendar this call books into: it waits for the caller to pick a time. */
   isBookingStep(step) {
     return Boolean(this.cfg.calendar && isLiveBooking(step, this.cfg.calendar.provider));
+  }
+
+  /** A Transfer step to one of the agent's people: the workflow waits there, like a Book step, for transfer_call. */
+  isTransferStep(step) {
+    return Boolean(transferOfStep(step, this.cfg.flow.transfers));
+  }
+
+  /**
+   * transfer_call: someone on the list who's taking calls now is put through once this reply has been said (runPending
+   * → runTransfer); otherwise the model is told why not. "skip" finishes a Transfer step they didn't want.
+   */
+  requestTransfer(to, say, reason) {
+    if (to === "skip") return this.finishTransferStep("Not put through: they didn't want it.") ?? undefined;
+    if (this.pending || this.transferred) return "You're already putting them through. Say nothing more.";
+    const target = (this.cfg.flow.transfers || []).find((t) => t.id === to);
+    if (!target) return "There's nobody by that id to put them through to. Carry on.";
+    const zone = this.cfg.flow.timezone || this.cfg.zone || "UTC";
+    if (!transferOpen(target, zone)) {
+      const words = transferFailedWords(target.name, "closed", nextOpenWords(target, zone));
+      this.api.report({ type: "line", line: { who: "action", text: notPutThroughLine(target.name, "closed"), at: Math.round(this.secondsIn()) } });
+      return this.finishTransferStep(words) ?? words;
+    }
+    this.pending = { type: "transfer", target, say: (say || "").trim(), reason: (reason || "").trim() };
+    return undefined;
+  }
+
+  /** The workflow is waiting at a Transfer step: it's done (put through or not), so carry on. Null when it isn't there. */
+  finishTransferStep(prefix) {
+    const { next } = this.position;
+    if (next.kind !== "action" || !this.isTransferStep(next.step)) return null;
+    for (const s of this.position.say) this.done.add(s.id);
+    this.done.add(next.step.id);
+    return this.advance(prefix);
+  }
+
+  /**
+   * Put them through (runPending, once the agent has finished its sentence). The line is said and can't be talked
+   * over; while it rings, what they say goes on the transcript unanswered. Picked up: the agent stays quiet from here
+   * and the call ends when either side hangs up (an hour at most). Not picked up: the agent says so and carries on.
+   */
+  async runTransfer(action) {
+    const { target } = action;
+    this.hangingUp = true;
+    if (action.say) {
+      const handle = this.session.say(action.say, { allowInterruptions: false });
+      await handle.waitForPlayout().catch(() => undefined);
+    }
+    if (this.ended) return;
+    this.api.report({ type: "line", line: { who: "action", text: `Putting the call through to ${target.name}`, at: Math.round(this.secondsIn()) } });
+    let res;
+    try {
+      res = await this.api.transfer(target.id, action.reason);
+    } catch (err) {
+      this.log.warn(`[Call] transfer failed: ${err.message}`);
+      res = { ok: false, why: "failed" };
+    }
+    if (this.ended) return;
+    if (res && res.ok) {
+      this.log.log(`[Call] put through to ${target.name}`);
+      this.transferred = target;
+      this.filed = { outcome: "transferred", summary: (this.filed && this.filed.summary) || null };
+      this.clearQuietTimer();
+      this.api.report({ type: "line", line: { who: "action", text: `Put through to ${target.name}`, at: Math.round(this.secondsIn()) } });
+      this.api.report({ type: "action", action: "transferred" });
+      this.after(TRANSFER_MAX_SEC * 1000, () => this.finalize("transferred"));
+      return;
+    }
+    const why = (res && res.why) || "failed";
+    this.log.log(`[Call] not put through to ${target.name}: ${why}`);
+    this.api.report({ type: "line", line: { who: "action", text: notPutThroughLine(target.name, why), at: Math.round(this.secondsIn()) } });
+    this.hangingUp = false;
+    const words = transferFailedWords(target.name, why, res && res.back);
+    const next = this.finishTransferStep(words);
+    if (this.pending && this.pending.type === "end") {
+      // The workflow ends after the Transfer step: say why first, then its closing line.
+      this.pending.afterReply = true;
+      this.session.generateReply({ instructions: `${words} Don't say goodbye: the system says it next.` });
+      return this.runPending();
+    }
+    this.session.generateReply({ instructions: next || words });
   }
 
   /** A CRM step on a connected CRM (GoHighLevel, Twenty): it really saves, test calls included. */
@@ -924,7 +1010,7 @@ class PlatformCall {
       this.position = nextStep(this.flow.steps, this.values, this.done);
       const { next } = this.position;
       say.push(...this.position.say.map((s) => s.text));
-      if (next.kind !== "action" || this.isBookingStep(next.step)) break;
+      if (next.kind !== "action" || this.isBookingStep(next.step) || this.isTransferStep(next.step)) break;
       for (const s of this.position.say) this.done.add(s.id);
       this.done.add(next.step.id);
       const result = this.isCrmStep(next.step) ? this.runCrmStep(next.step, next.detail) : runAction(next.step, next.detail, this.cfg.test, this.cfg.connected || []);
@@ -943,7 +1029,9 @@ class PlatformCall {
     }
     Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);
     if (say.length) parts.push(`Say: "${say.join(" ")}"`);
-    if (next.kind === "action") parts.push(`Then: ${BOOK_NOW}`);
+    const target = next.kind === "action" ? transferOfStep(next.step, this.cfg.flow.transfers) : null;
+    if (target) parts.push(`Then: ${transferNow(target)}`);
+    else if (next.kind === "action") parts.push(`Then: ${BOOK_NOW}`);
     else if (next.kind === "ask") parts.push(`Then ask: "${next.question}" Save the answer with note, field "${next.step.field}" (${answerFormat(next.step)}). ${knownDetailsCheck(this.values)}`.trim());
     else parts.push("The workflow has no more steps. Help with anything else they need, then call end_call.");
     return parts.join(" ");
@@ -964,6 +1052,10 @@ class PlatformCall {
     await sleep(200);
     for (let waited = 0; this.agentState === "speaking" && waited < 10_000; waited += 100) await sleep(100);
     if (this.ended) return;
+    if (action.type === "transfer") {
+      this.pending = null;
+      return this.runTransfer(action);
+    }
     // The goodbye can't be talked over and the call always ends after it (review 2026-12-02: an interrupted
     // goodbye left the call open with its outcome, do-not-call and call-back already decided). Anything
     // they say meanwhile goes on the transcript unanswered (PlatformAgent.onUserTurnCompleted).
@@ -977,7 +1069,7 @@ class PlatformCall {
   }
 
   async onSilence() {
-    if (this.ended || this.pending || this.userState === "speaking") return;
+    if (this.ended || this.pending || this.transferred || this.hangingUp || this.userState === "speaking") return;
     this.silences += 1;
     // Waiting for the person behind call screening: no "are you still there?" to the assistant.
     if (this.screening && this.screening.waiting) {
@@ -993,7 +1085,8 @@ class PlatformCall {
   }
 
   onTimeLimit() {
-    if (this.ended) return;
+    // Put through to a person: their conversation isn't ours to cut short (it ends an hour after the pickup).
+    if (this.ended || this.transferred) return;
     if (this.userState !== "speaking") this.session.generateReply({ instructions: NUDGES.timeLimit });
     this.after(TIMING.timeLimitGraceMs, () => this.finalize("agent_ended"));
   }
@@ -1010,11 +1103,13 @@ class PlatformCall {
 
   async closeCall(endReason) {
     this.ended = true;
+    if (this.transferred) endReason = "transferred";
     for (const t of this.timers) clearTimeout(t);
     this.clearQuietTimer();
     // A phone call: hang the phone up now (owner 2026-11-28: the page said "call ended" but the phone
     // stayed connected to an empty room). Deleting the room ends it for everyone; filing goes on.
-    if (this.isPhone && typeof this.ctx.deleteRoom === "function") await this.ctx.deleteRoom().catch((err) => this.log.warn(`[Call] hang-up: ${err.message}`));
+    // Put through on a browser test call: the person's phone is hung up with the room too.
+    if ((this.isPhone || this.transferred) && typeof this.ctx.deleteRoom === "function") await this.ctx.deleteRoom().catch((err) => this.log.warn(`[Call] hang-up: ${err.message}`));
     // A booking or CRM save still running (they hung up during book_time): its line and action go before the end.
     await this.settleInflight();
     if (this.phoneFragments.length) this.onItem({ role: "user", textContent: this.phoneFragments.join(" ") });

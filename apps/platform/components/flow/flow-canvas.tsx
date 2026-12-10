@@ -347,7 +347,7 @@ function NodeBox({ node, greeting, ctx, onEditGreeting, onAddAt }: { node: Layou
         <span className="font-mono text-2xs uppercase tracking-[0.06em] text-fg-3">{meta.label}</span>
         {hasIssue && <AlertCircle size={12} className="ml-auto text-amber-500" />}
       </span>
-      <span className="mt-1.5 line-clamp-2 shrink-0 text-xs leading-[1.4] text-fg">{summarize(step, ctx.defs, ctx.questions)}</span>
+      <span className="mt-1.5 line-clamp-2 shrink-0 text-xs leading-[1.4] text-fg">{summarize(step, ctx.defs, ctx.questions, ctx.transfers)}</span>
       {note && <span className="mt-auto shrink-0 truncate pt-1 font-mono text-2xs text-fg-4">{note}</span>}
     </button>
   );

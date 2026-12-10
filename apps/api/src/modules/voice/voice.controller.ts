@@ -119,6 +119,13 @@ export class RuntimeController {
     return this.voice.crmStep(callIdOf(id), body);
   }
 
+  /** Put the caller through to one of the agent's people (live transfer): resolves once they answer, or why not. */
+  @Post("transfer")
+  @HttpCode(200)
+  transfer(@Param("id") id: string, @Body() body: unknown) {
+    return this.voice.transfer(callIdOf(id), body);
+  }
+
   @Post("search")
   @HttpCode(200)
   search(@Param("id") id: string, @Body() body: unknown) {

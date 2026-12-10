@@ -433,6 +433,8 @@ export const CallSchema = new Schema(
     lead: String,
     engagement: String,
     transferTo: String,
+    // Live transfer (owner 2026-12-11): who it was put through to (the agent's transfer id and name), the number rung, and when they picked up.
+    transfer: { type: Mixed, default: null },
     // Voice runtime (Phase 2):
     test: { type: Boolean, default: false }, // the owner trying the agent from the editor
     config: Mixed, // a test call's agent draft, as it was when the call started

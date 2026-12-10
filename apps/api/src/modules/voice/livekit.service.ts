@@ -5,9 +5,25 @@ import { Inject, Injectable } from "@nestjs/common";
 import { AccessToken, AgentDispatchClient, EgressClient, EncodedFileOutput, EncodedFileType, RoomServiceClient, S3Upload, SipClient } from "livekit-server-sdk";
 import { ENV, type Env } from "../../config/env";
 import { ApiError } from "../../common/errors";
+import { TRANSFER_MAX_SEC } from "@outreach/core/transfer";
 
 /** The phone's participant in a call's room; the agent talks to this one and nobody else. */
 export const PHONE_IDENTITY = "phone";
+
+/** The person a call is put through to (live transfer): the agent hangs the call up when they leave. */
+export const TRANSFER_IDENTITY = "transfer";
+
+/**
+ * Why a put-through didn't connect, from LiveKit's error (it carries the SIP status: 486 busy, 480/408/487 no answer,
+ * 603 declined). A request that timed out while ringing is no answer too.
+ */
+export function transferFailure(err: unknown): "busy" | "no_answer" | "failed" {
+  const e = err as { metadata?: Record<string, string>; message?: string };
+  const code = Number(e?.metadata?.sip_status_code ?? /\b([4-6]\d\d)\b/.exec(e?.message ?? "")?.[1] ?? 0);
+  if (code === 486 || code === 600) return "busy";
+  if ([408, 480, 487, 603].includes(code) || /timeout|timed out|no answer|deadline/i.test(e?.message ?? "")) return "no_answer";
+  return "failed";
+}
 
 @Injectable()
 export class LiveKitService {
@@ -47,6 +63,31 @@ export class LiveKitService {
       waitUntilAnswered: false,
       krispEnabled: true,
     });
+  }
+
+  /**
+   * Put a call through (live transfer, owner 2026-12-11): ring a person into the call's room. The caller hears ringing
+   * meanwhile; once they pick up the extension, if any, is pressed. Resolves when they've answered; otherwise says why.
+   */
+  async ringIn(room: string, o: { to: string; from: string; trunk: string; name: string; dtmf: string; ringSec: number }): Promise<"answered" | "busy" | "no_answer" | "failed"> {
+    const c = this.creds();
+    try {
+      await new SipClient(c.host, c.key, c.secret).createSipParticipant(o.trunk, o.to, room, {
+        participantIdentity: TRANSFER_IDENTITY,
+        participantName: o.name,
+        fromNumber: o.from,
+        ringingTimeout: o.ringSec,
+        waitUntilAnswered: true,
+        timeout: o.ringSec + 15,
+        maxCallDuration: TRANSFER_MAX_SEC,
+        playDialtone: true,
+        krispEnabled: true,
+        ...(o.dtmf ? { dtmf: o.dtmf } : {}),
+      });
+      return "answered";
+    } catch (err) {
+      return transferFailure(err);
+    }
   }
 
   /** A pass to listen in on a phone call from the browser: hears both sides, can't speak. */

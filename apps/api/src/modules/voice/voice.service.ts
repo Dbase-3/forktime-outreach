@@ -25,6 +25,7 @@ import { callBackLabel, callBackTime, contactZone, zoneOfNumber } from "@outreac
 import { readTimezone } from "@outreach/core/timezones";
 import { readsSpeechTags, withoutSpeechTags } from "@outreach/core/speech-tags";
 import { voiceById } from "@outreach/core/voices";
+import { TRANSFER_RING_SEC, dtmfOf, nextOpenWords, transferOpen } from "@outreach/core/transfer";
 import { ENV, type Env } from "../../config/env";
 import { SharedLine } from "../numbers/shared-line.service";
 import { WorkspaceData } from "../../common/workspace-data";
@@ -714,6 +715,57 @@ export class VoiceService {
     if (!draft && call.agentVersionId) draft = (await this.versions.findById(call.agentVersionId).lean())?.config as AgentDraft | undefined;
     if (!draft) throw notFound("That agent");
     return { text: await this.saveToCrm(call, draft, provider, { outcome: "in progress", summary: "", saved: { ...((call.saved ?? {}) as Record<string, string>), ...saved } }) };
+  }
+
+  /**
+   * Put the caller through to one of the agent's people (live transfer, owner 2026-12-11). Rings them into the call's
+   * room from our number on the call (the caller hears ringing; their extension is pressed once they pick up) and
+   * answers when they've picked up, or why not. The agent then stays quiet until one side hangs up.
+   * Refused without ringing: someone not on the agent's list, outside their hours, a number we never dial, the free
+   * plan (a browser test call there is free; this rings a real phone), a call with no number of ours to ring from.
+   */
+  async transfer(callId: Types.ObjectId, body: unknown): Promise<{ ok: true } | { ok: false; why: "closed" | "busy" | "no_answer" | "failed" | "plan" | "unknown"; back?: string | null }> {
+    const { to } = parse(z.object({ to: z.string().max(64), reason: z.string().max(300).default("") }), body);
+    const call = await this.calls.findById(callId).lean();
+    if (!call || !call.live) throw notFound("That call");
+    let draft = call.config as AgentDraft | undefined;
+    if (!draft && call.agentVersionId) draft = (await this.versions.findById(call.agentVersionId).lean())?.config as AgentDraft | undefined;
+    if (!draft) throw notFound("That agent");
+    const target = (draft.transfers ?? []).find((t) => t.id === to);
+    if (!target) return { ok: false, why: "unknown" };
+    const ws = call.workspaceId as Types.ObjectId;
+    const settings = await this.data.settings(ws);
+    const zone = validZone(draft.timezone) || validZone(settings.timezone) || "UTC";
+    if (!transferOpen(target, zone)) return { ok: false, why: "closed", back: nextOpenWords(target, zone) };
+    const phone = toE164(target.phone, "US");
+    const label = `call ${String(callId)}: putting through to ${target.name}`;
+    if (!phone || riskyDestination(phone) || phone === theirNumber(call)) {
+      this.log.warn(`${label}: refused the number`);
+      return { ok: false, why: "failed" };
+    }
+    if (await this.billing.transferBlock(ws)) return { ok: false, why: "plan" };
+    if (!this.line.ready) return { ok: false, why: "failed" };
+    // Rung from our number on this call: the one they called, the one we rang them from, or (a browser test call) the agent's.
+    let from = call.direction === "inbound" && call.toNumber ? call.toNumber : call.fromNumber ?? null;
+    if (!from || !call.toNumber) {
+      const agent = await this.agents.findOne({ _id: call.agentId, workspaceId: ws }, { numberId: 1 }).lean();
+      const num = agent?.numberId ? await this.numbers.findOne({ _id: agent.numberId, workspaceId: ws, status: "active" }, { e164: 1, shared: 1, provider: 1 }).lean() : null;
+      from = num && (num.shared || num.provider === "telnyx") ? num.e164 : null;
+    }
+    if (!from) {
+      this.log.warn(`${label}: the agent has no number to ring from`);
+      return { ok: false, why: "failed" };
+    }
+    const room = call.room || roomOf(String(callId));
+    this.log.log(`${label} (${phone.slice(0, -4)}••••${target.extension ? `, extension` : ""})`);
+    const result = await this.livekit.ringIn(room, { to: phone, from, trunk: this.env.MINTI_OUTBOUND_TRUNK!, name: target.name, dtmf: dtmfOf(target.extension), ringSec: TRANSFER_RING_SEC });
+    if (result !== "answered") {
+      this.log.log(`${label}: ${result}`);
+      return { ok: false, why: result };
+    }
+    await this.calls.updateOne({ _id: callId }, { $set: { transferTo: "person", transfer: { id: target.id, name: target.name, phone, at: new Date() } } });
+    this.live.emit(ws, { type: "call", id: String(callId) });
+    return { ok: true };
   }
 
   /** The call's agent, its time zone, and the calendar it books into: for check_times / book_time. */

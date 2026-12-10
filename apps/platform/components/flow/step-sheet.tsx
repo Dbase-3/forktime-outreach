@@ -6,7 +6,7 @@ import clsx from "clsx";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { fitOp } from "@outreach/core/conditions";
 import { BOOKED_FIELD, BOOKED_TIME, allSteps, toFieldKey } from "@outreach/core/flow-tree";
-import type { ActionKind, AgentFact, FieldDef, Step, StepKind } from "@outreach/core/types";
+import type { ActionKind, AgentFact, FieldDef, Step, StepKind, TransferTarget } from "@outreach/core/types";
 import { variableGroups, type VarGroup } from "@outreach/core/variables";
 import { RuleRow } from "../rules-editor";
 import { VarText } from "../var-text";
@@ -120,7 +120,7 @@ export function decisionFields(steps: Step[], defs: FieldDef[]): FieldDef[] {
 
 const ANSWER_FIELD = { text: "text", yesno: "yesno", number: "number", date: "date", choice: "choice" } as const;
 
-export function StepForm({ step, fields, facts, onChange }: { step: Step; fields: FieldDef[]; facts?: AgentFact[]; onChange: (patch: Partial<Step>) => void }) {
+export function StepForm({ step, fields, facts, transfers, onChange }: { step: Step; fields: FieldDef[]; facts?: AgentFact[]; transfers?: TransferTarget[]; onChange: (patch: Partial<Step>) => void }) {
   if (step.kind === "say") {
     return (
       <Field label="The agent says">
@@ -130,7 +130,7 @@ export function StepForm({ step, fields, facts, onChange }: { step: Step; fields
   }
   if (step.kind === "ask") return <AskForm step={step} vars={stepVars(fields, step.field, facts)} onChange={onChange} />;
   if (step.kind === "branch") return <BranchForm step={step} fields={fields} onChange={onChange} />;
-  if (step.kind === "action") return <ActionForm step={step} onChange={onChange} />;
+  if (step.kind === "action") return <ActionForm step={step} transfers={transfers ?? []} onChange={onChange} />;
   return (
     <div className="space-y-4">
       <Field label="Goodbye line">
@@ -200,7 +200,8 @@ function BranchForm({ step, fields, onChange }: { step: Extract<Step, { kind: "b
   );
 }
 
-function ActionForm({ step, onChange }: { step: Extract<Step, { kind: "action" }>; onChange: (patch: Partial<Step>) => void }) {
+function ActionForm({ step, transfers, onChange }: { step: Extract<Step, { kind: "action" }>; transfers: TransferTarget[]; onChange: (patch: Partial<Step>) => void }) {
+  const putThrough = step.action === "transfer";
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -220,9 +221,24 @@ function ActionForm({ step, onChange }: { step: Extract<Step, { kind: "action" }
           );
         })}
       </div>
-      <Field label="Details" hint={ACTION_META[step.action].hint}>
-        <textarea className="field min-h-20" value={step.detail} onChange={(e) => onChange({ detail: e.target.value })} />
-      </Field>
+      {putThrough && (
+        <Field label="Put them through to" hint={transfers.length ? "The agent rings them while the caller waits. Not taking calls, or no answer: it offers a message or a call back." : "Add the people calls go through to on the Tools tab."}>
+          <select className="field" value={step.transferId ?? ""} onChange={(e) => onChange({ transferId: e.target.value || undefined })}>
+            <option value="">Nobody: note it for the team</option>
+            {transfers.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name || "Unnamed"}
+              </option>
+            ))}
+            {step.transferId && !transfers.some((t) => t.id === step.transferId) && <option value={step.transferId}>Removed: pick someone</option>}
+          </select>
+        </Field>
+      )}
+      {!(putThrough && step.transferId) && (
+        <Field label="Details" hint={ACTION_META[step.action].hint}>
+          <textarea className="field min-h-20" value={step.detail} onChange={(e) => onChange({ detail: e.target.value })} />
+        </Field>
+      )}
     </div>
   );
 }

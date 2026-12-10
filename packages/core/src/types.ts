@@ -32,7 +32,8 @@ export type Step =
   | { id: string; kind: "say"; text: string }
   | { id: string; kind: "ask"; question: string; field: string; answerType: AnswerType; choices?: string[] }
   | { id: string; kind: "branch"; condition: Condition; yes: Step[]; no: Step[] }
-  | { id: string; kind: "action"; action: ActionKind; detail: string; integration?: string } // integration: the connected tool it uses (integrations.ts id)
+  // integration: the connected tool it uses (integrations.ts id). transferId: a Transfer step's person (Flow.transfers); without one it's noted for the team.
+  | { id: string; kind: "action"; action: ActionKind; detail: string; integration?: string; transferId?: string }
   | { id: string; kind: "end"; outcome: string; text: string };
 
 export type StepKind = Step["kind"];
@@ -132,7 +133,34 @@ export interface Flow {
   askRequired: Record<string, boolean>; // per Ask field: must the call get it? (default yes)
   checks: SuccessCheck[];
   afterCall?: AfterCallAction[];
+  /** People or teams the agent puts callers through to (live transfer, owner 2026-12-11). */
+  transfers?: TransferTarget[];
   updatedAt: string;
+}
+
+/**
+ * When someone takes put-through calls: weekdays (0 = Sunday) and a window, "HH:MM" to "HH:MM", in the agent's
+ * time zone. `to` earlier than `from` runs past midnight; the same time = all day.
+ */
+export interface TransferHours {
+  days: number[];
+  from: string;
+  to: string;
+}
+
+/** Someone the agent can put a caller through to (owner 2026-12-11, AppSumo build step 3). */
+export interface TransferTarget {
+  id: string;
+  /** Who, or which team, as the caller hears it: "Sales", "Dr Patel". */
+  name: string;
+  /** Their phone, E.164. */
+  phone: string;
+  /** Pressed once they pick up (an office phone system): digits, * and #, w = wait half a second. */
+  extension?: string;
+  /** When to put callers through, in the owner's words: "asks for pricing or wants to buy". */
+  when: string;
+  /** When they take calls. Unset or null = any time. */
+  hours?: TransferHours | null;
 }
 
 // ---- Knowledge: what agents answer from ----

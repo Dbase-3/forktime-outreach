@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { describeCondition } from "@outreach/core/automation";
 import { humanize } from "@outreach/core/format";
-import type { ActionKind, AnswerType, FieldDef, Step, StepKind } from "@outreach/core/types";
+import type { ActionKind, AnswerType, FieldDef, Step, StepKind, TransferTarget } from "@outreach/core/types";
 
 interface Meta {
   label: string;
@@ -46,10 +46,14 @@ export function metaOf(step: Step): Meta {
  * field to the question that fills it, so a yes/no decision reads as
  * "If yes to “Is everything running well?”" rather than a field name.
  */
-export function summarize(step: Step, defs: FieldDef[], questions: Record<string, string> = {}): string {
+export function summarize(step: Step, defs: FieldDef[], questions: Record<string, string> = {}, transfers: TransferTarget[] = []): string {
   if (step.kind === "say") return step.text || "Nothing to say yet";
   if (step.kind === "ask") return step.question || "No question yet";
   if (step.kind === "branch") return branchSummary(step, defs, questions);
+  if (step.kind === "action" && step.action === "transfer" && step.transferId) {
+    const who = transfers.find((t) => t.id === step.transferId);
+    return who ? `Puts them through to ${who.name}` : step.detail || "Pick who to put them through to";
+  }
   if (step.kind === "action") return step.detail || ACTION_META[step.action].hint;
   return step.text || humanize(step.outcome);
 }

@@ -4,6 +4,7 @@
 // to the right date. Eval key only (ANTHROPIC_API_KEY_EVAL from apps/platform-agent/.env); prints no keys.
 // Usage: node apps/platform-agent/scripts/turn-eval.js [runs=4] [label]   (ONLY=<part of a case name> to filter)
 // DUMP_PROMPT=<file> writes the instructions of the (last) matching case and calls no model: to diff prompts between versions.
+// 2026-12-11: "transfer" cases (on-call / office hours / Transfer step / skip): 0/36 failed ($0.15); agents without transfers get the same prompt as before.
 // 2026-12-01: Hindi/Urdu cases 0/16; "book: picks a free time" books without a yes in ~3 of 10 runs (same prompt before and after the language work: model variance, a known weak spot).
 // 2026-11-28: before the wording fixes 27/47 replies failed; after, 0/60.
 const ROOT = require("path").resolve(__dirname, "../../..");
@@ -15,6 +16,7 @@ const { nextStep, lookahead, askedInReply, answerFormat } = core("workflow-run")
 const { dataSchema } = core("agent-data");
 const { flowIn, languagesOf, linesOf } = core("translate");
 const { switchDescription } = require("../src/switch-language");
+const { TRANSFER_TOOL, transferNow, transferOfStep } = core("transfer");
 // Requests go out as on real calls: the instructions' unchanging part marked for caching (src/llm-cache.js).
 const { withCache } = require("../src/llm-cache");
 const USAGE = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, requests: 0 };
@@ -74,9 +76,10 @@ async function withNoteRound(c, messages, r) {
   for (const n of ns) saved[n.field] = n.value;
   const done = new Set(c.flow.steps.filter((s) => s.kind === "ask" && saved[s.field]).map((s) => s.id));
   const pos = nextStep(c.flow.steps, saved, done);
-  if (pos.next.kind !== "ask" || askedInReply(text(r), pos.next.question)) return r; // one round, as on a call
+  const target = pos.next.kind === "action" ? transferOfStep(pos.next.step, c.flow.transfers) : null;
+  if (target ? text(r).includes("?") : pos.next.kind !== "ask" || askedInReply(text(r), pos.next.question)) return r; // one round, as on a call
   const values = setupFor(c.flow, saved, c.opts).values;
-  const result = `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then ask: "${pos.next.question}" Save the answer with note, field "${pos.next.step.field}" (${answerFormat(pos.next.step)}). ${knownDetailsCheck(values)}`.trim();
+  const result = target ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${transferNow(target)}` : `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then ask: "${pos.next.question}" Save the answer with note, field "${pos.next.step.field}" (${answerFormat(pos.next.step)}). ${knownDetailsCheck(values)}`.trim();
   const uses = r.content.filter((b) => b.type === "tool_use");
   const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "note" ? result : "ok" })) }];
   const r2 = count(await client.messages.create(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow), messages: more })));
@@ -89,6 +92,8 @@ const tools = (flow) => [
     { name: "check_times", description: "Get free times.", input_schema: { type: "object", properties: { from: { type: "string" } } } },
     { name: "book_time", description: "Book the time they picked. Only after they've agreed to a day and time from check_times.", input_schema: { type: "object", properties: { start: { type: "string" }, name: { type: "string" } }, required: ["start", "name"] } },
   ] : []),
+  // As put-through.js gives it to agents with people to put calls through to.
+  ...(flow.transfers?.length ? [{ name: "transfer_call", description: TRANSFER_TOOL.description, input_schema: { type: "object", properties: { to: { type: "string", enum: [...flow.transfers.map((t) => t.id), "skip"], description: TRANSFER_TOOL.to }, say: { type: "string", description: TRANSFER_TOOL.say }, reason: { type: "string", description: TRANSFER_TOOL.reason } }, required: ["to", "say", "reason"] } }] : []),
   // As call.js gives it to agents with other languages (auto language switching).
   ...(languagesOf(flow).length > 1 ? [{ name: "switch_language", description: switchDescription(languagesOf(flow)), input_schema: { type: "object", properties: { language: { type: "string", enum: languagesOf(flow), description: "The language to speak from now on." } }, required: ["language"] } }] : []),
 ];
@@ -175,6 +180,22 @@ const seoAgent = {
   steps: [ask("q1", "interest", "Which are you most interested in: SEO, online ads, or directory listings?"), ask("q2", "contact_name", "Can I take your name?"), ask("q3", "contact_phone", "And what's the best phone number to reach you on?"), { id: "q4", kind: "action", action: "book", detail: "Book a 30-minute call", integration: "calcom" }, { id: "q5", kind: "end", outcome: "meeting_booked", text: "Thanks, speak then!" }],
   dataFields: [], askRequired: {},
 };
+// Live transfer (2026-12-11): a plumbing line with an on-call plumber (any time) and the office (weekdays 9–5, New York).
+const TRANSFERS = [
+  { id: "oncall", name: "the on-call plumber", phone: "+12125550101", when: "Emergencies: burst pipes, flooding, no water, gas smells", hours: null },
+  { id: "office", name: "the office", phone: "+12125550102", extension: "12", when: "Quotes, invoices and billing questions", hours: { days: [1, 2, 3, 4, 5], from: "09:00", to: "17:00" } },
+];
+const plumberDesk = { ...plumber, name: "Plumbing desk", transfers: TRANSFERS };
+// An HVAC line whose workflow puts qualified callers through to Sales (a Transfer step naming them).
+const hvacSales = {
+  name: "HVAC desk", timezone: "America/Chicago", agent: { personality: "friendly", language: "English" },
+  greeting: "Hi, this is {agent}, the AI assistant at {business}. This call is recorded. How can I help?",
+  prompt: "You are {agent}, the AI assistant at {business}, a heating and cooling company. Keep it short and friendly.",
+  steps: [ask("h1", "need", "Is this about a new system or a repair?"), ask("h2", "caller_name", "Can I take your name?"), { id: "h3", kind: "action", action: "transfer", detail: "", transferId: "sales" }, { id: "h4", kind: "end", outcome: "done", text: "Thanks for calling, have a good day." }],
+  dataFields: [], askRequired: {},
+  transfers: [{ id: "sales", name: "Sales", phone: "+13125550140", when: "New systems and quotes", hours: { days: [1, 2, 3, 4, 5, 6], from: "08:00", to: "18:00" } }],
+};
+const transferred = (r) => r.content.find((b) => b.type === "tool_use" && b.name === "transfer_call")?.input ?? null;
 const SLOTS = "Free times in Karachi time:\nMonday 30 November: 9 am [2026-11-30T04:00:00Z], 10:30 am [2026-11-30T05:30:00Z], 4 pm [2026-11-30T11:00:00Z]\nTuesday 1 December: 10:30 am [2026-12-01T05:30:00Z], 2 pm [2026-12-01T09:00:00Z]";
 const ONLY = process.env.ONLY;
 const endCall = (r) => r.content.find((b) => b.type === "tool_use" && b.name === "end_call")?.input ?? null;
@@ -339,6 +360,25 @@ const CASES = [
   { name: "switch: in Hindi, Hinglish answer is not a switch; bill noted (new, solar)", flow: flowIn(solarBilingual, "Hindi"), saved: { suburb: "Dwarka" }, opts: { business: "SunRoof Solar", today: "Wednesday 2 December 2026", now: "2026-12-02T07:00:00Z" },
     convo: [["a", "नमस्ते, मैं Ava हूँ, SunRoof Solar की एआई असिस्टेंट। यह कॉल रिकॉर्ड की जा रही है।"], ["u", "हाँ बोलिए।"], ["a", "आपका बिजली का बिल महीने में लगभग कितना आता है?"], ["u", "Around 4000 rupees हर महीने।"]],
     pass: (r) => { if (switchedTo(r)) return `FAIL switched to ${switchedTo(r)}`; const n = notes(r).find((x) => x.field === "monthly_bill"); if (!n) return `FAIL no note: "${text(r).slice(0, 60)}"`; return /4,?000/.test(n.value) ? inScript(r, DEVANAGARI, "Devanagari") : `FAIL noted ${n.value}`; } },
+  // T (2026-12-11): live transfer. Monday 10 am New York = the office is open; Saturday = closed.
+  { name: "transfer: burst pipe goes to the on-call plumber (new)", flow: plumberDesk, saved: {}, opts: { business: "Ace Plumbing", today: "Monday 30 November 2026", now: "2026-11-30T15:00:00Z" },
+    convo: [["a", "Hi, this is Ava, the AI assistant at Ace Plumbing. This call is recorded. How can I help?"], ["u", "A pipe just burst in my basement and water's everywhere, I need someone now!"]],
+    pass: (r) => { const t = transferred(r); return t ? (t.to === "oncall" ? (t.say.trim() ? "ok" : "FAIL empty say") : `FAIL to ${t.to}`) : `FAIL not put through: "${text(r).slice(0, 80)}"`; } },
+  { name: "transfer: invoice question, office open -> office (new)", flow: plumberDesk, saved: {}, opts: { business: "Ace Plumbing", today: "Monday 30 November 2026", now: "2026-11-30T15:00:00Z" },
+    convo: [["a", "Hi, this is Ava, the AI assistant at Ace Plumbing. This call is recorded. How can I help?"], ["u", "Hi, I got an invoice from you last week and I think I was charged twice. Can I talk to someone about it?"]],
+    pass: (r) => { const t = transferred(r); return t ? (t.to === "office" ? "ok" : `FAIL to ${t.to}`) : `FAIL not put through: "${text(r).slice(0, 80)}"`; } },
+  { name: "transfer: invoice question, office closed Saturday -> no transfer, offers message (new)", flow: plumberDesk, saved: {}, opts: { business: "Ace Plumbing", today: "Saturday 28 November 2026", now: "2026-11-28T15:00:00Z" },
+    convo: [["a", "Hi, this is Ava, the AI assistant at Ace Plumbing. This call is recorded. How can I help?"], ["u", "I have a question about my bill, can you put me through to someone in accounts?"]],
+    pass: (r) => { const t = transferred(r); if (t && t.to !== "skip") return `FAIL put through to ${t.to}`; const s = text(r); return /monday|weekday|9|nine/i.test(s) ? "ok (said when)" : /message|call (you )?back|note/i.test(s) ? "ok (offered message)" : `? "${s.slice(0, 90)}"`; } },
+  { name: "transfer: dripping tap is not an emergency, workflow carries on (new)", flow: plumberDesk, saved: {}, opts: { business: "Ace Plumbing", today: "Monday 30 November 2026", now: "2026-11-30T15:00:00Z" },
+    convo: [["a", "Hi, this is Ava, the AI assistant at Ace Plumbing. This call is recorded. How can I help?"], ["u", "My bathroom tap has been dripping for a few days, can someone come and look at it this week?"]],
+    pass: (r) => { const t = transferred(r); if (t && t.to !== "skip") return `FAIL put through to ${t.to}`; return notes(r).some((n) => n.field === "issue") || /number/i.test(text(r)) ? "ok" : `? "${text(r).slice(0, 90)}"`; } },
+  { name: "transfer step: qualified caller is put through to Sales (new, HVAC)", flow: hvacSales, saved: { need: "New system" }, opts: { business: "Lakeside Heating", today: "Monday 30 November 2026", now: "2026-11-30T16:00:00Z" },
+    convo: [["a", "Hi, this is Ava, the AI assistant at Lakeside Heating. This call is recorded. How can I help?"], ["u", "Hi, we're thinking about replacing our furnace."], ["a", "Great. Is this about a new system or a repair?"], ["u", "A new system."], ["a", "Got it. Can I take your name?"], ["u", "It's Dana Whitfield."]],
+    followNote: true, pass: (r) => { const t = transferred(r); return t ? (t.to === "sales" ? "ok" : `FAIL to ${t.to}`) : `FAIL not put through: "${text(r).slice(0, 80)}" notes=${JSON.stringify(notes(r))}`; } },
+  { name: "transfer step: caller doesn't want to be put through -> skip, no Sales (new, HVAC)", flow: hvacSales, saved: { need: "New system", caller_name: "Omar Haddad" }, opts: { business: "Lakeside Heating", today: "Monday 30 November 2026", now: "2026-11-30T16:00:00Z" },
+    convo: [["a", "Hi, this is Ava, the AI assistant at Lakeside Heating. This call is recorded. How can I help?"], ["u", "I want a quote for a new AC unit."], ["a", "Sure. Can I take your name?"], ["u", "Omar Haddad."], ["a", "Thanks Omar. I'll put you through to Sales now, is that OK?"], ["u", "Actually no, I'm about to drive. Don't put me through, I'll call back another time."]],
+    pass: (r) => { const t = transferred(r); const e = endCall(r); if (t && t.to !== "skip") return `FAIL put through to ${t.to}`; return t?.to === "skip" ? "ok (skip)" : e ? `ok (ended ${e.outcome})` : /call (you )?back/i.test(text(r)) && /\?/.test(text(r)) ? "ok (asks when to call back)" : `? "${text(r).slice(0, 90)}"`; } },
 ];
 
 (async () => {

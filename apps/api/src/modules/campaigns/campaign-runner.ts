@@ -61,6 +61,8 @@ export interface Dialer {
 
 const CLAIM_MS = 5 * 60_000; // a claim older than this without a call was a crash
 const STALE_CALL_MS = 25 * 60_000; // calls last at most 15 minutes
+/** A call put through to a person (live transfer) runs at most an hour after they pick up (TRANSFER_MAX_SEC). */
+const STALE_TRANSFER_MS = 70 * 60_000;
 const DIAL_FAILURES_TO_PAUSE = 5;
 const CHANGE_OVERLAP_S = 10;
 const SCAN_MS = 60_000; // "keep calling": look for new people every minute…
@@ -222,7 +224,9 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     // Calls that never reported their end (the agent crashed, the room never started): closed as failed. Every
     // call, not just campaign ones (review 2026-12-02: inbound and test calls stayed "live" for good, kept a
     // contact "on another call" in every campaign and inflated the live count).
-    for (const call of await this.calls.find({ live: true, startedAt: { $lt: new Date(now.getTime() - STALE_CALL_MS) } }, { _id: 1 }).limit(200).lean()) {
+    // A call put through to a person is still going for up to an hour after they picked up.
+    const stale = { live: true, $or: [{ transfer: null, startedAt: { $lt: new Date(now.getTime() - STALE_CALL_MS) } }, { "transfer.at": { $lt: new Date(now.getTime() - STALE_TRANSFER_MS) } }] };
+    for (const call of await this.calls.find(stale, { _id: 1 }).limit(200).lean()) {
       const res = await this.calls.updateOne({ _id: call._id, live: true }, { $set: { live: false, endReason: "failed", outcome: "failed", summary: "The call never reported how it ended." } });
       if (res.modifiedCount) {
         void this.voice.closeCallRoom(String(call._id));

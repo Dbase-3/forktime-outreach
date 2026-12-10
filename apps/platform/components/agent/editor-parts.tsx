@@ -31,7 +31,7 @@ export function TabBar<T extends string>({ tabs, value, onChange, bare }: { tabs
   );
 }
 
-export function StepPanel({ step, fields, facts, locked, onChange, onMove, onDelete, onClose }: { step: Step; fields: ReturnType<typeof decisionFields>; facts?: Flow["facts"]; locked?: boolean; onChange: (p: Partial<Step>) => void; onMove: (d: -1 | 1) => void; onDelete: () => void; onClose: () => void }) {
+export function StepPanel({ step, fields, facts, transfers, locked, onChange, onMove, onDelete, onClose }: { step: Step; fields: ReturnType<typeof decisionFields>; facts?: Flow["facts"]; transfers?: Flow["transfers"]; locked?: boolean; onChange: (p: Partial<Step>) => void; onMove: (d: -1 | 1) => void; onDelete: () => void; onClose: () => void }) {
   const meta = metaOf(step);
   const Icon = meta.icon;
   return (
@@ -50,7 +50,7 @@ export function StepPanel({ step, fields, facts, locked, onChange, onMove, onDel
       </div>
       <div className="flex-1 overflow-y-auto p-4">
         <LockedFields locked={Boolean(locked)}>
-          <StepForm key={step.id} step={step} fields={fields} facts={facts} onChange={onChange} />
+          <StepForm key={step.id} step={step} fields={fields} facts={facts} transfers={transfers} onChange={onChange} />
         </LockedFields>
       </div>
     </div>

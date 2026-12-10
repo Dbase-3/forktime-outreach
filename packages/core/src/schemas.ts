@@ -185,3 +185,17 @@ export const ContactQuerySchema = z.object({
 export type ContactQuery = z.infer<typeof ContactQuerySchema>;
 
 export const EmailSchema = z.string().trim().toLowerCase().email().max(200);
+
+// Notifications and webhooks (owner 2026-12-11, AppSumo build step 4; rules in notifications.ts).
+export const NotificationPrefsSchema = z.object({
+  callEmails: z.enum(["off", "calls_in", "all"]),
+  callBacks: z.boolean(),
+  recipients: z.array(EmailSchema).max(10),
+});
+
+/** A webhook address: https only (the sender refuses private addresses too). */
+export const WebhookInputSchema = z.object({
+  url: z.string().trim().max(500).url().refine((u) => u.startsWith("https://"), "Use an https:// address."),
+  agentIds: z.array(z.string().max(64)).max(50),
+  enabled: z.boolean(),
+});

@@ -5,7 +5,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { Resend } from "resend";
 import { ENV, type Env } from "../../config/env";
 import { ApiError } from "../../common/errors";
-import { callBackEmail, codeEmail, inviteEmail, minutesEmail, numberReadyEmail, upgradeAskEmail, type Email } from "./emails";
+import { callBackEmail, callSummaryEmail, codeEmail, inviteEmail, minutesEmail, numberReadyEmail, upgradeAskEmail, type Email } from "./emails";
 
 @Injectable()
 export class Mailer {
@@ -90,6 +90,25 @@ export class Mailer {
           () => 0,
         );
       }),
+    );
+    return sent.reduce<number>((a, b) => a + b, 0);
+  }
+
+  /** The summary after a call, to each recipient. Never throws; returns how many went out. */
+  async sendCallSummary(to: string[], o: Omit<Parameters<typeof callSummaryEmail>[0], "to" | "appUrl" | "callUrl"> & { callId: string }): Promise<number> {
+    if (!this.resend) {
+      this.log.warn(`No RESEND_API_KEY: call summary in ${o.workspace} to ${to.length} people`);
+      return 0;
+    }
+    const { callId, ...rest } = o;
+    const callUrl = `${this.env.APP_URL.replace(/\/$/, "")}/calls?open=${encodeURIComponent(callId)}`;
+    const sent = await Promise.all(
+      to.map((email) =>
+        this.send(email, callSummaryEmail({ ...rest, to: email, appUrl: this.assets, callUrl })).then(
+          () => 1,
+          () => 0,
+        ),
+      ),
     );
     return sent.reduce<number>((a, b) => a + b, 0);
   }

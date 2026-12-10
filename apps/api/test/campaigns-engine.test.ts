@@ -9,7 +9,8 @@ import { outcomesOf } from "@outreach/core/flow-tree";
 import { localTime, zonedInstant } from "@outreach/core/dialing";
 import type { Flow } from "@outreach/core/types";
 import { Types, type Model } from "mongoose";
-import { CampaignRunner, webhookSignature } from "../src/modules/campaigns/campaign-runner";
+import { CampaignRunner } from "../src/modules/campaigns/campaign-runner";
+import { WebhookSender, webhookSignature } from "../src/modules/notifications/webhook-sender";
 import { CampaignTriggers } from "../src/modules/campaigns/campaign-triggers";
 import { VoiceService } from "../src/modules/voice/voice.service";
 import http from "node:http";
@@ -320,7 +321,7 @@ describe("after the call: opt-outs, webhooks, voicemail", () => {
     await start(c);
     const sent: { url: string; body: string; headers: Record<string, string> }[] = [];
     let status = 200;
-    runner.webhookPost = async (url, o) => (sent.push({ url, ...o }), { status });
+    app.get(WebhookSender).post = async (url, o) => (sent.push({ url, ...o }), { status });
     const now = new Date("2037-12-08T15:00:00Z");
     runner.now = () => now;
     runner.dialer = { place: async () => undefined };

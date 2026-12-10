@@ -281,7 +281,7 @@ export function crumbsFor(pathname: string, app: Pick<AppState, "flows" | "campa
   // /team has no page of its own (only the Minti team's pages under it).
   crumbs.push({ label: section === "team" ? "Minti team" : SECTION_LABELS[section] ?? section, href: id && section !== "team" ? `/${section}` : undefined });
   if (!id) return crumbs;
-  const PAGES: Record<string, string> = { "settings/billing": "Plan and usage", "settings/calling": "Calling", "settings/team": "Team", "numbers/requests": "Number requests", "team/costs": "Call costs", "agents/build": "Building an agent" };
+  const PAGES: Record<string, string> = { "settings/billing": "Plan and usage", "settings/calling": "Calling", "settings/team": "Team", "settings/notifications": "Notifications", "settings/webhooks": "Webhooks", "numbers/requests": "Number requests", "team/costs": "Call costs", "agents/build": "Building an agent" };
   const name = PAGES[`${section}/${id}`] ?? (section === "agents" ? app.flows.find((f) => f.id === id)?.name : section === "campaigns" ? app.campaigns.find((c) => c.id === id)?.name : undefined);
   return [...crumbs, { label: name ?? "Not found" }];
 }

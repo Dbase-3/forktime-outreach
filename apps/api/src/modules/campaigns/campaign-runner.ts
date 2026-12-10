@@ -20,7 +20,6 @@
 // a call follows that call; a call that never reports its end is closed as failed
 // after 25 minutes. Nothing is re-dialled for the same try.
 
-import { createHmac, randomBytes } from "node:crypto";
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { dataSchema } from "@outreach/core/agent-data";
@@ -33,7 +32,6 @@ import type { FieldDef, Flow, WorkspaceSettings } from "@outreach/core/types";
 import { Types, type FilterQuery } from "mongoose";
 import { ContactChanges, sameValue } from "../../common/contact-changes";
 import { LiveEvents } from "../../common/live-events";
-import { safeJsonRequest } from "../../common/safe-fetch";
 import { campaignOut } from "../../common/serialize";
 import { WorkspaceData } from "../../common/workspace-data";
 import { ENV, type Env } from "../../config/env";
@@ -45,14 +43,7 @@ import { BillingService } from "../billing/billing.service";
 import { SharedLine } from "../numbers/shared-line.service";
 import { NumberBuying } from "../numbers/number-buying.service";
 import { VoiceService } from "../voice/voice.service";
-
-/** Sends one webhook request (the SSRF-guarded HTTPS client in real life; tests swap in a fake). */
-export type WebhookPost = (url: string, o: { body: string; headers: Record<string, string> }) => Promise<{ status: number }>;
-
-/** `X-Minti-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>" with the workspace's secret>` (Stripe-style). */
-export function webhookSignature(secret: string, body: string, t: number): string {
-  return `t=${t},v1=${createHmac("sha256", secret).update(`${t}.${body}`).digest("hex")}`;
-}
+import { WebhookSender } from "../notifications/webhook-sender";
 
 /** Places a campaign call's phone call. LiveKit in real life; tests swap in a fake. */
 export interface Dialer {
@@ -90,8 +81,6 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
   dialer: Dialer = { place: (o) => this.voice.ring(o) };
   /** The clock (the load test runs days in seconds). */
   now: () => Date = () => new Date();
-  /** Swapped by the tests (the real one refuses private addresses, as it should). */
-  webhookPost: WebhookPost = (url, o) => safeJsonRequest(url, { method: "POST", headers: o.headers, body: o.body, timeoutMs: 10_000 });
 
   constructor(
     @InjectModel("Campaign") private readonly campaigns: M<"Campaign">,
@@ -110,6 +99,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     private readonly billing: BillingService,
     private readonly changes: ContactChanges,
     private readonly live: LiveEvents,
+    private readonly webhooks: WebhookSender,
     @InjectModel("ContactChange") private readonly changeLog: M<"ContactChange">,
     @Inject(ENV) private readonly env: Env,
   ) {}
@@ -551,35 +541,17 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     if (crms.length) void this.logToCrms(call, crms);
   }
 
-  /** The workspace's webhook signing secret, made the first time it's needed. */
-  async secretOf(ws: Types.ObjectId): Promise<string> {
-    const w = await this.workspaces.findById(ws, { webhookSecret: 1 }).select("+webhookSecret").lean();
-    if (w?.webhookSecret) return w.webhookSecret;
-    const secret = `whsec_${randomBytes(24).toString("base64url")}`;
-    // Two at once: the first one written wins and both read it back.
-    await this.workspaces.updateOne({ _id: ws, webhookSecret: { $exists: false } }, { $set: { webhookSecret: secret } });
-    return (await this.workspaces.findById(ws, { webhookSecret: 1 }).select("+webhookSecret").lean())?.webhookSecret ?? secret;
-  }
-
   /** POST the call's record to the campaign's webhook, signed. Throws on a refusal so the queue tries again (3 tries, backing off). */
   private async sendWebhook(callId: Types.ObjectId) {
-    const call = await this.calls.findById(callId).lean();
+    const call = await this.calls.findById(callId, { campaignId: 1 }).lean();
     if (!call?.campaignId) return;
     const c = await this.campaigns.findById(call.campaignId).lean();
     const url = c ? campaignOut(c).webhook.trim() : "";
-    if (!c || !url) return;
-    const contact = call.contactId ? await this.contacts.findById(call.contactId).lean() : null;
-    const person = contact ? contactOut(contact) : null;
-    const body = JSON.stringify({
-      event: "call.ended",
-      campaign: { id: String(c._id), name: campaignOut(c).name },
-      call: { id: String(call._id), startedAt: call.startedAt.toISOString(), durationSec: call.durationSec ?? 0, attempt: call.attempt ?? 1, answered: reached(call.endReason), endReason: call.endReason ?? null, outcome: call.outcome ?? "", summary: call.summary ?? "", answers: call.saved ?? {}, to: call.toNumber ?? null, from: call.fromNumber ?? null, callBackAt: call.callBackAt ? call.callBackAt.toISOString() : null, recordingUrl: (call.recording as { url?: string } | null)?.url ?? null },
-      contact: person ? { id: person.id, name: person.name, phone: person.phone, email: person.email ?? null, fields: person.fields } : null,
-    });
-    const signature = webhookSignature(await this.secretOf(c.workspaceId), body, Math.floor(Date.now() / 1000));
-    const res = await this.webhookPost(url, { body, headers: { "content-type": "application/json", "user-agent": "Minti-Webhooks/1.0", "x-minti-event": "call.ended", "x-minti-signature": signature } });
-    if (res.status < 200 || res.status >= 300) throw new Error(`the webhook answered ${res.status}`);
-    await this.calls.updateOne({ _id: call._id }, { $push: { transcript: { who: "action", text: `Campaign: sent to your webhook (${res.status})` } } });
+    const event = url ? await this.webhooks.callEvent(callId) : null;
+    if (!c || !url || !event) return;
+    const status = await this.webhooks.send(c.workspaceId, url, event.body);
+    if (status < 200 || status >= 300) throw new Error(`the webhook answered ${status}`);
+    await this.calls.updateOne({ _id: callId }, { $push: { transcript: { who: "action", text: `Campaign: sent to your webhook (${status})` } } });
   }
 
   private async logToCrms(call: Row<"Call">, providers: string[]) {

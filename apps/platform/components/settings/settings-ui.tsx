@@ -5,7 +5,7 @@
 // the right. Edits still save as you type (lib/store.ts).
 
 import clsx from "clsx";
-import { CreditCard, PhoneCall, Settings2, Users, type LucideIcon } from "lucide-react";
+import { Bell, CreditCard, PhoneCall, Settings2, Users, Webhook, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
@@ -25,6 +25,8 @@ export const SETTINGS_PAGES: { group: string; pages: SettingsPage[] }[] = [
       { href: "/settings", label: "General", icon: Settings2, blurb: "Your business, its time zone and its phone numbers." },
       { href: "/settings/calling", label: "Calling", icon: PhoneCall, blurb: "When calls go out, and who is never called." },
       { href: "/settings/team", label: "Team", icon: Users, blurb: "Who works in this workspace and what they can change." },
+      { href: "/settings/notifications", label: "Notifications", icon: Bell, blurb: "The emails you get after calls, and who gets them." },
+      { href: "/settings/webhooks", label: "Webhooks", icon: Webhook, blurb: "Send every finished call to Zapier, Make, n8n or your own server." },
     ],
   },
   {

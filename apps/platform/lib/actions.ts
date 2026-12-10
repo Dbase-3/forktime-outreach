@@ -180,6 +180,13 @@ export function syncCampaign(server: V<Campaign>): void {
 }
 export const pauseCampaign = (id: string) => campaignCall(id, "/pause");
 
+/** A campaign the server made (an agent's call link): load it into the workspace so its page and Start know it. */
+export async function adoptCampaign(id: string): Promise<void> {
+  const server = await ws<V<Campaign>>(`/campaigns/${id}`);
+  const { audienceCount: _a, firstIssue: _f, skipped: _s, issues: _i, zones: _z, ...campaign } = server as V<Campaign> & Record<string, unknown>;
+  patchState((s) => ({ ...s, campaigns: replaceById(s.campaigns, campaign as V<Campaign>) }));
+}
+
 export async function deleteCampaign(id: string): Promise<void> {
   await ws(`/campaigns/${id}`, { method: "DELETE" });
   patchState((s) => ({ ...s, campaigns: s.campaigns.filter((c) => c.id !== id) }));

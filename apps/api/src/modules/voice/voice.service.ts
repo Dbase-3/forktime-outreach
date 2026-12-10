@@ -601,7 +601,8 @@ export class VoiceService {
   /**
    * The agent's after-call actions: lines for the transcript, and the CRM saves
    * to run (a connected GoHighLevel / Twenty "save the contact"). Test calls
-   * send to a connected CRM too (owner, 2026-11-28); other tools are not sent yet.
+   * send to a connected CRM too (owner, 2026-11-28). A webhook to their own URL is
+   * sent by CallWebhooks (2026-12-11); other tools are not sent yet.
    */
   private async afterCall(ws: Types.ObjectId, draft: AgentDraft): Promise<{ lines: { who: string; text: string }[]; crm: { provider: string; keys: string[] }[] }> {
     const actions = draft.afterCall ?? [];
@@ -613,6 +614,7 @@ export class VoiceService {
       const name = a.integration === "webhook" ? "your URL" : integrationName(a.integration);
       if (needsConnection(a.integration) && !connected.has(a.integration)) lines.push({ who: "action", text: `After the call: ${AFTER_CALL_LABELS[a.kind].toLowerCase()} in ${name} (skipped, ${name} isn't connected)` });
       else if (a.kind === "save_contact" && (CRMS as readonly string[]).includes(a.integration)) crm.push({ provider: a.integration, keys: a.fields });
+      else if (a.kind === "send_webhook" && a.integration === "webhook") continue; // sent by CallWebhooks (notifications), which adds its own line
       else lines.push({ who: "action", text: `After the call: ${AFTER_CALL_LABELS[a.kind].toLowerCase()} in ${name} (for the team to do)` });
     }
     return { lines, crm };

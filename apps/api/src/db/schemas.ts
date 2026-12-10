@@ -50,7 +50,11 @@ export const WorkspaceSchema = new Schema(
     settings: SettingsShape,
     version: { type: Number, default: 1 },
     createdBy: ObjectId,
-    webhookSecret: { type: String, select: false }, // signs campaign webhooks (made on first use); shown to admins only
+    webhookSecret: { type: String, select: false }, // signs every webhook we send (made on first use); shown to admins only
+    /** Summary emails after calls, call-back emails and who gets them (core notifications.ts; unset = DEFAULT_NOTIFICATIONS). */
+    notifications: { callEmails: String, callBacks: Boolean, recipients: { type: [String], default: undefined } },
+    /** Summary emails sent today (CALL_EMAILS_PER_DAY at most), in the workspace's calendar. */
+    callEmailsSent: { day: String, count: Number },
     /**
      * The Minti subscription, copied from Stripe by webhooks and after checkout (Stripe is the truth).
      * `exempt`: never pays (set by hand, or by BILLING_EXEMPT_BEFORE for workspaces made before billing).
@@ -333,6 +337,8 @@ export const CampaignSchema = new Schema(
     dialFailures: { type: Number, default: 0 }, // calls in a row that couldn't be placed: 5 pauses it (a broken line)
     lastDialAt: { type: Date, default: null }, // its last call placed: running campaigns take the shared line in turns
     triggerToken: { type: String, select: false }, // "From another app": the secret in its link (/hooks/campaigns/<token>)
+    /** The agent whose call link this campaign is (the agent's Tools tab, "Call link"; owner 2026-12-11). */
+    callLinkOf: { type: ObjectId, default: null },
     version: { type: Number, default: 1 },
     deletedAt: { type: Date, default: null },
   },
@@ -341,6 +347,19 @@ export const CampaignSchema = new Schema(
 CampaignSchema.index({ workspaceId: 1, deletedAt: 1, status: 1 });
 CampaignSchema.index({ status: 1, deletedAt: 1 });
 CampaignSchema.index({ triggerToken: 1 }, { unique: true, partialFilterExpression: { triggerToken: { $type: "string" } } });
+CampaignSchema.index({ workspaceId: 1, callLinkOf: 1 }, { partialFilterExpression: { callLinkOf: { $type: "objectId" } } });
+
+/** Where a workspace sends its finished calls (Settings → Webhooks; core WebhookEndpoint). */
+export const WebhookSchema = new Schema(
+  {
+    workspaceId: { type: ObjectId, required: true, index: true },
+    url: { type: String, required: true },
+    agentIds: { type: [String], default: [] }, // empty = every agent
+    enabled: { type: Boolean, default: true },
+    last: { at: Date, status: Number, ok: Boolean, error: String },
+  },
+  opts,
+);
 
 /** A watched contact field changed (common/contact-changes.ts). Kept 90 days. */
 export const ContactChangeSchema = new Schema(
@@ -545,6 +564,7 @@ export const MODELS = {
   Upload: UploadSchema,
   KnowledgeChunk: KnowledgeChunkSchema,
   Campaign: CampaignSchema,
+  Webhook: WebhookSchema,
   Enrollment: EnrollmentSchema,
   OptOut: OptOutSchema,
   ContactChange: ContactChangeSchema,

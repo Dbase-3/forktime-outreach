@@ -186,3 +186,64 @@ export function numberReadyEmail(o: { to: string; workspace: string; display: st
     text: `Your ${o.country} number for ${o.workspace} is ready: ${o.display}\n\nGive it to an agent and calls to it reach that agent: ${url}\n\nMinti · AI phone agents that answer and call for your business.`,
   };
 }
+
+/**
+ * The summary after a call (owner 2026-12-11, AppSumo build step 4): what happened first (a call-back asked
+ * for, put through to someone), then the summary, the details and the answers the agent collected.
+ */
+export function callSummaryEmail(o: {
+  to: string;
+  workspace: string;
+  agent: string;
+  who: string;
+  number: string | null;
+  direction: "inbound" | "outbound";
+  when: string;
+  duration: string;
+  outcome: string;
+  summary: string;
+  notes: string[];
+  answers: { label: string; value: string }[];
+  callUrl: string;
+  appUrl: string;
+  sample?: boolean;
+}): Email {
+  const title = o.direction === "inbound" ? `${o.who} called ${o.agent}` : `${o.agent} spoke with ${o.who}`;
+  const rows: [string, string][] = [
+    ["When", o.when],
+    ["Length", o.duration],
+    ["Number", o.number ?? "Hidden"],
+    ["Outcome", o.outcome || "No outcome"],
+  ];
+  const table = (items: [string, string][]) =>
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px;border-top:1px solid ${C.line};">${items
+      .map(
+        ([k, v]) =>
+          `<tr><td style="padding:8px 12px 8px 0;border-bottom:1px solid ${C.line};font-family:${SANS};font-size:13px;line-height:20px;color:${C.fg3};vertical-align:top;width:38%;">${esc(k)}</td><td style="padding:8px 0;border-bottom:1px solid ${C.line};font-family:${SANS};font-size:14px;line-height:20px;color:${C.fg};vertical-align:top;">${esc(v)}</td></tr>`,
+      )
+      .join("")}</table>`;
+  const heading = (s: string) => `<p style="margin:0 0 8px;font-family:${MONO};font-size:11px;line-height:16px;font-weight:500;letter-spacing:0.08em;text-transform:uppercase;color:${C.fg4};">${esc(s)}</p>`;
+  const body = [
+    ...o.notes.map((n) => p(esc(n), `font-weight:600;color:${C.fg};`)),
+    p(esc(o.summary || "No summary for this call.")),
+    table(rows),
+    o.answers.length ? heading("What they said") + table(o.answers.map((a) => [a.label, a.value])) : "",
+    `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px;"><tr>
+      <td style="background:${C.fg};border-radius:10px;"><a href="${o.callUrl}" style="display:inline-block;padding:12px 20px;font-family:${SANS};font-size:14px;line-height:20px;font-weight:500;color:#ffffff;text-decoration:none;">Open the call</a></td>
+    </tr></table>`,
+    small(o.sample ? "This is a sample, sent from Settings → Notifications." : "Change which calls send an email, and who gets them, in Settings → Notifications."),
+  ].join("\n");
+  const text = [
+    ...o.notes,
+    o.summary || "No summary for this call.",
+    rows.map(([k, v]) => `${k}: ${v}`).join("\n"),
+    o.answers.length ? `What they said:\n${o.answers.map((a) => `${a.label}: ${a.value}`).join("\n")}` : "",
+    `Open the call: ${o.callUrl}`,
+    "Minti · AI phone agents that answer and call for your business.",
+  ].filter(Boolean);
+  return {
+    subject: `${o.sample ? "[Sample] " : ""}${o.workspace}: ${title}${o.outcome ? ` · ${o.outcome}` : ""}`,
+    html: layout({ appUrl: o.appUrl, preheader: o.notes[0] ?? o.summary ?? title, label: o.sample ? "Sample call summary" : "Call summary", title, body, to: o.to }),
+    text: text.join("\n\n"),
+  };
+}

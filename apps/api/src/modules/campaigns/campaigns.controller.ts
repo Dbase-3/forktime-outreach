@@ -42,6 +42,7 @@ import { parse } from "../../common/zod";
 import type { M, Row } from "../../db/models";
 import { ContactsService, contactOut } from "../contacts/contacts.service";
 import { BillingService } from "../billing/billing.service";
+import { WebhookSender } from "../notifications/webhook-sender";
 
 const V = z.object({ version: z.number().int() });
 
@@ -58,13 +59,14 @@ export class CampaignsController {
     private readonly data: WorkspaceData,
     private readonly runner: CampaignRunner,
     private readonly triggers: CampaignTriggers,
+    private readonly webhooks: WebhookSender,
   ) {}
 
   /** The secret that signs campaign webhooks (X-Minti-Signature), for the receiver to check them. Made on first use. */
   @Get("webhook-secret")
   @Roles("owner", "admin")
   async webhookSecret(@Ctx() ctx: RequestContext) {
-    return { secret: await this.runner.secretOf(ctx.workspaceId!) };
+    return { secret: await this.webhooks.secretOf(ctx.workspaceId!) };
   }
 
   /** Who the campaign would call right now, and who it skips and why. */

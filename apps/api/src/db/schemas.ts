@@ -444,6 +444,7 @@ export const EnrollmentSchema = new Schema(
     result: { type: String, default: "" }, // done: the outcome, or no_answer / busy / failed; skipped: why
     source: { type: String, default: "campaign" }, // campaign (its audience), follow_up, link (another app sent them), call_back (they asked)
     purpose: { type: String, default: "" }, // why this call, as the sender said ("1-week check-in"): told to the agent
+    referral: { type: String, default: "" }, // someone on another call gave this number (save_referral): told to the agent, said only if asked
     consent: { type: Mixed, default: null }, // what the sender said about consent: { given, source }
     // Why they're waiting (shown in campaign progress). An empty reason means due.
     waitReason: { type: String, default: "" },
@@ -501,6 +502,7 @@ export const CallSchema = new Schema(
     transfer: { type: Mixed, default: null },
     // Texts and emails sent to the caller on this call (owner 2026-12-11): { id, channel, to, at, ref }. Each message once.
     messages: { type: [Mixed], default: undefined },
+    referrals: { type: [Mixed], default: undefined }, // numbers save_referral kept on this call: {phone, name, role, contactId, at}
     // Voice runtime (Phase 2):
     test: { type: Boolean, default: false }, // the owner trying the agent from the editor
     config: Mixed, // a test call's agent draft, as it was when the call started

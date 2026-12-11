@@ -14,6 +14,7 @@ import { outcomesOf } from "./flow-tree";
 import { describePosition, type Ahead, type Position } from "./workflow-run";
 import { transferNow, transferOfStep, transfersNow, transfersSection } from "./transfer";
 import { messageNow, messageOfStep, messagesSection } from "./caller-messages";
+import { referralLine } from "./referral";
 import type { SchemaField } from "./agent-data";
 import type { Flow } from "./types";
 
@@ -97,11 +98,13 @@ export interface CallHistory {
   known: { key?: string; label: string; value: string }[];
   /** Why this call is being made, from whatever started it (a GHL step's "1-week check-in"), or "". */
   purpose: string;
+  /** How we got their number, when someone on another call gave it (save_referral); said only if they ask. */
+  referral?: string;
 }
 
 /** The "Earlier calls" part of the instructions, or "" when there's nothing to say. Pure. */
 export function historySection(h: CallHistory | null | undefined): string {
-  if (!h || (!h.calls.length && !h.purpose.trim())) return "";
+  if (!h || (!h.calls.length && !h.purpose.trim() && !h.referral?.trim())) return "";
   const lines = ["# Earlier calls with them"];
   if (h.calls.length) {
     lines.push(`- This is call ${h.callNumber} with them${h.lastCall ? `; the last one was ${h.lastCall}` : ""}.`);
@@ -109,6 +112,7 @@ export function historySection(h: CallHistory | null | undefined): string {
     if (h.known.length) lines.push("- What they told you before:", ...h.known.map((k) => `  - ${k.label}: ${k.value}`));
   } else lines.push("- You haven't spoken with them before.");
   if (h.purpose.trim()) lines.push(`- The purpose of this call: ${h.purpose.trim()}`);
+  if (referralLine(h.referral)) lines.push(referralLine(h.referral));
   if (h.calls.length) {
     lines.push(
       "Speak as someone who has talked with them before, and bring up what was said only when it helps. When the workflow asks something listed under \"What they told you before\", don't ask it as if for the first time: check it briefly (\"Last time you mentioned …, is that still right?\") and note their answer.",

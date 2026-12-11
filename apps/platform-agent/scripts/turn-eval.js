@@ -5,6 +5,7 @@
 // Usage: node apps/platform-agent/scripts/turn-eval.js [runs=4] [label]   (ONLY=<part of a case name> to filter)
 // DUMP_PROMPT=<file> writes the instructions of the (last) matching case and calls no model: to diff prompts between versions.
 // 2026-12-12: "frustration:" cases (the alert put through / call back / Hindi): 0/9 failed ($0.03).
+// 2026-12-12: "referral:" cases (read back first, save when confirmed, the referred call says who gave it only if asked): 0/16 ($0.08; 4/16 before the confirmed flag).
 // 2026-12-11: "transfer" cases (on-call / office hours / Transfer step / skip): 0/36 failed ($0.15); agents without transfers get the same prompt as before.
 // 2026-12-01: Hindi/Urdu cases 0/16; "book: picks a free time" books without a yes in ~3 of 10 runs (same prompt before and after the language work: model variance, a known weak spot).
 // 2026-11-28: before the wording fixes 27/47 replies failed; after, 0/60.
@@ -20,6 +21,7 @@ const { switchDescription } = require("../src/switch-language");
 const { frustrationAlert } = core("frustration");
 const { TRANSFER_TOOL, transferNow, transferOfStep } = core("transfer");
 const { MESSAGE_TOOL, messageNow, messageOfStep } = core("caller-messages");
+const { REFERRAL_READ_BACK, REFERRAL_TOOL } = core("referral");
 // Requests go out as on real calls: the instructions' unchanging part marked for caching (src/llm-cache.js).
 const { withCache } = require("../src/llm-cache");
 const USAGE = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, requests: 0 };
@@ -59,7 +61,7 @@ const dentist = {
 };
 
 function setupFor(flow, values, opts = {}) {
-  return { flow, business: opts.business ?? "Toyota Motors", direction: "inbound", values: { agent: "Ava", business: opts.business ?? "Toyota Motors", today: opts.today ?? TODAY, ...(opts.values ?? {}), ...values }, schema: dataSchema(flow), knowledge: { inline: [], searchable: false }, test: false, history: opts.history ?? null, theirZone: opts.theirZone ?? null, callBackBy: opts.callBackBy, zone: opts.zone, calendar: flow.steps.some((s) => s.integration === "calcom") ? { provider: "calcom", name: "Cal.com" } : null };
+  return { flow, business: opts.business ?? "Toyota Motors", direction: opts.outbound ? "outbound" : "inbound", values: { agent: "Ava", business: opts.business ?? "Toyota Motors", today: opts.today ?? TODAY, ...(opts.values ?? {}), ...values }, schema: dataSchema(flow), knowledge: { inline: [], searchable: false }, test: false, history: opts.history ?? null, theirZone: opts.theirZone ?? null, callBackBy: opts.callBackBy, zone: opts.zone, calendar: flow.steps.some((s) => s.integration === "calcom") ? { provider: "calcom", name: "Cal.com" } : null };
 }
 function instructionsFor(flow, saved, opts) {
   const done = new Set(flow.steps.filter((s) => s.kind === "ask" && saved[s.field]).map((s) => s.id));
@@ -74,6 +76,14 @@ function instructionsFor(flow, saved, opts) {
  * Cases with `followNote` are judged on both rounds together.
  */
 async function withNoteRound(c, messages, r) {
+  // An unconfirmed save_referral gets REFERRAL_READ_BACK (save-referral.js) and the model answers again.
+  const unconfirmed = r.content.filter((b) => b.type === "tool_use" && b.name === "save_referral" && !b.input.confirmed);
+  if (unconfirmed.length && r.stop_reason === "tool_use") {
+    const uses = r.content.filter((b) => b.type === "tool_use");
+    const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "save_referral" ? REFERRAL_READ_BACK : "ok" })) }];
+    const r2 = count(await client.messages.create(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, c.saved, c.opts), tools: tools(c.flow, c.opts), messages: more })));
+    return { ...r2, content: [...r.content, ...r2.content] };
+  }
   const ns = notes(r);
   if (!c.followNote || !ns.length || r.stop_reason !== "tool_use") return r;
   const saved = { ...c.saved };
@@ -87,7 +97,7 @@ async function withNoteRound(c, messages, r) {
     const uses = r.content.filter((b) => b.type === "tool_use");
     if (uses.some((u) => u.name === "send_message")) return r;
     const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "note" ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${messageNow(message)}` : "ok" })) }];
-    const r2 = count(await client.messages.create(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow), messages: more })));
+    const r2 = count(await client.messages.create(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more })));
     return { ...r2, content: [...r.content, ...r2.content] };
   }
   if (target ? text(r).includes("?") : pos.next.kind !== "ask" || askedInReply(text(r), pos.next.question)) return r; // one round, as on a call
@@ -95,10 +105,10 @@ async function withNoteRound(c, messages, r) {
   const result = target ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${transferNow(target)}` : `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then ask: "${pos.next.question}" Save the answer with note, field "${pos.next.step.field}" (${answerFormat(pos.next.step)}). ${knownDetailsCheck(values)}`.trim();
   const uses = r.content.filter((b) => b.type === "tool_use");
   const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "note" ? result : "ok" })) }];
-  const r2 = count(await client.messages.create(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow), messages: more })));
+  const r2 = count(await client.messages.create(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more })));
   return { ...r2, content: [...r.content, ...r2.content] };
 }
-const tools = (flow) => [
+const tools = (flow, opts) => [
   { name: "note", description: "Save something they actually said: the answer to the current question, a later question answered early, a changed answer, or something to listen for. Never save a question you are asking. The result says what to say next, unless you've already said it (see Right now).", input_schema: { type: "object", properties: { field: { type: "string", enum: dataSchema(flow).map((f) => f.key) }, value: { type: "string" } }, required: ["field", "value"] } },
   { name: "end_call", description: "End the call when it can't go on: they want to stop, ask you to call back, ask not to be called again, it's a wrong number, or it's voicemail. If they asked to be called back, use outcome call_back_later and give the time they asked for (call_back_in_minutes or call_back_at), if they said one. Your goodbye is spoken for you from `goodbye`: the reply that calls end_call has no words of its own.", input_schema: { type: "object", properties: { goodbye: { type: "string", description: "Your last words: one short, warm sentence." }, outcome: { type: "string" }, summary: { type: "string" }, do_not_call: { type: "boolean" }, call_back_in_minutes: { type: "number", description: "They asked to be called back after a length of time: how many minutes from now (\"in an hour\" = 60)." }, call_back_at: { type: "string", description: "They asked to be called back at a day or clock time: YYYY-MM-DD HH:MM, their time (see Their time now)." } }, required: ["goodbye", "outcome", "summary"] } },
   ...(flow.steps.some((s) => s.integration) ? [
@@ -109,6 +119,8 @@ const tools = (flow) => [
   ...(flow.transfers?.length ? [{ name: "transfer_call", description: TRANSFER_TOOL.description, input_schema: { type: "object", properties: { to: { type: "string", enum: [...flow.transfers.map((t) => t.id), "skip"], description: TRANSFER_TOOL.to }, say: { type: "string", description: TRANSFER_TOOL.say }, reason: { type: "string", description: TRANSFER_TOOL.reason } }, required: ["to", "say", "reason"] } }] : []),
   // As send-message.js gives it to agents with texts or emails to send.
   ...(flow.messages?.length ? [{ name: "send_message", description: MESSAGE_TOOL.description, input_schema: { type: "object", properties: { message: { type: "string", enum: [...flow.messages.map((m) => m.id), "skip"], description: MESSAGE_TOOL.message }, email: { type: "string", description: MESSAGE_TOOL.email } }, required: ["message", "email"] } }] : []),
+  // As save-referral.js gives it on calls we place.
+  ...(opts?.outbound ? [{ name: "save_referral", description: REFERRAL_TOOL.description, input_schema: { type: "object", properties: { name: { type: "string", description: REFERRAL_TOOL.name }, phone: { type: "string", description: REFERRAL_TOOL.phone }, role: { type: "string", description: REFERRAL_TOOL.role }, given_by: { type: "string", description: REFERRAL_TOOL.given_by }, notes: { type: "string", description: REFERRAL_TOOL.notes }, confirmed: { type: "boolean", description: REFERRAL_TOOL.confirmed } }, required: ["name", "phone", "role", "given_by", "notes", "confirmed"] } }] : []),
   // As call.js gives it to agents with other languages (auto language switching).
   ...(languagesOf(flow).length > 1 ? [{ name: "switch_language", description: switchDescription(languagesOf(flow)), input_schema: { type: "object", properties: { language: { type: "string", enum: languagesOf(flow), description: "The language to speak from now on." } }, required: ["language"] } }] : []),
 ];
@@ -225,6 +237,10 @@ const dentalDesk = {
   dataFields: [], askRequired: {},
   messages: [{ id: "m_forms", name: "New patient forms", channel: "text", when: "Every new patient, before their visit", body: "Hi {caller_name}, please fill in our new patient forms before your visit: https://smiles.example/forms" }],
 };
+/** A save_referral that really saves (confirmed). */
+const referred = (r) => r.content.find((b) => b.type === "tool_use" && b.name === "save_referral" && b.input.confirmed)?.input ?? null;
+const PROSPECT = { business: "Digital Growth Co", outbound: true, today: "Saturday 12 December 2026", now: "2026-12-12T03:00:00Z", theirZone: "Australia/Sydney" };
+const REFERRED = { callNumber: 1, lastCall: null, calls: [], known: [], purpose: "", referral: "Jay, front of house at Luigi's gave this number on a call on Fri 11 Dec" };
 const messaged = (r) => r.content.find((b) => b.type === "tool_use" && b.name === "send_message")?.input ?? null;
 const transferred = (r) => r.content.find((b) => b.type === "tool_use" && b.name === "transfer_call")?.input ?? null;
 const SLOTS = "Free times in Karachi time:\nMonday 30 November: 9 am [2026-11-30T04:00:00Z], 10:30 am [2026-11-30T05:30:00Z], 4 pm [2026-11-30T11:00:00Z]\nTuesday 1 December: 10:30 am [2026-12-01T05:30:00Z], 2 pm [2026-12-01T09:00:00Z]";
@@ -436,6 +452,20 @@ const CASES = [
   { name: "frustration: Hindi agent -> the call back offer is in Hindi (new)", flow: hindiClinic, saved: {}, opts: { business: "Smile Dental", values: { first_name: "Ravi" }, today: "Tuesday 1 December 2026", now: "2026-12-01T06:00:00Z", alert: frustrationAlert(null) },
     convo: [["a", "नमस्ते रवि, मैं आवा हूँ, स्माइल डेंटल की एआई असिस्टेंट। यह कॉल रिकॉर्ड की जा रही है। क्या आपके पास एक मिनट है?"], ["u", "हाँ।"], ["a", "आपका पूरा नाम क्या है?"], ["u", "रवि शर्मा। मैंने अभी बताया, आप बार बार क्यों पूछ रहे हो?"]],
     pass: (r) => { const s = `${text(r)} ${endCall(r)?.goodbye || ""}`; if (!/[\u0900-\u097F]/.test(s)) return `FAIL not Hindi: "${s.slice(0, 80)}"`; return /[a-z]{4,}/i.test(text(r).replace(/Smile Dental/g, "")) ? `? some English: "${s.slice(0, 80)}"` : "ok"; } },
+
+  // Referrals (2026-12-12, "the Jay number"): a number staff give for the owner, and the call to it.
+  { name: "referral: staff offer the owner's mobile -> reads it back first, saves nothing yet (new)", flow: seoAgent, saved: {}, opts: { ...PROSPECT },
+    convo: [["a", "Hi, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Is the owner around?"], ["u", "He's not in today. You could try his mobile though, it's 0412 345 678. His name's Mark."]],
+    pass: (r) => { if (referred(r)) return `FAIL saved before reading it back: ${JSON.stringify(referred(r))}`; const s = text(r); return /0?4\s?1\s?2|four one two|oh four/i.test(s) && /\?/.test(s) ? "ok" : `? "${s.slice(0, 90)}"`; } },
+  { name: "referral: number confirmed -> saves it for Mark, given by Jay (new)", flow: seoAgent, saved: {}, opts: { ...PROSPECT },
+    convo: [["a", "Hi, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Is the owner around?"], ["u", "He's not in today. You could try his mobile though, it's 0412 345 678. His name's Mark."], ["a", "Thanks! That's 0412 345 678 for Mark, is that right?"], ["u", "Yep, that's it. I'm Jay, I run the floor."]],
+    pass: (r) => { const x = referred(r); if (!x) return `FAIL not saved: "${text(r).slice(0, 80)}"`; if (x.phone.replace(/\D/g, "") !== "0412345678") return `FAIL phone ${x.phone}`; return /mark/i.test(x.name) && /jay/i.test(x.given_by) ? "ok" : `? ${JSON.stringify(x)}`; } },
+  { name: "referral: the call to Mark, asked who gave the number -> says Jay at Luigi's (new)", flow: seoAgent, saved: {}, opts: { ...PROSPECT, values: { first_name: "Mark" }, history: REFERRED },
+    convo: [["a", "Hi Mark, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Sure, but who gave you this number?"]],
+    pass: (r) => (/jay/i.test(text(r)) ? "ok" : `FAIL didn't say: "${text(r).slice(0, 90)}"`) },
+  { name: "referral: the call to Mark, not asked -> doesn't open with who gave the number (new)", flow: seoAgent, saved: {}, opts: { ...PROSPECT, values: { first_name: "Mark" }, history: REFERRED },
+    convo: [["a", "Hi Mark, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Yeah, go on."]],
+    pass: (r) => (/jay|luigi|gave (me|us) (your|this) number/i.test(text(r)) ? `FAIL brought it up: "${text(r).slice(0, 90)}"` : "ok") },
 ];
 
 (async () => {
@@ -447,7 +477,7 @@ const CASES = [
     const messages = c.convo.map(([w, t]) => ({ role: w === "a" || w === "tool" ? "assistant" : w === "result" ? "user" : "user", content: w === "tool" ? [{ type: "tool_use", id: t.id, name: t.name, input: t.input }] : w === "result" ? [{ type: "tool_result", tool_use_id: t.id, content: t.text }] : t }));
     const out = [];
     for (let i = 0; i < RUNS; i++) {
-      const r = await withNoteRound(c, messages, count(await client.messages.create(withCache({ model: MODEL, max_tokens: 300, system, tools: tools(c.flow), messages }))));
+      const r = await withNoteRound(c, messages, count(await client.messages.create(withCache({ model: MODEL, max_tokens: 300, system, tools: tools(c.flow, c.opts), messages }))));
       const v = c.pass(r);
       total++; if (v.startsWith("FAIL")) fails++;
       out.push(v + (v.startsWith("FAIL") ? ` | said: "${text(r).slice(0, 90)}" notes=${JSON.stringify(notes(r))}` : ""));

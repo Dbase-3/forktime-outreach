@@ -32,6 +32,7 @@ const { TRANSFER_IDENTITY, transferTool, notPutThroughLine } = require("./put-th
 const { FrustrationWatch } = require("./frustration");
 const { frustrationSummary } = require("@outreach/core/frustration");
 const { messageTool } = require("./send-message");
+const { referralTool } = require("./save-referral");
 const { messageNow, messageOfStep } = require("@outreach/core/caller-messages");
 const { TRANSFER_MAX_SEC, nextOpenWords, transferFailedWords, transferNow, transferOfStep, transferOpen } = require("@outreach/core/transfer");
 
@@ -761,6 +762,8 @@ class PlatformCall {
     if (transfer) tools.transfer_call = transfer;
     const message = messageTool(this);
     if (message) tools.send_message = message;
+    const referral = referralTool(this);
+    if (referral) tools.save_referral = referral;
     if (cfg.knowledge.searchable) {
       tools.search_knowledge = llm.tool({
         description: "Look up facts about the business (hours, prices, policies, services) before answering a question about them.",
@@ -819,6 +822,19 @@ class PlatformCall {
     // Waiting for an address (none yet, or not a whole one): the step stays until they give it.
     const waiting = !res.sent && !res.line;
     if (atStep() && !waiting) return this.finishMessageStep(res.text);
+    return res.text;
+  }
+
+  /** save_referral: the API saves the number as a contact (and queues a call on a campaign call); the line goes on the transcript. */
+  async requestReferral(r) {
+    let res;
+    try {
+      res = await this.api.referral(r);
+    } catch (err) {
+      this.log.warn(`[Call] save_referral failed: ${err.message}`);
+      res = { saved: false, line: `Not saved: ${r.phone} for ${r.name || "the person they named"} (couldn't reach the server)`, text: "It couldn't be saved just now. Thank them and say you've noted it; don't promise a call." };
+    }
+    if (res.line) this.api.report({ type: "line", line: { who: "action", text: res.line, at: Math.round(this.secondsIn()) } });
     return res.text;
   }
 

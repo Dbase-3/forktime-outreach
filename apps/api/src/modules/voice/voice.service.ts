@@ -468,7 +468,7 @@ export class VoiceService {
     const [earlier, answered, enrollment] = await Promise.all([
       this.calls.find(filter, { startedAt: 1, outcome: 1, summary: 1, saved: 1 }).sort({ startedAt: -1 }).limit(20).lean(),
       this.calls.countDocuments(filter),
-      call.enrollmentId ? this.enrollments.findById(call.enrollmentId, { purpose: 1 }).lean() : null,
+      call.enrollmentId ? this.enrollments.findById(call.enrollmentId, { purpose: 1, referral: 1 }).lean() : null,
     ]);
     const labels = new Map(dataSchema(draft).map((f) => [f.key, f.label || f.key.replace(/_/g, " ")]));
     const known = new Map<string, string>();
@@ -480,6 +480,7 @@ export class VoiceService {
       calls: earlier.slice(0, 5).map((c) => ({ when: day.format(c.startedAt).replace(",", ""), outcome: c.outcome ?? "", summary: (c.summary ?? "").slice(0, 400) })),
       known: [...known].slice(0, 20).map(([k, v]) => ({ key: k, label: labels.get(k) ?? k.replace(/_/g, " "), value: v })),
       purpose: enrollment?.purpose ?? "",
+      ...(enrollment?.referral ? { referral: enrollment.referral } : {}),
     };
   }
 

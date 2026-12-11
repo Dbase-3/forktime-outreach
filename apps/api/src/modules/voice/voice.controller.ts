@@ -16,6 +16,7 @@ import { parse } from "../../common/zod";
 import { ENV, type Env } from "../../config/env";
 import { SmsSender } from "../sms/sms-sender";
 import { CallerMessages } from "./caller-messages.service";
+import { Referrals } from "./referrals.service";
 import { VoiceService } from "./voice.service";
 
 @Injectable()
@@ -92,6 +93,7 @@ export class RuntimeController {
   constructor(
     private readonly voice: VoiceService,
     private readonly messages: CallerMessages,
+    private readonly referrals: Referrals,
   ) {}
 
   @Get()
@@ -153,6 +155,13 @@ export class RuntimeController {
   @HttpCode(200)
   message(@Param("id") id: string, @Body() body: unknown) {
     return this.messages.send(callIdOf(id), body);
+  }
+
+  /** A number someone gave for the person we need: saved as a contact, queued in the campaign. Always words for the model. */
+  @Post("referral")
+  @HttpCode(200)
+  referral(@Param("id") id: string, @Body() body: unknown) {
+    return this.referrals.save(callIdOf(id), body);
   }
 
   @Post("search")

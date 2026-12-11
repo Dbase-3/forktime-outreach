@@ -139,12 +139,10 @@ describe("the agent's door (/runtime)", () => {
     expect(shown).not.toMatch(/"cost"|"usage"|perMinute|cachedInput/);
     const listed = JSON.stringify((await agent.post(`${ws}/calls/query`).send({})).body);
     expect(listed).not.toMatch(/"cost"|"usage"|perMinute/);
-    // Only the Minti team sees what calls cost.
-    expect((await agent.get("/team/costs")).status).toBe(403);
+    // No route serves it, not even to the team (owner 2026-12-11: read with scripts/call-costs.cjs).
+    expect((await agent.get("/team/costs")).status).toBe(404);
     const team = await withWorkspace(app, "costs-team@example.com");
-    const costs = (await team.agent.get("/team/costs?days=7").expect(200)).body;
-    expect(costs.recent.find((r: { id: string }) => r.id === callId)).toMatchObject({ kind: "browser", voice: "elevenlabs", usd: 0.0818, perMinute: 0.0818, estimated: false });
-    expect(costs.byKind.find((k: { key: string }) => k.key === "browser").calls).toBeGreaterThan(0);
+    expect((await team.agent.get("/team/costs?days=7")).status).toBe(404);
   });
 
   it("searches the knowledge the agent may use", async () => {

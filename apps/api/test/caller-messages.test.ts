@@ -111,11 +111,27 @@ describe("texts to the caller", () => {
     restore();
   });
 
-  it("Telnyx takes over when Mobile Message fails", async () => {
-    const { callId, from } = await messageCall();
+  it("Australia is held while Minti has no Australian sender, even with Telnyx set up; other countries still go", async () => {
+    const sms = app.get(SmsSender);
+    const env = (sms as unknown as { env: Record<string, unknown> }).env;
+    const sender = env.MINTI_SMS_SENDER_AU;
+    env.MINTI_SMS_SENDER_AU = undefined;
+    const { sent, restore } = fakeProviders();
+    const au = await messageCall();
+    expect((await signed(`/runtime/calls/${au.callId}/message`, { message: "m_dir", email: "" }).expect(200)).body).toMatchObject({ sent: false, line: `Not sent: the text "Directions" (texts aren't set up yet)` });
+    const ca = await messageCall({ to: "+14165550123" });
+    expect((await signed(`/runtime/calls/${ca.callId}/message`, { message: "m_dir", email: "" }).expect(200)).body).toMatchObject({ sent: true });
+    expect(sent).toEqual([expect.objectContaining({ via: "telnyx", to: "+14165550123" })]);
+    expect(sms.ready).toEqual({ australia: false, everywhere: true });
+    env.MINTI_SMS_SENDER_AU = sender;
+    restore();
+  });
+
+  it("Australia is Mobile Message only: when it fails, nothing goes another way (owner 2026-12-12)", async () => {
+    const { callId } = await messageCall();
     const { sent, restore } = fakeProviders({ mm: "Mobile Message 500" });
-    expect((await signed(`/runtime/calls/${callId}/message`, { message: "m_dir", email: "" }).expect(200)).body).toMatchObject({ sent: true });
-    expect(sent).toEqual([expect.objectContaining({ via: "telnyx", from, to: "+61412000111" })]);
+    expect((await signed(`/runtime/calls/${callId}/message`, { message: "m_dir", email: "" }).expect(200)).body).toMatchObject({ sent: false, line: 'Not sent: the text "Directions" (the phone company refused it)' });
+    expect(sent).toEqual([]);
     restore();
   });
 

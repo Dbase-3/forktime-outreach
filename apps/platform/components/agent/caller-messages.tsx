@@ -55,6 +55,7 @@ export function CallerMessagesSection({ flow, app, onEdit }: { flow: Flow; app: 
       <p className="mb-3 text-sm text-fg-3">What the agent can send the person it&apos;s talking to: directions, a price list, a link. It sends one when the call matches, or when they ask.</p>
       {hasTexts && ready && !ready.texts && !ready.textsAustralia && <Note>Texts aren&apos;t switched on for your account yet, so the agent will say it can&apos;t text. Emails work.</Note>}
       {hasTexts && ready && !ready.texts && ready.textsAustralia && <Note>For now the agent can text Australian mobiles only. Callers on other numbers are told it can&apos;t text. Emails work everywhere.</Note>}
+      {hasTexts && ready?.texts && !ready.textsAustralia && <Note>Texts to Australian mobiles aren&apos;t switched on yet. Other countries work.</Note>}
       {hasTexts && ready?.texts && !own && <Note>{ready.textsAustralia ? "Australian mobiles get texts now. To text other numbers, give the agent a phone number of its own (Config → Number)." : "Texts go from the agent\u2019s own phone number. Give it one of yours (Config → Number) so it can text."}</Note>}
       {list.length > 0 && (
         <ul className="mb-2 divide-y divide-line rounded-xl border border-line">

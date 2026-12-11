@@ -1,7 +1,8 @@
 // Every text Minti sends (owner 2026-12-12: "we need SMS"): to the person on a call (CallerMessages), a campaign's
 // follow-up (CampaignRunner), a booking confirmation. One place decides how:
-//  - an Australian mobile (+614…) goes through Mobile Message with Minti's own sender (cheap, one-way); if that fails
-//    and Telnyx can send it, Telnyx does, so a text is never lost to one provider being down;
+//  - an Australian mobile (+614…) goes through Mobile Message with Minti's own sender (cheap, one-way), and ONLY
+//    through it (owner 2026-12-12: "for only Australia we will be using Mobile Message"; "hold the Australia SMS till
+//    [the sender] is resolved"): no sender set = Australian texts are off, never sent another way;
 //  - anything else goes through Telnyx from the agent's own bought number, on Minti's messaging profile (replies reach
 //    that number). The shared Minti line never texts.
 // Also here: the workspace's daily limit, never a number we must not reach (premium, satellite…), and for marketing
@@ -75,9 +76,9 @@ export class SmsSender {
     return Boolean(this.env.MINTI_MESSAGING_PROFILE_ID && this.env.TELNYX_API_KEY);
   }
 
-  /** Which countries this server can text: Australian mobiles through Mobile Message, anywhere through Telnyx. */
+  /** What this server can text: Australian mobiles (Mobile Message only), and every other number (Telnyx). */
   get ready(): { australia: boolean; everywhere: boolean } {
-    return { australia: this.mobileMessageReady || this.telnyxReady, everywhere: this.telnyxReady };
+    return { australia: this.mobileMessageReady, everywhere: this.telnyxReady };
   }
 
   /**
@@ -91,18 +92,20 @@ export class SmsSender {
       const settings = await this.data.settings(o.ws);
       if (dncSet(settings.doNotCall ?? [], countryOfZone(settings.timezone)).has(o.to)) return { ok: false, why: "opted_out" };
     }
-    const viaMobileMessage = this.mobileMessageReady && isAuMobile(o.to);
-    const from = this.telnyxReady ? await this.ownNumber(o.ws, o.agentId) : null;
-    if (!viaMobileMessage && !from) return { ok: false, why: this.telnyxReady ? "no_number" : "not_set_up" };
+    const australian = isAuMobile(o.to);
+    if (australian && !this.mobileMessageReady) return { ok: false, why: "not_set_up" };
+    const from = australian ? null : await this.ownNumber(o.ws, o.agentId);
+    if (!australian && !this.telnyxReady) return { ok: false, why: "not_set_up" };
+    if (!australian && !from) return { ok: false, why: "no_number" };
     if (!(await claimDaily(this.workspaces, o.ws, o.zone || "UTC", "texts", this.env.CALLER_TEXTS_PER_DAY))) return { ok: false, why: "limit" };
     const text = o.marketing ? `${o.text}\n${await this.optOutLine(o.ws, o.to)}` : o.text;
 
-    if (viaMobileMessage) {
+    if (australian) {
       try {
         return { ok: true, provider: "mobile_message", ref: await this.transport.mobileMessage({ to: o.to, text, sender: this.env.MINTI_SMS_SENDER_AU!, ref: o.ref }), to: o.to };
       } catch (err) {
-        this.log.warn(`Mobile Message failed for ${o.to.slice(0, -4)}••••: ${err instanceof Error ? err.message : err}${from ? " (trying Telnyx)" : ""}`);
-        if (!from) return { ok: false, why: "refused" };
+        this.log.warn(`Mobile Message failed for ${o.to.slice(0, -4)}••••: ${err instanceof Error ? err.message : err}`);
+        return { ok: false, why: "refused" };
       }
     }
     try {

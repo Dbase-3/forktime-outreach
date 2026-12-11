@@ -573,6 +573,7 @@ export const AgentBuildSchema = new Schema(
     text: { type: String, select: false }, // the document's text (kept for the build only)
     spec: { type: Mixed, default: null }, // AgentSpec read from it
     lines: { type: Mixed, default: null }, // the opening and closings the owner picked before the build (call-lines.ts)
+    setup: { type: Mixed, default: null }, // the step-by-step builder's answers (core agent-setup.ts BuildSetup)
     status: { type: String, default: "reading" },
     progress: { type: String, default: null },
     report: { type: Mixed, default: null },

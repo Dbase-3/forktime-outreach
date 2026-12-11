@@ -9,6 +9,7 @@ import type { AgentFact, FieldDef, FieldType, Flow, KnowledgeDoc, PhoneNumber, C
 import type { Offer } from "@outreach/core/numbers";
 import { ApiError, currentWorkspace, ws } from "./api";
 import type { ChosenLinesT, LineKind, LineSetT, LineTweak } from "@outreach/core/call-lines";
+import { setupBrief, type BuildSetup, type Suggestion } from "@outreach/core/agent-setup";
 
 /** What /agent-lines returns. */
 export type LineSuggestions = LineSetT & { rewritten: string[] };
@@ -56,7 +57,10 @@ export const setAgentNumber = (id: string, numberId: string | null) => agentCall
 // ---- Creating an agent, rehearsing it (owner 2026-12-03, one path and Rehearsal 2026-12-05) ----
 
 /** What an agent is built from: what they typed, a document, or both (the document, with what they typed as notes). */
-export type BuildInput = { text: string; file?: File };
+export type BuildInput = { text: string; file?: File; /** The step-by-step builder's answers (owner 2026-12-12). */ setup?: BuildSetup };
+
+/** What the line suggestions read: the text, and the setup's who and how. */
+const briefOf = (i: BuildInput) => (i.setup ? `${i.text}\n${setupBrief(i.setup)}` : i.text);
 
 /** What each build was started from, so "Try again" can send it again (this tab only, never stored). */
 const sentInputs = new Map<string, BuildInput>();
@@ -64,14 +68,16 @@ const sentInputs = new Map<string, BuildInput>();
 const asForm = (input: BuildInput, field: "text" | "brief", lines?: ChosenLinesT | null): FormData => {
   const form = new FormData();
   form.append("file", input.file!);
-  if (input.text.trim()) form.append(field, input.text.trim());
+  const text = field === "brief" ? briefOf(input).trim() : input.text.trim();
+  if (text) form.append(field, text);
   if (lines) form.append("lines", JSON.stringify(lines));
+  if (field === "text" && input.setup) form.append("setup", JSON.stringify(input.setup));
   return form;
 };
 
 /** Builds a new agent from what they gave (typed or a document). Answers the build's id; the build page follows it. */
 export async function buildAgent(input: BuildInput, lines?: ChosenLinesT | null): Promise<string> {
-  const body = input.file ? asForm(input, "text", lines) : { text: input.text, ...(lines ? { lines } : {}) };
+  const body = input.file ? asForm(input, "text", lines) : { text: input.text, ...(lines ? { lines } : {}), ...(input.setup ? { setup: input.setup } : {}) };
   const { buildId } = await ws<{ buildId: string }>("/agents/from-document", { body });
   sentInputs.set(buildId, input);
   return buildId;
@@ -86,7 +92,12 @@ export type LinesSource = BuildInput;
 
 /** Three openings and three of each closing for what the agent will do, one of each recommended (owner 2026-12-05). */
 export async function suggestLines(source: LinesSource): Promise<LineSuggestions> {
-  return ws<LineSuggestions>("/agent-lines", { body: source.file ? asForm(source, "brief") : { brief: source.text } });
+  return ws<LineSuggestions>("/agent-lines", { body: source.file ? asForm(source, "brief") : { brief: briefOf(source) } });
+}
+
+/** Hooks and honest gatekeeper moves for a kind of business without hand-written ones ("Something else"). */
+export async function suggestApproach(o: { industry: string; direction: Flow["direction"]; goal: string }): Promise<{ hooks: Suggestion[]; gatekeeper: Suggestion[]; bestTimes: string }> {
+  return ws("/agent-lines/approach", { body: o });
 }
 
 /** One picked line, changed one way. `brief` is what the agent does (a document's text is cut on the server). */

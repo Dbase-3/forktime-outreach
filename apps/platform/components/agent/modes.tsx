@@ -17,7 +17,7 @@ const STARTERS: Record<Flow["direction"], ModeKind[]> = {
   inbound: ["customer", "custom"],
 };
 
-export function ModesSection({ flow, onEdit }: { flow: Flow; onEdit: Edit }) {
+export function ModesSection({ flow, onEdit, bare }: { flow: Flow; onEdit: Edit; /** No heading (the new-agent builder has its own). */ bare?: boolean }) {
   const modes = flow.modes ?? [];
   const set = (next: AgentMode[]) => onEdit((f) => ({ ...f, modes: next }));
   const patch = (id: string, p: Partial<AgentMode>) => set(modes.map((m) => (m.id === id ? { ...m, ...p } : m)));
@@ -27,7 +27,7 @@ export function ModesSection({ flow, onEdit }: { flow: Flow; onEdit: Edit }) {
   if (!modes.length) {
     return (
       <div>
-        <h3 className="eyebrow mb-1">Who it talks to</h3>
+        {!bare && <h3 className="eyebrow mb-1">Who it talks to</h3>}
         <p className="mb-3 text-sm text-fg-3">For calls where different people pick up: staff who answer, then the owner. Each gets their own goal, and the agent switches the moment it knows who it&apos;s talking to.</p>
         <button type="button" className="btn-secondary h-9" onClick={() => set(STARTERS[flow.direction].map((k) => newMode(k, k === "custom" ? "Someone else" : undefined)))}>
           <Users size={15} /> Add who it talks to
@@ -38,8 +38,8 @@ export function ModesSection({ flow, onEdit }: { flow: Flow; onEdit: Edit }) {
 
   return (
     <div>
-      <h3 className="eyebrow mb-1">Who it talks to</h3>
-      <p className="mb-3 text-sm text-fg-3">Calls start with the first. Your workflow can branch on <span className="font-medium text-fg-2">Talking to</span> with a Decide step.</p>
+      {!bare && <h3 className="eyebrow mb-1">Who it talks to</h3>}
+      {!bare && <p className="mb-3 text-sm text-fg-3">Calls start with the first. Your workflow can branch on <span className="font-medium text-fg-2">Talking to</span> with a Decide step.</p>}
       <ol className="space-y-3">
         {modes.map((m, i) => (
           <li key={m.id} className="rounded-xl border border-line p-3">

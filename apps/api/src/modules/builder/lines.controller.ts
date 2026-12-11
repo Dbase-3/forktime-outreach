@@ -1,6 +1,7 @@
 // Before a build (owner 2026-12-05): suggestions for the opening and the two closings, and hearing a line in a voice.
 //   POST /w/:ws/agent-lines        { brief } | { text } | multipart `file` (a call-script document, `brief` = notes) → suggestions
 //   POST /w/:ws/agent-lines/tweak  { brief, kind, text, how } → { text }
+//   POST /w/:ws/agent-lines/approach { industry, direction, goal? } → { hooks, gatekeeper, bestTimes } (honest only)
 //   POST /w/:ws/agent-lines/say    { voiceId, text, agent?, business?, speed? } → audio/mpeg
 
 import { Body, Controller, HttpCode, Post, Res, UploadedFile, UseInterceptors } from "@nestjs/common";
@@ -48,6 +49,14 @@ export class LinesController {
     if (text.trim().length < 8) throw unprocessable("Say what the agent should do first."); // before it counts as a use
     await this.billing.useAi(ctx.workspaceId!); // one AI use on the free plan, like any AI writing
     return this.writer.suggest(ctx.workspaceId!, text);
+  }
+
+  /** Hooks and gatekeeper moves for "Something else" in the step-by-step builder. Small: not counted as an AI use. */
+  @Post("approach")
+  @HttpCode(200)
+  approach(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const input = parse(z.object({ industry: z.string().trim().min(2).max(120), direction: z.enum(["outbound", "inbound", "both"]), goal: z.string().trim().max(BRIEF_MAX).default("") }), body ?? {});
+    return this.writer.approach(ctx.workspaceId!, input);
   }
 
   /** One picked line, changed: { brief, kind, text, how } → { text }. Cheap and small: not counted as an AI use. */

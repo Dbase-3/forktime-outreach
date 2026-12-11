@@ -16,6 +16,8 @@ import { agentAdvice, factKeysUsed, unaskedDecisions } from "@outreach/core/agen
 import { builderContext } from "@outreach/core/agent-builder";
 import { BUILD_AI_USES, BUILD_MIN_CHARS, REHEARSALS_PER_AGENT_PER_DAY, REHEARSAL_AI_USES, REHEARSAL_ROUNDS, goodToGo, type AgentBuildOut, type BuildReport, type BuildStage, type FillIn, type PracticeResult } from "@outreach/core/agent-build";
 import { AgentDraft as DraftShape, DRAFT_SYSTEM, applyDraft, draftUserMessage, fieldKey } from "@outreach/core/agent-draft";
+import { applySetup, cantDoWith, setupBrief, setupRules, type BuildSetup } from "@outreach/core/agent-setup";
+import type { AgentMode, CallerMessage, TransferTarget } from "@outreach/core/types";
 import { DOCUMENT_BUILD_RULES, SpecData, SpecTalk, UNDERSTAND_PART, campaignRulesOf, campaignSummary, cleanSpec, UNDERSTAND_SYSTEM, guideText, insteadOf, notSupportedOf, specBrief, withFactKeys, type AgentSpecT } from "@outreach/core/agent-document";
 import { defaultCampaign } from "@outreach/core/campaign";
 import { withChosenLines, type ChosenLinesT } from "@outreach/core/call-lines";
@@ -116,14 +118,14 @@ export class DocumentBuilder implements OnModuleInit {
   }
 
   /** What the owner typed, or a document's text → a new agent (the job does the rest). One AI build on the free plan. */
-  async fromDocument(ws: Types.ObjectId, userId: Types.ObjectId, o: { text: string; fileName: string | null; lines?: ChosenLinesT | null }): Promise<{ buildId: string }> {
+  async fromDocument(ws: Types.ObjectId, userId: Types.ObjectId, o: { text: string; fileName: string | null; lines?: ChosenLinesT | null; setup?: BuildSetup | null }): Promise<{ buildId: string }> {
     const text = o.text.replace(/\r\n/g, "\n").trim();
     if (text.length < BUILD_MIN_CHARS) throw unprocessable("Say what the agent should do first.");
     this.client(); // AI not set up here: say so now, not after the upload
     await this.capCreations(ws);
     await this.billing.assertFree(ws, "agent");
     await this.billing.useAi(ws, BUILD_AI_USES);
-    const b = await this.builds.create({ workspaceId: ws, createdBy: userId, kind: "document", fileName: o.fileName, text, lines: o.lines ?? null, status: "reading" });
+    const b = await this.builds.create({ workspaceId: ws, createdBy: userId, kind: "document", fileName: o.fileName, text, lines: o.lines ?? null, setup: o.setup ?? null, status: "reading" });
     await this.start(b._id);
     return { buildId: String(b._id) };
   }
@@ -246,18 +248,20 @@ export class DocumentBuilder implements OnModuleInit {
     const ws = b.workspaceId;
     await this.stage(b._id, "understanding");
     // Fact keys in their final form, and every mention of a fact in a line written as {key}.
-    const spec = withFactKeys(await this.understand((b as { text?: string | null }).text ?? ""), factKey);
+    // The step-by-step builder's answers (owner 2026-12-12) are read with the text, and win where they differ.
+    const setup = (b.setup as BuildSetup | null) ?? null;
+    const spec = withFactKeys(await this.understand(`${(b as { text?: string | null }).text ?? ""}${setup ? `\n${setupBrief(setup)}` : ""}`), factKey);
     await this.builds.updateOne({ _id: b._id }, { $set: { spec }, $unset: { text: 1 } });
 
     await this.stage(b._id, "building");
-    const made = await this.build(ws, spec, (b.lines as ChosenLinesT | null) ?? null);
+    const made = await this.build(ws, spec, (b.lines as ChosenLinesT | null) ?? null, setup);
     const report: BuildReport = { agentId: String(made.agentId), campaignId: made.campaignId, knowledgeId: made.knowledgeId, summary: made.summary, fixed: [], fillIn: [], toConfirm: spec.toConfirm, notSupported: notSupportedOf(spec), practice: null };
     // A workflow that couldn't go live (a decision that can't fire, a check that doesn't fit its answer, a line offering
     // a text) is fixed once before the agent is shown: only when there is something, and no calls are made for it.
     const mistakes = await this.structural(ws, made.agentId);
     if (mistakes.length) {
       await this.stage(b._id, "building", "Checking the workflow");
-      report.fixed = await this.fix(ws, made.agentId, mistakes.map((g) => `${g.what} → ${g.fix}`), "checking", guideText(spec));
+      report.fixed = await this.fix(ws, made.agentId, mistakes.map((g) => `${g.what} → ${g.fix}`), "checking", await this.material(ws, made.agentId, spec));
     }
     report.fillIn = this.fillIns(spec, await this.draftOf(ws, made.agentId));
     report.contactColumns = spec.contactFields.map((f) => ({ key: fieldKey(f.key).slice(0, 60), label: f.label, example: f.example }));
@@ -349,7 +353,7 @@ export class DocumentBuilder implements OnModuleInit {
   }
 
   /** The agent, its call guide (knowledge) and, for calls it makes, a draft campaign. */
-  async build(ws: Types.ObjectId, spec: AgentSpecT, lines: ChosenLinesT | null = null): Promise<{ agentId: Types.ObjectId; campaignId: string | null; knowledgeId: string | null; summary: string }> {
+  async build(ws: Types.ObjectId, spec: AgentSpecT, lines: ChosenLinesT | null = null, setup: BuildSetup | null = null): Promise<{ agentId: Types.ObjectId; campaignId: string | null; knowledgeId: string | null; summary: string }> {
     const [settings, existing, connected] = await Promise.all([this.data.settings(ws), this.data.defs(ws), this.data.connected(ws)]);
     // The person's details the agent uses (their city, their utility…) are contact fields: made in the workspace so the
     // agent can say them ({city|your area}) and the list import can fill them.
@@ -369,18 +373,20 @@ export class DocumentBuilder implements OnModuleInit {
       thinking: { type: "adaptive" },
       system: [
         { type: "text", text: DRAFT_SYSTEM, cache_control: { type: "ephemeral" } },
-        { type: "text", text: DOCUMENT_BUILD_RULES },
+        { type: "text", text: `${DOCUMENT_BUILD_RULES}${setup ? setupRules(setup) : ""}` },
       ],
-      messages: [{ role: "user", content: draftUserMessage({ mode: "agent", brief, business: settings.businessName, fields: defs.map((d) => ({ key: d.key, label: d.label, type: d.type })), connected, language: spec.language, lines }) }],
+      messages: [{ role: "user", content: draftUserMessage({ mode: "agent", brief: setup ? `${brief}\n${setupBrief(setup)}` : brief, business: settings.businessName, fields: defs.map((d) => ({ key: d.key, label: d.label, type: d.type })), connected, language: spec.language, lines }) }],
       output_config: { effort: "medium", format: betaZodOutputFormat(DraftShape) },
     });
     if (res.stop_reason === "refusal" || !res.parsed_output) throw unprocessable("The agent couldn't be built from that document. Try again.");
     // The owner's opening and closings, word for word (owner 2026-12-05).
-    const parts = lines ? withChosenLines(applyDraft(res.parsed_output), lines) : applyDraft(res.parsed_output);
+    const drafted = lines ? withChosenLines(applyDraft(res.parsed_output), lines) : applyDraft(res.parsed_output);
+    // The owner's own people, messages and who it talks to, word for word, with the steps linked to them.
+    const parts = applySetup(drafted as typeof drafted & { modes?: AgentMode[]; transfers?: TransferTarget[]; messages?: CallerMessage[] }, setup);
     const zone = validZone(spec.timezone) || validZone(settings.timezone) || "UTC";
     const base = flowFromTemplate(null, new Date(), zone);
     // The call guide: objection answers, rules and details the agent reads mid-call.
-    const guide = guideText(spec);
+    const guide = guideText(spec, cantDoWith(setup));
     // Only facts the agent can use: one with a value, or a blank that a line, the instructions or the guide says.
     // (The first production build asked the owner for 15 blanks; 10 were said nowhere, 4 of them only for texts.)
     const usedKeys = factKeysUsed({ greeting: parts.greeting, prompt: parts.prompt, steps: parts.steps as never, facts: listed }, [guide]);
@@ -392,13 +398,16 @@ export class DocumentBuilder implements OnModuleInit {
       ...blank,
       name: parts.name || spec.name,
       description: parts.description,
-      direction: parts.direction,
+      direction: setup?.direction ?? parts.direction,
       greeting: parts.greeting,
       prompt: parts.prompt,
       steps: parts.steps,
       dataFields: parts.dataFields,
       checks: parts.checks.length ? parts.checks : spec.qaChecks.map((c, i) => ({ id: `c_doc${i}`, label: c.label, description: c.description })),
       afterCall: parts.afterCall,
+      ...(parts.modes ? { modes: parts.modes } : {}),
+      ...(parts.transfers ? { transfers: parts.transfers } : {}),
+      ...(parts.messages ? { messages: parts.messages } : {}),
       business: (parts.business || spec.company || "").slice(0, 120),
       timezone: zone,
       textsIn: language,
@@ -455,7 +464,10 @@ export class DocumentBuilder implements OnModuleInit {
 
   /** What the business itself says, for the fixer: the document's call guide, or (no document) the agent's knowledge. */
   private async material(ws: Types.ObjectId, agentId: Types.ObjectId, spec: AgentSpecT | null): Promise<string> {
-    return spec ? guideText(spec) : this.knowledgeText(ws, await this.draftOf(ws, agentId));
+    if (!spec) return this.knowledgeText(ws, await this.draftOf(ws, agentId));
+    // What the agent can do now (people to put through, messages to send) isn't "can't do yet" for the fixer.
+    const d = await this.draftOf(ws, agentId);
+    return guideText(spec, cantDoWith({ transfers: d.transfers ?? [], messages: d.messages ?? [] }));
   }
 
   private async draftOf(ws: Types.ObjectId, agentId: Types.ObjectId): Promise<AgentDraft> {

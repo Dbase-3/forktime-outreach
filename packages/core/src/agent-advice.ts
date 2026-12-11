@@ -12,7 +12,7 @@ export interface AdviceItem {
   stepId?: string;
 }
 
-type Lines = Pick<Flow, "greeting" | "steps" | "prompt"> & Partial<Pick<Flow, "facts" | "agent">>;
+type Lines = Pick<Flow, "greeting" | "steps" | "prompt"> & Partial<Pick<Flow, "facts" | "agent" | "transfers" | "messages">>;
 
 /** Every line the agent says word for word, with its step (the welcome has none). */
 function spokenLines(flow: Pick<Flow, "greeting" | "steps">): { text: string; stepId?: string; kind: string }[] {
@@ -67,10 +67,10 @@ export function unaskedDecisions(flow: Pick<Flow, "steps"> & Partial<Pick<Flow, 
 
 // A line that promises what a call can't do yet (2026-12-03: a built agent asked "Is it OK if we text you a
 // confirmation?"). Emails are only caught as a promise to send one: asking for an email for a booking is fine.
-const CANT_DO: { what: string; test: RegExp }[] = [
-  { what: "send a text", test: /\b(?:text|sms)\s+(?:you|it|that|them|me|us)\b|\b(?:send|sent|get|receive)\b[^.?!]{0,40}\b(?:text|sms)\b|\b(?:text|sms)\s+(?:message|confirmation|reminder|link)s?\b/i },
-  { what: "put the caller through to a person", test: /\bput (?:you|them) through\b|\btransfer(?:ring)? (?:you|the call|them)\b|\bconnect(?:ing)? you (?:to|with|now)\b|\bget you (?:straight )?through\b/i },
-  { what: "send an email", test: /\b(?:i|we)(?:'ll| will| can)\s+(?:\w+\s+){0,2}email\b|\bemail(?:ed)? (?:it|that|this) to you\b|\bhave (?:it|that) emailed\b/i },
+const CANT_DO: { what: string; test: RegExp; can?: (f: Lines) => boolean }[] = [
+  { what: "send a text", can: (f) => (f.messages ?? []).some((m) => m.channel === "text"), test: /\b(?:text|sms)\s+(?:you|it|that|them|me|us)\b|\b(?:send|sent|get|receive)\b[^.?!]{0,40}\b(?:text|sms)\b|\b(?:text|sms)\s+(?:message|confirmation|reminder|link)s?\b/i },
+  { what: "put the caller through to a person", can: (f) => Boolean(f.transfers?.length), test: /\bput (?:you|them) through\b|\btransfer(?:ring)? (?:you|the call|them)\b|\bconnect(?:ing)? you (?:to|with|now)\b|\bget you (?:straight )?through\b/i },
+  { what: "send an email", can: (f) => (f.messages ?? []).some((m) => m.channel === "email"), test: /\b(?:i|we)(?:'ll| will| can)\s+(?:\w+\s+){0,2}email\b|\bemail(?:ed)? (?:it|that|this) to you\b|\bhave (?:it|that) emailed\b/i },
 ];
 
 const words = (t: string) => t.trim().split(/\s+/).filter(Boolean).length;
@@ -166,7 +166,8 @@ export function agentAdvice(flow: Lines, ctx: { connected: string[]; contactFiel
 
   // A promise of something a call can't do yet.
   for (const l of lines) {
-    const hit = CANT_DO.find((c) => c.test.test(l.text));
+    // An agent with people to put through or messages to send can offer those (owner 2026-12-11).
+    const hit = CANT_DO.find((c) => !c.can?.(flow) && c.test.test(l.text));
     if (hit) out.push({ level: "suggest", stepId: l.stepId, message: `${l.kind === "welcome" ? "The welcome" : "A line"} offers to ${hit.what} ("${l.text.trim().slice(0, 70)}${l.text.trim().length > 70 ? "…" : ""}"), which a call can't do yet. Take the offer out, or offer to call them back instead.` });
   }
 

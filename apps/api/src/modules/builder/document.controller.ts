@@ -6,6 +6,7 @@ import { FileInterceptor } from "@nestjs/platform-express";
 import { DOCUMENT_MAX_CHARS } from "@outreach/core/agent-build";
 import { ChosenLines, type ChosenLinesT } from "@outreach/core/call-lines";
 import { z } from "zod";
+import { setupOf } from "@outreach/core/agent-setup";
 import { Ctx } from "../../common/decorators";
 import { unprocessable } from "../../common/errors";
 import { oid } from "../../common/ids";
@@ -56,12 +57,15 @@ export class DocumentController {
       }
       if (notes) text = `${text}\n\nAlso from the owner:\n${notes}`;
     } else {
-      const input = parse(z.object({ text: z.string().max(DOCUMENT_MAX_CHARS, `That's over ${DOCUMENT_MAX_CHARS.toLocaleString("en")} characters. Upload the file instead, or trim the parts that aren't about the calls.`), fileName: z.string().max(200).optional(), lines: z.unknown().optional() }), body ?? {});
+      const input = parse(z.object({ text: z.string().max(DOCUMENT_MAX_CHARS, `That's over ${DOCUMENT_MAX_CHARS.toLocaleString("en")} characters. Upload the file instead, or trim the parts that aren't about the calls.`), fileName: z.string().max(200).optional(), lines: z.unknown().optional(), setup: z.unknown().optional() }), body ?? {});
       text = input.text;
       fileName = input.fileName ?? null;
     }
     if (text.length > DOCUMENT_MAX_CHARS) throw unprocessable(`That document is over ${DOCUMENT_MAX_CHARS.toLocaleString("en")} characters of text. Trim the parts that aren't about the calls, then try again.`);
-    return this.builder.fromDocument(ctx.workspaceId!, ctx.userId, { text, fileName, lines: chosenLinesOf(body) });
+    const rawSetup = (body as { setup?: unknown } | null)?.setup;
+    const setup = setupOf(rawSetup);
+    if (rawSetup && !setup) throw unprocessable("The setup didn't come through right. Go back a step and try again.");
+    return this.builder.fromDocument(ctx.workspaceId!, ctx.userId, { text, fileName, lines: chosenLinesOf(body), setup });
   }
 
   /** Rehearse an agent that exists: once per version (409 `rehearsed`), its tools connected (422 `needs_connect`). */

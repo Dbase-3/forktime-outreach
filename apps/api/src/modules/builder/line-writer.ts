@@ -7,6 +7,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { Types } from "mongoose";
 import type { z } from "zod";
 import { ClosingSet, LINE_KINDS, LineTweakOut, tweakMessage, type LineKind, type LineTweak, LINES_CHECK_SYSTEM, LINES_SYSTEM, LinesRewrite, ONLY_CLOSINGS, ONLY_OPENINGS, OpeningSet, joinLineSets, LinesVerdict, lineId, linesCheckMessage, linesUserMessage, tidyLineSet, type LineSetT } from "@outreach/core/call-lines";
+import { APPROACH_SYSTEM, ApproachShape, approachOut, type Suggestion } from "@outreach/core/agent-setup";
 import { tooMany, unprocessable } from "../../common/errors";
 import { WorkspaceData } from "../../common/workspace-data";
 import { ENV, type Env } from "../../config/env";
@@ -109,6 +110,23 @@ export class LineWriter {
     const next = res.parsed_output?.text.trim();
     if (!next) throw unprocessable("Couldn't change that line. Try again.");
     return { text: next };
+  }
+
+  /**
+   * Hooks and honest gatekeeper moves for an industry without hand-written ones ("Something else" in the
+   * step-by-step builder, owner 2026-12-12). The owner picks and rewords them.
+   */
+  async approach(ws: Types.ObjectId, o: { industry: string; direction: string; goal: string }): Promise<{ hooks: Suggestion[]; gatekeeper: Suggestion[]; bestTimes: string }> {
+    this.limit(String(ws));
+    const res = await this.builder.client().beta.messages.parse({
+      model: this.env.BUILDER_MODEL,
+      max_tokens: 2000,
+      system: [{ type: "text", text: APPROACH_SYSTEM, cache_control: { type: "ephemeral" } }],
+      messages: [{ role: "user", content: `The people called: ${o.industry}.\nThe agent ${o.direction === "inbound" ? "answers calls" : "makes calls"}.\nWhat it's for: ${o.goal || "(not said yet)"}` }],
+      output_config: { effort: "low", format: betaZodOutputFormat(ApproachShape) },
+    });
+    if (res.stop_reason === "refusal" || !res.parsed_output) throw unprocessable("Couldn't suggest anything for that. Write your own instead.");
+    return approachOut(res.parsed_output);
   }
 
   private limit(ws: string) {

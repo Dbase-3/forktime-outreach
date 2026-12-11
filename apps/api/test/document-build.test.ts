@@ -15,6 +15,7 @@ import { BUILD_DIED } from "../src/common/build-lock";
 import { practise } from "../src/modules/builder/practice";
 import { BuilderService } from "../src/modules/builder/builder.service";
 import { startApp, withWorkspace } from "./helpers";
+import { startingPeople } from "@outreach/core/agent-setup";
 
 jest.mock("../src/modules/builder/practice", () => ({
   practise: jest.fn(async (_c: unknown, _m: unknown, o: { round: 1 | 2; scenarios?: { id: string; title: string; caller: string; expect: string }[] }) => {
@@ -166,6 +167,35 @@ describe("creating an agent: one path for typed text and documents (owner 2026-1
     const both = await finished(agent as never, ws, (await agent.post(`${ws}/agents/from-document`).attach("file", Buffer.from(doc), "solar-brief.txt").field("text", "Our ROC license is 341872.").expect(202)).body.buildId);
     expect([both.status, both.fileName]).toEqual(["done", "solar-brief.txt"]);
     expect(readTexts.at(-1)).toMatch(/BrightRoof[\s\S]*Also from the owner:\nOur ROC license is 341872\./);
+  });
+
+  it("the step-by-step builder's setup: read with the text, its people and who it talks to put on the agent word for word (owner 2026-12-12)", async () => {
+    const { agent, ws } = await withWorkspace(app, "doc-setup@example.com");
+    const modes = startingPeople("restaurant", "outbound");
+    const transfer = { id: "t_sales", name: "Sales", phone: "+61400000000", when: "they want to buy now" };
+    const setup = { direction: "outbound", industry: "restaurant", modes, hooks: [{ id: "rush", label: "Rush", text: "I'll keep this to thirty seconds." }], gatekeeper: [], transfers: [transfer], messages: [] };
+    const steps = draft.steps;
+    draft.steps = [{ kind: "action", action: "transfer", detail: "Put them through to Sales", integration: "" } as never, ...steps];
+    readTexts.length = 0;
+    buildMessages.length = 0;
+    try {
+      const b = await finished(agent as never, ws, (await agent.post(`${ws}/agents/from-document`).send({ text: "Call restaurants and book a demo.", setup }).expect(202)).body.buildId);
+      expect(b.status).toBe("done");
+      expect(readTexts[0]).toMatch(/From the owner's step-by-step setup[\s\S]*Staff: how to tell[\s\S]*thirty seconds/);
+      expect(buildMessages[0]).toMatch(/It can put calls through to:\n- Sales/);
+      const a = (await agents.findById(b.report!.agentId).lean()) as unknown as { draft: Record<string, any> };
+      expect(a.draft.modes.map((m: { name: string }) => m.name)).toEqual(["Staff", "Owner or manager"]);
+      expect(a.draft.transfers).toEqual([transfer]);
+      expect(a.draft.steps[0]).toMatchObject({ action: "transfer", transferId: "t_sales" });
+      // The call guide doesn't say it can't put calls through.
+      const guide = String((await knowledge.findById(b.report!.knowledgeId).lean())!.content);
+      expect(guide).not.toMatch(/put the caller through/);
+      expect(guide).toMatch(/send a text/);
+      // A setup that doesn't read is refused, not ignored.
+      expect((await agent.post(`${ws}/agents/from-document`).send({ text: "Call restaurants and book a demo.", setup: { direction: "sideways" } })).status).toBe(422);
+    } finally {
+      draft.steps = steps;
+    }
   });
 
   it("refuses what it can't build from, and a restarted job never builds twice", async () => {

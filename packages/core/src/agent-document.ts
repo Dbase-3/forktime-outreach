@@ -153,9 +153,18 @@ export function specBrief(spec: AgentSpecT): string {
 /** In every call guide: a document's reply often ends "I can have that emailed to you" or "I'll put you through". */
 export const CANT_DO_YET = "WHAT A CALL CAN'T DO YET: put the caller through to a person, send a text, or send an email (a calendar booking sends its own confirmation). Where a reply below offers one of those, leave that offer out: say what this call can do instead (everything said is saved for the team; a call back at a time that suits can be arranged), never that the team will get in touch.";
 
-export function guideText(spec: AgentSpecT): string {
+/** The "can't do yet" line for what's still missing (an agent set up with people to put through or messages to send can do those). */
+export function cantDoLine(missing: { transfer: boolean; text: boolean; email: boolean } = { transfer: true, text: true, email: true }): string {
+  if (missing.transfer && missing.text && missing.email) return CANT_DO_YET;
+  const what = [missing.transfer && "put the caller through to a person", missing.text && "send a text", missing.email && "send an email"].filter(Boolean) as string[];
+  if (!what.length) return "";
+  return `WHAT THIS CALL CAN'T DO: ${what.join(", or ")}. Where a reply below offers that, leave the offer out: say what this call can do instead, never that the team will get in touch.`;
+}
+
+export function guideText(spec: AgentSpecT, missing?: { transfer: boolean; text: boolean; email: boolean }): string {
   const parts = [`${spec.company || "The business"}: call guide for ${spec.name}`, "", `What the calls are for: ${spec.goal}`];
-  parts.push("", CANT_DO_YET);
+  const cant = cantDoLine(missing);
+  if (cant) parts.push("", cant);
   if (spec.objections.length) parts.push("", "OBJECTIONS AND QUESTIONS: answer once, briefly, then go back to the call.", ...spec.objections.map((o) => `When they say: ${o.when}\nReply: ${o.answer}`));
   if (spec.rules.length) parts.push("", "RULES", ...spec.rules.map((r) => `- ${r}`));
   const known = spec.facts.filter((f) => f.value.trim());

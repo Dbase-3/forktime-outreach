@@ -1,28 +1,33 @@
 "use client";
 
-// "Start from scratch": ONE way to create an agent (owner 2026-12-03: "don't consider document creation something
-// else, it's just an uploading mode, everything remains the same"). One box, "What should this agent do?": type a
-// sentence or two, paste a whole call script, or attach / drop a document (Word, PDF, text), with or without notes.
-// Example requests type themselves into the empty box and a few one-click starts show what agents can do.
-// Build = pick the opening and closings (owner 2026-12-05, in this same window), then the server reads it and builds
-// the agent, its call guide and (for calls it makes) a draft campaign: about a minute on the build page, then the
-// editor. Skip = a blank agent. No name or number here: both are set later in Config.
+// "Start from scratch" is a step-by-step builder (owner 2026-12-12, "a clean wizard with the steps at the top"):
+//   1. Calls: answers / makes / both, and the kind of business (four with hand-written playbooks, or something else)
+//   2. Job: what it should do: a sentence, a pasted call script or an attached document (one creation path, 2026-12-03)
+//   3. People: who it may be talking to (modes: staff then the owner, a customer or a supplier…)
+//   4. Approach (calls out only): openers and honest moves with whoever answers first; AI suggests some for other kinds
+//   5. Tools: a calendar to book into, people to put calls through to, texts and emails
+//   6. Review, then the opening and closings (the line picker, same window), then the server build (about a minute).
+// The answers go with the text as `setup` (core agent-setup.ts). Skip = a blank agent. No name or number here.
 
-import clsx from "clsx";
-import { FileText, Paperclip, Sparkles, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { BUILD_MIN_CHARS, DOCUMENT_MAX_CHARS } from "@outreach/core/agent-build";
-import { formatBytes } from "@outreach/core/knowledge";
+import { useEffect, useMemo, useState } from "react";
+import { BUILD_MIN_CHARS } from "@outreach/core/agent-build";
+import { PLAYBOOKS, startingPeople, type BuildSetup, type Industry } from "@outreach/core/agent-setup";
+import { isBookingCalendar } from "@outreach/core/calendar";
+import { integrationName } from "@outreach/core/connections";
+import { modeIssues, modesOf } from "@outreach/core/modes";
 import { randomAgentName } from "@outreach/core/numbers";
+import { flowFromTemplate } from "@outreach/core/templates";
 import type { ChosenLinesT } from "@outreach/core/call-lines";
-import { buildAgent, createAgent, type BuildInput } from "@/lib/actions";
-import { DOCUMENT_TYPES, fileProblem, textProblem } from "@/lib/agent-build";
+import type { Flow } from "@outreach/core/types";
+import { buildAgent, createAgent, suggestApproach, type BuildInput } from "@/lib/actions";
+import { fileProblem, textProblem } from "@/lib/agent-build";
 import { useApp } from "@/lib/store";
 import { Modal } from "../ui";
 import { useLinePicker } from "./line-picker";
+import { DIRECTIONS, StepApproach, StepBar, StepCalls, StepJob, StepPeople, StepReview, StepTools, type Pick } from "./wizard-steps";
 
-/** What an agent can do, as people would ask for it. Shown typing in the empty box and as one-click starts. */
+/** What an agent can do, as people would ask for it (also used on Home). */
 export const EXAMPLE_BRIEFS = [
   { label: "Book appointments", text: "Answer calls for my dental clinic, book check-ups in my Cal.com calendar and save new patients to GoHighLevel." },
   { label: "Qualify leads", text: "Call new leads from my list, ask their budget and when they want to buy, and book a demo with the ones who are ready." },
@@ -31,63 +36,151 @@ export const EXAMPLE_BRIEFS = [
   { label: "Save to my CRM", text: "Take enquiries for our real estate agency: get their name, phone, email and what they're looking for, and save them to Twenty." },
 ];
 
-const EXAMPLE_TEXTS = EXAMPLE_BRIEFS.map((e) => e.text); // stable, so the typing doesn't restart each render
+const ALL_STEPS = [
+  { id: "calls", label: "Calls" },
+  { id: "job", label: "What it does" },
+  { id: "people", label: "Who it talks to" },
+  { id: "approach", label: "Approach" },
+  { id: "tools", label: "Tools" },
+  { id: "review", label: "Review" },
+];
 
-export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onClose: () => void; /** Open with the file picker (Home's "Start from a document"). */ attach?: boolean }) {
+const picks = (list: { id: string; label: string; text: string }[], on: (i: number) => boolean): Pick[] => list.map((x, i) => ({ ...x, on: on(i) }));
+
+export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onClose: () => void; /** Open on "What it does" with the file picker (Home's "Start from a document"). */ attach?: boolean }) {
   const app = useApp();
   const router = useRouter();
+  const blankFlow = () => ({ ...flowFromTemplate(null, new Date(), app.settings.timezone || "UTC"), steps: [] as Flow["steps"] });
+
+  const [at, setAt] = useState(0);
+  const [reached, setReached] = useState(0);
+  const [direction, setDirection] = useState<Flow["direction"]>("outbound");
+  const [industry, setIndustry] = useState<Industry | null>(null);
+  const [industryText, setIndustryText] = useState("");
   const [brief, setBrief] = useState("");
   const [file, setFile] = useState<File | null>(null);
-  const [over, setOver] = useState(false);
-  const [busy, setBusy] = useState<null | "skip">(null);
+  const [scratch, setScratch] = useState<Flow>(blankFlow);
+  const [peopleTouched, setPeopleTouched] = useState(false);
+  const [hooks, setHooks] = useState<Pick[]>([]);
+  const [gatekeeper, setGatekeeper] = useState<Pick[]>([]);
+  const [bestTimes, setBestTimes] = useState("");
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestProblem, setSuggestProblem] = useState<string | null>(null);
+  const [calendar, setCalendar] = useState("");
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Build first picks the opening and closings (owner 2026-12-05), then builds the agent with them.
   const [picking, setPicking] = useState<BuildInput | null>(null);
-  const box = useRef<HTMLTextAreaElement>(null);
-  const picker = useRef<HTMLInputElement>(null);
-  const hint = useTypingHint(open && !brief && !file && !picking, EXAMPLE_TEXTS);
+
+  const calendars = useMemo(() => app.integrations.filter((i) => i.connected && isBookingCalendar(i.id)).map((i) => i.id), [app.integrations]);
 
   useEffect(() => {
     if (!open) return;
+    setAt(attach ? 1 : 0);
+    setReached(attach ? 1 : 0);
+    setDirection("outbound");
+    setIndustry(attach ? "other" : null);
+    setIndustryText("");
     setBrief("");
     setFile(null);
+    setScratch(blankFlow());
+    setPeopleTouched(false);
+    setNotes("");
     setError(null);
-    setBusy(null);
+    setBusy(false);
     setPicking(null);
-    if (attach) setTimeout(() => picker.current?.click(), 50);
+    setCalendar(calendars[0] ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a fresh start each time it opens
   }, [open, attach]);
 
+  // Who it talks to and the suggestions follow the kind of business and direction until the owner changes them.
+  useEffect(() => {
+    if (!industry) return;
+    if (!peopleTouched) setScratch((f) => ({ ...f, direction, modes: startingPeople(industry, direction) }));
+    const book = PLAYBOOKS[industry];
+    setHooks(picks(book.hooks, (i) => i === 0));
+    setGatekeeper(picks(book.gatekeeper, () => true));
+    setBestTimes(book.bestTimes);
+    setSuggestProblem(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the business or direction changes
+  }, [industry, direction]);
+
+  // A placeholder booking step, so "Send after every booking" is offered for texts and emails (never sent).
+  useEffect(() => {
+    setScratch((f) => ({ ...f, steps: calendar ? [{ id: "wiz_book", kind: "action", action: "book", detail: "", integration: calendar }] : [] }));
+  }, [calendar]);
+
+  const steps = ALL_STEPS.filter((s) => s.id !== "approach" || direction !== "inbound");
+  const step = steps[Math.min(at, steps.length - 1)].id;
+  const example = industry ? PLAYBOOKS[industry].example[direction === "inbound" ? "inbound" : "outbound"] : EXAMPLE_BRIEFS[0].text;
   const fileBad = file ? fileProblem(file) : null;
   const tooLong = textProblem(brief);
-  const ready = !fileBad && !tooLong && (Boolean(file) || brief.trim().length >= BUILD_MIN_CHARS);
+  const peopleProblem = modeIssues(scratch)[0] ?? null;
 
-  const take = (list: FileList | null) => {
-    const f = list?.[0];
-    if (!f) return;
-    setFile(f);
+  const blocked: string | null =
+    step === "calls" ? (!industry ? "Pick the kind of business." : industry === "other" && industryText.trim().length < 2 ? "Say what kind of business." : null)
+    : step === "job" ? (fileBad ?? tooLong ?? (file || brief.trim().length >= BUILD_MIN_CHARS ? null : "Say what it should do."))
+    : step === "people" ? peopleProblem
+    : null;
+
+  const go = (i: number) => {
+    setAt(i);
+    setReached((r) => Math.max(r, i));
     setError(null);
-    box.current?.focus();
   };
-  const build = () => {
-    if (!ready) return;
-    setError(null);
-    setPicking({ text: brief.trim(), ...(file ? { file } : {}) });
+  const next = () => {
+    if (blocked) return setError(blocked);
+    if (at < steps.length - 1) return go(at + 1);
+    setPicking({ text: brief.trim(), ...(file ? { file } : {}), setup: setupNow() });
   };
+
+  const setupNow = (): BuildSetup => {
+    const out = direction !== "inbound";
+    const chosen = (l: Pick[]) => l.filter((x) => x.on && x.text.trim()).map(({ id, label, text }) => ({ id, label, text: text.trim() }));
+    return {
+      direction,
+      industry: industry ?? "other",
+      ...(industry === "other" && industryText.trim() ? { industryText: industryText.trim() } : {}),
+      modes: modesOf(scratch).length ? (scratch.modes ?? []) : [],
+      hooks: out ? chosen(hooks) : [],
+      gatekeeper: out ? chosen(gatekeeper) : [],
+      transfers: scratch.transfers ?? [],
+      messages: scratch.messages ?? [],
+      ...(calendar ? { calendar } : {}),
+      ...(notes.trim() ? { notes: notes.trim() } : {}),
+    };
+  };
+
+  const suggest = async () => {
+    setSuggesting(true);
+    setSuggestProblem(null);
+    try {
+      const got = await suggestApproach({ industry: industryText.trim() || "businesses", direction, goal: brief.trim().slice(0, 2000) });
+      setHooks(picks(got.hooks, (i) => i === 0));
+      setGatekeeper(picks(got.gatekeeper, () => true));
+      setBestTimes(got.bestTimes);
+    } catch (err) {
+      setSuggestProblem(err instanceof Error ? err.message : "Couldn't suggest anything just now. Write your own instead.");
+    } finally {
+      setSuggesting(false);
+    }
+  };
+
   const skip = async () => {
     if (busy) return;
-    setBusy("skip");
+    setBusy(true);
     setError(null);
     try {
       const flow = await createAgent({ templateId: null, name: randomAgentName(app.flows.map((f) => f.name)) });
       onClose();
       router.push(`/agents/${flow.id}?blank=1`);
     } catch (err) {
-      setBusy(null);
+      setBusy(false);
       setError(err instanceof Error ? err.message : "Couldn't create the agent.");
     }
   };
 
-  // After Build, the same window shows the opening and closing picker (owner 2026-12-05: one window, not a drawer).
+  // After Review, the same window shows the opening and closing picker (owner 2026-12-05: one window, not a drawer).
   const lines = useLinePicker({
     active: open && picking !== null,
     source: picking,
@@ -110,155 +203,74 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     );
   }
 
+  const editScratch = (fn: (f: Flow) => Flow) => setScratch(fn);
+  const on = (l: Pick[]) => l.filter((x) => x.on && x.text.trim());
+  const reviewRows = [
+    { step: "calls", label: "Calls", value: `${DIRECTIONS.find((d) => d.id === direction)?.label}${industry ? ` · ${industry === "other" ? industryText.trim() : PLAYBOOKS[industry].label}` : ""}` },
+    { step: "job", label: "What it does", value: [file?.name, brief.trim().slice(0, 220) + (brief.trim().length > 220 ? "…" : "")].filter(Boolean).join("\n") },
+    { step: "people", label: "Talks to", value: modesOf(scratch).map((m) => m.name).join(", ") || "Everyone the same way" },
+    ...(direction !== "inbound" ? [{ step: "approach", label: "Approach", value: [`${on(hooks).length} opener${on(hooks).length === 1 ? "" : "s"}`, `${on(gatekeeper).length} move${on(gatekeeper).length === 1 ? "" : "s"} with whoever answers`].join(" · ") }] : []),
+    {
+      step: "tools",
+      label: "Tools",
+      value:
+        [
+          calendar ? `Books into ${integrationName(calendar)}` : "",
+          scratch.transfers?.length ? `Puts calls through to ${scratch.transfers.map((t) => t.name).join(", ")}` : "",
+          scratch.messages?.length ? `Sends ${scratch.messages.map((m) => `“${m.name}”`).join(", ")}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n") || "Talks only",
+    },
+  ];
+
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title="What should this agent do?"
-      description="Describe it, paste your call script, or attach a document. AI builds it in about a minute."
+      title="New agent"
+      description="A few steps, then Minti builds it in about a minute."
+      wide
       footer={
         <div className="flex items-center justify-between gap-2">
-          <button type="button" className="btn-ghost" onClick={() => void skip()} disabled={busy !== null}>
-            {busy === "skip" ? "Creating…" : "Skip, start blank"}
-          </button>
-          <button type="button" className="btn-primary" onClick={build} disabled={!ready || busy !== null}>
-            <Sparkles size={15} aria-hidden /> Build agent
+          {at === 0 ? (
+            <button type="button" className="btn-ghost" onClick={() => void skip()} disabled={busy}>
+              {busy ? "Creating…" : "Skip, start blank"}
+            </button>
+          ) : (
+            <button type="button" className="btn-ghost" onClick={() => go(at - 1)}>
+              Back
+            </button>
+          )}
+          <button type="button" className="btn-primary" onClick={next} disabled={busy}>
+            {step === "review" ? "Pick the opening" : "Next"}
           </button>
         </div>
       }
     >
-      <form
-        className="space-y-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          build();
-        }}
-      >
-        {/* The same coloured ring and wash as "Describe your agent" in the editor. A document can be dropped on it. */}
-        <div
-          className="ai-ring"
-          onDragOver={(e) => {
-            if (!e.dataTransfer.types.includes("Files")) return;
-            e.preventDefault();
-            setOver(true);
+      <StepBar steps={steps} at={at} reached={reached} onGo={go} />
+      {step === "calls" && <StepCalls direction={direction} industry={industry} industryText={industryText} onDirection={setDirection} onIndustry={setIndustry} onIndustryText={setIndustryText} />}
+      {step === "job" && <StepJob brief={brief} file={file} example={example} fileBad={fileBad} tooLong={tooLong} onBrief={setBrief} onFile={setFile} attachNow={attach && at === 1 && !file} />}
+      {step === "people" && (
+        <StepPeople
+          scratch={scratch}
+          problem={error ? peopleProblem : null}
+          onEdit={(fn) => {
+            setPeopleTouched(true);
+            editScratch(fn);
           }}
-          onDragLeave={() => setOver(false)}
-          onDrop={(e) => {
-            if (!e.dataTransfer.files.length) return;
-            e.preventDefault();
-            setOver(false);
-            take(e.dataTransfer.files);
-          }}
-        >
-          <div className={clsx("ai-card rounded-2xl p-3 transition-shadow focus-within:shadow-[0_0_0_3px_rgb(var(--accent)/0.12)]", over && "shadow-[0_0_0_3px_rgb(var(--accent)/0.25)]")}>
-            <div className="flex gap-2.5">
-              <Sparkles size={16} className="ai-twinkle mt-1 shrink-0 text-accent" aria-hidden />
-              <textarea
-                ref={box}
-                className="max-h-[40vh] min-h-[7rem] flex-1 resize-none bg-transparent text-[16px] leading-relaxed text-fg outline-none placeholder:text-fg-4 sm:text-sm"
-                value={brief}
-                onChange={(e) => setBrief(e.target.value)}
-                onKeyDown={(e) => {
-                  // Enter builds (Shift+Enter for a new line), like a chat box.
-                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    build();
-                  }
-                }}
-                maxLength={DOCUMENT_MAX_CHARS + 1}
-                autoFocus
-                aria-label="What this agent should do"
-                placeholder={file ? "Anything to add? (Optional: the document is enough.)" : hint}
-              />
-            </div>
-            <div className="mt-2 flex flex-wrap items-center gap-2 pl-[26px]">
-              {file ? (
-                <span className={clsx("inline-flex max-w-full items-center gap-2 rounded-lg border bg-surface py-1 pl-2.5 pr-1 text-sm", fileBad ? "border-rose-500/50" : "border-line")}>
-                  <FileText size={14} className="shrink-0 text-fg-3" aria-hidden />
-                  <span className="min-w-0 truncate font-medium">{file.name}</span>
-                  <span className="shrink-0 text-xs text-fg-3">{formatBytes(file.size)}</span>
-                  <button type="button" className="btn-icon h-6 w-6 shrink-0" aria-label="Remove the document" onClick={() => setFile(null)}>
-                    <X size={13} />
-                  </button>
-                </span>
-              ) : (
-                <button type="button" className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-sm text-fg-2 transition-colors hover:bg-subtle hover:text-fg" onClick={() => picker.current?.click()}>
-                  <Paperclip size={14} aria-hidden /> Attach a call script or document
-                </button>
-              )}
-              <input
-                ref={picker}
-                type="file"
-                className="sr-only"
-                tabIndex={-1}
-                accept={DOCUMENT_TYPES.join(",")}
-                onChange={(e) => {
-                  take(e.target.files);
-                  e.target.value = ""; // picking the same file again still counts
-                }}
-              />
-            </div>
-          </div>
-        </div>
-        {(fileBad ?? tooLong) && <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{fileBad ?? tooLong}</p>}
-        {!file && (
-          <div>
-            <div className="mb-2 text-xs text-fg-3">Or start from one of these:</div>
-            <div className="flex flex-wrap gap-1.5">
-              {EXAMPLE_BRIEFS.map((e) => (
-                <button
-                  key={e.label}
-                  type="button"
-                  className="rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-fg-2 transition-colors hover:border-line-strong hover:text-fg"
-                  onClick={() => {
-                    setBrief(e.text);
-                    box.current?.focus();
-                  }}
-                >
-                  {e.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        {error && <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{error}</p>}
-      </form>
+        />
+      )}
+      {step === "approach" && industry && (
+        <StepApproach industry={industry} hooks={hooks} gatekeeper={gatekeeper} onHooks={setHooks} onGatekeeper={setGatekeeper} onSuggest={industry === "other" ? () => void suggest() : null} suggesting={suggesting} suggestProblem={suggestProblem} bestTimes={bestTimes} />
+      )}
+      {step === "tools" && <StepTools scratch={scratch} app={app} onEdit={editScratch} calendars={calendars} calendar={calendar} onCalendar={setCalendar} notes={notes} onNotes={setNotes} />}
+      {step === "review" && <StepReview rows={reviewRows} onEdit={(id) => go(steps.findIndex((s) => s.id === id))} />}
+      {error && step !== "people" && (
+        <p className="mt-3 text-sm text-rose-700 dark:text-rose-400" role="alert">
+          {error}
+        </p>
+      )}
     </Modal>
   );
-}
-
-/**
- * Example requests typed into the empty box one letter at a time, held, then
- * the next. With reduced motion they just change every few seconds. Only runs
- * while `on` (open and empty).
- */
-function useTypingHint(on: boolean, examples: string[]): string {
-  const [shown, setShown] = useState(`e.g. ${examples[0]}`);
-  useEffect(() => {
-    if (!on) return;
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let i = 0;
-    let n = 0;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = () => {
-      const full = `e.g. ${examples[i]}`;
-      if (still) {
-        setShown(full);
-        i = (i + 1) % examples.length;
-        timer = setTimeout(tick, 4000);
-        return;
-      }
-      n += 1;
-      setShown(full.slice(0, n));
-      if (n < full.length) timer = setTimeout(tick, 28);
-      else {
-        i = (i + 1) % examples.length;
-        n = 0;
-        timer = setTimeout(tick, 2600); // hold the whole line, then type the next
-      }
-    };
-    tick();
-    return () => clearTimeout(timer);
-  }, [on, examples]);
-  return shown;
 }

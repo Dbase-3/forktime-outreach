@@ -40,6 +40,7 @@ export interface MessageResult {
 /** What the model is told after each refusal (the transcript gets TEXT_REFUSAL_WORDS). */
 const TEXT_TELL: Record<TextRefusal, string> = {
   not_set_up: "texts aren't set up for this business yet. Tell them plainly.",
+  held: "texts to their country aren't switched on yet. Tell them plainly and offer to note what they need instead.",
   no_number: "this agent has no number of its own to text from. Tell them plainly.",
   risky: "that number can't take texts. Tell them plainly.",
   limit: "today's limit for texts has been reached. Tell them plainly.",

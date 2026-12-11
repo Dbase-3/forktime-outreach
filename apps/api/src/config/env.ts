@@ -71,6 +71,8 @@ const EnvSchema = z.object({
   MOBILE_MESSAGE_API_USERNAME: z.string().optional(),
   MOBILE_MESSAGE_API_PASSWORD: z.string().optional(),
   MINTI_SMS_SENDER_AU: z.string().max(20).optional(),
+  /** Countries (ISO codes, comma-separated) Minti doesn't text yet. US: needs 10DLC on the profile (owner 2026-12-12: hold it). */
+  SMS_HOLD_COUNTRIES: z.string().default("US"),
   /** Texts and emails to callers per workspace per day, each. */
   CALLER_TEXTS_PER_DAY: z.coerce.number().int().min(1).max(10_000).default(200),
   CALLER_EMAILS_PER_DAY: z.coerce.number().int().min(1).max(10_000).default(300),

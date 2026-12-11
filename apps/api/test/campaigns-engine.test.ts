@@ -310,8 +310,8 @@ describe("the runner's rules", () => {
     await runner.tick(now);
     expect(sent.map((x) => x.to)).toEqual(["+61412000201", "+61412000202"]);
     expect(sent[1].text).toMatch(/Sorry we missed you, T\./);
-    // A US number: no Telnyx here, so it isn't sent, and the call says why.
-    expect((await callOf(us._id)).transcript).toEqual(expect.arrayContaining([expect.objectContaining({ text: "Campaign: follow-up text not sent (texts aren't set up yet)" })]));
+    // A US number: held (no 10DLC yet), so it isn't sent, and the call says why.
+    expect((await callOf(us._id)).transcript).toEqual(expect.arrayContaining([expect.objectContaining({ text: "Campaign: follow-up text not sent (texts to that country aren't switched on yet)" })]));
     await runner.tick(now);
     expect(sent).toHaveLength(2); // each once
 

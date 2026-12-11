@@ -145,6 +145,16 @@ describe("texts to the caller", () => {
     restore();
   });
 
+  it("US numbers are held (no 10DLC yet); Canada isn't (owner 2026-12-12)", async () => {
+    const { sent, restore } = fakeProviders();
+    const us = await messageCall({ to: "+12125550123" });
+    expect((await signed(`/runtime/calls/${us.callId}/message`, { message: "m_dir", email: "" }).expect(200)).body).toMatchObject({ sent: false, line: `Not sent: the text "Directions" (texts to that country aren't switched on yet)` });
+    const ca = await messageCall({ to: "+14165550124" });
+    expect((await signed(`/runtime/calls/${ca.callId}/message`, { message: "m_dir", email: "" }).expect(200)).body).toMatchObject({ sent: true });
+    expect(sent.map((x) => x.to)).toEqual(["+14165550124"]);
+    restore();
+  });
+
   it("a STOP reply on Telnyx reads as opted out", async () => {
     const { restore } = fakeProviders({ telnyx: "Telnyx 40300: blocked due to STOP message" });
     const { callId } = await messageCall({ to: "+14165550123" });

@@ -11,7 +11,7 @@
 
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
-import { countryOfZone, dncSet } from "@outreach/core/phone";
+import { countryOfZone, dncSet, phoneParts } from "@outreach/core/phone";
 import { riskyDestination } from "@outreach/core/phone-risk";
 import { randomBytes } from "node:crypto";
 import { Types } from "mongoose";
@@ -23,12 +23,13 @@ import { TelnyxClient } from "../numbers/telnyx";
 import { sendMobileMessage } from "./mobile-message";
 
 export type TextProvider = "mobile_message" | "telnyx";
-export type TextRefusal = "not_set_up" | "no_number" | "risky" | "limit" | "opted_out" | "refused";
+export type TextRefusal = "not_set_up" | "held" | "no_number" | "risky" | "limit" | "opted_out" | "refused";
 export type TextResult = { ok: true; provider: TextProvider; ref: string; to: string } | { ok: false; why: TextRefusal };
 
 /** What each refusal means, in a few words (transcripts, the model, the team). */
 export const TEXT_REFUSAL_WORDS: Record<TextRefusal, string> = {
   not_set_up: "texts aren't set up yet",
+  held: "texts to that country aren't switched on yet",
   no_number: "the agent has no number of its own",
   risky: "that number can't take texts",
   limit: "today's limit for texts",
@@ -88,6 +89,7 @@ export class SmsSender {
   async send(o: { ws: Types.ObjectId; agentId: Types.ObjectId | null; to: string; text: string; zone: string; marketing?: boolean; ref?: string }): Promise<TextResult> {
     if (!this.mobileMessageReady && !this.telnyxReady) return { ok: false, why: "not_set_up" };
     if (riskyDestination(o.to)) return { ok: false, why: "risky" };
+    if (this.held(o.to)) return { ok: false, why: "held" };
     if (o.marketing) {
       const settings = await this.data.settings(o.ws);
       if (dncSet(settings.doNotCall ?? [], countryOfZone(settings.timezone)).has(o.to)) return { ok: false, why: "opted_out" };
@@ -119,6 +121,13 @@ export class SmsSender {
       if (/40300|opted out|STOP/i.test(why)) return { ok: false, why: "opted_out" };
       return { ok: false, why: "refused" };
     }
+  }
+
+  /** A number in a country Minti doesn't text yet (SMS_HOLD_COUNTRIES; the US until 10DLC is registered). */
+  held(e164: string): boolean {
+    const held = this.env.SMS_HOLD_COUNTRIES.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean);
+    const country = phoneParts(e164)?.country ?? "";
+    return Boolean(country) && held.includes(country);
   }
 
   /** "Opt out: app.minti.ai/o/Ab3dE9xK" — one link per workspace and number, reused. */

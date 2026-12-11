@@ -29,6 +29,7 @@ import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
 import { integrationName, needsConnection } from "@outreach/core/connections";
 import { TRANSFER_TOOL, nextOpenWords, transferFailedWords, transferNow, transferOfStep, transferOpen } from "@outreach/core/transfer";
+import { MESSAGE_TOOL, isEmailAddress, messageNow, messageOfStep } from "@outreach/core/caller-messages";
 import { CRMS, addDays, bookingCalendarOf, dateIn, describeSlots, hasLiveBookingStep, isLiveBooking, whenLabel } from "@outreach/core/calendar";
 import { allSteps } from "@outreach/core/flow-tree";
 import type { Step } from "@outreach/core/types";
@@ -433,6 +434,7 @@ class AgentSide {
     }
     if (this.setup.calendar) this.calendarTools(add);
     this.transferTool(add);
+    this.messageTool(add);
     defs.sort((a, b) => a.name.localeCompare(b.name)); // LiveKit sends tools sorted by name
     return { defs, run };
   }
@@ -538,6 +540,49 @@ class AgentSide {
     );
   }
 
+  /**
+   * send_message, as on a call (send-message.js), with nothing sent: a text "goes" to the number they're on; an email
+   * needs an address they gave (or the one on file), like the API's answers.
+   */
+  private messageTool(add: <S extends z.ZodType>(name: string, description: string, schema: S, exec: (input: z.infer<S>) => string | undefined) => void) {
+    const list = (this.setup.flow.messages ?? []).filter((m) => m.id && m.name && m.body);
+    if (!list.length) return;
+    const sent = new Set<string>();
+    add(
+      "send_message",
+      MESSAGE_TOOL.description,
+      z.object({ message: z.enum(["skip", ...list.map((m) => m.id)] as [string, ...string[]]).describe(MESSAGE_TOOL.message), email: z.string().describe(MESSAGE_TOOL.email) }),
+      ({ message, email }) => {
+        const atStep = () => {
+          const { next } = this.position;
+          return next.kind === "action" && Boolean(messageOfStep(next.step, this.setup.flow.messages)) && (message === "skip" || (next.step.kind === "action" && next.step.messageId === message));
+        };
+        if (message === "skip") return atStep() ? this.finishMessageStep("Not sent: they didn't want it.") : undefined;
+        const m = list.find((x) => x.id === message)!;
+        if (sent.has(m.id)) return `That ${m.channel} was already sent on this call. Tell them it went earlier; don't send it again.`;
+        let words: string;
+        if (m.channel === "email") {
+          const to = email.trim() || this.values.email || "";
+          if (!to) return "No email address for them yet. Ask for it, say it back letter by letter, and once they say it's right, call send_message again with it as email.";
+          if (!isEmailAddress(to)) return `"${to}" isn't a whole email address. Ask for it again and say it back.`;
+          words = `Sent the email "${m.name}" to ${to}. Tell them it's on its way, in a few words.`;
+        } else words = `Sent the text "${m.name}" to the number they're on. Tell them it's on its way, in a few words.`;
+        sent.add(m.id);
+        this.action(`Sent the ${m.channel} "${m.name}" (${PRACTICE_NOTE})`);
+        return atStep() ? this.finishMessageStep(words) : words;
+      },
+    );
+  }
+
+  /** The workflow is waiting at a Text step: it's done (sent or not), so carry on (call.js `finishMessageStep`). */
+  private finishMessageStep(prefix: string): string | undefined {
+    const { next } = this.position;
+    if (next.kind !== "action" || !messageOfStep(next.step, this.setup.flow.messages)) return prefix;
+    for (const s of this.position.say) this.done.add(s.id);
+    this.done.add(next.step.id);
+    return this.advance(prefix);
+  }
+
   /** The workflow is waiting at a Transfer step: it's done, so carry on (call.js `finishTransferStep`). Null when it isn't there. */
   private finishTransferStep(prefix: string): string | undefined | null {
     const { next } = this.position;
@@ -610,7 +655,7 @@ class AgentSide {
       this.position = nextStep(this.setup.flow.steps, this.values, this.done, this.now);
       const { next } = this.position;
       say.push(...this.position.say.map((s) => s.text));
-      if (next.kind !== "action" || this.isBookingStep(next.step) || transferOfStep(next.step, this.setup.flow.transfers)) break;
+      if (next.kind !== "action" || this.isBookingStep(next.step) || transferOfStep(next.step, this.setup.flow.transfers) || messageOfStep(next.step, this.setup.flow.messages)) break;
       for (const s of this.position.say) this.done.add(s.id);
       this.done.add(next.step.id);
       parts.push(this.runAction(next.step, next.detail));
@@ -626,7 +671,9 @@ class AgentSide {
     this.current = this.instructions();
     if (say.length) parts.push(`Say: "${say.join(" ")}"`);
     const target = next.kind === "action" ? transferOfStep(next.step, this.setup.flow.transfers) : null;
+    const message = next.kind === "action" ? messageOfStep(next.step, this.setup.flow.messages) : null;
     if (target) parts.push(`Then: ${transferNow(target)}`);
+    else if (message) parts.push(`Then: ${messageNow(message)}`);
     else if (next.kind === "action") parts.push(`Then: ${BOOK_NOW}`);
     else if (next.kind === "ask") parts.push(`Then ask: "${next.question}" Save the answer with note, field "${next.step.field}" (${answerFormat(next.step)}). ${knownDetailsCheck(this.values)}`.trim());
     else parts.push("The workflow has no more steps. Help with anything else they need, then call end_call.");

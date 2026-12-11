@@ -166,6 +166,7 @@ function createApi({ baseUrl, key, callId, fetchImpl = fetch, log = console, tim
     /** Book a time: { ok, text, when }. A refusal is words for the model, not an error. */
     book: (booking) => send("POST", `${base}/calendar/book`, booking),
     /** Put the caller through to one of the agent's people: { ok: true } once they pick up, else { ok: false, why, back }. */
+    message: (message, email) => send("POST", `${base}/message`, { message, email: email || "" }, timeouts.tool),
     transfer: (to, reason) => send("POST", `${base}/transfer`, { to, reason: reason || "" }, timeouts.transfer),
     /** Queue a report; it goes within a second, or at once for the end of the call. */
     report(event) {

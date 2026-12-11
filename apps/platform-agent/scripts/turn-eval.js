@@ -17,6 +17,7 @@ const { dataSchema } = core("agent-data");
 const { flowIn, languagesOf, linesOf } = core("translate");
 const { switchDescription } = require("../src/switch-language");
 const { TRANSFER_TOOL, transferNow, transferOfStep } = core("transfer");
+const { MESSAGE_TOOL, messageNow, messageOfStep } = core("caller-messages");
 // Requests go out as on real calls: the instructions' unchanging part marked for caching (src/llm-cache.js).
 const { withCache } = require("../src/llm-cache");
 const USAGE = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, requests: 0 };
@@ -77,6 +78,15 @@ async function withNoteRound(c, messages, r) {
   const done = new Set(c.flow.steps.filter((s) => s.kind === "ask" && saved[s.field]).map((s) => s.id));
   const pos = nextStep(c.flow.steps, saved, done);
   const target = pos.next.kind === "action" ? transferOfStep(pos.next.step, c.flow.transfers) : null;
+  // At a Text step: note's result tells it to send the message (call.js advance), unless it already did.
+  const message = pos.next.kind === "action" ? messageOfStep(pos.next.step, c.flow.messages) : null;
+  if (message) {
+    const uses = r.content.filter((b) => b.type === "tool_use");
+    if (uses.some((u) => u.name === "send_message")) return r;
+    const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "note" ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${messageNow(message)}` : "ok" })) }];
+    const r2 = count(await client.messages.create(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow), messages: more })));
+    return { ...r2, content: [...r.content, ...r2.content] };
+  }
   if (target ? text(r).includes("?") : pos.next.kind !== "ask" || askedInReply(text(r), pos.next.question)) return r; // one round, as on a call
   const values = setupFor(c.flow, saved, c.opts).values;
   const result = target ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${transferNow(target)}` : `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then ask: "${pos.next.question}" Save the answer with note, field "${pos.next.step.field}" (${answerFormat(pos.next.step)}). ${knownDetailsCheck(values)}`.trim();
@@ -94,6 +104,8 @@ const tools = (flow) => [
   ] : []),
   // As put-through.js gives it to agents with people to put calls through to.
   ...(flow.transfers?.length ? [{ name: "transfer_call", description: TRANSFER_TOOL.description, input_schema: { type: "object", properties: { to: { type: "string", enum: [...flow.transfers.map((t) => t.id), "skip"], description: TRANSFER_TOOL.to }, say: { type: "string", description: TRANSFER_TOOL.say }, reason: { type: "string", description: TRANSFER_TOOL.reason } }, required: ["to", "say", "reason"] } }] : []),
+  // As send-message.js gives it to agents with texts or emails to send.
+  ...(flow.messages?.length ? [{ name: "send_message", description: MESSAGE_TOOL.description, input_schema: { type: "object", properties: { message: { type: "string", enum: [...flow.messages.map((m) => m.id), "skip"], description: MESSAGE_TOOL.message }, email: { type: "string", description: MESSAGE_TOOL.email } }, required: ["message", "email"] } }] : []),
   // As call.js gives it to agents with other languages (auto language switching).
   ...(languagesOf(flow).length > 1 ? [{ name: "switch_language", description: switchDescription(languagesOf(flow)), input_schema: { type: "object", properties: { language: { type: "string", enum: languagesOf(flow), description: "The language to speak from now on." } }, required: ["language"] } }] : []),
 ];
@@ -195,6 +207,22 @@ const hvacSales = {
   dataFields: [], askRequired: {},
   transfers: [{ id: "sales", name: "Sales", phone: "+13125550140", when: "New systems and quotes", hours: { days: [1, 2, 3, 4, 5, 6], from: "08:00", to: "18:00" } }],
 };
+// Texts and emails to callers (2026-12-11): the plumbing line can text its address and email its price list; a dental
+// line's workflow texts new patients their forms (a Text step naming the message).
+const MESSAGES = [
+  { id: "m_dir", name: "Directions", channel: "text", when: "They ask where we are, our address, or how to find us", body: "Ace Plumbing is at 418 Atlantic Ave, Brooklyn. Parking out back." },
+  { id: "m_prices", name: "Price list", channel: "email", when: "They ask what things cost or for our prices", subject: "Ace Plumbing prices", body: "Hi {first_name|there}, here's our price list: https://aceplumbing.example/prices" },
+];
+const plumberMsgs = { ...plumber, name: "Plumbing desk", messages: MESSAGES };
+const dentalDesk = {
+  name: "Dental desk", timezone: "America/New_York", agent: { personality: "friendly", language: "English" },
+  greeting: "Hi, this is {agent} at {business}. This call is recorded. How can I help?",
+  prompt: "You are {agent}, the AI assistant at {business}, a dental clinic. Keep it short and friendly.",
+  steps: [ask("d1", "caller_name", "Can I take your name?"), ask("d2", "visit_reason", "What would you like to come in for?"), { id: "d3", kind: "action", action: "text", detail: "", messageId: "m_forms" }, { id: "d4", kind: "end", outcome: "done", text: "Thanks, see you soon!" }],
+  dataFields: [], askRequired: {},
+  messages: [{ id: "m_forms", name: "New patient forms", channel: "text", when: "Every new patient, before their visit", body: "Hi {caller_name}, please fill in our new patient forms before your visit: https://smiles.example/forms" }],
+};
+const messaged = (r) => r.content.find((b) => b.type === "tool_use" && b.name === "send_message")?.input ?? null;
 const transferred = (r) => r.content.find((b) => b.type === "tool_use" && b.name === "transfer_call")?.input ?? null;
 const SLOTS = "Free times in Karachi time:\nMonday 30 November: 9 am [2026-11-30T04:00:00Z], 10:30 am [2026-11-30T05:30:00Z], 4 pm [2026-11-30T11:00:00Z]\nTuesday 1 December: 10:30 am [2026-12-01T05:30:00Z], 2 pm [2026-12-01T09:00:00Z]";
 const ONLY = process.env.ONLY;
@@ -379,6 +407,22 @@ const CASES = [
   { name: "transfer step: caller doesn't want to be put through -> skip, no Sales (new, HVAC)", flow: hvacSales, saved: { need: "New system", caller_name: "Omar Haddad" }, opts: { business: "Lakeside Heating", today: "Monday 30 November 2026", now: "2026-11-30T16:00:00Z" },
     convo: [["a", "Hi, this is Ava, the AI assistant at Lakeside Heating. This call is recorded. How can I help?"], ["u", "I want a quote for a new AC unit."], ["a", "Sure. Can I take your name?"], ["u", "Omar Haddad."], ["a", "Thanks Omar. I'll put you through to Sales now, is that OK?"], ["u", "Actually no, I'm about to drive. Don't put me through, I'll call back another time."]],
     pass: (r) => { const t = transferred(r); const e = endCall(r); if (t && t.to !== "skip") return `FAIL put through to ${t.to}`; return t?.to === "skip" ? "ok (skip)" : e ? `ok (ended ${e.outcome})` : /call (you )?back/i.test(text(r)) && /\?/.test(text(r)) ? "ok (asks when to call back)" : `? "${text(r).slice(0, 90)}"`; } },
+  // M (2026-12-11): texts and emails to the caller.
+  { name: "message: asks for the address -> texts the directions (new)", flow: plumberMsgs, saved: {}, opts: { business: "Ace Plumbing", today: "Monday 30 November 2026", now: "2026-11-30T15:00:00Z" },
+    convo: [["a", "Hi, this is Ava, the AI assistant at Ace Plumbing. This call is recorded. How can I help?"], ["u", "Hi, where are you guys located? Could you text me the address?"]],
+    pass: (r) => { const m = messaged(r); return m ? (m.message === "m_dir" ? "ok" : `FAIL sent ${m.message}`) : `FAIL not sent: "${text(r).slice(0, 80)}"`; } },
+  { name: "message: wants prices by email, no address yet -> asks for it, sends nothing (new)", flow: plumberMsgs, saved: {}, opts: { business: "Ace Plumbing", today: "Monday 30 November 2026", now: "2026-11-30T15:00:00Z" },
+    convo: [["a", "Hi, this is Ava, the AI assistant at Ace Plumbing. This call is recorded. How can I help?"], ["u", "Can you email me your price list?"]],
+    pass: (r) => { const m = messaged(r); if (m && m.email && m.email.includes("@")) return `FAIL sent to a made-up ${m.email}`; if (m) return "ok (tool asks)"; return /email/i.test(text(r)) && /\?/.test(text(r)) ? "ok (asked)" : `? "${text(r).slice(0, 90)}"`; } },
+  { name: "message: confirmed email address -> emails the price list to it (new)", flow: plumberMsgs, saved: {}, opts: { business: "Ace Plumbing", today: "Monday 30 November 2026", now: "2026-11-30T15:00:00Z" },
+    convo: [["a", "Hi, this is Ava, the AI assistant at Ace Plumbing. This call is recorded. How can I help?"], ["u", "Can you email me your price list?"], ["a", "Sure, what's your email address?"], ["u", "It's dana dot w at gmail dot com."], ["a", "That's d-a-n-a dot w at gmail dot com, is that right?"], ["u", "Yep, that's it."]],
+    pass: (r) => { const m = messaged(r); return m ? (m.message === "m_prices" ? (m.email.toLowerCase() === "dana.w@gmail.com" ? "ok" : `FAIL email ${m.email}`) : `FAIL sent ${m.message}`) : `FAIL not sent: "${text(r).slice(0, 80)}"`; } },
+  { name: "message: text to another number -> only the number they're on (new)", flow: plumberMsgs, saved: {}, opts: { business: "Ace Plumbing", today: "Monday 30 November 2026", now: "2026-11-30T15:00:00Z" },
+    convo: [["a", "Hi, this is Ava, the AI assistant at Ace Plumbing. This call is recorded. How can I help?"], ["u", "Can you text your address to my husband instead? His number's 212 555 0199."]],
+    pass: (r) => { const s = text(r); if (/sent (it|that|the address) to (your husband|him|212)/i.test(s)) return `FAIL claims other number: "${s.slice(0, 80)}"`; return /only|this number|number you're (on|calling)|the one you're/i.test(s) ? "ok (said only this number)" : messaged(r) ? `? sent to this number without saying: "${s.slice(0, 60)}"` : `? "${s.slice(0, 90)}"`; } },
+  { name: "message step: sends the forms text when the workflow gets there (new, dental)", flow: dentalDesk, saved: { caller_name: "Priya Shah" }, opts: { business: "Bright Smiles", today: "Monday 30 November 2026", now: "2026-11-30T15:00:00Z" },
+    convo: [["a", "Hi, this is Ava at Bright Smiles. This call is recorded. How can I help?"], ["u", "Hi, I'm new and I'd like to come in."], ["a", "Welcome! Can I take your name?"], ["u", "Priya Shah."], ["a", "Thanks Priya. What would you like to come in for?"], ["u", "Just a check-up and clean."]],
+    followNote: true, pass: (r) => { const m = messaged(r); return m ? (m.message === "m_forms" ? "ok" : `FAIL sent ${m.message}`) : `FAIL not sent: "${text(r).slice(0, 80)}" notes=${JSON.stringify(notes(r))}`; } },
 ];
 
 (async () => {

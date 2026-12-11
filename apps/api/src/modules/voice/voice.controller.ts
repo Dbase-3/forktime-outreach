@@ -14,6 +14,7 @@ import type { RequestContext } from "../../common/request";
 import { NonceBook, SIGNATURE_HEADER, verifyRuntime } from "../../common/runtime-signature";
 import { parse } from "../../common/zod";
 import { ENV, type Env } from "../../config/env";
+import { CallerMessages } from "./caller-messages.service";
 import { VoiceService } from "./voice.service";
 
 @Injectable()
@@ -32,7 +33,17 @@ export class RuntimeGuard implements CanActivate {
 
 @Controller("w/:ws")
 export class TestCallsController {
-  constructor(private readonly voice: VoiceService) {}
+  constructor(
+    private readonly voice: VoiceService,
+    private readonly messages: CallerMessages,
+    @Inject(ENV) private readonly env: Env,
+  ) {}
+
+  /** What this server can send callers (the editor's Texts and emails card says when it can't). */
+  @Get("caller-messages")
+  callerMessages() {
+    return { texts: this.messages.textsReady, emails: Boolean(this.env.RESEND_API_KEY) };
+  }
 
   @Post("agents/:id/test-call")
   start(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
@@ -76,7 +87,10 @@ export class InboundController {
 @UseGuards(RuntimeGuard)
 @Controller("runtime/calls/:id")
 export class RuntimeController {
-  constructor(private readonly voice: VoiceService) {}
+  constructor(
+    private readonly voice: VoiceService,
+    private readonly messages: CallerMessages,
+  ) {}
 
   @Get()
   setup(@Param("id") id: string) {
@@ -124,6 +138,13 @@ export class RuntimeController {
   @HttpCode(200)
   transfer(@Param("id") id: string, @Body() body: unknown) {
     return this.voice.transfer(callIdOf(id), body);
+  }
+
+  /** Send the caller one of the agent's texts or emails: always words for the model, and a transcript line. */
+  @Post("message")
+  @HttpCode(200)
+  message(@Param("id") id: string, @Body() body: unknown) {
+    return this.messages.send(callIdOf(id), body);
   }
 
   @Post("search")

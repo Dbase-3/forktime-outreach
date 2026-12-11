@@ -17,13 +17,13 @@ afterAll(() => stop());
 const PERSONAL = new Set(["/me", "/workspaces"]);
 // The Minti team's routes (every workspace's number requests): signed in AND on MINTI_TEAM_EMAILS (TeamGuard, numbers.test.ts).
 const TEAM = /^\/team\//;
-const PUBLIC = new Set(["/auth/code", "/auth/verify", "/auth/logout", "/healthz"]);
+const PUBLIC = new Set(["/auth/code", "/auth/verify", "/auth/logout", "/healthz", "/integrations/oauth/callback"]);
 // A campaign's link for other apps (GHL): no session; the secret in the path is the key, tested in campaigns-engine.test.ts.
 const KEYED = new Set(["/hooks/campaigns/:token"]);
 // The voice agent's door: public to the session guard, but each request must be signed (RuntimeGuard, tested in voice.test.ts).
 // Stripe's events: checked against STRIPE_WEBHOOK_SECRET (billing.test.ts).
 const STRIPE = new Set(["/billing/stripe/webhook"]);
-const SIGNED = new Set(["/runtime/inbound", "/runtime/calls/:id", "/runtime/calls/:id/events", "/runtime/calls/:id/search", "/runtime/calls/:id/calendar/times", "/runtime/calls/:id/calendar/book", "/runtime/calls/:id/crm", "/runtime/calls/:id/calendar/mine", "/runtime/calls/:id/calendar/change", "/runtime/calls/:id/transfer"]);
+const SIGNED = new Set(["/runtime/inbound", "/runtime/calls/:id", "/runtime/calls/:id/events", "/runtime/calls/:id/search", "/runtime/calls/:id/calendar/times", "/runtime/calls/:id/calendar/book", "/runtime/calls/:id/crm", "/runtime/calls/:id/calendar/mine", "/runtime/calls/:id/calendar/change", "/runtime/calls/:id/transfer", "/runtime/calls/:id/message"]);
 
 it("every route is guarded by sign-in and, where it holds data, by workspace membership", () => {
   const discovery = app.get(DiscoveryService);

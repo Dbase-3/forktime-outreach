@@ -33,7 +33,8 @@ export type Step =
   | { id: string; kind: "ask"; question: string; field: string; answerType: AnswerType; choices?: string[] }
   | { id: string; kind: "branch"; condition: Condition; yes: Step[]; no: Step[] }
   // integration: the connected tool it uses (integrations.ts id). transferId: a Transfer step's person (Flow.transfers); without one it's noted for the team.
-  | { id: string; kind: "action"; action: ActionKind; detail: string; integration?: string; transferId?: string }
+  // messageId: a Text step's message (Flow.messages), sent to the caller by the call model.
+  | { id: string; kind: "action"; action: ActionKind; detail: string; integration?: string; transferId?: string; messageId?: string }
   | { id: string; kind: "end"; outcome: string; text: string };
 
 export type StepKind = Step["kind"];
@@ -135,7 +136,25 @@ export interface Flow {
   afterCall?: AfterCallAction[];
   /** People or teams the agent puts callers through to (live transfer, owner 2026-12-11). */
   transfers?: TransferTarget[];
+  /** Texts and emails the agent can send the caller (owner 2026-12-11, AppSumo build step 5). */
+  messages?: CallerMessage[];
   updatedAt: string;
+}
+
+/** A text or an email the agent sends the person on the call, written by the owner (owner 2026-12-11). */
+export interface CallerMessage {
+  id: string;
+  /** What it is, as the owner and the call model know it: "Directions", "Price list". */
+  name: string;
+  channel: "text" | "email";
+  /** When to send it, in the owner's words: "they ask where we are". */
+  when: string;
+  /** Emails only. May hold {variables}. */
+  subject?: string;
+  /** What it says. May hold {variables}, filled from the call when it's sent. */
+  body: string;
+  /** Emails only: where their reply goes. Blank = the workspace's owner. */
+  replyTo?: string;
 }
 
 /**
@@ -345,6 +364,8 @@ export interface Integration {
   connectedAt?: string;
   /** A calendar: the event type calls book into. */
   eventType?: { id: string | number; name: string; minutes: number } | null;
+  /** Google Calendar / Outlook: when calls may book (booking-hours.ts). */
+  booking?: import("./booking-hours").BookingHours | null;
 }
 
 export interface WorkspaceSettings {

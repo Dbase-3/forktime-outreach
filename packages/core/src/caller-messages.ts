@@ -1,0 +1,98 @@
+// Texts and emails to the caller (owner 2026-12-11, AppSumo build step 5): the messages an agent can send the person
+// on the call, what the call model is told about them, and the checks that keep an agent from going live with a
+// broken one. Pure, so the editor, the API, the call agent and practice calls read the same rules.
+
+import { fill } from "./variables";
+import type { CallerMessage, Flow, Step } from "./types";
+
+/** Longest text the owner can write: three message parts. */
+export const TEXT_MAX_CHARS = 459;
+
+/** At most this many messages go out on one call (each message once). */
+export const MESSAGES_PER_CALL = 3;
+
+/** How many parts a text is sent as (what the phone company charges for). Plain GSM letters: 160, then 153 a part; anything else: 70, then 67. */
+export function textParts(text: string): number {
+  if (!text) return 0;
+  const gsm = /^[\n\r A-Za-z0-9@£$¥èéùìòÇØøÅå_ÆæßÉ!"#%&'()*+,\-./:;<=>?¡ÄÖÑÜ§¿äöñüà^{}\\[\]~|€]*$/.test(text);
+  const [one, each] = gsm ? [160, 153] : [70, 67];
+  return text.length <= one ? 1 : Math.ceil(text.length / each);
+}
+
+export const isEmailAddress = (s: string | undefined): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test((s ?? "").trim());
+
+/** A Text step that sends one of the agent's messages (not one noted for the team). */
+export function messageOfStep(step: Step, messages: CallerMessage[] | undefined): CallerMessage | null {
+  if (step.kind !== "action" || step.action !== "text" || !step.messageId) return null;
+  return (messages ?? []).find((m) => m.id === step.messageId) ?? null;
+}
+
+/** What a message says once the call's values are filled in (a variable with no value is left out). */
+export function filledMessage(m: Pick<CallerMessage, "subject" | "body">, values: Record<string, string>): { subject: string; body: string } {
+  return { subject: fill(m.subject ?? "", values).replace(/\s+/g, " ").trim().replace(/[\s,;:–-]+$/, ""), body: fill(m.body, values).trim() };
+}
+
+const everyStep = (steps: Step[]): Step[] => steps.flatMap((s) => (s.kind === "branch" ? [s, ...everyStep(s.yes), ...everyStep(s.no)] : [s]));
+
+/** Everything wrong with the agent's messages, as things the owner fixes (they keep it from going live). */
+export function messageIssues(flow: Pick<Flow, "steps"> & Partial<Pick<Flow, "messages">>): { stepId: string | null; message: string }[] {
+  const out: { stepId: string | null; message: string }[] = [];
+  const list = flow.messages ?? [];
+  const names = new Set<string>();
+  for (const m of list) {
+    const what = m.channel === "email" ? "email" : "text";
+    const who = m.name.trim() ? `The ${what} "${m.name.trim()}"` : `A ${what}`;
+    if (!m.name.trim()) out.push({ stepId: null, message: "Name every text and email the agent sends: Tools → Texts and emails." });
+    else if (names.has(m.name.trim().toLowerCase())) out.push({ stepId: null, message: `Two messages are called "${m.name.trim()}": give each its own name.` });
+    names.add(m.name.trim().toLowerCase());
+    if (!m.when.trim()) out.push({ stepId: null, message: `Say when ${who.charAt(0).toLowerCase()}${who.slice(1)} is sent.` });
+    if (!m.body.trim()) out.push({ stepId: null, message: `${who} has nothing in it yet.` });
+    if (m.channel === "email" && !(m.subject ?? "").trim()) out.push({ stepId: null, message: `${who} needs a subject.` });
+    if (m.channel === "email" && m.replyTo && !isEmailAddress(m.replyTo)) out.push({ stepId: null, message: `${who}: replies go to an address that isn't an email address.` });
+    if (m.channel === "text" && m.body.length > TEXT_MAX_CHARS) out.push({ stepId: null, message: `${who} is too long: a text can be ${TEXT_MAX_CHARS} characters at most.` });
+  }
+  for (const s of everyStep(flow.steps)) {
+    if (s.kind === "action" && s.action === "text" && s.messageId && !list.some((m) => m.id === s.messageId)) out.push({ stepId: s.id, message: "The message this step sent was removed. Pick what it sends." });
+  }
+  return out;
+}
+
+/** The part of the call instructions about texts and emails (the same all call: it's cached). "" with none. */
+export function messagesSection(messages: CallerMessage[] | undefined): string {
+  const list = (messages ?? []).filter((m) => m.name.trim() && m.body.trim());
+  if (!list.length) return "";
+  const gist = (m: CallerMessage) => {
+    const b = m.body.replace(/\s+/g, " ").trim();
+    return b.length > 160 ? `${b.slice(0, 160)}…` : b;
+  };
+  return `# Texts and emails you can send
+send_message sends the person on this call one of these. Which, and when:
+${list.map((m) => `- ${m.name.trim()} (message "${m.id}", ${m.channel === "email" ? "an email" : "a text"}): ${m.when.trim() || "when they ask for it"}. It says: "${gist(m)}"`).join("\n")}
+- Send one only when what's happening matches when it's for, or they ask for it. Say what you're sending in a few words; don't read it out unless they ask what it says.
+- A text goes only to the number of this call. If they want it on another number, say you can only text the number they're on.
+- An email needs their email address. If "This call" lists one, check it with them first; otherwise ask for it, say it back letter by letter, and send once they say it's right.
+- Say it's sent only when send_message says so. If it couldn't be sent, tell them plainly.`;
+}
+
+/** send_message's wording, the same on calls (platform-agent send-message.js) and practice calls. */
+export const MESSAGE_TOOL = {
+  description:
+    "Send the person on this call one of the texts or emails listed under Texts and emails you can send. " +
+    "Only when what's happening matches when it's for, or they ask for it, and once per message. " +
+    'At a step that sends a message they don\'t want, use message "skip".',
+  message: 'Which to send (the id in quotes under Texts and emails you can send), or "skip".',
+  email: "Emails only: their address, as they confirmed it on this call (or the one under This call, once they've said it's right). Empty for a text.",
+};
+
+/** What the model is told when the workflow is at a Text step that sends one of the agent's messages. */
+export function messageNow(m: CallerMessage): string {
+  const how = m.channel === "email" ? `the email "${m.name.trim()}"` : `the text "${m.name.trim()}"`;
+  const email = m.channel === "email" ? " It needs their email address: if This call doesn't list one, ask for it and say it back first." : "";
+  return `Send them ${how} now: say so in a few words and call send_message with message "${m.id}".${email} If they don't want it, call send_message with message "skip".`;
+}
+
+/** The transcript line for a message that went (or didn't). */
+export function messageLine(m: Pick<CallerMessage, "name" | "channel">, to: string | null, why?: string): string {
+  const what = `${m.channel === "email" ? "email" : "text"} "${m.name.trim()}"`;
+  return why ? `Not sent: the ${what} (${why})` : `Sent the ${what}${to ? ` to ${to}` : ""}`;
+}

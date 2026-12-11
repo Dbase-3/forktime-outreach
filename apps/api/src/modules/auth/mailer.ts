@@ -5,7 +5,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { Resend } from "resend";
 import { ENV, type Env } from "../../config/env";
 import { ApiError } from "../../common/errors";
-import { callBackEmail, callSummaryEmail, codeEmail, inviteEmail, minutesEmail, numberReadyEmail, upgradeAskEmail, type Email } from "./emails";
+import { callBackEmail, callerMessageEmail, callSummaryEmail, codeEmail, inviteEmail, minutesEmail, numberReadyEmail, upgradeAskEmail, type Email } from "./emails";
 
 @Injectable()
 export class Mailer {
@@ -131,6 +131,24 @@ export class Mailer {
       }),
     );
     return sent.reduce<number>((a, b) => a + b, 0);
+  }
+
+  /**
+   * A business's email to someone it spoke with on a call: from the business's name at our sending address, replies
+   * to the business. Never throws; null when it went, else why not in a few plain words.
+   */
+  async sendCallerMessage(o: { to: string; business: string; replyTo: string | null; subject: string; body: string }): Promise<string | null> {
+    if (!this.resend) {
+      this.log.warn(`No RESEND_API_KEY: an email from ${o.business} to a caller wasn't sent`);
+      return "emails aren't set up on this server";
+    }
+    const address = /<([^>]+)>/.exec(this.env.EMAIL_FROM)?.[1] ?? this.env.EMAIL_FROM;
+    const name = o.business.replace(/["<>\r\n]/g, "").slice(0, 80) || "Minti";
+    const m = callerMessageEmail({ business: o.business, subject: o.subject, body: o.body, to: o.to });
+    const { error } = await this.resend.emails.send({ from: `"${name}" <${address}>`, to: o.to, subject: m.subject, html: m.html, text: m.text, ...(o.replyTo ? { replyTo: o.replyTo } : {}) });
+    if (!error) return null;
+    this.log.warn(`Caller email refused: ${error.message}`);
+    return "the email address was refused";
   }
 
   /** A plain note to the Minti team (MINTI_TEAM_EMAILS). Never throws: a request is saved either way. */

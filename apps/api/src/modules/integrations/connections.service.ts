@@ -5,8 +5,9 @@
 
 import { Inject, Injectable } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
+import { type BookingHours, cleanBookingHours } from "@outreach/core/booking-hours";
 import { integrationInfo } from "@outreach/core/integrations";
-import type { Types } from "mongoose";
+import { Types } from "mongoose";
 import { ApiError, notFound, unprocessable } from "../../common/errors";
 import { seal, secretKey, unseal } from "../../common/secrets";
 import { integrationOut } from "../../common/serialize";
@@ -14,6 +15,9 @@ import { ENV, type Env } from "../../config/env";
 import type { M } from "../../db/models";
 import { CalCom } from "./calcom";
 import { Ghl } from "./ghl";
+import { GoogleCalendar } from "./google-calendar";
+import { OAUTH_PROVIDERS, type OAuthProvider, OAuthToken, authorizeUrl, exchangeCode, isOAuthProvider, oauthApp, readState, redirectUri, signState } from "./oauth";
+import { Outlook } from "./outlook";
 import { Twenty } from "./twenty";
 import { type Bookable, type CalendarClient, type CrmClient, ProviderError } from "./providers";
 
@@ -22,13 +26,15 @@ export interface Calendar {
   eventType: Bookable;
 }
 
-type Client = CalCom | Ghl | Twenty;
+type KeyClient = CalCom | Ghl | Twenty;
 
 @Injectable()
 export class ConnectionsService {
   constructor(
     @Inject(ENV) private readonly env: Env,
     @InjectModel("Integration") private readonly integrations: M<"Integration">,
+    @InjectModel("Membership") private readonly memberships: M<"Membership">,
+    @InjectModel("Workspace") private readonly workspaces: M<"Workspace">,
   ) {}
 
   private sealKey(): Buffer {
@@ -38,7 +44,7 @@ export class ConnectionsService {
   }
 
   /** A client for a provider with a key (and, for GHL, the sub-account). */
-  client(provider: string, apiKey: string, accountId?: string | null): Client {
+  client(provider: string, apiKey: string, accountId?: string | null): KeyClient {
     if (provider === "calcom") return new CalCom(apiKey, this.env.CALCOM_API_URL);
     if (provider === "gohighlevel") {
       if (!accountId) throw unprocessable("Add the sub-account ID too.");
@@ -92,7 +98,80 @@ export class ConnectionsService {
   private async open(ws: Types.ObjectId, provider: string) {
     const doc = await this.integrations.findOne({ workspaceId: ws, providerId: provider, connected: true, hasKey: true }).select("+secret").lean();
     if (!doc?.secret) return null;
-    return { doc, client: this.client(provider, unseal(this.sealKey(), doc.secret), doc.accountId) };
+    const key = this.sealKey();
+    if (isOAuthProvider(provider)) {
+      const app = oauthApp(this.env, provider);
+      if (!app) throw unprocessable(`${integrationInfo(provider)?.name ?? provider} isn't set up on this server.`);
+      const { refresh } = JSON.parse(unseal(key, doc.secret)) as { refresh: string };
+      // Microsoft hands out a new refresh token as it goes: keep the newest.
+      const token = new OAuthToken(provider, app, refresh, async (next) => void (await this.integrations.updateOne({ _id: doc._id }, { $set: { secret: seal(key, JSON.stringify({ refresh: next })) } })));
+      const hours = cleanBookingHours(doc.booking as Partial<BookingHours> | null, await this.zoneOf(ws));
+      const calendarId = String((doc.eventType as Bookable | null)?.id ?? "primary");
+      return { doc, client: provider === "google_calendar" ? new GoogleCalendar(token, hours, calendarId) : new Outlook(token, hours, calendarId) };
+    }
+    return { doc, client: this.client(provider, unseal(key, doc.secret), doc.accountId) };
+  }
+
+  private async zoneOf(ws: Types.ObjectId): Promise<string> {
+    const w = await this.workspaces.findById(ws).select("settings.timezone").lean();
+    return (w?.settings as { timezone?: string } | undefined)?.timezone || "UTC";
+  }
+
+  // --- Google Calendar and Outlook: connected by signing in (owner 2026-12-11) ---
+
+  /** The sign-in calendars this server can offer (its OAuth app keys are set). */
+  oauthReady(): OAuthProvider[] {
+    return OAUTH_PROVIDERS.filter((p) => oauthApp(this.env, p));
+  }
+
+  /** Where the owner signs in to connect this calendar. */
+  oauthStart(ws: Types.ObjectId, userId: string, provider: string): { url: string } {
+    if (!isOAuthProvider(provider)) throw notFound("That integration");
+    const app = oauthApp(this.env, provider);
+    if (!app) throw unprocessable(`${integrationInfo(provider)?.name} isn't set up on this server yet.`);
+    const state = signState(this.sealKey(), { ws: String(ws), provider, user: userId });
+    return { url: authorizeUrl(provider, app, redirectUri(this.env), state) };
+  }
+
+  /**
+   * Back from the sign-in: the code becomes a lasting sign-in, kept sealed, and the account's main calendar is picked
+   * with weekday office hours in the workspace's time zone. Whoever started it must still be an owner or admin.
+   */
+  async oauthFinish(code: string, rawState: string): Promise<{ provider: OAuthProvider }> {
+    const key = this.sealKey();
+    const state = readState(key, rawState);
+    if (!state) throw unprocessable("That sign-in link ran out. Press Connect again.");
+    const m = Types.ObjectId.isValid(state.user) && Types.ObjectId.isValid(state.ws) ? await this.memberships.findOne({ userId: new Types.ObjectId(state.user), workspaceId: new Types.ObjectId(state.ws) }).lean() : null;
+    if (!m || !["owner", "admin"].includes(String(m.role))) throw unprocessable("Only owners and admins can connect calendars.");
+    const app = oauthApp(this.env, state.provider);
+    if (!app) throw unprocessable("That calendar isn't set up on this server.");
+    const got = await exchangeCode(state.provider, app, redirectUri(this.env), code).catch(toApiError);
+    const ws = new Types.ObjectId(state.ws);
+    const hours = cleanBookingHours(null, await this.zoneOf(ws));
+    const token = new OAuthToken(state.provider, app, got.refresh);
+    const probe = state.provider === "google_calendar" ? new GoogleCalendar(token, hours, "primary") : new Outlook(token, hours, "");
+    const calendars = await probe.calendars().catch(toApiError);
+    const first = calendars[0];
+    await this.integrations.findOneAndUpdate(
+      { workspaceId: ws, providerId: state.provider },
+      {
+        $set: { connected: true, hasKey: true, secret: seal(key, JSON.stringify({ refresh: got.refresh })), accountId: null, account: got.account ?? integrationInfo(state.provider)?.name, booking: hours, eventType: first ? { id: first.id, name: first.name, minutes: hours.minutes } : null },
+        $unset: { lastError: 1 },
+      },
+      { upsert: true, new: true },
+    );
+    return { provider: state.provider };
+  }
+
+  /** When a Google or Outlook calendar takes bookings: days, hours, length, notice (in the workspace's time zone). */
+  async setBooking(ws: Types.ObjectId, provider: string, input: Partial<BookingHours>) {
+    if (!isOAuthProvider(provider)) throw notFound("That integration");
+    const doc = await this.integrations.findOne({ workspaceId: ws, providerId: provider, connected: true, hasKey: true }).lean();
+    if (!doc) throw notFound("That connection");
+    const hours = cleanBookingHours({ ...input, zone: await this.zoneOf(ws) }, await this.zoneOf(ws));
+    const et = doc.eventType as Bookable | null;
+    const out = await this.integrations.findOneAndUpdate({ _id: doc._id }, { $set: { booking: hours, ...(et ? { eventType: { ...et, minutes: hours.minutes } } : {}) } }, { new: true }).lean();
+    return integrationOut(out!);
   }
 
   /** What a connected calendar can book into, for the picker. */

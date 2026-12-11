@@ -7,6 +7,7 @@ import { speaks, voiceById } from "./voices";
 import { OPS_FOR } from "./conditions";
 import { missingIntegrations } from "./connections";
 import { transferIssues } from "./transfer";
+import { messageIssues } from "./caller-messages";
 import type { ActionKind, AnswerType, FieldType, Flow, Step, StepKind } from "./types";
 
 /** Where a list of steps lives: the flow's top level, or one side of a branch. */
@@ -139,10 +140,12 @@ const ANSWER_FIELD: Record<AnswerType, FieldType> = { text: "text", yesno: "yesn
  * an operator that doesn't fit the field's type, actions with nothing set up
  * and steps nothing can reach are all caught (bug B6).
  */
-export function flowIssues(flow: Pick<Flow, "steps" | "greeting"> & Partial<Pick<Flow, "tools" | "afterCall" | "agent" | "textsIn" | "translations" | "transfers">>, knownFields: KnownField[] = [], connected?: string[]): FlowIssue[] {
+export function flowIssues(flow: Pick<Flow, "steps" | "greeting"> & Partial<Pick<Flow, "tools" | "afterCall" | "agent" | "textsIn" | "translations" | "transfers" | "messages">>, knownFields: KnownField[] = [], connected?: string[]): FlowIssue[] {
   const issues: FlowIssue[] = [];
   // The people calls are put through to: a real number each, a name, when (owner 2026-12-11).
   issues.push(...transferIssues(flow));
+  // Texts and emails to the caller: a name, when, something in them (owner 2026-12-11).
+  issues.push(...messageIssues(flow));
   // A fixed-language agent (owner 2026-12-01): its lines are spoken word for word, so they must be in its language, by a voice that speaks it.
   if (flow.agent) {
     const language = flow.agent.language || "English";
@@ -223,6 +226,8 @@ function stepIssues(step: Step): FlowIssue[] {
   if (step.kind === "branch" && !step.condition.field) return issue("Pick what this decision checks.");
   // A Transfer step to one of the agent's people needs no other details (its person says who).
   if (step.kind === "action" && step.action === "transfer" && step.transferId) return [];
+  // The same for a Text step that sends one of the agent's messages.
+  if (step.kind === "action" && step.action === "text" && step.messageId) return [];
   if (step.kind === "action" && !step.detail.trim()) {
     const what = { book: "which calendar to book on", transfer: "who to transfer to", text: "what the text says", crm: "what to save in the CRM", webhook: "where to send the answers" }[step.action];
     return issue(`Say ${what}.`);

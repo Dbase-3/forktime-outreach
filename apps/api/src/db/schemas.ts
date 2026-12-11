@@ -55,6 +55,8 @@ export const WorkspaceSchema = new Schema(
     notifications: { callEmails: String, callBacks: Boolean, recipients: { type: [String], default: undefined } },
     /** Summary emails sent today (CALL_EMAILS_PER_DAY at most), in the workspace's calendar. */
     callEmailsSent: { day: String, count: Number },
+    /** Texts and emails sent to callers today (CALLER_TEXTS_PER_DAY / CALLER_EMAILS_PER_DAY), in the workspace's calendar. */
+    callerMessagesSent: { day: String, texts: Number, emails: Number },
     /**
      * The Minti subscription, copied from Stripe by webhooks and after checkout (Stripe is the truth).
      * `exempt`: never pays (set by hand, or by BILLING_EXEMPT_BEFORE for workspaces made before billing).
@@ -154,6 +156,8 @@ export const NumberSchema = new Schema(
     /** A bought number (provider "telnyx"): what Telnyx charges us a month (USD), and when it was bought. */
     monthlyUsd: Number,
     boughtAt: Date,
+    /** The Telnyx messaging profile it texts through, once it's been put on one (texts to callers, 2026-12-11). */
+    messagingProfile: String,
   },
   opts,
 );
@@ -454,6 +458,8 @@ export const CallSchema = new Schema(
     transferTo: String,
     // Live transfer (owner 2026-12-11): who it was put through to (the agent's transfer id and name), the number rung, and when they picked up.
     transfer: { type: Mixed, default: null },
+    // Texts and emails sent to the caller on this call (owner 2026-12-11): { id, channel, to, at, ref }. Each message once.
+    messages: { type: [Mixed], default: undefined },
     // Voice runtime (Phase 2):
     test: { type: Boolean, default: false }, // the owner trying the agent from the editor
     config: Mixed, // a test call's agent draft, as it was when the call started
@@ -486,6 +492,7 @@ export const IntegrationSchema = new Schema(
     accountId: String, // the provider's account the key is for (GHL: the sub-account / location id)
     hasKey: { type: Boolean, default: false }, // a key is stored: a keyed integration counts as connected only then
     eventType: { type: Mixed, default: null }, // a calendar: { id, name, minutes } calls book into
+    booking: { type: Mixed, default: null }, // Google / Outlook: when calls may book (core BookingHours)
     lastError: String,
   },
   opts,

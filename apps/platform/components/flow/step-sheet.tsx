@@ -6,7 +6,7 @@ import clsx from "clsx";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { fitOp } from "@outreach/core/conditions";
 import { BOOKED_FIELD, BOOKED_TIME, allSteps, toFieldKey } from "@outreach/core/flow-tree";
-import type { ActionKind, AgentFact, FieldDef, Step, StepKind, TransferTarget } from "@outreach/core/types";
+import type { ActionKind, AgentFact, FieldDef, Step, StepKind, TransferTarget, CallerMessage } from "@outreach/core/types";
 import { variableGroups, type VarGroup } from "@outreach/core/variables";
 import { RuleRow } from "../rules-editor";
 import { VarText } from "../var-text";
@@ -120,7 +120,7 @@ export function decisionFields(steps: Step[], defs: FieldDef[]): FieldDef[] {
 
 const ANSWER_FIELD = { text: "text", yesno: "yesno", number: "number", date: "date", choice: "choice" } as const;
 
-export function StepForm({ step, fields, facts, transfers, onChange }: { step: Step; fields: FieldDef[]; facts?: AgentFact[]; transfers?: TransferTarget[]; onChange: (patch: Partial<Step>) => void }) {
+export function StepForm({ step, fields, facts, transfers, messages, onChange }: { step: Step; fields: FieldDef[]; facts?: AgentFact[]; transfers?: TransferTarget[]; messages?: CallerMessage[]; onChange: (patch: Partial<Step>) => void }) {
   if (step.kind === "say") {
     return (
       <Field label="The agent says">
@@ -130,7 +130,7 @@ export function StepForm({ step, fields, facts, transfers, onChange }: { step: S
   }
   if (step.kind === "ask") return <AskForm step={step} vars={stepVars(fields, step.field, facts)} onChange={onChange} />;
   if (step.kind === "branch") return <BranchForm step={step} fields={fields} onChange={onChange} />;
-  if (step.kind === "action") return <ActionForm step={step} transfers={transfers ?? []} onChange={onChange} />;
+  if (step.kind === "action") return <ActionForm step={step} transfers={transfers ?? []} messages={messages ?? []} onChange={onChange} />;
   return (
     <div className="space-y-4">
       <Field label="Goodbye line">
@@ -200,8 +200,9 @@ function BranchForm({ step, fields, onChange }: { step: Extract<Step, { kind: "b
   );
 }
 
-function ActionForm({ step, transfers, onChange }: { step: Extract<Step, { kind: "action" }>; transfers: TransferTarget[]; onChange: (patch: Partial<Step>) => void }) {
+function ActionForm({ step, transfers, messages, onChange }: { step: Extract<Step, { kind: "action" }>; transfers: TransferTarget[]; messages: CallerMessage[]; onChange: (patch: Partial<Step>) => void }) {
   const putThrough = step.action === "transfer";
+  const texting = step.action === "text";
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -234,7 +235,20 @@ function ActionForm({ step, transfers, onChange }: { step: Extract<Step, { kind:
           </select>
         </Field>
       )}
-      {!(putThrough && step.transferId) && (
+      {texting && (
+        <Field label="Send them" hint={messages.length ? "The agent sends it here (an email asks for their address first). If they don't want it, it carries on." : "Add the texts and emails it can send on the Tools tab."}>
+          <select className="field" value={step.messageId ?? ""} onChange={(e) => onChange({ messageId: e.target.value || undefined })}>
+            <option value="">Nothing: note it for the team</option>
+            {messages.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.channel === "email" ? "Email" : "Text"}: {m.name || "Unnamed"}
+              </option>
+            ))}
+            {step.messageId && !messages.some((m) => m.id === step.messageId) && <option value={step.messageId}>Removed: pick another</option>}
+          </select>
+        </Field>
+      )}
+      {!(putThrough && step.transferId) && !(texting && step.messageId) && (
         <Field label="Details" hint={ACTION_META[step.action].hint}>
           <textarea className="field min-h-20" value={step.detail} onChange={(e) => onChange({ detail: e.target.value })} />
         </Field>

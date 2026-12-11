@@ -6,10 +6,11 @@
 
 import clsx from "clsx";
 import { Search } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { AVAILABLE_INTEGRATIONS, CATEGORIES, type IntegrationCategory } from "@outreach/core/integrations";
 import { useApp, useCanManage } from "@/lib/store";
-import { ConnectSheet, IntegrationLogo } from "@/components/integrations";
+import { ConnectSheet, IntegrationLogo, useSignInReady } from "@/components/integrations";
 import { PageHeader } from "@/components/ui";
 
 type Filter = "all" | "connected" | IntegrationCategory;
@@ -20,16 +21,38 @@ export default function IntegrationsPage() {
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
+  // Back from signing in with Google or Microsoft (?connected=…, ?signin_error=…, ?signin=cancelled).
+  const router = useRouter();
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const done = params.get("connected");
+    const failed = params.get("signin_error");
+    if (!done && !failed && !params.get("signin")) return;
+    if (done) {
+      setNotice({ ok: true, text: `${AVAILABLE_INTEGRATIONS.find((i) => i.id === done)?.name ?? "It"} is connected. Check which calendar calls book into and when.` });
+      setOpenId(done);
+    } else setNotice({ ok: false, text: failed ? `It didn't connect: ${failed}` : "The sign-in was cancelled, so nothing was connected." });
+    router.replace("/integrations");
+  }, [router]);
+  // Sign-in calendars this server isn't set up for aren't offered (a connected one always shows).
+  const ready = useSignInReady();
+  const catalog = AVAILABLE_INTEGRATIONS.filter((i) => !i.oauth || (ready ?? []).includes(i.id) || integrations.some((c) => c.id === i.id && c.connected));
   const connected = (id: string) => integrations.find((i) => i.id === id && i.connected);
   const q = query.trim().toLowerCase();
-  const inFilter = (f: Filter) => (i: (typeof AVAILABLE_INTEGRATIONS)[number]) => (f === "all" ? true : f === "connected" ? Boolean(connected(i.id)) : i.category === f);
-  const shown = AVAILABLE_INTEGRATIONS.filter(inFilter(filter)).filter((i) => !q || `${i.name} ${i.blurb}`.toLowerCase().includes(q));
+  const inFilter = (f: Filter) => (i: (typeof catalog)[number]) => (f === "all" ? true : f === "connected" ? Boolean(connected(i.id)) : i.category === f);
+  const shown = catalog.filter(inFilter(filter)).filter((i) => !q || `${i.name} ${i.blurb}`.toLowerCase().includes(q));
   // Only categories that have something in them.
-  const chips: { id: Filter; label: string }[] = [{ id: "all", label: "All" }, { id: "connected", label: "Connected" }, ...CATEGORIES.filter((c) => AVAILABLE_INTEGRATIONS.some((i) => i.category === c.id))];
+  const chips: { id: Filter; label: string }[] = [{ id: "all", label: "All" }, { id: "connected", label: "Connected" }, ...CATEGORIES.filter((c) => catalog.some((i) => i.category === c.id))];
 
   return (
     <div>
       <PageHeader title="Integrations" subtitle="Connect the tools you already use. Agents read from them during calls and write results back." />
+      {notice && (
+        <div role="status" className={clsx("mb-4 rounded-lg border px-3 py-2 text-sm", notice.ok ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300" : "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-300")}>
+          {notice.text}
+        </div>
+      )}
       <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 sm:pb-0">
           {chips.map((chip) => (
@@ -40,7 +63,7 @@ export default function IntegrationsPage() {
               className={clsx("flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors", filter === chip.id ? "border-fg bg-fg text-background" : "border-line bg-surface text-fg-2 hover:border-line-strong")}
             >
               {chip.label}
-              <span className={clsx("font-mono text-xs", filter === chip.id ? "text-background/70" : "text-fg-4")}>{AVAILABLE_INTEGRATIONS.filter(inFilter(chip.id)).length}</span>
+              <span className={clsx("font-mono text-xs", filter === chip.id ? "text-background/70" : "text-fg-4")}>{catalog.filter(inFilter(chip.id)).length}</span>
             </button>
           ))}
         </div>

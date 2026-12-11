@@ -6,7 +6,11 @@
 import type { Flow, Step } from "./types";
 
 /** Calendars an agent can book into during a call. */
-export const BOOKING_CALENDARS = ["calcom", "gohighlevel"] as const;
+export const BOOKING_CALENDARS = ["calcom", "gohighlevel", "google_calendar", "outlook"] as const;
+
+/** Calendars that connect by signing in (OAuth) and book inside hours the owner sets (booking-hours.ts). */
+export const PLAIN_CALENDARS = ["google_calendar", "outlook"] as const;
+export const isPlainCalendar = (id: string | undefined): boolean => PLAIN_CALENDARS.includes(id as (typeof PLAIN_CALENDARS)[number]);
 
 /** CRMs a call saves its contact and a note to. */
 export const CRMS = ["gohighlevel", "twenty"] as const;

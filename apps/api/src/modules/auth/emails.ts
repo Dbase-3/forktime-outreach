@@ -247,3 +247,38 @@ export function callSummaryEmail(o: {
     text: text.join("\n\n"),
   };
 }
+
+/**
+ * A business's own email to someone it spoke with on a call (texts and emails to callers, owner 2026-12-11). The
+ * business's name on top, the owner's words below (paragraphs kept, web addresses made links), and no Minti
+ * branding: the reader is the business's customer. Replies go to the business (set by the mailer).
+ */
+export function callerMessageEmail(o: { business: string; subject: string; body: string; to: string }): Email {
+  const linked = (line: string) => esc(line).replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)'"]/g, (u) => `<a href="${u}" style="color:${C.fg};text-decoration:underline;">${u}</a>`);
+  const paras = o.body
+    .split(/\n{2,}/)
+    .map((para) => para.trim())
+    .filter(Boolean)
+    .map((para) => `<p style="margin:0 0 16px;font-family:${SANS};font-size:15px;line-height:24px;color:${C.fg2};">${para.split("\n").map(linked).join("<br>")}</p>`)
+    .join("\n");
+  const html = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(o.subject)}</title></head>
+<body style="margin:0;padding:0;background:${C.page};">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${C.page};">
+  <tr><td align="center" style="padding:40px 16px;">
+    <table role="presentation" width="520" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:520px;">
+      <tr><td style="background:${C.card};border:1px solid ${C.line};border-radius:16px;padding:32px;">
+        <p style="margin:0 0 20px;font-family:${SANS};font-size:17px;line-height:24px;font-weight:600;color:${C.fg};">${esc(o.business)}</p>
+        ${paras}
+      </td></tr>
+      <tr><td style="padding:20px 4px 0;font-family:${SANS};font-size:12px;line-height:18px;color:${C.fg4};">
+        Sent by ${esc(o.business)} after your call with them. Reply to this email to reach them.
+      </td></tr>
+    </table>
+  </td></tr>
+</table>
+</body>
+</html>`;
+  return { subject: o.subject, html, text: `${o.body}\n\n-- \nSent by ${o.business} after your call with them. Reply to this email to reach them.` };
+}

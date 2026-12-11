@@ -14,6 +14,8 @@ export interface IntegrationInfo {
   syncsContacts?: boolean; // can be a contacts source
   /** Connects for real with an API key the owner pastes (checked, stored encrypted). Others only remember a name for now. */
   apiKey?: { label: string; help: string; placeholder: string; account?: { label: string; help: string; placeholder: string; optional?: boolean } };
+  /** Connects by signing in with the provider (OAuth); the server needs its app's keys to offer it. */
+  oauth?: { help: string };
 }
 
 export const CATEGORIES: { id: IntegrationCategory; label: string }[] = [
@@ -37,8 +39,8 @@ export const INTEGRATIONS: IntegrationInfo[] = [
   { id: "attio", name: "Attio", domain: "attio.com", category: "crm", blurb: "Records and lists, updated after every call.", does: CRM_DOES, syncsContacts: true },
   { id: "monday", name: "monday CRM", domain: "monday.com", category: "crm", blurb: "Boards of contacts and deals.", does: CRM_DOES, syncsContacts: true },
 
-  { id: "google_calendar", name: "Google Calendar", domain: "calendar.google.com", logo: "https://ssl.gstatic.com/calendar/images/dynamiclogo_2020q4/calendar_31_2x.png", category: "calendar", blurb: "Check free times and book appointments.", does: ["See when you're free", "Book, move and cancel events", "Send invites to the caller"] },
-  { id: "outlook", name: "Outlook Calendar", domain: "outlook.com", category: "calendar", blurb: "Book into Microsoft 365 calendars.", does: ["See when you're free", "Book, move and cancel events"] },
+  { id: "google_calendar", name: "Google Calendar", domain: "calendar.google.com", logo: "https://ssl.gstatic.com/calendar/images/dynamiclogo_2020q4/calendar_31_2x.png", category: "calendar", blurb: "Offer free times and book into your Google Calendar.", does: ["Offer free times inside the hours you set, around what's already in your calendar", "Book the time the caller picks, and invite them when they give an email", "Move or cancel bookings it made"], oauth: { help: "Sign in with the Google account whose calendar calls book into. Minti sees when you're busy and adds, moves or cancels only the bookings it makes." } },
+  { id: "outlook", name: "Outlook Calendar", domain: "outlook.com", category: "calendar", blurb: "Offer free times and book into Outlook or Microsoft 365.", does: ["Offer free times inside the hours you set, around what's already in your calendar", "Book the time the caller picks, and invite them when they give an email", "Move or cancel bookings it made"], oauth: { help: "Sign in with the Microsoft account (Outlook.com or Microsoft 365) whose calendar calls book into. Minti sees when you're busy and adds, moves or cancels only the bookings it makes." } },
   { id: "calcom", name: "Cal.com", domain: "cal.com", category: "calendar", blurb: "Book into your event types and availability.", does: ["Offer free times from one of your event types", "Book the time the caller picks, during the call"], apiKey: { label: "API key", help: "In Cal.com, open Settings → Developer → API keys, add a key and paste it here.", placeholder: "cal_live_…" } },
   { id: "calendly", name: "Calendly", domain: "calendly.com", category: "calendar", blurb: "Offer your Calendly slots on the call.", does: ["Offer times from your event types", "Book on the call"] },
 
@@ -55,8 +57,8 @@ export const INTEGRATIONS: IntegrationInfo[] = [
   { id: "webhook", name: "Webhook", category: "automation", blurb: "Post each call's answers to your own URL.", does: ["POST the call's data as JSON when it ends", "Retry if your server is down"] },
 ];
 
-/** Integrations that connect with a real key: connected only once one is stored. */
-export const KEYED_INTEGRATIONS = INTEGRATIONS.filter((i) => i.apiKey).map((i) => i.id);
+/** Integrations that connect with a real key or a sign-in: connected only once one is stored. */
+export const KEYED_INTEGRATIONS = INTEGRATIONS.filter((i) => i.apiKey || i.oauth).map((i) => i.id);
 
 /**
  * What a workspace can connect today: only the ones that really work (owner,
@@ -64,7 +66,7 @@ export const KEYED_INTEGRATIONS = INTEGRATIONS.filter((i) => i.apiKey).map((i) =
  * it's confusing"). The rest stay in the catalog for later but are never shown,
  * offered by Change with AI, or counted as connected.
  */
-export const AVAILABLE_INTEGRATIONS = INTEGRATIONS.filter((i) => i.apiKey);
+export const AVAILABLE_INTEGRATIONS = INTEGRATIONS.filter((i) => i.apiKey || i.oauth);
 export const isAvailable = (id: string) => AVAILABLE_INTEGRATIONS.some((i) => i.id === id);
 
 export function integrationInfo(id: string): IntegrationInfo | undefined {

@@ -84,6 +84,17 @@ export class TelnyxClient {
     await this.call("PATCH", `/phone_numbers/${encodeURIComponent(id)}`, { connection_id: connectionId });
   }
 
+  /** Let a number send texts: put it on a messaging profile (Minti's own, MINTI_MESSAGING_PROFILE_ID). */
+  async setMessagingProfile(id: string, profileId: string): Promise<void> {
+    await this.call("PATCH", `/phone_numbers/${encodeURIComponent(id)}/messaging`, { messaging_profile_id: profileId });
+  }
+
+  /** Send a text (SMS) from one of our numbers; Telnyx's id for it. */
+  async sendText(o: { from: string; to: string; text: string; profileId: string }): Promise<string> {
+    const r = await this.call<{ data?: { id?: string } }>("POST", "/messages", { from: o.from, to: o.to, text: o.text, messaging_profile_id: o.profileId });
+    return r.data?.id ?? "";
+  }
+
   /** Give a number back to Telnyx (it stops costing anything). */
   async release(id: string): Promise<void> {
     await this.call("DELETE", `/phone_numbers/${encodeURIComponent(id)}`);

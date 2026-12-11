@@ -16,6 +16,7 @@ import { IntegrationLogo } from "../integrations";
 import { Badge, Field, Sheet } from "../ui";
 import { CallLinkSection } from "./call-link";
 import { TransfersSection } from "./transfers";
+import { CallerMessagesSection } from "./caller-messages";
 
 const RUNS_ON: Partial<Record<ActionKind, { categories: IntegrationCategory[]; missing: string }>> = {
   book: { categories: ["calendar", "crm"], missing: "Connect a calendar" },
@@ -30,6 +31,8 @@ export function ToolsTab({ flow, app, onEdit }: { flow: Flow; app: AppState; onE
   return (
     <div className="space-y-6 p-4">
       <TransfersSection flow={flow} app={app} onEdit={onEdit} />
+
+      <CallerMessagesSection flow={flow} app={app} onEdit={onEdit} />
 
       <CallLinkSection flow={flow} />
 

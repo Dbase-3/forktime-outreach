@@ -12,6 +12,7 @@ import { fill } from "./variables";
 import { outcomesOf } from "./flow-tree";
 import { describePosition, type Ahead, type Position } from "./workflow-run";
 import { transferNow, transferOfStep, transfersNow, transfersSection } from "./transfer";
+import { messageNow, messageOfStep, messagesSection } from "./caller-messages";
 import type { SchemaField } from "./agent-data";
 import type { Flow } from "./types";
 
@@ -22,7 +23,7 @@ export const STANDARD_OUTCOMES = ["not_interested", "call_back_later", "do_not_c
 export const INLINE_KNOWLEDGE_CHARS = 8000;
 
 export interface CallSetup {
-  flow: Pick<Flow, "name" | "agent" | "prompt" | "greeting" | "steps" | "timezone"> & Partial<Pick<Flow, "transfers">>;
+  flow: Pick<Flow, "name" | "agent" | "prompt" | "greeting" | "steps" | "timezone"> & Partial<Pick<Flow, "transfers" | "messages">>;
   business: string;
   direction: "inbound" | "outbound";
   /** Variables for this call: agent, business, today, first_name, name, phone, the contact's fields. */
@@ -185,6 +186,11 @@ function rightNow(setup: CallSetup, position: Position): string {
     const say = position.say.length ? `Say: "${position.say.map((s) => s.text).join(" ")}" Then: ` : "";
     return `${say}${transferNow(target)}`;
   }
+  const message = next.kind === "action" ? messageOfStep(next.step, setup.flow.messages) : null;
+  if (message) {
+    const say = position.say.length ? `Say: "${position.say.map((s) => s.text).join(" ")}" Then: ` : "";
+    return `${say}${messageNow(message)}`;
+  }
   return describePosition(position);
 }
 
@@ -299,6 +305,12 @@ export function splitForCache(text: string): [string, string] {
   return i < 0 ? ["", text] : [text.slice(0, i), text.slice(i + 2)];
 }
 
+/** What else the call can arrange besides a call back, for the "never promise" rule ("The" when nothing). */
+function arranges(flow: Partial<Pick<Flow, "transfers" | "messages">>): string {
+  const also = [transfersSection(flow.transfers) ? "putting them through (see Putting calls through)" : "", messagesSection(flow.messages) ? "sending the texts and emails under Texts and emails you can send" : ""].filter(Boolean);
+  return also.length ? `Besides ${also.join(" and ")}, the` : "The";
+}
+
 export function callInstructions(setup: CallSetup, position: Position, ahead?: Ahead | null, now = new Date()): string {
   const { flow, values, schema } = setup;
   const persona = fill(flow.prompt, values).trim();
@@ -325,7 +337,7 @@ You are speaking on a live phone call as ${values.agent}, the AI assistant for $
 - Plain spoken words only: no lists, no symbols, no markdown. Say times and prices the way people say them.${deliveryCues(voiceById(flow.agent.voiceId).provider)}
 - If they ask, you are an AI assistant, and the call is recorded. Never claim to be a person.
 - Say only what you were given: these instructions, the workflow's lines, your documents and tool results. Never fill a gap with a guess, however likely it sounds: not a price, how long something takes, who will call or from which number, what a meeting will cover or what anyone will tell them there, how a confirmation arrives, or where their number came from. If you don't know, say so plainly ("I don't have that detail"), and if a call or meeting with the team is being set up, that they can ask it there.
-- Never promise anything after this call that no tool or instruction arranges: no emails, texts, information sent, follow-ups or anyone getting in touch, also when they turn you down. Everything said on this call is saved for the team, so "I'll note that" is true, but "they'll get back to you" is not. ${transfersSection(flow.transfers) ? "Besides putting them through (see Putting calls through), the" : "The"} one thing you can arrange is a call back at a time that suits them (see below). Never say something is booked, saved or sent unless a tool result told you it was.
+- Never promise anything after this call that no tool or instruction arranges: no emails, texts, information sent, follow-ups or anyone getting in touch, also when they turn you down. Everything said on this call is saved for the team, so "I'll note that" is true, but "they'll get back to you" is not. ${arranges(flow)} one thing you can arrange is a call back at a time that suits them (see below). Never say something is booked, saved or sent unless a tool result told you it was.
 - Answer what they ask honestly, even when it's awkward ("Is this a sales call?" Yes, it is), then carry on.
 - ${callBackRule(setup.callBackBy === "campaign" ? "campaign" : "team")}`,
     historySection(setup.history),
@@ -354,6 +366,7 @@ You can book into ${setup.calendar.name}. check_times gives the free times; book
 - To check, move or cancel a booking they already have: find_booking, then move_booking (to a time from check_times) or cancel_booking. Repeat the day and time back before changing anything.`
       : "",
     transfersSection(flow.transfers),
+    messagesSection(flow.messages),
     knowledge ? `# What you know\nAnswer questions from these documents only.\n${knowledge}` : setup.knowledge.searchable ? "# What you know\nFor questions about the business, call search_knowledge first and answer from what it returns." : "",
     `${CHANGES_FROM}
 - ${setup.direction === "inbound" ? "They called you." : "You called them."}

@@ -49,6 +49,24 @@ const EnvSchema = z.object({
   /** Twenty Cloud; a self-hosted server is the address the owner gives (fetched through the SSRF guard). */
   TWENTY_API_URL: z.string().url().default("https://api.twenty.com"),
   /**
+   * Connecting Google Calendar and Outlook by signing in (owner 2026-12-11, AppSumo build step 5): the OAuth app each
+   * provider gave us. Unset: that calendar isn't offered. Its redirect address is OAUTH_REDIRECT_URL, else
+   * APP_URL + /api/v1/integrations/oauth/callback (register exactly that with Google and Microsoft).
+   */
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+  MICROSOFT_CLIENT_ID: z.string().optional(),
+  MICROSOFT_CLIENT_SECRET: z.string().optional(),
+  OAUTH_REDIRECT_URL: z.string().url().optional(),
+  /**
+   * Texts to callers (owner 2026-12-11) go from the agent's own bought number through this Telnyx messaging
+   * profile (Minti's own, never Forktime's). Unset: agents can't text. US numbers also need 10DLC registration.
+   */
+  MINTI_MESSAGING_PROFILE_ID: z.string().optional(),
+  /** Texts and emails to callers per workspace per day, each. */
+  CALLER_TEXTS_PER_DAY: z.coerce.number().int().min(1).max(10_000).default(200),
+  CALLER_EMAILS_PER_DAY: z.coerce.number().int().min(1).max(10_000).default(300),
+  /**
    * The one real phone number (owner 2026-11-28): shared by every workspace, outbound only, a demo line.
    * Unset: no phone calls. E.164.
    */

@@ -28,6 +28,8 @@ const { troubleLines } = require("./model-trouble");
 const { Usage } = require("./usage");
 const { cachingClient } = require("./llm-cache");
 const { TRANSFER_IDENTITY, transferTool, notPutThroughLine } = require("./put-through");
+const { messageTool } = require("./send-message");
+const { messageNow, messageOfStep } = require("@outreach/core/caller-messages");
 const { TRANSFER_MAX_SEC, nextOpenWords, transferFailedWords, transferNow, transferOfStep, transferOpen } = require("@outreach/core/transfer");
 
 /**
@@ -735,6 +737,8 @@ class PlatformCall {
     if (cfg.calendar) Object.assign(tools, this.calendarTools());
     const transfer = transferTool(this);
     if (transfer) tools.transfer_call = transfer;
+    const message = messageTool(this);
+    if (message) tools.send_message = message;
     if (cfg.knowledge.searchable) {
       tools.search_knowledge = llm.tool({
         description: "Look up facts about the business (hours, prices, policies, services) before answering a question about them.",
@@ -762,6 +766,47 @@ class PlatformCall {
   /** A Transfer step to one of the agent's people: the workflow waits there, like a Book step, for transfer_call. */
   isTransferStep(step) {
     return Boolean(transferOfStep(step, this.cfg.flow.transfers));
+  }
+
+  /** A Text step that sends one of the agent's messages: the workflow waits there for send_message. */
+  isMessageStep(step) {
+    return Boolean(messageOfStep(step, this.cfg.flow.messages));
+  }
+
+  /**
+   * send_message: the API sends it and answers in words (sent, or why not); the line goes on the transcript. At a
+   * Text step for that message, a send (or "skip", or a refusal) finishes the step and the workflow carries on.
+   */
+  async requestMessage(id, email) {
+    const m = (this.cfg.flow.messages || []).find((x) => x.id === id);
+    const atStep = () => {
+      const { next } = this.position;
+      return next.kind === "action" && this.isMessageStep(next.step) && (id === "skip" || next.step.messageId === id);
+    };
+    if (id === "skip") return atStep() ? this.finishMessageStep("Not sent: they didn't want it.") : undefined;
+    if (!m) return "There's no message with that id. Carry on.";
+    let res;
+    try {
+      res = await this.api.message(id, (email || "").trim());
+    } catch (err) {
+      this.log.warn(`[Call] send_message failed: ${err.message}`);
+      res = { sent: false, line: `Not sent: the ${m.channel === "email" ? "email" : "text"} "${m.name}" (couldn't reach the server)`, text: "It couldn't be sent just now. Tell them plainly." };
+    }
+    if (res.line) this.api.report({ type: "line", line: { who: "action", text: res.line, at: Math.round(this.secondsIn()) } });
+    if (res.sent) this.api.report({ type: "action", action: m.channel === "email" ? "emailed" : "texted" });
+    // Waiting for an address (none yet, or not a whole one): the step stays until they give it.
+    const waiting = !res.sent && !res.line;
+    if (atStep() && !waiting) return this.finishMessageStep(res.text);
+    return res.text;
+  }
+
+  /** The workflow is waiting at a Text step: it's done (sent or not), so carry on. */
+  finishMessageStep(prefix) {
+    const { next } = this.position;
+    if (next.kind !== "action" || !this.isMessageStep(next.step)) return prefix;
+    for (const s of this.position.say) this.done.add(s.id);
+    this.done.add(next.step.id);
+    return this.advance(prefix);
   }
 
   /**
@@ -1010,7 +1055,7 @@ class PlatformCall {
       this.position = nextStep(this.flow.steps, this.values, this.done);
       const { next } = this.position;
       say.push(...this.position.say.map((s) => s.text));
-      if (next.kind !== "action" || this.isBookingStep(next.step) || this.isTransferStep(next.step)) break;
+      if (next.kind !== "action" || this.isBookingStep(next.step) || this.isTransferStep(next.step) || this.isMessageStep(next.step)) break;
       for (const s of this.position.say) this.done.add(s.id);
       this.done.add(next.step.id);
       const result = this.isCrmStep(next.step) ? this.runCrmStep(next.step, next.detail) : runAction(next.step, next.detail, this.cfg.test, this.cfg.connected || []);
@@ -1030,7 +1075,9 @@ class PlatformCall {
     Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);
     if (say.length) parts.push(`Say: "${say.join(" ")}"`);
     const target = next.kind === "action" ? transferOfStep(next.step, this.cfg.flow.transfers) : null;
+    const message = next.kind === "action" ? messageOfStep(next.step, this.cfg.flow.messages) : null;
     if (target) parts.push(`Then: ${transferNow(target)}`);
+    else if (message) parts.push(`Then: ${messageNow(message)}`);
     else if (next.kind === "action") parts.push(`Then: ${BOOK_NOW}`);
     else if (next.kind === "ask") parts.push(`Then ask: "${next.question}" Save the answer with note, field "${next.step.field}" (${answerFormat(next.step)}). ${knownDetailsCheck(this.values)}`.trim());
     else parts.push("The workflow has no more steps. Help with anything else they need, then call end_call.");

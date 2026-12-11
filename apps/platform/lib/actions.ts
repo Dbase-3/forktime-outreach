@@ -306,6 +306,27 @@ export async function setEventType(provider: string, id: string | number): Promi
   patchState((s) => ({ ...s, integrations: [...s.integrations.filter((x) => x.id !== provider), i] }));
 }
 
+/** The calendars this server can connect by signing in (Google Calendar, Outlook). */
+export async function signInProviders(): Promise<string[]> {
+  return (await ws<{ providers: string[] }>("/integrations/sign-in")).providers;
+}
+
+/** Off to Google or Microsoft to sign in; they send the owner back to Integrations. */
+export async function startSignIn(provider: string): Promise<void> {
+  const { url } = await ws<{ url: string }>(`/integrations/${provider}/sign-in`, { method: "POST" });
+  window.location.assign(url);
+}
+
+export async function setBookingHours(provider: string, hours: { minutes: number; days: number[]; from: string; to: string; noticeMinutes: number }): Promise<void> {
+  const i = await ws<Integration>(`/integrations/${provider}/booking`, { method: "PUT", body: hours });
+  patchState((s) => ({ ...s, integrations: [...s.integrations.filter((x) => x.id !== provider), i] }));
+}
+
+/** What this server can send callers: texts need Minti's messaging set up, emails the mail service. */
+export function callerMessagesReady(): Promise<{ texts: boolean; emails: boolean }> {
+  return ws<{ texts: boolean; emails: boolean }>("/caller-messages");
+}
+
 export async function disconnectIntegration(provider: string): Promise<void> {
   await ws(`/integrations/${provider}`, { method: "DELETE" });
   patchState((s) => ({ ...s, integrations: s.integrations.filter((x) => x.id !== provider) }));

@@ -75,7 +75,7 @@ export function sourceOut(x: Row<"Source">): DataSource {
 
 export function integrationOut(i: Row<"Integration">): Integration {
   // Only a tool that really connects, with its key stored, is connected (old name-only records aren't).
-  return { id: i.providerId, connected: i.connected && isAvailable(i.providerId) && Boolean(i.hasKey), account: i.account ?? undefined, connectedAt: iso(i.createdAt), eventType: (i.eventType as Integration["eventType"]) ?? null };
+  return { id: i.providerId, connected: i.connected && isAvailable(i.providerId) && Boolean(i.hasKey), account: i.account ?? undefined, connectedAt: iso(i.createdAt), eventType: (i.eventType as Integration["eventType"]) ?? null, ...(i.booking ? { booking: i.booking as Integration["booking"] } : {}) };
 }
 
 /**

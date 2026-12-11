@@ -40,7 +40,7 @@ export const StepSchema: z.ZodType<Step> = z.lazy(() =>
     z.object({ id, kind: z.literal("say"), text: text(2000) }),
     z.object({ id, kind: z.literal("ask"), question: text(1000), field: z.string().max(64), answerType: z.enum(["text", "yesno", "number", "date", "choice"]), choices: z.array(short(100)).max(20).optional() }),
     z.object({ id, kind: z.literal("branch"), condition: ConditionSchema, yes: z.array(StepSchema).max(60), no: z.array(StepSchema).max(60) }),
-    z.object({ id, kind: z.literal("action"), action: z.enum(["book", "transfer", "text", "crm", "webhook"]), detail: text(1000), integration: z.string().max(40).optional(), transferId: z.string().max(64).optional() }),
+    z.object({ id, kind: z.literal("action"), action: z.enum(["book", "transfer", "text", "crm", "webhook"]), detail: text(1000), integration: z.string().max(40).optional(), transferId: z.string().max(64).optional(), messageId: z.string().max(64).optional() }),
     z.object({ id, kind: z.literal("end"), outcome: z.string().max(64), text: text(1000) }),
   ]),
 ) as z.ZodType<Step>;
@@ -77,6 +77,16 @@ export const TransferTargetSchema = z.object({
   when: text(500),
   hours: z.object({ days: z.array(z.number().int().min(0).max(6)).max(7), from: clock, to: clock }).nullable().optional(),
 });
+// A text or email the agent sends the caller. Lengths are checked by messageIssues, so a draft mid-edit still saves.
+export const CallerMessageSchema = z.object({
+  id,
+  name: short(80),
+  channel: z.enum(["text", "email"]),
+  when: text(500),
+  subject: short(200).optional(),
+  body: text(5000),
+  replyTo: z.union([z.string().trim().email().max(200), z.literal("")]).optional(),
+});
 export const AfterCallSchema =z.object({ id, kind: z.enum(["save_contact", "add_row", "send_webhook", "post_message"]), integration: z.string().max(40), fields: z.array(z.string().max(64)).max(60), detail: text(1000) });
 
 /** The parts of an agent its owner edits (status, number and ids are set by their own endpoints). */
@@ -102,6 +112,7 @@ export const AgentDraftSchema = z.object({
   checks: z.array(SuccessCheckSchema).max(10),
   afterCall: z.array(AfterCallSchema).max(20).optional(),
   transfers: z.array(TransferTargetSchema).max(20).optional(),
+  messages: z.array(CallerMessageSchema).max(20).optional(),
 });
 export type AgentDraft = z.infer<typeof AgentDraftSchema>;
 

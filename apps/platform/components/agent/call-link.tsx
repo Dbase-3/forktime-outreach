@@ -115,7 +115,7 @@ export function CallLinkSection({ flow }: { flow: Flow }) {
             <div className="space-y-2 px-3 pb-3 text-sm text-fg-2">
               <p>POST JSON (or form fields) to the link. Only the phone number is needed, with its country code.</p>
               <pre className="overflow-auto rounded-lg bg-subtle p-2.5 font-mono text-xs leading-5">{EXAMPLE}</pre>
-              <p className="text-fg-3">Also: <code className="font-mono">email</code>, <code className="font-mono">delay</code> (like 5m or 2h, to wait first), and any contact field by its name. Someone already waiting isn't called twice.</p>
+              <p className="text-fg-3">Also: <code className="font-mono">email</code>, <code className="font-mono">delay</code> (like 5m or 2h, to wait first), and any contact field by its name. Someone already waiting isn&rsquo;t called twice.</p>
             </div>
           </details>
           <div className="border-t border-line px-3 py-2.5 text-sm">

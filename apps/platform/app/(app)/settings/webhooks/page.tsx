@@ -99,7 +99,7 @@ export default function WebhookSettings() {
         ) : hooks.length === 0 ? (
           <div className="flex items-center gap-3 px-4 py-5 sm:px-5">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-subtle text-fg-3"><Webhook size={15} aria-hidden /></span>
-            <p className="text-sm text-fg-3">None yet. Add a Zapier, Make or n8n address, or your own server's, to get your calls there.</p>
+            <p className="text-sm text-fg-3">None yet. Add a Zapier, Make or n8n address, or your own server&rsquo;s, to get your calls there.</p>
           </div>
         ) : (
           <ul className="divide-y divide-line">
@@ -175,7 +175,7 @@ export default function WebhookSettings() {
               <input className="field font-mono" value={draft.url} onChange={(e) => setDraft({ ...draft, url: e.target.value })} placeholder="https://hooks.zapier.com/hooks/catch/…" autoFocus />
             </Field>
             <div>
-              <div className="mb-1.5 text-sm font-medium">Which agents' calls</div>
+              <div className="mb-1.5 text-sm font-medium">Which agents&rsquo; calls</div>
               <label className="flex items-center gap-2 py-1 text-sm">
                 <input type="radio" name="which" className="accent-[rgb(var(--fg))]" checked={draft.agentIds.length === 0} onChange={() => setDraft({ ...draft, agentIds: [] })} /> Every agent, including ones you add later
               </label>

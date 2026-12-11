@@ -508,6 +508,7 @@ export const CallSchema = new Schema(
     missing: [String], // required answers it didn't get
     // What the call used and what it cost US (owner 2026-12-11; core call-cost): team-only, never sent to a workspace.
     usage: { type: Mixed, select: false }, // the agent's report: model tokens, voice characters, seconds listened
+    frustration: { type: Mixed, select: false }, // the frustration watch: reads, peak, mean, turns, armed, vetoes, acted (team only)
     cost: { type: Mixed, select: false }, // { usd, perMinute, parts, estimated, asOf }
   },
   opts,

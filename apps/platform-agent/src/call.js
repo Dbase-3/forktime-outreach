@@ -29,6 +29,8 @@ const { troubleLines } = require("./model-trouble");
 const { Usage } = require("./usage");
 const { cachingClient } = require("./llm-cache");
 const { TRANSFER_IDENTITY, transferTool, notPutThroughLine } = require("./put-through");
+const { FrustrationWatch } = require("./frustration");
+const { frustrationSummary } = require("@outreach/core/frustration");
 const { messageTool } = require("./send-message");
 const { messageNow, messageOfStep } = require("@outreach/core/caller-messages");
 const { TRANSFER_MAX_SEC, nextOpenWords, transferFailedWords, transferNow, transferOfStep, transferOpen } = require("@outreach/core/transfer");
@@ -76,6 +78,8 @@ class PlatformAgent extends voice.Agent {
     if (!(await this.call.screenFirstTurn(newMessage))) throw new voice.StopResponse();
     if (!(await this.call.whileScreening(newMessage))) throw new voice.StopResponse();
     if (!this.call.acceptCallerTurn(newMessage)) throw new voice.StopResponse();
+    // Fed up with the agent (Forktime's detector): the instructions for this reply say what to do.
+    await this.call.watch.onCallerTurn(newMessage && newMessage.textContent);
   }
   /**
    * The voice gets delivery cues only if it reads them (Fish Audio S3 Pro); any other voice gets the words alone, so
@@ -217,6 +221,9 @@ class PlatformCall {
     this.usage = new Usage();
     this.hangingUp = false;
     this.modelFailures = 0;
+    // Frustration (owner 2026-12-12): read on the side each caller turn; `alert` ends the instructions until said.
+    this.watch = new FrustrationWatch(this);
+    this.alert = "";
     /** Tool work still running (a booking, a CRM save): its lines are reported before the call's end. */
     this.inflight = new Set();
     /** Who answered (a phone call we placed): replaced in tests. */
@@ -412,7 +419,19 @@ class PlatformCall {
   instructions() {
     // The next line for each answer, so the model can say it with the note: one model round, not two.
     this.ahead = lookahead(this.flow.steps, this.values, this.done, this.position);
-    return callInstructions({ ...this.cfg, flow: this.flow }, this.position, this.ahead);
+    const text = callInstructions({ ...this.cfg, flow: this.flow }, this.position, this.ahead);
+    return this.alert ? `${text}\n\n${this.alert}` : text;
+  }
+
+  /** An action line on the transcript. */
+  reportLine(text) {
+    this.api.report({ type: "line", line: { who: "action", text, at: Math.round(this.secondsIn()) } });
+  }
+
+  /** Something the next reply must do first, at the end of the instructions (after the cached part). "" clears it. */
+  async setAlert(text) {
+    this.alert = text;
+    if (this.agent) await Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);
   }
 
   /**
@@ -648,6 +667,7 @@ class PlatformCall {
     const text = who === "agent" ? stripSpeechTags(raw) : raw;
     if (!who || !text) return;
     this.agentSpokeLast = who === "agent";
+    if (who === "agent" && this.alert) void this.setAlert(""); // said: the instructions go back to normal
     if (who === "agent" && asksForPhoneNumber(text)) this.setAwaitingPhone(true);
     this.lines.push({ who, text });
     // A line is added once it's finished; its time is when it started (the agent's voice, or their voice).
@@ -1189,7 +1209,7 @@ class PlatformCall {
       filed = { outcome: "no_answer", summary: "Their phone's call screening answered; the agent said who was calling, but they didn't pick up." };
     }
     filed = filed || { outcome: lines.some((l) => l.who === "caller") ? "other" : "no_answer", summary: "" };
-    const delivered = this.api.report({ type: "ended", outcome: filed.outcome, summary: filed.summary || "", endReason, durationSec: this.secondsIn(), ...(this.doNotCall ? { doNotCall: true } : {}), ...(this.messageLeft ? { messageLeft: true } : {}), ...(this.callBack && filed.outcome === "call_back_later" ? { callBack: this.callBack } : {}), ...this.usageEvent() });
+    const delivered = this.api.report({ type: "ended", outcome: filed.outcome, summary: filed.summary || "", endReason, durationSec: this.secondsIn(), ...(this.doNotCall ? { doNotCall: true } : {}), ...(this.messageLeft ? { messageLeft: true } : {}), ...(this.callBack && filed.outcome === "call_back_later" ? { callBack: this.callBack } : {}), ...(this.watch.state.reads.length ? { frustration: frustrationSummary(this.watch.state) } : {}), ...this.usageEvent() });
     // The caller is let go at once; the end keeps being sent (up to a minute while the API restarts). The job's
     // shutdown callback waits on this same promise (finalize), so the process stays until it's delivered.
     if (this.session) await this.session.close().catch(() => undefined);

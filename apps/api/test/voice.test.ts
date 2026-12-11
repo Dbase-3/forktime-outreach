@@ -120,6 +120,16 @@ describe("the agent's door (/runtime)", () => {
     await signed("POST", path, { events: [{ type: "answered" }] }).req.expect(409);
   });
 
+  it("keeps the frustration watch's summary on the call, for the team only (owner 2026-12-12)", async () => {
+    const { agent, ws, callId } = await liveCall();
+    const frustration = { reads: 7, peak: 0.8, mean: 0.41, turns: 8, armed: true, vetoes: 0, acted: "call_back" };
+    await signed("POST", `/runtime/calls/${callId}/events`, { events: [{ type: "ended", outcome: "call_back_later", summary: "", endReason: "agent_ended", durationSec: 90, frustration }] }).req.expect(200);
+    const calls: Model<unknown> = app.get(getModelToken("Call"));
+    const stored = (await calls.findById(callId).select("+frustration").lean()) as { frustration?: unknown } | null;
+    expect(stored?.frustration).toEqual(frustration);
+    expect(JSON.stringify((await agent.get(`${ws}/calls/${callId}`)).body)).not.toMatch(/"frustration"|vetoes/);
+  });
+
   it("prices the call from what it used, and never shows the cost to the workspace (owner 2026-12-11)", async () => {
     const { agent, ws, callId } = await liveCall();
     const usage = { llm: { model: "claude-haiku-4-5", input: 36_000, cachedInput: 0, cacheWrite: 0, output: 360, requests: 6 }, tts: { provider: "elevenlabs", chars: 800 }, sttSeconds: 60 };

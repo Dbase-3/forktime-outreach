@@ -91,6 +91,8 @@ const Event = z.discriminatedUnion("type", [
     callBack: z.object({ inMinutes: z.number().positive().max(60 * 24 * 60).optional(), at: z.string().max(40).optional() }).optional(),
     /** What the call used (apps/platform-agent/src/usage.js): priced into `Call.cost`, team-only. */
     usage: Usage.optional(),
+    /** The frustration watch's summary (core frustration.ts), team-only. */
+    frustration: z.object({ reads: z.number().int().min(0).max(1000), peak: z.number().min(0).max(1), mean: z.number().min(0).max(1), turns: z.number().int().min(0).max(1000), armed: z.boolean(), vetoes: z.number().int().min(0).max(100), acted: z.enum(["transfer", "call_back"]).nullable() }).optional(),
   }),
 ]);
 export const EventsBody = z.object({ events: z.array(Event).min(1).max(200) });
@@ -543,7 +545,7 @@ export class VoiceService {
           const when = callBackAt ? callBackLabel(callBackAt, zone) : null;
           after.lines.unshift({ who: "action", text: when ? `Asked to be called back: ${when} their time${call.campaignId ? "" : " (only campaign calls call back)"}` : "Asked to be called back (no time given)" });
         }
-        await this.calls.updateOne({ _id: callId }, { $set: { live: false, outcome: e.outcome, summary: e.summary, endReason: e.endReason, durationSec: Math.round(e.durationSec), missing, messageLeft: Boolean(e.messageLeft), ...(callBackAt ? { callBackAt } : {}) }, ...(after.lines.length ? { $push: { transcript: { $each: after.lines } } } : {}) });
+        await this.calls.updateOne({ _id: callId }, { $set: { live: false, outcome: e.outcome, summary: e.summary, endReason: e.endReason, durationSec: Math.round(e.durationSec), missing, messageLeft: Boolean(e.messageLeft), ...(callBackAt ? { callBackAt } : {}), ...(e.frustration ? { frustration: e.frustration } : {}) }, ...(after.lines.length ? { $push: { transcript: { $each: after.lines } } } : {}) });
         // Priced once the recording's length is known (it's billed too).
         void this.finishRecording(callId, !["no_answer", "busy", "failed"].includes(e.endReason), e.durationSec)
           .catch((err) => this.log.warn(`call ${String(callId)}: recording: ${err instanceof Error ? err.message : err}`))

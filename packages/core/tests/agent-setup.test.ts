@@ -3,7 +3,7 @@ import { agentAdvice } from "../src/agent-advice";
 import { cantDoLine, CANT_DO_YET } from "../src/agent-document";
 import { APPROACH_SYSTEM, PLAYBOOKS, applySetup, approachOut, cantDoWith, setupBrief, setupOf, setupRules, startingPeople, type BuildSetup } from "../src/agent-setup";
 import { MODE_FIELD } from "../src/modes";
-import type { Step } from "../src/types";
+import type { Flow, Step } from "../src/types";
 
 const setup = (over: Partial<BuildSetup> = {}): BuildSetup =>
   setupOf({ direction: "outbound", industry: "restaurant", modes: startingPeople("restaurant", "outbound"), ...over }) as BuildSetup;
@@ -44,7 +44,8 @@ describe("the step-by-step setup (owner 2026-12-12)", () => {
       { id: "a", kind: "action", action: "transfer", detail: "Put them through to Sales" },
       { id: "b", kind: "branch", condition: { field: "x", op: "is_yes" }, yes: [{ id: "c", kind: "action", action: "text", detail: "send the confirmation" }], no: [] },
     ];
-    const out = applySetup({ steps }, setup({ transfers: [t], messages: [m] }));
+    const flow: Pick<Flow, "steps" | "modes" | "transfers" | "messages"> = { steps };
+    const out = applySetup(flow, setup({ transfers: [t], messages: [m] }));
     expect(out.modes?.map((x) => x.name)).toEqual(["Staff", "Owner or manager"]);
     expect(out.transfers).toEqual([t]);
     expect((out.steps[0] as Extract<Step, { kind: "action" }>).transferId).toBe("t_sales");

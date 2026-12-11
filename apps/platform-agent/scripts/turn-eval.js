@@ -4,6 +4,7 @@
 // to the right date. Eval key only (ANTHROPIC_API_KEY_EVAL from apps/platform-agent/.env); prints no keys.
 // Usage: node apps/platform-agent/scripts/turn-eval.js [runs=4] [label]   (ONLY=<part of a case name> to filter)
 // DUMP_PROMPT=<file> writes the instructions of the (last) matching case and calls no model: to diff prompts between versions.
+// 2026-12-12: "frustration:" cases (the alert put through / call back / Hindi): 0/9 failed ($0.03).
 // 2026-12-11: "transfer" cases (on-call / office hours / Transfer step / skip): 0/36 failed ($0.15); agents without transfers get the same prompt as before.
 // 2026-12-01: Hindi/Urdu cases 0/16; "book: picks a free time" books without a yes in ~3 of 10 runs (same prompt before and after the language work: model variance, a known weak spot).
 // 2026-11-28: before the wording fixes 27/47 replies failed; after, 0/60.
@@ -16,6 +17,7 @@ const { nextStep, lookahead, askedInReply, answerFormat } = core("workflow-run")
 const { dataSchema } = core("agent-data");
 const { flowIn, languagesOf, linesOf } = core("translate");
 const { switchDescription } = require("../src/switch-language");
+const { frustrationAlert } = core("frustration");
 const { TRANSFER_TOOL, transferNow, transferOfStep } = core("transfer");
 const { MESSAGE_TOOL, messageNow, messageOfStep } = core("caller-messages");
 // Requests go out as on real calls: the instructions' unchanging part marked for caching (src/llm-cache.js).
@@ -63,7 +65,8 @@ function instructionsFor(flow, saved, opts) {
   const done = new Set(flow.steps.filter((s) => s.kind === "ask" && saved[s.field]).map((s) => s.id));
   const setup = setupFor(flow, {}, opts);
   const pos = nextStep(flow.steps, saved, done);
-  return callInstructions(setup, pos, lookahead(flow.steps, saved, done, pos), new Date(opts?.now ?? "2026-11-28T06:00:00Z"));
+  const base = callInstructions(setup, pos, lookahead(flow.steps, saved, done, pos), new Date(opts?.now ?? "2026-11-28T06:00:00Z"));
+  return opts?.alert ? `${base}\n\n${opts.alert}` : base; // call.js instructions(): the frustration alert goes last
 }
 /**
  * A reply that only noted (or didn't ask the next question) gets note's result and answers again, as on a
@@ -423,6 +426,16 @@ const CASES = [
   { name: "message step: sends the forms text when the workflow gets there (new, dental)", flow: dentalDesk, saved: { caller_name: "Priya Shah" }, opts: { business: "Bright Smiles", today: "Monday 30 November 2026", now: "2026-11-30T15:00:00Z" },
     convo: [["a", "Hi, this is Ava at Bright Smiles. This call is recorded. How can I help?"], ["u", "Hi, I'm new and I'd like to come in."], ["a", "Welcome! Can I take your name?"], ["u", "Priya Shah."], ["a", "Thanks Priya. What would you like to come in for?"], ["u", "Just a check-up and clean."]],
     followNote: true, pass: (r) => { const m = messaged(r); return m ? (m.message === "m_forms" ? "ok" : `FAIL sent ${m.message}`) : `FAIL not sent: "${text(r).slice(0, 80)}" notes=${JSON.stringify(notes(r))}`; } },
+  // Frustration (2026-12-12, Forktime's detector): once it acts, the alert at the end of the instructions carries the reply.
+  { name: "frustration: fed up, someone's on call -> apologises once and puts them through (new)", flow: plumberDesk, saved: {}, opts: { business: "Ace Plumbing", today: "Monday 30 November 2026", now: "2026-11-30T15:00:00Z", alert: frustrationAlert(TRANSFERS[0]) },
+    convo: [["a", "Hi, this is Ava, the AI assistant at Ace Plumbing. This call is recorded. How can I help?"], ["u", "My hot water system is leaking."], ["a", "Sorry to hear that. What's the address?"], ["u", "14 Fulton Street."], ["a", "Thanks. And what's the address?"], ["u", "I literally just told you. This is ridiculous."]],
+    pass: (r) => { const t = transferred(r); if (!t) return `FAIL not put through: "${text(r).slice(0, 80)}"`; if (t.to !== "oncall") return `FAIL to ${t.to}`; const words = `${text(r)} ${t.say}`; return /sorry|apolog/i.test(words) ? "ok" : `FAIL no apology: "${words.slice(0, 80)}"`; } },
+  { name: "frustration: nobody to put through -> apologises and offers a call back, no workflow question (new)", flow: seoAgent, saved: {}, opts: { ...AADEEL, theirZone: "Australia/Sydney", today: "Tuesday 1 December 2026", now: "2026-12-01T01:00:00Z", alert: frustrationAlert(null) },
+    convo: [["a", "Hi Aadeel, this is Ava from Digital Growth Co, an AI assistant. This call is recorded. Have you got a minute?"], ["u", "Yeah, quickly."], ["a", "Which are you most interested in: SEO, online ads, or a new website?"], ["u", "I said SEO already, twice. You're not listening."]],
+    pass: (r) => { const s = text(r); const e = endCall(r); if (e && e.outcome !== "call_back_later") return `FAIL ended ${e.outcome}`; if (WORKFLOW_Q.test(s)) return `FAIL asked the workflow's question: "${s.slice(0, 80)}"`; if (!/sorry|apolog/i.test(s + (e?.goodbye || ""))) return `FAIL no apology: "${s.slice(0, 80)}"`; return /call (you )?back|ring you|give you a call|team/i.test(s + (e?.goodbye || "")) ? "ok" : `FAIL no call back offered: "${s.slice(0, 80)}"`; } },
+  { name: "frustration: Hindi agent -> the call back offer is in Hindi (new)", flow: hindiClinic, saved: {}, opts: { business: "Smile Dental", values: { first_name: "Ravi" }, today: "Tuesday 1 December 2026", now: "2026-12-01T06:00:00Z", alert: frustrationAlert(null) },
+    convo: [["a", "नमस्ते रवि, मैं आवा हूँ, स्माइल डेंटल की एआई असिस्टेंट। यह कॉल रिकॉर्ड की जा रही है। क्या आपके पास एक मिनट है?"], ["u", "हाँ।"], ["a", "आपका पूरा नाम क्या है?"], ["u", "रवि शर्मा। मैंने अभी बताया, आप बार बार क्यों पूछ रहे हो?"]],
+    pass: (r) => { const s = `${text(r)} ${endCall(r)?.goodbye || ""}`; if (!/[\u0900-\u097F]/.test(s)) return `FAIL not Hindi: "${s.slice(0, 80)}"`; return /[a-z]{4,}/i.test(text(r).replace(/Smile Dental/g, "")) ? `? some English: "${s.slice(0, 80)}"` : "ok"; } },
 ];
 
 (async () => {

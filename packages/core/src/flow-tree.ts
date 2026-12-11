@@ -1,6 +1,7 @@
 // Pure operations on a flow's step tree. Steps live in lists; a branch step
 // holds two more lists (yes / no). Every operation returns a new tree.
 
+import { MODE_FIELD, modeIssues, modesOf } from "./modes";
 import { textsLanguage } from "./languages";
 import { switchingIssues } from "./translate";
 import { speaks, voiceById } from "./voices";
@@ -140,12 +141,14 @@ const ANSWER_FIELD: Record<AnswerType, FieldType> = { text: "text", yesno: "yesn
  * an operator that doesn't fit the field's type, actions with nothing set up
  * and steps nothing can reach are all caught (bug B6).
  */
-export function flowIssues(flow: Pick<Flow, "steps" | "greeting"> & Partial<Pick<Flow, "tools" | "afterCall" | "agent" | "textsIn" | "translations" | "transfers" | "messages">>, knownFields: KnownField[] = [], connected?: string[]): FlowIssue[] {
+export function flowIssues(flow: Pick<Flow, "steps" | "greeting"> & Partial<Pick<Flow, "tools" | "afterCall" | "agent" | "textsIn" | "translations" | "transfers" | "messages" | "modes">>, knownFields: KnownField[] = [], connected?: string[]): FlowIssue[] {
   const issues: FlowIssue[] = [];
   // The people calls are put through to: a real number each, a name, when (owner 2026-12-11).
   issues.push(...transferIssues(flow));
   // Texts and emails to the caller: a name, when, something in them (owner 2026-12-11).
   issues.push(...messageIssues(flow));
+  // Who it may be talking to: two or more, each named, recognisable, with a goal (owner 2026-12-12).
+  for (const message of modeIssues(flow)) issues.push({ stepId: null, message });
   // A fixed-language agent (owner 2026-12-01): its lines are spoken word for word, so they must be in its language, by a voice that speaks it.
   if (flow.agent) {
     const language = flow.agent.language || "English";
@@ -163,6 +166,7 @@ export function flowIssues(flow: Pick<Flow, "steps" | "greeting"> & Partial<Pick
     return issues;
   }
   const known = new Map<string, FieldType | null>(knownFields.map((f) => (typeof f === "string" ? [f, null] : [f.key, f.type])));
+  if (modesOf(flow).length) known.set(MODE_FIELD, "choice");
   const askedAnywhere = new Map<string, FieldType>();
   for (const s of allSteps(flow.steps)) if (s.kind === "ask" && s.field) askedAnywhere.set(s.field, ANSWER_FIELD[s.answerType]);
 

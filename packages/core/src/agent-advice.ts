@@ -3,6 +3,7 @@
 // booking). `block` keeps it from going live; `suggest` is advice the owner may ignore (the welcome's AI and
 // recording wording is advice, never a rule: owner 2026-12-03). Checks of what the OWNER WROTE, not of calls.
 
+import { MODE_FIELD, modesOf } from "./modes";
 import type { Flow, Step } from "./types";
 
 export interface AdviceItem {
@@ -47,8 +48,9 @@ export function factKeysUsed(flow: Lines, alsoIn: string[] = []): Set<string> {
  * to the welcome's own question, which nothing ties to that field, so the decision never fires (owner's test call
  * 2026-12-03: the flow branched on person_reached, the model saved "role", and the gatekeeper branch was dead).
  */
-export function unaskedDecisions(flow: Pick<Flow, "steps">, known: string[] = []): string[] {
-  const asked = new Set<string>(["booked", "booked_time", ...known]);
+export function unaskedDecisions(flow: Pick<Flow, "steps"> & Partial<Pick<Flow, "modes">>, known: string[] = []): string[] {
+  // Who it's talking to (modes) is noted by the model the moment it knows, and starts as the first mode: never unasked.
+  const asked = new Set<string>(["booked", "booked_time", ...(modesOf(flow).length ? [MODE_FIELD] : []), ...known]);
   const decided = new Set<string>();
   const walk = (steps: Step[]) =>
     steps.forEach((s) => {

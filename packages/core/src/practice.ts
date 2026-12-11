@@ -5,6 +5,7 @@
 import { stripSpeechTags } from "./speech-tags";
 import { conditionHolds } from "./automation";
 import { fill } from "./variables";
+import { startingValues } from "./modes";
 import { ACTION_LABELS } from "./action-labels";
 import type { Flow, Step } from "./types";
 
@@ -28,8 +29,9 @@ export interface PracticeContext {
   contactFields: Record<string, string>;
 }
 
-export function startPractice(flow: Pick<Flow, "greeting" | "steps">, ctx: PracticeContext): PracticeState {
-  const values = { ...ctx.contactFields, agent: ctx.agentName, business: ctx.business };
+export function startPractice(flow: Pick<Flow, "greeting" | "steps"> & Partial<Pick<Flow, "modes">>, ctx: PracticeContext): PracticeState {
+  // With modes, the run follows the first (who a call assumes until it knows).
+  const values = startingValues(flow, { ...ctx.contactFields, agent: ctx.agentName, business: ctx.business });
   const greeting: PracticeLine = { who: "agent", text: stripSpeechTags(fill(flow.greeting, values)) };
   return run({ queue: [...flow.steps], values, lines: [greeting], waitingFor: null, outcome: null, currentId: null });
 }

@@ -2,11 +2,12 @@
 
 // Editing one step, and picking a new one. Edits apply as you type.
 
+import { modeField } from "@outreach/core/modes";
 import clsx from "clsx";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { fitOp } from "@outreach/core/conditions";
 import { BOOKED_FIELD, BOOKED_TIME, allSteps, toFieldKey } from "@outreach/core/flow-tree";
-import type { ActionKind, AgentFact, FieldDef, Step, StepKind, TransferTarget, CallerMessage } from "@outreach/core/types";
+import type { ActionKind, AgentFact, FieldDef, Flow, Step, StepKind, TransferTarget, CallerMessage } from "@outreach/core/types";
 import { variableGroups, type VarGroup } from "@outreach/core/variables";
 import { RuleRow } from "../rules-editor";
 import { VarText } from "../var-text";
@@ -108,12 +109,15 @@ export function withFacts(groups: VarGroup[], facts: AgentFact[] | undefined): V
 }
 
 /** The fields a decision can check: this call's answers (typed by their question) and the contact's own fields. */
-export function decisionFields(steps: Step[], defs: FieldDef[]): FieldDef[] {
+export function decisionFields(steps: Step[], defs: FieldDef[], flow?: Pick<Flow, "modes">): FieldDef[] {
+  // Who it's talking to (modes): first, since a workflow with modes usually starts by branching on it.
+  const mode = flow ? modeField(flow) : null;
   const asked = allSteps(steps).flatMap((s) => (s.kind === "ask" && s.field ? [{ key: s.field, label: `Answer: ${s.field.replace(/_/g, " ")}`, type: ANSWER_FIELD[s.answerType], choices: s.choices }] : []));
   // A Book step saves whether it booked (for a decision after it) and the time it booked (for the confirmation line).
   if (allSteps(steps).some((s) => s.kind === "action" && s.action === "book")) {
     asked.push({ key: BOOKED_FIELD, label: "Answer: booked", type: "yesno", choices: undefined }, { key: BOOKED_TIME, label: "Answer: booked time", type: "text", choices: undefined });
   }
+  if (mode) asked.unshift({ key: mode.key, label: mode.label, type: "choice", choices: mode.choices });
   const unique = asked.filter((f, i) => asked.findIndex((x) => x.key === f.key) === i);
   return [...unique, ...defs.filter((d) => !unique.some((u) => u.key === d.key))];
 }

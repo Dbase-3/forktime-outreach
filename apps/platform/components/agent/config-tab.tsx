@@ -20,6 +20,7 @@ import { NumberPicker } from "../numbers/number-picker";
 import { setAgentNumber } from "@/lib/actions";
 import { VarText } from "../var-text";
 import { BusinessFacts } from "./business-facts";
+import { ModesSection } from "./modes";
 import { Popover } from "../popover";
 import { Confirm } from "../confirm";
 import { Field, Segmented } from "../ui";
@@ -116,6 +117,10 @@ export function ConfigTab({
       </div>
 
       <BusinessFacts flow={flow} onEdit={onEdit} />
+
+      <div className="border-t border-line pt-5">
+        <ModesSection flow={flow} onEdit={onEdit} />
+      </div>
 
       <div className="grid gap-4 xl:grid-cols-2">
         <div>

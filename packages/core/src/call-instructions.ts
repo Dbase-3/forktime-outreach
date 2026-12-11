@@ -3,6 +3,7 @@
 // call, the workflow protocol and where the call is now, and the knowledge it
 // answers from. Pure, so the API, the agent and tests build the same text.
 
+import { MODE_FIELD, modeNow, modesSection } from "./modes";
 import { voiceById } from "./voices";
 import { readsSpeechTags } from "./speech-tags";
 import { LANGUAGE_INFO } from "./languages";
@@ -23,7 +24,7 @@ export const STANDARD_OUTCOMES = ["not_interested", "call_back_later", "do_not_c
 export const INLINE_KNOWLEDGE_CHARS = 8000;
 
 export interface CallSetup {
-  flow: Pick<Flow, "name" | "agent" | "prompt" | "greeting" | "steps" | "timezone"> & Partial<Pick<Flow, "transfers" | "messages">>;
+  flow: Pick<Flow, "name" | "agent" | "prompt" | "greeting" | "steps" | "timezone"> & Partial<Pick<Flow, "transfers" | "messages" | "modes">>;
   business: string;
   direction: "inbound" | "outbound";
   /** Variables for this call: agent, business, today, first_name, name, phone, the contact's fields. */
@@ -315,10 +316,11 @@ export function callInstructions(setup: CallSetup, position: Position, ahead?: A
   const { flow, values, schema } = setup;
   const persona = fill(flow.prompt, values).trim();
   const facts = Object.entries(values)
-    .filter(([k, v]) => v && !["agent", "business"].includes(k))
+    .filter(([k, v]) => v && !["agent", "business", MODE_FIELD].includes(k))
     .map(([k, v]) => `- ${k}: ${v}`)
     .join("\n");
-  const listen = schema.filter((f) => f.from === "listen");
+  const listen = schema.filter((f) => f.from === "listen" && f.key !== MODE_FIELD);
+  const talkingTo = modeNow(flow, values);
   const known = knownDetails(values, position, ahead);
   // Who takes put-through calls now: their hours are in the agent's time zone.
   const openNow = transfersNow(flow.transfers, validZone(flow.timezone) || validZone(setup.zone) || "UTC", now);
@@ -340,6 +342,7 @@ You are speaking on a live phone call as ${values.agent}, the AI assistant for $
 - Never promise anything after this call that no tool or instruction arranges: no emails, texts, information sent, follow-ups or anyone getting in touch, also when they turn you down. Everything said on this call is saved for the team, so "I'll note that" is true, but "they'll get back to you" is not. ${arranges(flow)} one thing you can arrange is a call back at a time that suits them (see below). Never say something is booked, saved or sent unless a tool result told you it was.
 - Answer what they ask honestly, even when it's awkward ("Is this a sales call?" Yes, it is), then carry on.
 - ${callBackRule(setup.callBackBy === "campaign" ? "campaign" : "team")}`,
+    modesSection(flow),
     historySection(setup.history),
     `# The workflow
 The call follows a workflow that the system runs. You never pick the next step yourself.
@@ -369,7 +372,7 @@ You can book into ${setup.calendar.name}. check_times gives the free times; book
     messagesSection(flow.messages),
     knowledge ? `# What you know\nAnswer questions from these documents only.\n${knowledge}` : setup.knowledge.searchable ? "# What you know\nFor questions about the business, call search_knowledge first and answer from what it returns." : "",
     `${CHANGES_FROM}
-- ${setup.direction === "inbound" ? "They called you." : "You called them."}
+- ${setup.direction === "inbound" ? "They called you." : "You called them."}${talkingTo ? `\n- ${talkingTo}` : ""}
 - Business: ${setup.business}
 - ${comingDays(validZone(setup.zone) || validZone(setup.flow.timezone) || "UTC", now)}
   Work out any day they name ("next Monday", "this Friday") from this list, never in your head.

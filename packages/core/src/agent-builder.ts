@@ -7,6 +7,7 @@ import { voiceById, voiceLabel } from "./voices";
 import { ACTION_LABELS } from "./action-labels";
 import { AFTER_CALL_LABELS, integrationName } from "./connections";
 import { AVAILABLE_INTEGRATIONS } from "./integrations";
+import { modesOf } from "./modes";
 
 /** What Change with AI may set as an integration: the available tools, plus a webhook to the owner's own URL. */
 export const BUILDER_INTEGRATION_IDS: [string, ...string[]] = ["webhook", ...AVAILABLE_INTEGRATIONS.map((i) => i.id)];
@@ -26,6 +27,7 @@ Where each kind of request goes:
 - Something to save or send once the call is over ("at the end, save to GoHighLevel", "send the answers to my webhook"): an after-call action. Never a workflow step.
 - Something the agent looks up mid-call when the caller asks ("when they ask for times, check my calendar"): a tool, kind "integration".
 - Something to pick up from the conversation without asking for it: listen_for.
+- Different people it may reach or hear from, each handled differently ("staff answer first, then the owner", "customers and suppliers call"): set_modes, the first being who it assumes until it knows. The call notes who it's talking to in talking_to by itself; the workflow handles each with a Decide on talking_to (op any_of, the mode's name) at the top, one side per mode. Never an Ask for who they are.
 
 Rules:
 - Every workflow path ends with an End step. Put new steps before the End on that path.
@@ -77,6 +79,7 @@ export function builderContext(agent: EditableAgent, ws: BuilderWorkspace): stri
     "Workflow:",
     ...(agent.steps.length ? outline(agent.steps) : ["(no steps yet)"]),
     `Answers that may be missing (not required): ${Object.entries(agent.askRequired).filter(([, r]) => !r).map(([k]) => k).join(", ") || "none"}`,
+    `Who it may be talking to (modes; decide on talking_to): ${modesOf(agent).map((m) => `${m.name} [${m.kind}]: tells by "${m.recognise}"; does "${m.goal}"`).join("; ") || "everyone the same (no modes)"}`,
     `Listens for: ${agent.dataFields.map((f) => `${f.key} (${f.type}${f.required ? ", required" : ""}) ${f.description}`).join("; ") || "nothing"}`,
     `After the call: ${(agent.afterCall ?? []).map((a) => `[${a.id}] ${AFTER_CALL_LABELS[a.kind]} in ${integrationName(a.integration)}${a.fields.length ? ` (${a.fields.join(", ")})` : ""}: ${a.detail}`).join("; ") || "nothing"}`,
     `Tools: ${agent.tools.map((t) => `[${t.id}] ${t.name}${t.integration ? ` via ${t.integration}` : ""}: ${t.description}`).join("; ") || "none"}`,

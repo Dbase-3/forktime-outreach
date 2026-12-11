@@ -6,9 +6,10 @@
 import { ACTION_LABELS } from "./action-labels";
 import { findStep, insertStep, newId, removeStep, toFieldKey, updateStep, type Container } from "./flow-tree";
 import { AFTER_CALL_LABELS, integrationName } from "./connections";
-import type { ActionKind, AfterCallAction, AgentTool, AnswerType, Condition, DataField, Flow, Step, SuccessCheck } from "./types";
+import { MODE_FIELD, MODE_KINDS, modeIssues, newMode } from "./modes";
+import type { ActionKind, AfterCallAction, AgentMode, AgentTool, AnswerType, Condition, DataField, Flow, ModeKind, Step, SuccessCheck } from "./types";
 
-export type EditableAgent = Pick<Flow, "name" | "description" | "direction" | "agent" | "greeting" | "business" | "prompt" | "steps" | "dataFields" | "askRequired" | "checks" | "tools" | "knowledgeIds" | "afterCall" | "textsIn">;
+export type EditableAgent = Pick<Flow, "name" | "description" | "direction" | "agent" | "greeting" | "business" | "prompt" | "steps" | "dataFields" | "askRequired" | "checks" | "tools" | "knowledgeIds" | "afterCall" | "textsIn" | "modes">;
 
 export interface Edit<A = EditableAgent> {
   agent: A;
@@ -144,4 +145,26 @@ export function addTool<A extends EditableAgent>(agent: A, t: Omit<AgentTool, "i
 export function setCheck<A extends EditableAgent>(agent: A, c: Omit<SuccessCheck, "id">): Edit<A> {
   const same = agent.checks.find((x) => x.label.toLowerCase() === c.label.toLowerCase());
   return { agent: { ...agent, checks: same ? agent.checks.map((x) => (x === same ? { ...x, ...c } : x)) : [...agent.checks, { ...c, id: newId("c") }] }, said: `${same ? "Changed" : "Added"} a success check: ${c.label}` };
+}
+
+/** A mode as the AI writes it: no id; blank wording takes the kind's suggestion. */
+export interface ModeInput { kind: ModeKind; name?: string; recognise?: string; goal?: string }
+
+/**
+ * Sets who the agent may be talking to (modes), the first being who it assumes until it knows. An empty list
+ * removes them. A mode whose name is already there keeps its id. The workflow branches on MODE_FIELD.
+ */
+export function setModes<A extends EditableAgent>(agent: A, input: ModeInput[]): Edit<A> {
+  if (!input.length) return { agent: { ...agent, modes: [] }, said: "Talks to everyone the same way (no modes)" };
+  if (input.length === 1) throw new EditError("Modes need at least two kinds of person; with one, leave modes off.");
+  if (input.length > 6) throw new EditError("At most six kinds of person.");
+  const before = agent.modes ?? [];
+  const modes: AgentMode[] = input.map((m) => {
+    const fresh = newMode(m.kind, m.name?.trim() || MODE_KINDS[m.kind].name);
+    const same = before.find((b) => b.name.trim().toLowerCase() === fresh.name.trim().toLowerCase());
+    return { ...fresh, id: same?.id ?? fresh.id, recognise: m.recognise?.trim() || same?.recognise || fresh.recognise, goal: m.goal?.trim() || same?.goal || fresh.goal };
+  });
+  const problems = modeIssues({ modes });
+  if (problems.length) throw new EditError(problems[0]);
+  return { agent: { ...agent, modes }, said: `Who it may be talking to: ${modes.map((m) => m.name).join(", ")} (starts as ${modes[0].name}; decide on ${MODE_FIELD})` };
 }

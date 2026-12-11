@@ -88,6 +88,7 @@ export const CallerMessageSchema = z.object({
   replyTo: z.union([z.string().trim().email().max(200), z.literal("")]).optional(),
   afterBooking: z.boolean().optional(),
 });
+export const AgentModeSchema = z.object({ id, kind: z.enum(["gatekeeper", "decision_maker", "customer", "custom"]), name: short(60), recognise: text(500), goal: text(2000) });
 export const AfterCallSchema =z.object({ id, kind: z.enum(["save_contact", "add_row", "send_webhook", "post_message"]), integration: z.string().max(40), fields: z.array(z.string().max(64)).max(60), detail: text(1000) });
 
 /** The parts of an agent its owner edits (status, number and ids are set by their own endpoints). */
@@ -114,6 +115,7 @@ export const AgentDraftSchema = z.object({
   afterCall: z.array(AfterCallSchema).max(20).optional(),
   transfers: z.array(TransferTargetSchema).max(20).optional(),
   messages: z.array(CallerMessageSchema).max(20).optional(),
+  modes: z.array(AgentModeSchema).max(6).optional(),
 });
 export type AgentDraft = z.infer<typeof AgentDraftSchema>;
 

@@ -3,6 +3,7 @@
 // required fields can come back missing (and are flagged), the rest fall back
 // to their default. Pure.
 
+import { MODE_FIELD, modeField } from "./modes";
 import { allSteps } from "./flow-tree";
 import type { AnswerType, DataField, FieldType, Flow } from "./types";
 
@@ -20,7 +21,7 @@ export interface SchemaField {
 const ANSWER_TO_FIELD: Record<AnswerType, FieldType> = { text: "text", yesno: "yesno", number: "number", date: "date", choice: "choice" };
 
 /** Every field the agent collects, Ask steps first (in the order they appear), each key once. */
-export function dataSchema(flow: Pick<Flow, "steps" | "dataFields" | "askRequired">): SchemaField[] {
+export function dataSchema(flow: Pick<Flow, "steps" | "dataFields" | "askRequired"> & Partial<Pick<Flow, "modes">>): SchemaField[] {
   const seen = new Set<string>();
   const fromSteps: SchemaField[] = [];
   for (const step of allSteps(flow.steps)) {
@@ -36,7 +37,10 @@ export function dataSchema(flow: Pick<Flow, "steps" | "dataFields" | "askRequire
       stepId: step.id,
     });
   }
-  const extra = flow.dataFields.filter((f) => f.key && !seen.has(f.key)).map((f: DataField) => ({ ...f, from: "listen" as const }));
+  // Who it's talking to (modes): noted by the model like any listen-for field, branched on by the workflow.
+  const mode = modeField(flow);
+  const listen = [...flow.dataFields.filter((f) => f.key && f.key !== MODE_FIELD), ...(mode ? [mode] : [])];
+  const extra = listen.filter((f) => !seen.has(f.key)).map((f: DataField) => ({ ...f, from: "listen" as const }));
   return [...fromSteps, ...extra];
 }
 

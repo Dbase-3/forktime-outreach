@@ -1,0 +1,111 @@
+// Modes: who an agent may be talking to (owner 2026-12-12, "one agent or three?" → one agent with modes, switched in
+// code like Forktime's base + intent blocks). A prospecting call is picked up by staff (the gatekeeper), who may put
+// the owner on; an answering agent may get a customer or a supplier.
+//
+// How it works, without a second workflow engine: who it's talking to is an answer like any other, MODE_FIELD
+// ("talking_to"), whose value is a mode's name. It starts as the first mode's name; the model notes the new one the
+// moment it learns who it's talking to ("I'm the owner"), and the workflow (which walks from the top with the answers
+// every turn) branches on it like any Decide step. Every mode's goal sits in the cached part of the instructions; only
+// the "You're talking to" line changes. Pure.
+
+import type { AgentMode, DataField, Flow, ModeKind } from "./types";
+
+export const MODE_FIELD = "talking_to";
+
+export const MODE_KINDS: Record<ModeKind, { label: string; name: string; recognise: string; goal: string }> = {
+  gatekeeper: {
+    label: "Staff who answer",
+    name: "Staff",
+    recognise: "Whoever picks up, until they say they're the owner or the person who decides.",
+    goal: "Find out if the owner (or whoever decides) is there. If they are, ask to speak with them. If not, ask when is a good time to reach them and their name. Don't pitch to staff.",
+  },
+  decision_maker: {
+    label: "Owner or decision maker",
+    name: "Owner",
+    recognise: "They say they're the owner, the manager, or the person who decides.",
+    goal: "Explain why you're calling in a sentence, then follow the workflow.",
+  },
+  customer: {
+    label: "Customer",
+    name: "Customer",
+    recognise: "Someone calling about their own booking, order or question.",
+    goal: "Help them with what they need, following the workflow.",
+  },
+  custom: { label: "Someone else", name: "", recognise: "", goal: "" },
+};
+
+/** A new mode of a kind, with its suggested wording. */
+export function newMode(kind: ModeKind, name?: string): AgentMode {
+  const k = MODE_KINDS[kind];
+  return { id: `mode_${Math.random().toString(36).slice(2, 10)}`, kind, name: name ?? k.name, recognise: k.recognise, goal: k.goal };
+}
+
+/** The agent's modes when it has two or more (one mode is no switching at all). */
+export function modesOf(flow: Partial<Pick<Flow, "modes">>): AgentMode[] {
+  const list = (flow.modes ?? []).filter((m) => m.name.trim());
+  return list.length >= 2 ? list : [];
+}
+
+/** The listen-for field the model notes who it's talking to in. Null without modes. */
+export function modeField(flow: Partial<Pick<Flow, "modes">>): DataField | null {
+  const modes = modesOf(flow);
+  if (!modes.length) return null;
+  return {
+    key: MODE_FIELD,
+    label: "Talking to",
+    type: "choice",
+    description: "Who you're talking to (see Who you may be talking to).",
+    required: false,
+    choices: modes.map((m) => m.name.trim()),
+  };
+}
+
+/** The values a call starts with: who it assumes it's talking to until it knows. Values already there win. */
+export function startingValues(flow: Partial<Pick<Flow, "modes">>, values: Record<string, string>): Record<string, string> {
+  const modes = modesOf(flow);
+  if (!modes.length || (values[MODE_FIELD] ?? "").trim()) return values;
+  return { ...values, [MODE_FIELD]: modes[0].name.trim() };
+}
+
+/** The mode the call is in now (the first until the model notes another). */
+export function currentMode(flow: Partial<Pick<Flow, "modes">>, values: Record<string, string>): AgentMode | null {
+  const modes = modesOf(flow);
+  if (!modes.length) return null;
+  const said = (values[MODE_FIELD] ?? "").trim().toLowerCase();
+  return modes.find((m) => m.name.trim().toLowerCase() === said) ?? modes[0];
+}
+
+/** The part of the call instructions about modes (the same all call: cached). "" without modes. */
+export function modesSection(flow: Partial<Pick<Flow, "modes">>): string {
+  const modes = modesOf(flow);
+  if (!modes.length) return "";
+  return `# Who you may be talking to
+Each kind of person has their own goal. "This call" says who you're talking to now; until you know, it's ${modes[0].name.trim()}.
+${modes.map((m) => `## ${m.name.trim()}\nHow to tell: ${m.recognise.trim() || "they say so"}\nWhat to do: ${m.goal.trim() || "follow the workflow"}`).join("\n")}
+- The moment you learn you're talking to someone else (they say who they are, or someone new comes on the line), note ${MODE_FIELD} with their name from this list, in the same reply: the workflow changes with it. If they're put through to someone, the new person hasn't heard you yet: introduce yourself again in a sentence.
+- Never guess: a voice that sounds senior is still ${modes[0].name.trim()} until they say otherwise.`;
+}
+
+/** "You're talking to: Owner" for This call. "" without modes. */
+export function modeNow(flow: Partial<Pick<Flow, "modes">>, values: Record<string, string>): string {
+  const m = currentMode(flow, values);
+  return m ? `You're talking to: ${m.name.trim()}` : "";
+}
+
+/** What keeps the modes from working, as things the owner fixes (they keep the agent from going live). */
+export function modeIssues(flow: Partial<Pick<Flow, "modes">>): string[] {
+  const list = flow.modes ?? [];
+  if (!list.length) return [];
+  const out: string[] = [];
+  if (list.length === 1) out.push("An agent with one kind of person doesn't need modes. Add another, or remove it: Config → Who it talks to.");
+  const names = new Set<string>();
+  for (const m of list) {
+    const name = m.name.trim();
+    if (!name) out.push("Name every kind of person the agent may talk to: Config → Who it talks to.");
+    else if (names.has(name.toLowerCase())) out.push(`Two kinds of person are called "${name}": give each its own name.`);
+    names.add(name.toLowerCase());
+    if (name && !m.recognise.trim()) out.push(`Say how the agent tells it's talking to ${name}.`);
+    if (name && !m.goal.trim()) out.push(`Say what the agent does with ${name}.`);
+  }
+  return out;
+}

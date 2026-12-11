@@ -14,6 +14,7 @@
 //  - Say lines with the End line and end_call's goodbye are spoken by the code, and the call hangs up.
 // Not ported (audio only): screening, voicemail, phone-number fragments, silence nudges, language switching, wrap-up.
 
+import { startingValues } from "@outreach/core/modes";
 import { readsSpeechTags, stripSpeechTags, withoutSpeechTags } from "@outreach/core/speech-tags";
 import { voiceById } from "@outreach/core/voices";
 import Anthropic from "@anthropic-ai/sdk";
@@ -338,7 +339,7 @@ class AgentSide {
     this.now = o.now ?? new Date();
     const zone = validZone(draft.timezone) || "UTC";
     const direction = o.scenario.direction ?? (draft.direction === "inbound" ? "inbound" : "outbound");
-    this.values = { agent: draft.agent.name, business: o.business, today: dateIn(zone, this.now), ...o.values, ...(o.scenario.values ?? {}) };
+    this.values = startingValues(draft, { agent: draft.agent.name, business: o.business, today: dateIn(zone, this.now), ...o.values, ...(o.scenario.values ?? {}) });
     this.connected = o.connected ?? namedIntegrations(draft);
     const provider = bookingCalendarOf(draft, this.connected);
     const schema = dataSchema(draft);

@@ -19,6 +19,7 @@ const { classifyLine, whoAfterScreening } = require("./line-check");
 const { VOICE, TIMING, env, voiceSetup } = require("./config");
 const { listenFor } = require("@outreach/core/languages");
 const { flowIn, languagesOf } = require("@outreach/core/translate");
+const { startingValues } = require("@outreach/core/modes");
 const { readsSpeechTags, speechTagStripper, stripSpeechTags } = require("@outreach/core/speech-tags");
 const { voiceById } = require("@outreach/core/voices");
 const { switchDescription } = require("./switch-language");
@@ -186,7 +187,8 @@ class PlatformCall {
     this.cfg = cfg;
     this.vad = vad;
     this.log = log;
-    this.values = { ...cfg.values };
+    // Who it's talking to starts as the first mode (staff on a call we place), until the model notes otherwise.
+    this.values = startingValues(cfg.flow, { ...cfg.values });
     this.saved = {};
     this.done = new Set();
     /** The agent as it speaks right now: its own language, or one the caller switched it to (its lines prepared in that language). */

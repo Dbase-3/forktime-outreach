@@ -8,7 +8,7 @@ import { InjectModel } from "@nestjs/mongoose";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { BUILDER_INTEGRATION_IDS, BUILDER_SYSTEM, builderContext, type BuilderWorkspace } from "@outreach/core/agent-builder";
-import { EditError, addAfterCall, addStep, addTool, changeStep, deleteStep, missingIntegrations, removeAfterCall, removeData, setCheck, setData, type EditableAgent, type Edit, type StepInput, type Where } from "@outreach/core/agent-edits";
+import { EditError, addAfterCall, addStep, addTool, changeStep, deleteStep, missingIntegrations, removeAfterCall, removeData, setCheck, setData, setModes, type EditableAgent, type Edit, type StepInput, type Where } from "@outreach/core/agent-edits";
 import { AgentDraftSchema, BRIEF_MAX, OPS, type AgentDraft } from "@outreach/core/schemas";
 import { LANGUAGES, PICKABLE_VOICES, PROVIDER_LABEL } from "@outreach/core/voices";
 
@@ -170,6 +170,12 @@ export class BuilderService {
       }),
       betaZodTool({ name: "remove_tool", description: "Remove a tool.", inputSchema: z.object({ id: z.string() }), run: async ({ id }) => apply((a) => { const t = a.tools.find((x) => x.id === id); if (!t) throw new EditError(`There's no tool ${id}.`); return { agent: { ...a, tools: a.tools.filter((x) => x.id !== id) }, said: `Removed the tool ${t.name}` }; }) }),
       betaZodTool({ name: "set_check", description: "Add or change a success check: how to tell the call did its job.", inputSchema: z.object({ label: z.string(), description: z.string() }), run: async (c) => apply((a) => setCheck(a, c)) }),
+      betaZodTool({
+        name: "set_modes",
+        description: "Set who the agent may be talking to, each handled its own way (e.g. staff who pick up, then the owner). The first is who it assumes until it knows. Give the whole list; an empty list removes modes. Blank wording takes the suggestion for that kind. Then branch the workflow on talking_to (op any_of, value = the mode's name).",
+        inputSchema: z.object({ modes: z.array(z.object({ kind: z.enum(["gatekeeper", "decision_maker", "customer", "custom"]), name: z.string().optional().describe("What the owner calls them, e.g. Staff, Owner, Supplier"), recognise: z.string().optional().describe("How the agent tells it's them"), goal: z.string().optional().describe("What the agent does with them") })).max(6) }),
+        run: async ({ modes }) => apply((a) => setModes(a, modes)),
+      }),
       betaZodTool({
         name: "attach_knowledge",
         description: "Attach or detach a knowledge document (id from the library).",

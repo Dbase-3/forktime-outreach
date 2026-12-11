@@ -138,7 +138,29 @@ export interface Flow {
   transfers?: TransferTarget[];
   /** Texts and emails the agent can send the caller (owner 2026-12-11, AppSumo build step 5). */
   messages?: CallerMessage[];
+  /** Who it may be talking to (modes). Unset or fewer than two: one kind of person, no switching. */
+  modes?: AgentMode[];
   updatedAt: string;
+}
+
+/** Who an agent may be talking to (owner 2026-12-12: one agent with modes, not three agents). */
+export type ModeKind = "gatekeeper" | "decision_maker" | "customer" | "custom";
+
+/**
+ * One kind of person the agent may be talking to, with what to do with them: staff who pick up (get to the owner),
+ * the owner or decision maker (the pitch), a customer. The agent notes who it's talking to (MODE_FIELD) as soon as it
+ * knows; the workflow branches on that answer, and the mode's goal is in the instructions. Flow.modes[0] is who it
+ * assumes until it knows (a call we place is answered by staff until they say otherwise).
+ */
+export interface AgentMode {
+  id: string;
+  kind: ModeKind;
+  /** As the owner and the call model know them: "Staff who answer", "The owner". Also the value noted. */
+  name: string;
+  /** How to tell it's them: "they say they're the owner or the manager". */
+  recognise: string;
+  /** What to do with them, in the owner's words (the mode's instructions). */
+  goal: string;
 }
 
 /** A text or an email the agent sends the person on the call, written by the owner (owner 2026-12-11). */

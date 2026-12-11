@@ -430,7 +430,7 @@ export function AgentEditor({ id }: { id: string }) {
             {setupTab === "step" && selected && (
               <StepPanel
                 step={selected}
-                fields={decisionFields(flow.steps, app.fieldDefs)}
+                fields={decisionFields(flow.steps, app.fieldDefs, flow)}
                 facts={flow.facts}
                 transfers={flow.transfers}
                 messages={flow.messages}

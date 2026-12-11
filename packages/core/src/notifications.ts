@@ -15,7 +15,7 @@ export interface NotificationPrefs {
   recipients: string[];
 }
 
-export const DEFAULT_NOTIFICATIONS: NotificationPrefs = { callEmails: "calls_in", callBacks: true, recipients: [] };
+export const DEFAULT_NOTIFICATIONS: NotificationPrefs = { callEmails: "off", callBacks: true, recipients: [] }; // off until a workspace turns it on (owner 2026-12-11)
 export const RECIPIENTS_MAX = 10;
 /** Summary emails a workspace sends in a day (a big campaign on "every call" would flood an inbox). */
 export const CALL_EMAILS_PER_DAY = 200;

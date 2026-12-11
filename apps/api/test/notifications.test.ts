@@ -91,10 +91,13 @@ describe("webhooks (Settings → Webhooks)", () => {
 });
 
 describe("summary emails (Settings → Notifications)", () => {
-  it("emails the owners after calls to the business's numbers by default; not test calls or calls out", async () => {
+  it("off by default; on for calls to the business's numbers, emails the owners; not test calls or calls out", async () => {
     const { agent, ws, id, agentIds } = await workspace("emails@example.com");
     const summary = jest.spyOn(app.get(Mailer), "sendCallSummary").mockResolvedValue(1);
-    expect((await agent.get(`${ws}/notifications`).expect(200)).body).toEqual({ prefs: { callEmails: "calls_in", callBacks: true, recipients: [] }, admins: ["emails@example.com"] });
+    expect((await agent.get(`${ws}/notifications`).expect(200)).body).toEqual({ prefs: { callEmails: "off", callBacks: true, recipients: [] }, admins: ["emails@example.com"] });
+    await ended(id, agentIds[0]);
+    expect(summary).not.toHaveBeenCalled();
+    await agent.put(`${ws}/notifications`).send({ callEmails: "calls_in", callBacks: true, recipients: [] }).expect(200);
 
     await ended(id, agentIds[0]);
     expect(summary).toHaveBeenCalledTimes(1);
@@ -122,6 +125,7 @@ describe("summary emails (Settings → Notifications)", () => {
     const { agent, ws, id, agentIds } = await workspace("callbacks@example.com");
     const summary = jest.spyOn(app.get(Mailer), "sendCallSummary").mockResolvedValue(1);
     const callBack = jest.spyOn(app.get(Mailer), "sendCallBack").mockResolvedValue(1);
+    await agent.put(`${ws}/notifications`).send({ callEmails: "calls_in", callBacks: true, recipients: [] }).expect(200);
     await ended(id, agentIds[0], { outcome: "call_back_later", callBackAt: new Date("2037-12-08T22:30:00Z") });
     expect(summary).toHaveBeenCalledTimes(1);
     expect(summary.mock.calls[0][1].notes[0]).toMatch(/^Asked to be called back around .* their time\. Please call them\.$/);
@@ -139,6 +143,7 @@ describe("summary emails (Settings → Notifications)", () => {
   it("stops at the day's limit, and sends a sample of the latest call to whoever asks", async () => {
     const { agent, ws, id, agentIds } = await workspace("limit@example.com");
     const summary = jest.spyOn(app.get(Mailer), "sendCallSummary").mockResolvedValue(1);
+    await agent.put(`${ws}/notifications`).send({ callEmails: "calls_in", callBacks: true, recipients: [] }).expect(200);
     const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
     await app.get(getModelToken("Workspace")).updateOne({ _id: id }, { $set: { callEmailsSent: { day, count: 200 } } });
     await ended(id, agentIds[0]);

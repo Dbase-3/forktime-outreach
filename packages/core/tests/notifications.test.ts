@@ -3,8 +3,9 @@ import { callTimeLabel, DEFAULT_NOTIFICATIONS, durationLabel, notificationsOf, w
 import { NotificationPrefsSchema, WebhookInputSchema } from "../src/schemas";
 
 describe("summary emails", () => {
-  it("defaults to calls to the business's numbers, call-backs on, owners and admins", () => {
+  it("defaults to off (owner 2026-12-11), call-backs on, owners and admins", () => {
     expect(notificationsOf(undefined)).toEqual(DEFAULT_NOTIFICATIONS);
+    expect(DEFAULT_NOTIFICATIONS.callEmails).toBe("off");
     expect(notificationsOf({ callEmails: "bogus" as never })).toEqual(DEFAULT_NOTIFICATIONS);
     expect(notificationsOf({ callEmails: "off", callBacks: false, recipients: ["a@b.co"] })).toEqual({ callEmails: "off", callBacks: false, recipients: ["a@b.co"] });
   });

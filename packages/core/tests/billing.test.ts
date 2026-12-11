@@ -185,3 +185,27 @@ describe("minute packs (owner 2026-12-11)", () => {
     expect(autoRechargeDue({ ...plan, usedSeconds: 240 * 60, autoRecharge: "p20", active: false })).toBe(false);
   });
 });
+
+import { CUSTOM_TOPUP_MAX, CUSTOM_TOPUP_MIN, customTopup, topupOf } from "../src/billing";
+
+describe("another top-up amount (owner 2026-12-11)", () => {
+  it("prices whole dollars at the biggest pack reached, never cheaper than the packs", () => {
+    expect(customTopup(35)).toEqual({ id: "c35", price: 35, minutes: 245 });
+    expect(customTopup(10)).toEqual({ id: "c10", price: 10, minutes: 70 });
+    expect(customTopup(150)).toEqual({ id: "c150", price: 150, minutes: 1155 });
+    expect(customTopup(100)!.minutes).toBe(770);
+    for (let d = CUSTOM_TOPUP_MIN; d <= CUSTOM_TOPUP_MAX; d += 7) {
+      const c = customTopup(d)!;
+      expect(c.price / c.minutes).toBeGreaterThanOrEqual(100 / 770 - 1e-9);
+    }
+  });
+  it("refuses amounts outside the range or not whole", () => {
+    for (const d of [0, 9, 1001, 12.5, NaN, -20]) expect(customTopup(d)).toBeNull();
+  });
+  it("reads packs and other amounts from their ids, and nothing else", () => {
+    expect(topupOf("p50")?.minutes).toBe(360);
+    expect(topupOf("c35")?.minutes).toBe(245);
+    for (const id of ["c5", "c2000", "x35", "c35.5", "", null, undefined]) expect(topupOf(id)).toBeNull();
+    expect(packOf("c35")).toBeNull();
+  });
+});

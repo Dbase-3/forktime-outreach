@@ -17,7 +17,7 @@ let stop: () => Promise<void>;
 let billing: BillingService;
 let workspaces: Model<Record<string, unknown>>, calls: Model<Record<string, unknown>>;
 const real = new Stripe("sk_test_not_a_real_key");
-const made: { sessions: Record<string, unknown>[]; customers: number; open: string[]; expired: string[] } = { sessions: [], customers: 0, open: [], expired: [] };
+const made: { sessions: Record<string, unknown>[]; customers: number; open: string[]; expired: string[]; products: number } = { sessions: [], customers: 0, open: [], expired: [], products: 0 };
 const subs = new Map<string, unknown>();
 /** Customers with a card on file, ones whose card is refused, and the off-session charges made. */
 const cards = new Set<string>();
@@ -46,6 +46,10 @@ const fakeStripe = {
       list: async () => ({ data: made.open.map((id) => ({ id })) }),
       expire: async (id: string) => void (made.expired.push(id), (made.open = made.open.filter((x) => x !== id))),
     },
+  },
+  products: {
+    search: async () => ({ data: made.products > 0 ? [{ id: "prod_minutes" }] : [] }),
+    create: async () => (made.products++, { id: "prod_minutes" }),
   },
   paymentMethods: { list: async (o: { customer: string }) => ({ data: cards.has(o.customer) ? [{ id: `pm_${o.customer}` }] : [] }) },
   paymentIntents: {
@@ -342,11 +346,15 @@ describe("minute packs and auto top-up (owner 2026-12-11)", () => {
       currency: "usd",
       adaptive_pricing: { enabled: true },
       customer: `cus_${id}`,
-      line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: 5000, product_data: { name: "360 call minutes" } } }],
+      line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: 5000, product: "prod_minutes" } }],
+      allow_promotion_codes: true,
+      custom_text: { submit: { message: expect.stringContaining("You get 360 call minutes") } },
       payment_intent_data: { setup_future_usage: "off_session" },
       metadata: { workspaceId: id, kind: "minutes", pack: "p50" },
     });
     expect((await agent.post(`${ws}/billing/minutes`).send({ pack: "p999" })).status).toBe(404);
+    expect((await agent.post(`${ws}/billing/minutes`).send({ pack: "c5" })).status).toBe(404);
+    expect(made.products).toBe(1); // one product for every top-up, made once
 
     // Back from Checkout, then the webhook for the same payment: credited once.
     const back = (await agent.post(`${ws}/billing/after-checkout`).send({ sessionId }).expect(201)).body;
@@ -355,6 +363,17 @@ describe("minute packs and auto top-up (owner 2026-12-11)", () => {
     const { payload, header } = signed({ id: "evt_min", object: "event", type: "checkout.session.completed", data: { object: { ...session, object: "checkout.session" } } });
     await request(app.getHttpServer()).post("/billing/stripe/webhook").set("content-type", "application/json").set("stripe-signature", header).send(payload).expect(200);
     expect((await workspaces.findById(wsId).lean())?.billing).toMatchObject({ topupSeconds: 360 * 60 });
+  });
+
+  it("sells another amount (owner 2026-12-11) at the rate it reaches, and credits those minutes", async () => {
+    const { agent, ws, id, wsId } = await paying("custom@example.com");
+    const { url } = (await agent.post(`${ws}/billing/minutes`).send({ pack: "c35" }).expect(201)).body;
+    expect(made.sessions.at(-1)).toMatchObject({ line_items: [{ price_data: { unit_amount: 3500 } }], metadata: { workspaceId: id, pack: "c35" }, allow_promotion_codes: true });
+    const back = (await agent.post(`${ws}/billing/after-checkout`).send({ sessionId: url.split("/").pop() }).expect(201)).body;
+    expect(back.topupSeconds).toBe(245 * 60);
+    expect((await workspaces.findById(wsId).lean())?.billing).toMatchObject({ topupSeconds: 245 * 60 });
+    // Auto top-up stays on the packs.
+    expect((await agent.put(`${ws}/billing/auto-recharge`).send({ pack: "c35" })).status).not.toBe(200);
   });
 
   it("calls past the plan's minutes take bought minutes, each second once, and keep calls going", async () => {

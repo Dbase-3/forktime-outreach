@@ -8,7 +8,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Types } from "mongoose";
 import Stripe from "stripe";
-import { AUTO_RECHARGES_PER_DAY, CURRENCIES, PACK_CURRENCY, FREE_PLAN, autoRechargeDue, overflowSeconds, packOf, type PackId, NUMBERS_GRACE_DAYS, PLAN, PRICE_KEYS, WORKING_STATUSES, calendarMonth, currentPeriod, callBlock, currencyOf, freeLimitBlock, freeTestSecondsLeft, goLiveBlock, onFreePlan, subscribeBlock, type BillingInfo, type BillingStage, type Currency, type FreeUsage, type SubscriptionStatus } from "@outreach/core/billing";
+import { AUTO_RECHARGES_PER_DAY, CURRENCIES, PACK_CURRENCY, FREE_PLAN, autoRechargeDue, overflowSeconds, packOf, topupOf, type PackId, NUMBERS_GRACE_DAYS, PLAN, PRICE_KEYS, WORKING_STATUSES, calendarMonth, currentPeriod, callBlock, currencyOf, freeLimitBlock, freeTestSecondsLeft, goLiveBlock, onFreePlan, subscribeBlock, type BillingInfo, type BillingStage, type Currency, type FreeUsage, type SubscriptionStatus } from "@outreach/core/billing";
 import { Mailer } from "../auth/mailer";
 import { countryOfZone } from "@outreach/core/phone";
 import { ENV, type Env } from "../../config/env";
@@ -308,7 +308,7 @@ export class BillingService {
    * auto top-up.
    */
   async buyMinutes(ws: Types.ObjectId, user: { email: string }, packId: string): Promise<{ url: string }> {
-    const pack = packOf(packId);
+    const pack = topupOf(packId);
     if (!pack) throw notFound("That pack");
     const info = await this.info(ws);
     if (!info.required) throw conflict(info.exempt ? "This workspace doesn't pay for minutes." : "Billing isn't set up on this server.");
@@ -322,7 +322,11 @@ export class BillingService {
       client_reference_id: String(ws),
       currency: PACK_CURRENCY,
       adaptive_pricing: { enabled: true },
-      line_items: [{ quantity: 1, price_data: { currency: PACK_CURRENCY, unit_amount: pack.price * 100, product_data: { name: `${pack.minutes} call minutes`, description: "Minti call minutes. They don't expire and are used once your plan's monthly minutes are gone." } } }],
+      // One product for every top-up, so a coupon can be limited to it in Stripe; the minutes are said above the button.
+      line_items: [{ quantity: 1, price_data: { currency: PACK_CURRENCY, unit_amount: pack.price * 100, product: await this.minutesProduct() } }],
+      // Promotion codes (owner 2026-12-11): a code lowers the price; they still get the pack's minutes.
+      allow_promotion_codes: true,
+      custom_text: { submit: { message: `You get ${pack.minutes.toLocaleString("en-US")} call minutes. They don't expire and are used once your plan's monthly minutes are gone.` } },
       // Saved on the customer, so auto top-up can charge it later without them there.
       payment_intent_data: { setup_future_usage: "off_session", metadata: meta, description: `${pack.minutes} Minti call minutes` },
       metadata: meta,
@@ -331,6 +335,22 @@ export class BillingService {
     });
     if (!session.url) throw new ApiError(502, "stripe", "Stripe didn't return a checkout page. Try again.");
     return { url: session.url };
+  }
+
+  private minutesProductId: Promise<string> | null = null;
+  /** The Stripe product every top-up is sold as ("Minti call minutes", tagged app=lisna), made the first time. */
+  private minutesProduct(): Promise<string> {
+    this.minutesProductId ??= (async () => {
+      const stripe = this.stripe();
+      const found = await stripe.products.search({ query: "metadata['minti_kind']:'minutes' AND active:'true'", limit: 1 });
+      if (found.data[0]) return found.data[0].id;
+      const made = await stripe.products.create({ name: "Minti call minutes", description: "Call minutes for Minti. They don't expire.", metadata: { app: "lisna", minti_kind: "minutes" } });
+      return made.id;
+    })().catch((err) => {
+      this.minutesProductId = null;
+      throw err;
+    });
+    return this.minutesProductId;
   }
 
   /** A paid minutes Checkout: credit its pack (once). */
@@ -344,7 +364,7 @@ export class BillingService {
 
   /** Add a pack's minutes for a payment, once per payment (one atomic update: the webhook and the return can't both credit it). */
   async creditPack(ws: Types.ObjectId, packId: string, paymentId: string): Promise<boolean> {
-    const pack = packOf(packId);
+    const pack = topupOf(packId);
     if (!pack) {
       this.log.warn(`payment ${paymentId}: unknown pack ${packId}`);
       return false;

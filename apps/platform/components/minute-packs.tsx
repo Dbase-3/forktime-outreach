@@ -9,7 +9,7 @@ import clsx from "clsx";
 import { Check, Loader2, Plus } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { AUTO_RECHARGE_BELOW_MINUTES, AUTO_RECHARGES_PER_DAY, MINUTE_PACKS, minutesOf, packOf, packPerMinute, type BillingInfo, type PackId } from "@outreach/core/billing";
+import { AUTO_RECHARGE_BELOW_MINUTES, AUTO_RECHARGES_PER_DAY, CUSTOM_TOPUP_MAX, CUSTOM_TOPUP_MIN, MINUTE_PACKS, customTopup, minutesOf, packOf, packPerMinute, type BillingInfo, type PackId } from "@outreach/core/billing";
 import { ApiError, ws } from "@/lib/api";
 import { useApp } from "@/lib/store";
 import { Sheet, Toggle } from "./ui";
@@ -69,21 +69,23 @@ export function MinutePacks({ info }: { info: BillingInfo }) {
 }
 
 function BuyMinutesSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [pick, setPick] = useState<PackId>("p50");
+  const [pick, setPick] = useState<PackId | "custom">("p50");
+  const [amount, setAmount] = useState("");
+  const custom = customTopup(Number(amount));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const buy = async () => {
     setBusy(true);
     setError(null);
     try {
-      const { url } = await ws<{ url: string }>("/billing/minutes", { body: { pack: pick } });
+      const { url } = await ws<{ url: string }>("/billing/minutes", { body: { pack: pick === "custom" ? custom?.id : pick } });
       window.location.assign(url);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Stripe couldn't be reached. Try again.");
       setBusy(false);
     }
   };
-  const chosen = packOf(pick)!;
+  const chosen = pick === "custom" ? custom : packOf(pick);
   return (
     <Sheet
       open={open}
@@ -92,8 +94,8 @@ function BuyMinutesSheet({ open, onClose }: { open: boolean; onClose: () => void
       footer={
         <div className="flex w-full flex-col gap-2">
           {error && <p className="text-sm text-rose-700 dark:text-rose-400">{error}</p>}
-          <button type="button" className="btn-primary w-full justify-center" disabled={busy} onClick={() => void buy()}>
-            {busy && <Loader2 size={14} className="animate-spin" />} Pay {dollars(chosen.price)} for {chosen.minutes} minutes
+          <button type="button" className="btn-primary w-full justify-center" disabled={busy || !chosen} onClick={() => void buy()}>
+            {busy && <Loader2 size={14} className="animate-spin" />} {chosen ? `Pay ${dollars(chosen.price)} for ${chosen.minutes.toLocaleString()} minutes` : "Enter an amount"}
           </button>
         </div>
       }
@@ -116,8 +118,39 @@ function BuyMinutesSheet({ open, onClose }: { open: boolean; onClose: () => void
             <span className="text-base font-semibold tabular-nums">{dollars(p.price)}</span>
           </button>
         ))}
+        <div className={clsx("flex w-full items-center gap-3 rounded-xl border p-4 transition-colors", pick === "custom" ? "border-accent bg-subtle" : "border-line")}>
+          <button type="button" role="radio" aria-checked={pick === "custom"} aria-label="Another amount" onClick={() => setPick("custom")} className={clsx("flex h-5 w-5 shrink-0 items-center justify-center rounded-full border", pick === "custom" ? "border-accent bg-accent text-white" : "border-line")}>
+            {pick === "custom" && <Check size={12} />}
+          </button>
+          <label className="min-w-0 flex-1" onClick={() => setPick("custom")}>
+            <span className="block text-base font-medium">Another amount</span>
+            <span className="block text-sm text-fg-3">
+              {custom ? `${custom.minutes.toLocaleString()} minutes · ${cents(packPerMinute(custom))} a minute` : `Whole dollars, ${dollars(CUSTOM_TOPUP_MIN)} to ${dollars(CUSTOM_TOPUP_MAX)}`}
+            </span>
+          </label>
+          <span className="flex items-center gap-1 text-base font-semibold">
+            US$
+            <input
+              type="number"
+              inputMode="numeric"
+              min={CUSTOM_TOPUP_MIN}
+              max={CUSTOM_TOPUP_MAX}
+              step={1}
+              value={amount}
+              placeholder="35"
+              aria-label="Amount in US dollars"
+              onFocus={() => setPick("custom")}
+              onChange={(e) => {
+                setPick("custom");
+                setAmount(e.target.value.replace(/[^0-9]/g, "").slice(0, 4));
+              }}
+              className="field w-24 text-right tabular-nums"
+            />
+          </span>
+        </div>
       </div>
-      <p className="mt-4 text-sm text-fg-3">Prices are in US dollars. Stripe shows and charges it in your own currency at today&apos;s rate. Minutes don&apos;t expire and are used once your plan&apos;s monthly minutes are gone.</p>
+      <p className="mt-4 text-sm text-fg-3">Have a promotion code? Add it on the payment page.</p>
+      <p className="mt-2 text-sm text-fg-3">Prices are in US dollars. Stripe shows and charges it in your own currency at today&apos;s rate. Minutes don&apos;t expire and are used once your plan&apos;s monthly minutes are gone.</p>
     </Sheet>
   );
 }

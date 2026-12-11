@@ -51,6 +51,25 @@ export const MINUTE_PACKS = [
 ] as const;
 export type PackId = (typeof MINUTE_PACKS)[number]["id"];
 export const packOf = (id: string | null | undefined) => MINUTE_PACKS.find((p) => p.id === id) ?? null;
+/**
+ * Another amount (owner 2026-12-11: "I can't specify a custom amount"): whole US dollars from MIN to MAX, at the rate
+ * of the biggest pack it reaches (under the smallest pack: the smallest pack's rate), minutes rounded down.
+ * Its id is "c<dollars>", so a payment carries the amount it was bought at and is credited from that alone.
+ */
+export const CUSTOM_TOPUP_MIN = 10;
+export const CUSTOM_TOPUP_MAX = 1000;
+export function customTopup(dollars: number): { id: string; price: number; minutes: number } | null {
+  if (!Number.isInteger(dollars) || dollars < CUSTOM_TOPUP_MIN || dollars > CUSTOM_TOPUP_MAX) return null;
+  const base = [...MINUTE_PACKS].reverse().find((p) => p.price <= dollars) ?? MINUTE_PACKS[0];
+  return { id: `c${dollars}`, price: dollars, minutes: Math.floor((dollars * base.minutes) / base.price) };
+}
+/** A pack or another amount, from its id ("p50", "c35"). Auto top-up uses packs only (packOf). */
+export function topupOf(id: string | null | undefined): { id: string; price: number; minutes: number } | null {
+  const pack = packOf(id);
+  if (pack) return pack;
+  const m = /^c(\d{1,5})$/.exec(id ?? "");
+  return m ? customTopup(Number(m[1])) : null;
+}
 /** "$0.14" a minute, for the pack picker. */
 export const packPerMinute = (p: { price: number; minutes: number }) => Math.round((p.price / p.minutes) * 1000) / 1000;
 

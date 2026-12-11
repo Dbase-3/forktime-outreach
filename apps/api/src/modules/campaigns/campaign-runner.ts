@@ -23,7 +23,7 @@
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { dataSchema } from "@outreach/core/agent-data";
-import { agentProblem, dueDate } from "@outreach/core/campaign";
+import { NEVER_ANSWERED, agentProblem, dueDate } from "@outreach/core/campaign";
 import { CRMS } from "@outreach/core/calendar";
 import { afterAttempt, contactZone, localTime, nextCallTime, reached, scheduleRound, startInstant, zoneOfNumber, zonedInstant } from "@outreach/core/dialing";
 import { countryOfZone, dncSet } from "@outreach/core/phone";
@@ -44,6 +44,7 @@ import { SharedLine } from "../numbers/shared-line.service";
 import { NumberBuying } from "../numbers/number-buying.service";
 import { VoiceService } from "../voice/voice.service";
 import { WebhookSender } from "../notifications/webhook-sender";
+import { FollowUpTexts } from "./follow-up-texts";
 
 /** Places a campaign call's phone call. LiveKit in real life; tests swap in a fake. */
 export interface Dialer {
@@ -100,6 +101,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     private readonly changes: ContactChanges,
     private readonly live: LiveEvents,
     private readonly webhooks: WebhookSender,
+    private readonly followUpTexts: FollowUpTexts,
     @InjectModel("ContactChange") private readonly changeLog: M<"ContactChange">,
     @Inject(ENV) private readonly env: Env,
   ) {}
@@ -187,6 +189,8 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
         this.lastOrderCheck = now.getTime();
         await this.buying.checkPendingOrders(now).catch((err) => this.log.warn(`checking pending orders: ${err instanceof Error ? err.message : err}`));
       }
+      // Follow-up texts that are due (inside their campaign's hours), whatever the campaign's calls are doing.
+      await this.followUpTexts.sendDue(now).catch((err) => this.log.warn(`follow-up texts: ${err instanceof Error ? err.message : err}`));
       // Least recently dialled first: the shared line limit (PHONE_CALLS_MAX) is taken in turns, so the campaigns
       // that come first in the database don't take every free slot every tick (review 2026-12-02).
       const running = await this.campaigns.find({ status: "running", deletedAt: null }).sort({ lastDialAt: 1, _id: 1 }).lean();
@@ -478,34 +482,38 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     const cfg = campaignOut(c);
     const answered = reached(call.endReason);
 
+    const next = afterAttempt({ endReason: call.endReason ?? "failed", outcome: call.outcome ?? "", attempt: call.attempt ?? 1, attempts: cfg.attempts, retryHours: cfg.retryHours, now });
+    // Never reached: every try is used and none was answered. Follow-ups set for NEVER_ANSWERED go now.
+    const lastTry = !answered && next.state === "done";
+
     // Call-backs and follow-ups are booked BEFORE this try is marked done (review 2026-12-02): a "call everyone
     // once" campaign checks for anyone left to call, and in between it could finish without them.
     const callBack = answered && Boolean(call.contactId) && call.outcome === "call_back_later";
-    if (answered && call.contactId) {
+    if (callBack) {
       // They asked to be called back (owner 2026-12-01): one call at the time they asked for, past the campaign's
       // own hours and the weekly limit. No time given: the campaign's
       // retry gap, inside its hours. It replaces any follow-up set for "call back later".
-      if (callBack) {
-        const at = call.callBackAt ?? new Date(now.getTime() + cfg.retryHours * 3_600_000);
-        await this.enrollments.updateOne(
-          { campaignId: c._id, contactId: call.contactId, round: `callback:${String(call._id)}` },
-          { $setOnInsert: { workspaceId: c.workspaceId, source: "call_back", waitReason: "call_back", state: "waiting", attempt: 0, nextAttemptAt: at, callNow: Boolean(call.callBackAt), agentId: null } },
-          { upsert: true },
-        );
-      }
-
-      // Follow-up calls for this outcome (texts can't be sent yet; a campaign with one can't start).
+      const at = call.callBackAt ?? new Date(now.getTime() + cfg.retryHours * 3_600_000);
+      await this.enrollments.updateOne(
+        { campaignId: c._id, contactId: call.contactId, round: `callback:${String(call._id)}` },
+        { $setOnInsert: { workspaceId: c.workspaceId, source: "call_back", waitReason: "call_back", state: "waiting", attempt: 0, nextAttemptAt: at, callNow: Boolean(call.callBackAt), agentId: null } },
+        { upsert: true },
+      );
+    }
+    if (call.contactId && !callBack && (answered || lastTry)) {
+      // Follow-up calls for this outcome (or for never picking up).
       for (const f of cfg.followUps) {
-        if (f.action !== "call" || f.outcome !== call.outcome || callBack) continue;
+        if (f.action !== "call" || f.outcome !== (answered ? call.outcome : NEVER_ANSWERED)) continue;
         await this.enrollments.updateOne(
           { campaignId: c._id, contactId: call.contactId, round: `after:${String(call._id)}:${f.id}` },
           { $setOnInsert: { workspaceId: c.workspaceId, source: "follow_up", waitReason: f.afterDays ? "follow_up" : "", state: "waiting", attempt: 0, nextAttemptAt: new Date(now.getTime() + f.afterDays * DAY), agentId: f.agentId && f.agentId !== cfg.agentId && Types.ObjectId.isValid(f.agentId) ? new Types.ObjectId(f.agentId) : null } },
           { upsert: true },
         );
       }
+      // Follow-up texts, sent by the tick once due (follow-up-texts.ts).
+      await this.followUpTexts.book(c, cfg, call, { answered, lastTry, now });
     }
 
-    const next = afterAttempt({ endReason: call.endReason ?? "failed", outcome: call.outcome ?? "", attempt: call.attempt ?? 1, attempts: cfg.attempts, retryHours: cfg.retryHours, now });
     await this.enrollments.updateOne(
       { _id: call.enrollmentId, attempt: call.attempt, state: { $in: ["dialling", "calling"] } },
       next.state === "waiting" ? { $set: { state: "waiting", nextAttemptAt: next.nextAttemptAt, lastCallId: call._id, lockedUntil: null, waitReason: "retry" } } : { $set: { state: "done", result: next.result, lastCallId: call._id, lockedUntil: null } },

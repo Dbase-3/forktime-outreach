@@ -3,6 +3,7 @@
 // follow-ups and write-backs are added only when wanted. Pure.
 
 import { canCall } from "./numbers";
+import { TEXT_MAX_CHARS } from "./caller-messages";
 import { daysLabel, fieldLabel } from "./automation";
 import { describe as describeRule, groupHolds } from "./conditions";
 import { dataSchema } from "./agent-data";
@@ -12,6 +13,21 @@ import { countryOfZone, dncSet, toE164 } from "./phone";
 import type { Campaign, Contact, FieldDef, Flow, PhoneNumber, Trigger, WorkspaceSettings } from "./types";
 
 const DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * A follow-up's outcome for people the campaign never reached: every try ended unanswered, busy, failed or on
+ * voicemail (owner 2026-12-12: "text the ones who never picked up"). Not an agent outcome: any agent can use it.
+ */
+export const NEVER_ANSWERED = "never_answered";
+/** Room kept at the end of a follow-up text for "Opt out: app.minti.ai/o/<code>" (added when it's sent). */
+export const OPT_OUT_ROOM = 40;
+/** The longest follow-up text an owner can write: three text parts less the opt-out line. */
+export const FOLLOW_UP_TEXT_MAX = TEXT_MAX_CHARS - OPT_OUT_ROOM;
+
+/** "If it ends …" / "If they never pick up" in plain words. */
+export function followUpWhen(outcome: string): string {
+  return outcome === NEVER_ANSWERED ? "If they never pick up" : `If it ends ${outcome.replace(/_/g, " ")}`;
+}
 
 export function defaultCampaign(agentId: string, now = new Date()): Campaign {
   return {
@@ -112,7 +128,7 @@ export function campaignSummary(c: Campaign, flows: Pick<Flow, "id" | "name">[],
   ];
   for (const f of c.followUps) {
     const what = f.action === "call" ? `call again${f.agentId && f.agentId !== c.agentId ? ` with ${flows.find((x) => x.id === f.agentId)?.name ?? "another agent"}` : ""}` : "send a text";
-    lines.push(`If it ends ${f.outcome.replace(/_/g, " ")}, ${what} ${f.afterDays === 0 ? "straight away" : `after ${daysLabel(f.afterDays)}`}.`);
+    lines.push(`${followUpWhen(f.outcome)}, ${what} ${f.afterDays === 0 ? "straight away" : `after ${daysLabel(f.afterDays)}`}.`);
   }
   if (c.writeBacks.length) lines.push(`Saves ${c.writeBacks.length} ${c.writeBacks.length === 1 ? "answer" : "answers"} to the contact.`);
   return lines;
@@ -196,8 +212,9 @@ export function campaignIssues(c: Campaign, ctx: CampaignContext): string[] {
   // Follow-ups and write-backs must still fit the agent (bug B22).
   const outcomes = agent ? outcomesOf(agent) : [];
   for (const f of c.followUps) {
-    if (agent && !outcomes.includes(f.outcome)) issues.push(`A follow-up waits for "${f.outcome || "…"}", but ${agent.name} never ends that way.`);
-    if (f.action === "text") issues.push("Texts can't be sent yet. Change the follow-up to a call, or remove it.");
+    if (agent && f.outcome !== NEVER_ANSWERED && !outcomes.includes(f.outcome)) issues.push(`A follow-up waits for "${f.outcome || "…"}", but ${agent.name} never ends that way.`);
+    if (f.action === "text" && !f.text?.trim()) issues.push("A follow-up text is empty. Write what it says, or remove it.");
+    if (f.action === "text" && (f.text ?? "").length > FOLLOW_UP_TEXT_MAX) issues.push(`A follow-up text is too long: ${FOLLOW_UP_TEXT_MAX} characters at most (the rest is kept for the opt-out link).`);
     if (f.action === "call" && f.agentId && f.agentId !== c.agentId) {
       const problem = agentProblem(ctx.flows.find((x) => x.id === f.agentId), ctx.defs, "The follow-up agent", ctx.numbers);
       if (problem) issues.push(problem);

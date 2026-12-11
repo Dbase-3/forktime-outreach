@@ -8,6 +8,7 @@ import { CallerMessages } from "./caller-messages.service";
 import { BillingModule } from "../billing/billing.module";
 import { MinutesAlerts } from "../billing/minutes-alerts";
 import { CallBackNotice } from "./call-back-notice";
+import { SmsModule } from "../sms/sms.module";
 
-@Module({ imports: [IntegrationsModule, NumbersModule, BillingModule], controllers: [TestCallsController, RuntimeController, InboundController], providers: [VoiceService, CallerMessages, LiveKitService, RuntimeGuard, MinutesAlerts, CallBackNotice], exports: [VoiceService, MinutesAlerts, CallBackNotice] })
+@Module({ imports: [IntegrationsModule, NumbersModule, BillingModule, SmsModule], controllers: [TestCallsController, RuntimeController, InboundController], providers: [VoiceService, CallerMessages, LiveKitService, RuntimeGuard, MinutesAlerts, CallBackNotice], exports: [VoiceService, MinutesAlerts, CallBackNotice] })
 export class VoiceModule {}

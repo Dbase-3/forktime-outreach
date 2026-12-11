@@ -13,6 +13,8 @@ import { CampaignRunner } from "../src/modules/campaigns/campaign-runner";
 import { WebhookSender, webhookSignature } from "../src/modules/notifications/webhook-sender";
 import { CampaignTriggers } from "../src/modules/campaigns/campaign-triggers";
 import { VoiceService } from "../src/modules/voice/voice.service";
+import { SmsSender } from "../src/modules/sms/sms-sender";
+import { NEVER_ANSWERED } from "@outreach/core/campaign";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import request from "supertest";
@@ -37,6 +39,10 @@ beforeAll(async () => {
   process.env.MINTI_LINE = LINE;
   process.env.MINTI_OUTBOUND_TRUNK = "ST_test";
   process.env.PHONE_CALLS_MAX = "10";
+  // Australian mobiles can be texted (Mobile Message, faked below); Telnyx isn't set up, so nothing else can.
+  process.env.MOBILE_MESSAGE_API_USERNAME = "mm-user";
+  process.env.MOBILE_MESSAGE_API_PASSWORD = "mm-pass";
+  process.env.MINTI_SMS_SENDER_AU = "Minti";
   ({ app, stop } = await startApp());
   runner = app.get(CampaignRunner);
   voice = app.get(VoiceService);
@@ -44,7 +50,7 @@ beforeAll(async () => {
   [calls, enrollments, contacts, agents, campaigns, workspaces] = ["Call", "Enrollment", "Contact", "Agent", "Campaign", "Workspace"].map(m);
 });
 afterAll(async () => {
-  for (const k of ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "MINTI_LINE", "MINTI_OUTBOUND_TRUNK", "PHONE_CALLS_MAX"]) delete process.env[k];
+  for (const k of ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "MINTI_LINE", "MINTI_OUTBOUND_TRUNK", "PHONE_CALLS_MAX", "MOBILE_MESSAGE_API_USERNAME", "MOBILE_MESSAGE_API_PASSWORD", "MINTI_SMS_SENDER_AU"]) delete process.env[k];
   await stop();
 });
 
@@ -60,7 +66,9 @@ async function setup(email: string) {
   await workspaces.updateOne({ _id: new Types.ObjectId(w.id) }, { $set: { "settings.callingDays": [0, 1, 2, 3, 4, 5, 6], "settings.callingStart": 8, "settings.callingEnd": 21 } });
   const campaign = async (patch: Record<string, unknown>) => {
     const created = (await w.agent.post(`${w.ws}/campaigns`).send({ agentId: flow.id, name: "Test" }).expect(201)).body;
-    const saved = (await w.agent.patch(`${w.ws}/campaigns/${created.id}`).send({ version: created.version, ...patch }).expect(200)).body;
+    const res = await w.agent.patch(`${w.ws}/campaigns/${created.id}`).send({ version: created.version, ...patch });
+    if (res.status !== 200) throw new Error(`save refused: ${JSON.stringify(res.body).slice(0, 400)}`);
+    const saved = res.body;
     return saved as { id: string; version: number };
   };
   const start = async (c: { id: string; version: number }) => {
@@ -262,6 +270,63 @@ describe("the runner's rules", () => {
     const progress = (await w.agent.get(`${w.ws}/campaigns/${c.id}/progress`).expect(200)).body;
     expect(progress).toMatchObject({ people: 3, waiting: 1, done: 1, skipped: 1, called: 2, answered: 1 });
     expect(progress.results).toEqual(expect.arrayContaining([{ result: outcome, n: 1 }, { result: "do_not_call", n: 1 }]));
+  });
+
+  it("texts by outcome and to people never reached, inside the hours, with an opt-out link that works (owner 2026-12-12)", async () => {
+    const { w, flow, campaign, start, people } = await setup("texts@example.com");
+    const [a, b, us] = await people("T", ["+61412000201", "+61412000202", "+12125550203"]);
+    const outcome = outcomesOf(flow)[0];
+    const c = await campaign({
+      audience: { list: "T", filter: { match: "all", rules: [] } }, anyTime: true, days: [], attempts: 1, concurrent: 3, writeBacks: [],
+      followUps: [
+        { id: "fu_thanks", outcome, action: "text", afterDays: 0, text: "Thanks {first_name|there}, here's the link: https://example.com/book" },
+        { id: "fu_missed", outcome: NEVER_ANSWERED, action: "text", afterDays: 1, text: "Sorry we missed you, {first_name|there}. Reply here or book at https://example.com/book" },
+      ],
+    });
+    await start(c);
+    const sms = app.get(SmsSender);
+    const real = { ...sms.transport };
+    const sent: { to: string; text: string; sender: string }[] = [];
+    sms.transport.mobileMessage = async (o) => (sent.push(o), `mm_${sent.length}`);
+
+    let now = new Date("2037-12-08T01:00:00Z");
+    runner.now = () => now;
+    runner.dialer = { place: async () => undefined };
+    await runner.tick(now);
+    const callOf = async (id: unknown) => (await calls.findOne({ contactId: id }).lean())!;
+    await ended((await callOf(a._id))._id, "caller_hung_up", outcome);
+    await ended((await callOf(b._id))._id, "no_answer");
+    await ended((await callOf(us._id))._id, "no_answer");
+
+    // The answered one is texted at the next tick; the two never reached wait a day.
+    await runner.tick(now);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ to: "+61412000201", sender: "Minti" });
+    // Starts with the business's name (the sender must be identifiable), ends with the opt-out link.
+    expect(sent[0].text).toMatch(/^.+: Thanks T, here's the link: https:\/\/example\.com\/book\nOpt out: \S+\/o\/[\w-]+$/);
+    expect((await callOf(a._id)).transcript).toEqual(expect.arrayContaining([expect.objectContaining({ who: "action", text: "Campaign: sent the follow-up text to +61412000201" })]));
+
+    now = new Date(now.getTime() + 86_400_000);
+    await runner.tick(now);
+    expect(sent.map((x) => x.to)).toEqual(["+61412000201", "+61412000202"]);
+    expect(sent[1].text).toMatch(/Sorry we missed you, T\./);
+    // A US number: no Telnyx here, so it isn't sent, and the call says why.
+    expect((await callOf(us._id)).transcript).toEqual(expect.arrayContaining([expect.objectContaining({ text: "Campaign: follow-up text not sent (texts aren't set up yet)" })]));
+    await runner.tick(now);
+    expect(sent).toHaveLength(2); // each once
+
+    // The opt-out link: shows whose list it is, one tap puts the number on the do-not-call list, on record.
+    const code = sent[0].text.split("/o/")[1];
+    const page = (await request(app.getHttpServer()).get(`/opt-out/${code}`).expect(200)).body;
+    expect(page).toMatchObject({ done: false, number: "•••• 201" });
+    await request(app.getHttpServer()).post(`/opt-out/${code}`).expect(200);
+    expect(((await workspaces.findById(w.id).lean()) as unknown as { settings: { doNotCall: string[] } }).settings.doNotCall).toContain("+61412000201");
+    expect(await app.get(getModelToken("OptOut")).findOne({ e164: "+61412000201", source: "text" })).toBeTruthy();
+    expect((await request(app.getHttpServer()).get(`/opt-out/${code}`).expect(200)).body).toMatchObject({ done: true });
+    await request(app.getHttpServer()).get("/opt-out/nope!").expect(404);
+    // From now on no marketing text reaches them.
+    expect(await sms.send({ ws: new Types.ObjectId(w.id), agentId: null, to: "+61412000201", text: "Hi", zone: "UTC", marketing: true })).toEqual({ ok: false, why: "opted_out" });
+    Object.assign(sms.transport, real);
   });
 
   it("keeps calling: each new person in the audience is called once", async () => {

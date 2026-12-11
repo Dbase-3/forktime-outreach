@@ -20,7 +20,7 @@ import { dataSchema } from "@outreach/core/agent-data";
 import { daysLabel } from "@outreach/core/automation";
 import { callBlock, goLiveBlock, onFreePlan, stageOf } from "@outreach/core/billing";
 import { openUpgrade } from "@/lib/upgrade";
-import { campaignSummary, daysWords } from "@outreach/core/campaign";
+import { FOLLOW_UP_TEXT_MAX, NEVER_ANSWERED, campaignSummary, daysWords } from "@outreach/core/campaign";
 import { ApiError, ws } from "@/lib/api";
 import { addField, deleteCampaign, pauseCampaign, startCampaign } from "@/lib/actions";
 import { useCampaignCheck } from "./use-check";
@@ -388,6 +388,19 @@ function WhenSection({ c, app, edit, zones }: { c: Campaign; app: AppState; edit
 
 const AFTER_DAYS = [0, 1, 2, 7, 14, 30, 90, 180];
 
+/** A follow-up text: what it says, how long it is, and what's added when it's sent. */
+function FollowUpTextBox({ value, onChange }: { value: string; onChange: (text: string) => void }) {
+  const over = value.length > FOLLOW_UP_TEXT_MAX;
+  return (
+    <div className="w-full">
+      <textarea className="field min-h-[4.5rem] w-full py-2" value={value} onChange={(e) => onChange(e.target.value)} placeholder="Hi {first_name|there}, thanks for your time today. Book a time here: …" aria-label="Text" rows={2} />
+      <p className={clsx("mt-1 text-xs", over ? "text-rose-700 dark:text-rose-300" : "text-fg-3")}>
+        {value.length} / {FOLLOW_UP_TEXT_MAX} · Starts with your business name if the text doesn&apos;t say it, and ends with an opt-out link. Sent inside the campaign&apos;s calling hours.
+      </p>
+    </div>
+  );
+}
+
 function FollowUpSection({ c, app, edit }: { c: Campaign; app: AppState; edit: Edit }) {
   const agent = app.flows.find((f) => f.id === c.agentId);
   const outcomes = agent ? outcomesOf(agent) : [];
@@ -398,24 +411,25 @@ function FollowUpSection({ c, app, edit }: { c: Campaign; app: AppState; edit: E
       <div className="space-y-2">
         {c.followUps.map((f) => (
           <div key={f.id} className="flex flex-wrap items-center gap-2 rounded-lg bg-subtle p-2.5 text-sm">
-            <span className="text-fg-3">If it ends</span>
+            <span className="text-fg-3">If</span>
             <select className="field h-8 w-auto py-0" value={f.outcome} onChange={(e) => set(f.id, { outcome: e.target.value })} aria-label="Outcome">
-              {!outcomes.includes(f.outcome) && <option value={f.outcome}>{humanize(f.outcome || "…")} (not in this agent)</option>}
-              {outcomes.map((o) => <option key={o} value={o}>{humanize(o)}</option>)}
+              {f.outcome !== NEVER_ANSWERED && !outcomes.includes(f.outcome) && <option value={f.outcome}>it ends {humanize(f.outcome || "…")} (not in this agent)</option>}
+              {outcomes.map((o) => <option key={o} value={o}>it ends {humanize(o)}</option>)}
+              <option value={NEVER_ANSWERED}>they never pick up</option>
             </select>
             <select className="field h-8 w-auto py-0" value={f.action} onChange={(e) => set(f.id, { action: e.target.value as FollowUp["action"] })} aria-label="Then">
               <option value="call">call again</option>
-              <option value="text" disabled={f.action !== "text"}>send a text (coming soon)</option>
+              <option value="text">send a text</option>
             </select>
             <select className="field h-8 w-auto py-0" value={f.afterDays} onChange={(e) => set(f.id, { afterDays: Number(e.target.value) })} aria-label="When">{AFTER_DAYS.map((d) => <option key={d} value={d}>{d === 0 ? "straight away" : `after ${daysLabel(d)}`}</option>)}</select>
             {f.action === "call" && (
               <select className="field h-8 w-auto py-0" value={f.agentId ?? c.agentId} onChange={(e) => set(f.id, { agentId: e.target.value })} aria-label="With agent">{app.flows.map((a) => <option key={a.id} value={a.id}>with {a.name}</option>)}</select>
             )}
-            {f.action === "text" && <input className="field h-8 min-w-48 flex-1 py-0" value={f.text ?? ""} onChange={(e) => set(f.id, { text: e.target.value })} placeholder="The text, e.g. Here's the booking link…" aria-label="Text" />}
             <button type="button" className="btn-icon ml-auto h-8 w-8" onClick={() => edit((x) => ({ ...x, followUps: x.followUps.filter((y) => y.id !== f.id) }))} aria-label="Remove follow-up"><X size={14} /></button>
+            {f.action === "text" && <FollowUpTextBox value={f.text ?? ""} onChange={(text) => set(f.id, { text })} />}
           </div>
         ))}
-        {c.followUps.length === 0 && <p className="text-sm text-fg-3">Call again later or send a text, depending on how a call ends.</p>}
+        {c.followUps.length === 0 && <p className="text-sm text-fg-3">Call again later or send a text, depending on how a call ends, or when someone never picks up.</p>}
         <AddButton label="Add a follow-up" onClick={add} />
       </div>
     </Section>

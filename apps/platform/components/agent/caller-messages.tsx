@@ -7,7 +7,7 @@
 
 import clsx from "clsx";
 import { Mail, MessageSquare, Plus, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { TEXT_MAX_CHARS, textParts } from "@outreach/core/caller-messages";
 import { allSteps, newId } from "@outreach/core/flow-tree";
 import { humanize } from "@outreach/core/format";
@@ -18,14 +18,15 @@ import { withFacts } from "../flow/step-sheet";
 import { Field, Sheet } from "../ui";
 import { VarText } from "../var-text";
 
-let readyOnce: Promise<{ texts: boolean; emails: boolean }> | null = null;
+type Ready = Awaited<ReturnType<typeof callerMessagesReady>>;
+let readyOnce: Promise<Ready> | null = null;
 
 export function CallerMessagesSection({ flow, app, onEdit }: { flow: Flow; app: AppState; onEdit: (fn: (f: Flow) => Flow) => void }) {
   const [editing, setEditing] = useState<CallerMessage | "text" | "email" | null>(null);
-  const [ready, setReady] = useState<{ texts: boolean; emails: boolean } | null>(null);
+  const [ready, setReady] = useState<Ready | null>(null);
   useEffect(() => {
     let live = true;
-    readyOnce ??= callerMessagesReady().catch(() => ((readyOnce = null), { texts: false, emails: false }));
+    readyOnce ??= callerMessagesReady().catch(() => ((readyOnce = null), { texts: false, textsAustralia: false, emails: false }));
     void readyOnce.then((r) => live && setReady(r));
     return () => {
       live = false;
@@ -33,7 +34,7 @@ export function CallerMessagesSection({ flow, app, onEdit }: { flow: Flow; app: 
   }, []);
   const list = flow.messages ?? [];
   const usedBy = (id: string) => JSON.stringify(flow.steps).includes(`"messageId":"${id}"`);
-  // Texts come from the agent's own number (not the shared demo line).
+  // Texts to Australian mobiles go from Minti's own sender; anywhere else from the agent's own number (not the shared demo line).
   const own = app.numbers.find((n) => n.id === flow.numberId && !n.shared && n.real);
   const save = (m: CallerMessage) => {
     onEdit((f) => {
@@ -52,8 +53,9 @@ export function CallerMessagesSection({ flow, app, onEdit }: { flow: Flow; app: 
     <section>
       <h3 className="eyebrow mb-1">Texts and emails</h3>
       <p className="mb-3 text-sm text-fg-3">What the agent can send the person it&apos;s talking to: directions, a price list, a link. It sends one when the call matches, or when they ask.</p>
-      {hasTexts && ready && !ready.texts && <p className="mb-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">Texts aren&apos;t switched on for your account yet, so the agent will say it can&apos;t text. Emails work.</p>}
-      {hasTexts && (!ready || ready.texts) && !own && <p className="mb-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">Texts go from the agent&apos;s own phone number. Give it one of yours (Config → Number) so it can text.</p>}
+      {hasTexts && ready && !ready.texts && !ready.textsAustralia && <Note>Texts aren&apos;t switched on for your account yet, so the agent will say it can&apos;t text. Emails work.</Note>}
+      {hasTexts && ready && !ready.texts && ready.textsAustralia && <Note>For now the agent can text Australian mobiles only. Callers on other numbers are told it can&apos;t text. Emails work everywhere.</Note>}
+      {hasTexts && ready?.texts && !own && <Note>{ready.textsAustralia ? "Australian mobiles get texts now. To text other numbers, give the agent a phone number of its own (Config → Number)." : "Texts go from the agent\u2019s own phone number. Give it one of yours (Config → Number) so it can text."}</Note>}
       {list.length > 0 && (
         <ul className="mb-2 divide-y divide-line rounded-xl border border-line">
           {list.map((m) => {
@@ -66,7 +68,7 @@ export function CallerMessagesSection({ flow, app, onEdit }: { flow: Flow; app: 
                 <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setEditing(m)}>
                   <span className="block truncate text-sm font-medium">{m.name || "Unnamed"}</span>
                   <span className="block truncate text-xs text-fg-3">
-                    {m.channel === "email" ? "Email" : "Text"} · {m.when || "No “when” yet"}
+                    {m.channel === "email" ? "Email" : "Text"} · {m.afterBooking ? "After every booking" : m.when || "No “when” yet"}
                   </span>
                 </button>
                 <button type="button" className="btn-icon h-7 w-7 hover:text-rose-600" aria-label={`Remove ${m.name}`} onClick={() => remove(m)}>
@@ -99,16 +101,18 @@ function MessageSheet({ message, flow, app, onClose, onSave }: { message: Caller
   const [subject, setSubject] = useState(start?.subject ?? "");
   const [body, setBody] = useState(start?.body ?? "");
   const [replyTo, setReplyTo] = useState(start?.replyTo ?? "");
+  const [afterBooking, setAfterBooking] = useState(Boolean(start?.afterBooking));
+  const books = allSteps(flow.steps).some((s) => s.kind === "action" && s.action === "book");
   // What a message can use: the contact's fields, the workflow's answers (booked_time included), the business facts.
   const groups = useMemo(() => {
     const answers = allSteps(flow.steps).flatMap((s) => (s.kind === "ask" && s.field ? [{ key: s.field, label: humanize(s.field) }] : []));
-    const booked = allSteps(flow.steps).some((s) => s.kind === "action" && s.action === "book") ? [{ key: "booked_time", label: "Booked time" }] : [];
+    const booked = books ? [{ key: "booked_time", label: "Booked time" }] : [];
     return withFacts(variableGroups(app.fieldDefs, [...answers, ...booked]), flow.facts);
-  }, [flow.steps, flow.facts, app.fieldDefs]);
+  }, [flow.steps, flow.facts, app.fieldDefs, books]);
   const email = channel === "email";
   const tooLong = !email && body.length > TEXT_MAX_CHARS;
   const replyBad = replyTo.trim() !== "" && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(replyTo.trim());
-  const ok = name.trim() && when.trim() && body.trim() && (!email || subject.trim()) && !tooLong && !replyBad;
+  const ok = name.trim() && (afterBooking || when.trim()) && body.trim() && (!email || subject.trim()) && !tooLong && !replyBad;
   const parts = textParts(body);
 
   return (
@@ -127,6 +131,7 @@ function MessageSheet({ message, flow, app, onClose, onSave }: { message: Caller
               name: name.trim(),
               channel,
               when: when.trim(),
+              ...(afterBooking ? { afterBooking: true } : {}),
               ...(email ? { subject: subject.trim(), ...(replyTo.trim() ? { replyTo: replyTo.trim() } : {}) } : {}),
               body: body.trim(),
             })
@@ -140,9 +145,20 @@ function MessageSheet({ message, flow, app, onClose, onSave }: { message: Caller
         <Field label="Name" hint="How you and the agent know it: “I'll text you the directions.”">
           <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder={email ? "Price list" : "Directions"} autoFocus />
         </Field>
-        <Field label="When should it go?" hint="The agent sends it when the call matches this, or when they ask for it.">
-          <textarea className="field min-h-20" value={when} onChange={(e) => setWhen(e.target.value)} placeholder={email ? "They ask what it costs." : "They ask where we are or how to get here."} />
-        </Field>
+        {(books || afterBooking) && (
+          <label className="flex items-start gap-3 rounded-lg bg-subtle p-3 text-sm">
+            <input type="checkbox" className="mt-0.5 accent-[rgb(var(--fg))]" checked={afterBooking} onChange={(e) => setAfterBooking(e.target.checked)} />
+            <span>
+              <span className="block font-medium">Send after every booking</span>
+              <span className="block text-fg-3">Goes by itself the moment a time is booked on the call, with the booked time. {email ? "Only when the agent already has their email address." : ""}</span>
+            </span>
+          </label>
+        )}
+        {!afterBooking && (
+          <Field label="When should it go?" hint="The agent sends it when the call matches this, or when they ask for it.">
+            <textarea className="field min-h-20" value={when} onChange={(e) => setWhen(e.target.value)} placeholder={email ? "They ask what it costs." : "They ask where we are or how to get here."} />
+          </Field>
+        )}
         {email && (
           <Field label="Subject">
             <input className="field" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Our prices" />
@@ -166,4 +182,8 @@ function MessageSheet({ message, flow, app, onClose, onSave }: { message: Caller
       </div>
     </Sheet>
   );
+}
+
+function Note({ children }: { children: ReactNode }) {
+  return <p className="mb-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">{children}</p>;
 }

@@ -82,12 +82,13 @@ describe("summary and checks", () => {
     expect(campaignIssues(campaign({ voicemail: "leave_message" }), ctx())).toEqual([]); // no text: the agent says its own
   });
 
-  it("needs a number that can really call, and no text follow-ups yet", () => {
+  it("needs a number that can really call; a text follow-up needs words (texts since 2026-12-12)", () => {
     const ctx = (over: Partial<Parameters<typeof campaignIssues>[1]> = {}) => ({ flows: [liveAgent()], defs: allDefs, audienceCount: 3, now, ...over });
     const numberId = liveAgent().numberId!;
     expect(campaignIssues(campaign(), ctx({ numbers: [{ id: numberId, shared: true }] }))).toEqual([]);
     expect(campaignIssues(campaign(), ctx({ numbers: [{ id: numberId }] }))[0]).toMatch(/sample number, which can't make calls/);
-    expect(campaignIssues(campaign({ followUps: [{ id: "f", outcome: liveAgentOutcome(), action: "text", afterDays: 1, text: "Hi" }] }), ctx())).toEqual(["Texts can't be sent yet. Change the follow-up to a call, or remove it."]);
+    expect(campaignIssues(campaign({ followUps: [{ id: "f", outcome: liveAgentOutcome(), action: "text", afterDays: 1, text: "Hi" }] }), ctx())).toEqual([]);
+    expect(campaignIssues(campaign({ followUps: [{ id: "f", outcome: liveAgentOutcome(), action: "text", afterDays: 1, text: "" }] }), ctx())).toEqual(["A follow-up text is empty. Write what it says, or remove it."]);
   });
 });
 
@@ -141,7 +142,7 @@ describe("start checks (audit)", () => {
       ctx(),
     );
     expect(issues.some((i) => /never ends that way/.test(i))).toBe(true);
-    expect(issues).toContain("Texts can't be sent yet. Change the follow-up to a call, or remove it.");
+    expect(issues).toContain("A follow-up text is empty. Write what it says, or remove it.");
     expect(issues.some((i) => /isn't collected/.test(i))).toBe(true);
     expect(issues).toContain("The webhook needs a full https:// address.");
   });

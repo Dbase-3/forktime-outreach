@@ -323,8 +323,9 @@ export async function setBookingHours(provider: string, hours: { minutes: number
 }
 
 /** What this server can send callers: texts need Minti's messaging set up, emails the mail service. */
-export function callerMessagesReady(): Promise<{ texts: boolean; emails: boolean }> {
-  return ws<{ texts: boolean; emails: boolean }>("/caller-messages");
+/** texts = any number (from the agent's own number); textsAustralia = Australian mobiles, no number needed. */
+export function callerMessagesReady(): Promise<{ texts: boolean; textsAustralia: boolean; emails: boolean }> {
+  return ws<{ texts: boolean; textsAustralia: boolean; emails: boolean }>("/caller-messages");
 }
 
 export async function disconnectIntegration(provider: string): Promise<void> {

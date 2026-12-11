@@ -17,6 +17,7 @@ import type { AgentDraft } from "@outreach/core/schemas";
 import { fill, fillKnown } from "@outreach/core/variables";
 import { Types } from "mongoose";
 import { z } from "zod";
+import { addToDoNotCall } from "../../common/opt-out";
 import { KnowledgeIndex } from "../../common/knowledge-index";
 import { LiveEvents } from "../../common/live-events";
 import { ApiError, conflict, notFound, unprocessable } from "../../common/errors";
@@ -505,13 +506,7 @@ export class VoiceService {
   private async optOut(call: { _id: Types.ObjectId; workspaceId: Types.ObjectId; direction?: string | null; fromNumber?: string | null; toNumber?: string | null; contactId?: Types.ObjectId | null }): Promise<string | null> {
     const e164 = theirNumber(call);
     if (!e164) return null;
-    // The version moves on too: a Settings tab opened before this call can't save over it (its save gets 409 stale
-    // and takes this copy). Without it, the next Settings save replaced the list and lost the opt-out (review 2026-12-02).
-    await this.workspaces.updateOne({ _id: call.workspaceId }, { $addToSet: { "settings.doNotCall": e164 }, $inc: { version: 1 } });
-    await this.optOuts.create({ workspaceId: call.workspaceId, e164, callId: call._id, source: "call" });
-    const people = await this.contacts.find({ workspaceId: call.workspaceId, phoneE164: e164 }, { _id: 1 }).lean();
-    const ids = [...new Set([...people.map((p) => String(p._id)), ...(call.contactId ? [String(call.contactId)] : [])])].map((x) => new Types.ObjectId(x));
-    if (ids.length) await this.enrollments.updateMany({ workspaceId: call.workspaceId, contactId: { $in: ids }, state: "waiting" }, { $set: { state: "skipped", result: "do_not_call" } });
+    await addToDoNotCall({ workspaces: this.workspaces, optOuts: this.optOuts, contacts: this.contacts, enrollments: this.enrollments }, { ws: call.workspaceId, e164, source: "call", callId: call._id, contactId: call.contactId });
     this.log.log(`call ${String(call._id)}: ${e164.slice(0, -4)}•••• asked not to be called again`);
     return e164;
   }

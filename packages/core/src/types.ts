@@ -155,6 +155,11 @@ export interface CallerMessage {
   body: string;
   /** Emails only: where their reply goes. Blank = the workspace's owner. */
   replyTo?: string;
+  /**
+   * Sent by itself the moment a booking on the call goes through (owner 2026-12-12), with {booked_time} filled in,
+   * not by the call model. At most one text and one email per agent.
+   */
+  afterBooking?: boolean;
 }
 
 /**

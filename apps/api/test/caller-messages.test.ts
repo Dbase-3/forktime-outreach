@@ -4,6 +4,7 @@ import { Types, type Model } from "mongoose";
 import request from "supertest";
 import { signRuntime } from "../src/common/runtime-signature";
 import { Mailer } from "../src/modules/auth/mailer";
+import { SmsSender } from "../src/modules/sms/sms-sender";
 import { CallerMessages } from "../src/modules/voice/caller-messages.service";
 import { startApp, withWorkspace } from "./helpers";
 
@@ -17,11 +18,17 @@ beforeAll(async () => {
   process.env.LIVEKIT_URL = "";
   process.env.MINTI_MESSAGING_PROFILE_ID = "mp_test";
   process.env.TELNYX_API_KEY = "test-key";
+  process.env.MOBILE_MESSAGE_API_USERNAME = "mm-user";
+  process.env.MOBILE_MESSAGE_API_PASSWORD = "mm-pass";
+  process.env.MINTI_SMS_SENDER_AU = "Minti";
   ({ app, stop } = await startApp());
 });
 afterAll(async () => {
   delete process.env.MINTI_MESSAGING_PROFILE_ID;
   delete process.env.TELNYX_API_KEY;
+  delete process.env.MOBILE_MESSAGE_API_USERNAME;
+  delete process.env.MOBILE_MESSAGE_API_PASSWORD;
+  delete process.env.MINTI_SMS_SENDER_AU;
   await stop();
 });
 
@@ -33,8 +40,8 @@ function signed(path: string, body: object) {
 const directions = { id: "m_dir", name: "Directions", channel: "text", when: "they ask where we are", body: "Hi {first_name|there}, {business} is at 12 King St. Your booking: {booked_time|not booked yet}." };
 const prices = { id: "m_prices", name: "Price list", channel: "email", when: "they ask for prices", subject: "Prices from {business}", body: "Hi {first_name|there},\n\nOur prices: https://example.com/prices" };
 
-/** A live test call we placed to +61 412 000 111, on an agent with the two messages and (unless `shared`) its own number. */
-async function messageCall(o: { ownNumber?: boolean } = {}) {
+/** A live test call we placed (to an Australian mobile unless `to`), on an agent with the two messages and (unless `ownNumber: false`) its own number. */
+async function messageCall(o: { ownNumber?: boolean; to?: string; extra?: object[] } = {}) {
   const { agent, ws, id } = await withWorkspace(app, `msg${Math.random()}@example.com`, { sample: true, name: "Northside Motors" });
   const flows = (await agent.get(`${ws}/agents`)).body as { id: string }[];
   const calls = app.get(getModelToken("Call")) as Model<Record<string, unknown>>;
@@ -47,43 +54,87 @@ async function messageCall(o: { ownNumber?: boolean } = {}) {
     const num = await numbers.create({ workspaceId: new Types.ObjectId(id), e164: from, display: "test", country: "CA", kind: "local", status: "active", provider: "telnyx" });
     await agents.updateOne({ _id: a._id }, { $set: { numberId: num._id } });
   }
-  const config = { ...(a.draft as object), messages: [directions, prices] };
-  const call = await calls.create({ workspaceId: new Types.ObjectId(id), agentId: a._id, direction: "outbound", toNumber: "+61412000111", startedAt: new Date(), live: true, test: true, config, saved: { name: "Sam Lee", booked_time: "Tuesday at 10 am" } });
+  const config = { ...(a.draft as object), messages: [directions, prices, ...(o.extra ?? [])] };
+  const call = await calls.create({ workspaceId: new Types.ObjectId(id), agentId: a._id, direction: "outbound", toNumber: o.to ?? "+61412000111", startedAt: new Date(), live: true, test: true, config, saved: { name: "Sam Lee", booked_time: "Tuesday at 10 am" } });
   return { callId: String(call._id), calls, ws, agent, from, wsId: id };
 }
 
+type Sent = { via: string } & Record<string, unknown>;
+/** Swap both providers for fakes; `fail` makes one throw. Returns what was sent and a restore. */
+function fakeProviders(fail: { mm?: string; telnyx?: string } = {}) {
+  const sms = app.get(SmsSender);
+  const real = { ...sms.transport };
+  const sent: Sent[] = [];
+  sms.transport.mobileMessage = async (o) => {
+    if (fail.mm) throw new Error(fail.mm);
+    sent.push({ via: "mm", ...o });
+    return "mm_1";
+  };
+  sms.transport.telnyx = async (o) => {
+    if (fail.telnyx) throw new Error(fail.telnyx);
+    sent.push({ via: "telnyx", ...o });
+    return "tx_1";
+  };
+  return { sent, restore: () => Object.assign(sms.transport, real) };
+}
+
 describe("texts to the caller", () => {
-  it("goes from the agent's own number to the number of this call, filled in, once", async () => {
-    const { callId, calls, from } = await messageCall();
-    const svc = app.get(CallerMessages);
-    const sent: unknown[] = [];
-    const real = svc.sendText;
-    svc.sendText = async (o) => (sent.push(o), "tx_1");
+  it("an Australian mobile goes through Mobile Message with Minti's sender, filled in, once", async () => {
+    const { callId, calls } = await messageCall();
+    const { sent, restore } = fakeProviders();
     const res = await signed(`/runtime/calls/${callId}/message`, { message: "m_dir", email: "" }).expect(200);
     expect(res.body).toMatchObject({ sent: true, line: 'Sent the text "Directions" to +61412000111' });
     expect(res.body.text).toMatch(/on its way/);
-    expect(sent).toEqual([expect.objectContaining({ from, to: "+61412000111", profileId: "mp_test", text: "Hi Sam, Northside Motors is at 12 King St. Your booking: Tuesday at 10 am." })]);
-    expect((await calls.findById(callId).lean())!.messages).toEqual([expect.objectContaining({ id: "m_dir", channel: "text", to: "+61412000111", ref: "tx_1" })]);
+    expect(sent).toEqual([{ via: "mm", to: "+61412000111", sender: "Minti", ref: callId, text: "Hi Sam, Northside Motors is at 12 King St. Your booking: Tuesday at 10 am." }]);
+    expect((await calls.findById(callId).lean())!.messages).toEqual([expect.objectContaining({ id: "m_dir", channel: "text", to: "+61412000111", ref: "mm_1" })]);
     // Each message once a call.
     const again = await signed(`/runtime/calls/${callId}/message`, { message: "m_dir", email: "" }).expect(200);
     expect(again.body).toMatchObject({ sent: false, line: null });
     expect(again.body.text).toMatch(/already sent/);
     expect(sent).toHaveLength(1);
-    svc.sendText = real;
+    restore();
   });
 
-  it("isn't sent without a number of the agent's own, or when the phone company refuses it", async () => {
-    const svc = app.get(CallerMessages);
-    const real = svc.sendText;
-    svc.sendText = async () => {
-      throw new Error("10DLC not registered");
-    };
-    const none = await messageCall({ ownNumber: false });
+  it("an Australian mobile still goes without a number of the agent's own", async () => {
+    const { callId } = await messageCall({ ownNumber: false });
+    const { sent, restore } = fakeProviders();
+    expect((await signed(`/runtime/calls/${callId}/message`, { message: "m_dir", email: "" }).expect(200)).body).toMatchObject({ sent: true });
+    expect(sent).toEqual([expect.objectContaining({ via: "mm" })]);
+    restore();
+  });
+
+  it("anywhere else goes through Telnyx from the agent's own number", async () => {
+    const { callId, from } = await messageCall({ to: "+14165550123" });
+    const { sent, restore } = fakeProviders();
+    expect((await signed(`/runtime/calls/${callId}/message`, { message: "m_dir", email: "" }).expect(200)).body).toMatchObject({ sent: true, line: 'Sent the text "Directions" to +14165550123' });
+    expect(sent).toEqual([expect.objectContaining({ via: "telnyx", from, to: "+14165550123", profileId: "mp_test" })]);
+    restore();
+  });
+
+  it("Telnyx takes over when Mobile Message fails", async () => {
+    const { callId, from } = await messageCall();
+    const { sent, restore } = fakeProviders({ mm: "Mobile Message 500" });
+    expect((await signed(`/runtime/calls/${callId}/message`, { message: "m_dir", email: "" }).expect(200)).body).toMatchObject({ sent: true });
+    expect(sent).toEqual([expect.objectContaining({ via: "telnyx", from, to: "+61412000111" })]);
+    restore();
+  });
+
+  it("isn't sent without a number of the agent's own (outside Australia), or when the phone company refuses it", async () => {
+    const { restore } = fakeProviders({ mm: "down", telnyx: "10DLC not registered" });
+    const none = await messageCall({ ownNumber: false, to: "+14165550123" });
     expect((await signed(`/runtime/calls/${none.callId}/message`, { message: "m_dir", email: "" }).expect(200)).body).toMatchObject({ sent: false, line: 'Not sent: the text "Directions" (the agent has no number of its own)' });
     const refused = await messageCall();
     const res = await signed(`/runtime/calls/${refused.callId}/message`, { message: "m_dir", email: "" }).expect(200);
     expect(res.body).toMatchObject({ sent: false, line: 'Not sent: the text "Directions" (the phone company refused it)' });
-    svc.sendText = real;
+    restore();
+  });
+
+  it("a STOP reply on Telnyx reads as opted out", async () => {
+    const { restore } = fakeProviders({ telnyx: "Telnyx 40300: blocked due to STOP message" });
+    const { callId } = await messageCall({ to: "+14165550123" });
+    const res = await signed(`/runtime/calls/${callId}/message`, { message: "m_dir", email: "" }).expect(200);
+    expect(res.body).toMatchObject({ sent: false, line: `Not sent: the text "Directions" (they've asked not to be contacted)` });
+    restore();
   });
 
   it("stops at the day's limit for the workspace", async () => {
@@ -94,6 +145,30 @@ describe("texts to the caller", () => {
     await workspaces.updateOne({ _id: wsId }, { $set: { callerMessagesSent: { day, texts: 200, emails: 0 } } });
     const res = await signed(`/runtime/calls/${callId}/message`, { message: "m_dir", email: "" }).expect(200);
     expect(res.body).toMatchObject({ sent: false, line: `Not sent: the text "Directions" (today's limit for texts)` });
+  });
+});
+
+describe("a text after every booking (owner 2026-12-12)", () => {
+  const confirm = { id: "m_conf", name: "Booking confirmation", channel: "text", when: "", body: "You're booked for {booked_time}. {business}", afterBooking: true };
+  const confirmEmail = { id: "m_conf_mail", name: "Booking email", channel: "email", when: "", subject: "Booked", body: "See you {booked_time}", afterBooking: true };
+
+  it("goes the moment a booking goes through, with the booked time, on the transcript; the email waits for an address it never asks for", async () => {
+    const { callId, calls } = await messageCall({ extra: [confirm, confirmEmail] });
+    const { sent, restore } = fakeProviders();
+    const note = await app.get(CallerMessages).afterBooking(new Types.ObjectId(callId), "Tuesday 15 December at 10 am");
+    expect(note).toBe('The text "Booking confirmation" confirming it went to them.');
+    expect(sent).toEqual([expect.objectContaining({ via: "mm", to: "+61412000111", text: "You're booked for Tuesday 15 December at 10 am. Northside Motors" })]);
+    const call = (await calls.findById(callId).lean())!;
+    expect(call.transcript).toEqual(expect.arrayContaining([expect.objectContaining({ who: "action", text: 'Sent the text "Booking confirmation" to +61412000111' })]));
+    // A second booking on the same call (moved): not sent twice.
+    expect(await app.get(CallerMessages).afterBooking(new Types.ObjectId(callId), "Wednesday")).toBe("");
+    expect(sent).toHaveLength(1);
+    restore();
+  });
+
+  it("does nothing for an agent without one", async () => {
+    const { callId } = await messageCall();
+    expect(await app.get(CallerMessages).afterBooking(new Types.ObjectId(callId), "Tuesday")).toBe("");
   });
 });
 
@@ -124,6 +199,6 @@ describe("emails to the caller", () => {
 describe("what this server can send", () => {
   it("tells the editor texts and emails are set up (or not)", async () => {
     const { agent, ws } = await withWorkspace(app, "msg-ready@example.com", { sample: true });
-    expect((await agent.get(`${ws}/caller-messages`).expect(200)).body).toEqual({ texts: true, emails: false });
+    expect((await agent.get(`${ws}/caller-messages`).expect(200)).body).toEqual({ texts: true, textsAustralia: true, emails: false });
   });
 });

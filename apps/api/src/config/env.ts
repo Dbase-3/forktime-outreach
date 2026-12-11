@@ -63,6 +63,14 @@ const EnvSchema = z.object({
    * profile (Minti's own, never Forktime's). Unset: agents can't text. US numbers also need 10DLC registration.
    */
   MINTI_MESSAGING_PROFILE_ID: z.string().optional(),
+  /**
+   * Texts to Australian mobiles (owner 2026-12-12) go through Mobile Message (mobilemessage.com.au, one-way): the
+   * account Forktime uses, with MINTI'S OWN sender (an ACMA-registered Sender ID or one of the account's numbers),
+   * never Forktime's "Fork Mate". Unset sender: Australian texts go through Telnyx like any other.
+   */
+  MOBILE_MESSAGE_API_USERNAME: z.string().optional(),
+  MOBILE_MESSAGE_API_PASSWORD: z.string().optional(),
+  MINTI_SMS_SENDER_AU: z.string().max(20).optional(),
   /** Texts and emails to callers per workspace per day, each. */
   CALLER_TEXTS_PER_DAY: z.coerce.number().int().min(1).max(10_000).default(200),
   CALLER_EMAILS_PER_DAY: z.coerce.number().int().min(1).max(10_000).default(300),

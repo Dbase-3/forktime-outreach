@@ -100,10 +100,22 @@ export const WorkspaceSchema = new Schema(
  * trail"). The number also goes on the workspace's do-not-call list, which is what the dialler reads.
  */
 export const OptOutSchema = new Schema(
-  { workspaceId: { type: ObjectId, required: true }, e164: { type: String, required: true }, callId: ObjectId, source: { type: String, enum: ["call", "settings"], default: "call" } },
+  { workspaceId: { type: ObjectId, required: true }, e164: { type: String, required: true }, callId: ObjectId, source: { type: String, enum: ["call", "settings", "text"], default: "call" } },
   opts,
 );
 OptOutSchema.index({ workspaceId: 1, e164: 1, createdAt: -1 });
+
+/**
+ * The short link at the end of a marketing text ("Opt out: app.minti.ai/o/<code>"). One per number
+ * per workspace, so every text to that person carries the same link. Opening it puts the number on
+ * the workspace's do-not-call list (source "text").
+ */
+export const OptOutLinkSchema = new Schema(
+  { workspaceId: { type: ObjectId, required: true }, e164: { type: String, required: true }, code: { type: String, required: true }, usedAt: Date },
+  opts,
+);
+OptOutLinkSchema.index({ workspaceId: 1, e164: 1 }, { unique: true });
+OptOutLinkSchema.index({ code: 1 }, { unique: true });
 
 WorkspaceSchema.index({ "billing.customerId": 1 }, { sparse: true });
 
@@ -387,6 +399,35 @@ ContactChangeSchema.index({ createdAt: 1 }, { expireAfterSeconds: 90 * 86_400 })
  * follow-up call. The unique index is what stops a person being enrolled twice;
  * the call's unique {enrollmentId, attempt} is what stops a try being dialled twice.
  */
+/**
+ * A campaign follow-up text waiting to go (campaigns/follow-up-texts.ts): booked when a call ends with the follow-up's
+ * outcome (or the person was never reached), sent by the runner's tick once due and inside the campaign's hours.
+ * One per call and follow-up (unique), so a call acted on twice books one text.
+ */
+export const ScheduledTextSchema = new Schema(
+  {
+    workspaceId: { type: ObjectId, required: true },
+    campaignId: { type: ObjectId, required: true },
+    callId: { type: ObjectId, required: true },
+    followUpId: { type: String, required: true },
+    contactId: { type: ObjectId, required: true },
+    to: { type: String, required: true },
+    // waiting (due at dueAt) → sending (claimed) → sent, or skipped (why in `result`); a claim that outlives
+    // lockedUntil is a crash and is never sent again (it may have gone).
+    state: { type: String, enum: ["waiting", "sending", "sent", "skipped"], default: "waiting" },
+    dueAt: { type: Date, required: true },
+    lockedUntil: { type: Date, default: null },
+    result: { type: String, default: "" },
+    provider: { type: String, default: null },
+    ref: { type: String, default: null },
+    sentAt: { type: Date, default: null },
+  },
+  opts,
+);
+ScheduledTextSchema.index({ callId: 1, followUpId: 1 }, { unique: true });
+ScheduledTextSchema.index({ state: 1, dueAt: 1 });
+ScheduledTextSchema.index({ campaignId: 1, state: 1 });
+
 export const EnrollmentSchema = new Schema(
   {
     workspaceId: { type: ObjectId, required: true },
@@ -573,7 +614,9 @@ export const MODELS = {
   Campaign: CampaignSchema,
   Webhook: WebhookSchema,
   Enrollment: EnrollmentSchema,
+  ScheduledText: ScheduledTextSchema,
   OptOut: OptOutSchema,
+  OptOutLink: OptOutLinkSchema,
   ContactChange: ContactChangeSchema,
   Call: CallSchema,
   Integration: IntegrationSchema,

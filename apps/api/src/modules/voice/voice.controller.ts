@@ -14,6 +14,7 @@ import type { RequestContext } from "../../common/request";
 import { NonceBook, SIGNATURE_HEADER, verifyRuntime } from "../../common/runtime-signature";
 import { parse } from "../../common/zod";
 import { ENV, type Env } from "../../config/env";
+import { SmsSender } from "../sms/sms-sender";
 import { CallerMessages } from "./caller-messages.service";
 import { VoiceService } from "./voice.service";
 
@@ -35,14 +36,15 @@ export class RuntimeGuard implements CanActivate {
 export class TestCallsController {
   constructor(
     private readonly voice: VoiceService,
-    private readonly messages: CallerMessages,
+    private readonly sms: SmsSender,
     @Inject(ENV) private readonly env: Env,
   ) {}
 
   /** What this server can send callers (the editor's Texts and emails card says when it can't). */
   @Get("caller-messages")
   callerMessages() {
-    return { texts: this.messages.textsReady, emails: Boolean(this.env.RESEND_API_KEY) };
+    const texts = this.sms.ready;
+    return { texts: texts.everywhere, textsAustralia: texts.australia, emails: Boolean(this.env.RESEND_API_KEY) };
   }
 
   @Post("agents/:id/test-call")
@@ -111,8 +113,14 @@ export class RuntimeController {
 
   @Post("calendar/book")
   @HttpCode(200)
-  book(@Param("id") id: string, @Body() body: unknown) {
-    return this.voice.book(callIdOf(id), body);
+  async book(@Param("id") id: string, @Body() body: unknown) {
+    const callId = callIdOf(id);
+    const r = await this.voice.book(callId, body);
+    if (!r.ok || !r.when) return r;
+    // The agent's "after every booking" text / email goes now (owner 2026-12-12); the model hears whether it went.
+    const email = typeof (body as { email?: unknown })?.email === "string" ? String((body as { email: string }).email).trim().toLowerCase() : "";
+    const note = await this.messages.afterBooking(callId, r.when, email).catch(() => "");
+    return note ? { ...r, text: `${r.text} ${note}` } : r;
   }
 
   @Post("calendar/mine")

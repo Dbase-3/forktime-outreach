@@ -97,3 +97,32 @@ describe("booking hours", () => {
     expect(insideHours(new Date("2026-12-14T05:45:00Z"), hours)).toBe(false);
   });
 });
+
+describe("a text after every booking (owner 2026-12-12)", () => {
+  const confirm: CallerMessage = { id: "m_conf", name: "Booking confirmation", channel: "text", when: "", body: "You're booked for {booked_time}. See you then! {business}", afterBooking: true };
+
+  it("needs no 'when', and only one per channel", () => {
+    expect(messageIssues({ steps: [], messages: [confirm] })).toEqual([]);
+    expect(messageIssues({ steps: [], messages: [confirm, { ...confirm, id: "m_2", name: "Another" }] }).map((x) => x.message)).toEqual(["Only one text can go after every booking. Untick the others."]);
+  });
+
+  it("isn't offered to the model to send; it's told the text goes by itself", () => {
+    const s = messagesSection([directions, confirm]);
+    expect(s).toContain('message "m_dir"');
+    expect(s).not.toContain('message "m_conf"');
+    expect(s).toMatch(/When a booking goes through, the text "Booking confirmation" goes to them by itself/);
+    expect(messagesSection([confirm])).toMatch(/^# Texts and emails you can send\n- When a booking goes through/);
+  });
+});
+
+describe("campaign follow-up texts (owner 2026-12-12)", () => {
+  it("are checked for words and length; 'never picked up' fits any agent", async () => {
+    const { campaignIssues, defaultCampaign, NEVER_ANSWERED, FOLLOW_UP_TEXT_MAX, campaignSummary } = await import("../src/campaign");
+    const base = { ...defaultCampaign("a1"), audience: { list: null, filter: { match: "all" as const, rules: [] } } };
+    const issuesOf = (text: string, outcome = NEVER_ANSWERED) => campaignIssues({ ...base, followUps: [{ id: "f", outcome, action: "text", afterDays: 1, text }] }, { flows: [], defs: [], numbers: [], audienceCount: 1 } as never).filter((x) => /follow-up/i.test(x));
+    expect(issuesOf("Sorry we missed you")).toEqual([]);
+    expect(issuesOf("  ")).toEqual(["A follow-up text is empty. Write what it says, or remove it."]);
+    expect(issuesOf("x".repeat(FOLLOW_UP_TEXT_MAX + 1))[0]).toMatch(/too long/);
+    expect(campaignSummary({ ...base, followUps: [{ id: "f", outcome: NEVER_ANSWERED, action: "text", afterDays: 1, text: "Hi" }] }, [], [], 1).join(" ")).toMatch(/If they never pick up, send a text after 1 day/);
+  });
+});

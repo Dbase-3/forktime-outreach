@@ -45,11 +45,14 @@ export function messageIssues(flow: Pick<Flow, "steps"> & Partial<Pick<Flow, "me
     if (!m.name.trim()) out.push({ stepId: null, message: "Name every text and email the agent sends: Tools → Texts and emails." });
     else if (names.has(m.name.trim().toLowerCase())) out.push({ stepId: null, message: `Two messages are called "${m.name.trim()}": give each its own name.` });
     names.add(m.name.trim().toLowerCase());
-    if (!m.when.trim()) out.push({ stepId: null, message: `Say when ${who.charAt(0).toLowerCase()}${who.slice(1)} is sent.` });
+    if (!m.when.trim() && !m.afterBooking) out.push({ stepId: null, message: `Say when ${who.charAt(0).toLowerCase()}${who.slice(1)} is sent.` });
     if (!m.body.trim()) out.push({ stepId: null, message: `${who} has nothing in it yet.` });
     if (m.channel === "email" && !(m.subject ?? "").trim()) out.push({ stepId: null, message: `${who} needs a subject.` });
     if (m.channel === "email" && m.replyTo && !isEmailAddress(m.replyTo)) out.push({ stepId: null, message: `${who}: replies go to an address that isn't an email address.` });
     if (m.channel === "text" && m.body.length > TEXT_MAX_CHARS) out.push({ stepId: null, message: `${who} is too long: a text can be ${TEXT_MAX_CHARS} characters at most.` });
+  }
+  for (const channel of ["text", "email"] as const) {
+    if (list.filter((m) => m.afterBooking && m.channel === channel).length > 1) out.push({ stepId: null, message: `Only one ${channel} can go after every booking. Untick the others.` });
   }
   for (const s of everyStep(flow.steps)) {
     if (s.kind === "action" && s.action === "text" && s.messageId && !list.some((m) => m.id === s.messageId)) out.push({ stepId: s.id, message: "The message this step sent was removed. Pick what it sends." });
@@ -59,8 +62,12 @@ export function messageIssues(flow: Pick<Flow, "steps"> & Partial<Pick<Flow, "me
 
 /** The part of the call instructions about texts and emails (the same all call: it's cached). "" with none. */
 export function messagesSection(messages: CallerMessage[] | undefined): string {
-  const list = (messages ?? []).filter((m) => m.name.trim() && m.body.trim());
-  if (!list.length) return "";
+  const usable = (messages ?? []).filter((m) => m.name.trim() && m.body.trim());
+  // Sent by the code when a booking goes through: the model never sends these, it's only told they go.
+  const onBooking = usable.filter((m) => m.afterBooking);
+  const list = usable.filter((m) => !m.afterBooking);
+  const bookingLine = onBooking.length ? `\n- When a booking goes through, ${onBooking.map((m) => `the ${m.channel === "email" ? "email" : "text"} "${m.name.trim()}"`).join(" and ")} ${onBooking.length > 1 ? "go" : "goes"} to them by itself; book_time's result says whether it went. Never send it with send_message.` : "";
+  if (!list.length) return onBooking.length ? `# Texts and emails you can send${bookingLine}` : "";
   const gist = (m: CallerMessage) => {
     const b = m.body.replace(/\s+/g, " ").trim();
     return b.length > 160 ? `${b.slice(0, 160)}…` : b;
@@ -71,7 +78,7 @@ ${list.map((m) => `- ${m.name.trim()} (message "${m.id}", ${m.channel === "email
 - Send one only when what's happening matches when it's for, or they ask for it. Say what you're sending in a few words; don't read it out unless they ask what it says.
 - A text goes only to the number of this call. If they want it on another number, say you can only text the number they're on.
 - An email needs their email address. If "This call" lists one, check it with them first; otherwise ask for it, say it back letter by letter, and send once they say it's right.
-- Say it's sent only when send_message says so. If it couldn't be sent, tell them plainly.`;
+- Say it's sent only when send_message says so. If it couldn't be sent, tell them plainly.${bookingLine}`;
 }
 
 /** send_message's wording, the same on calls (platform-agent send-message.js) and practice calls. */

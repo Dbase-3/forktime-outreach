@@ -86,6 +86,7 @@ export const CallerMessageSchema = z.object({
   subject: short(200).optional(),
   body: text(5000),
   replyTo: z.union([z.string().trim().email().max(200), z.literal("")]).optional(),
+  afterBooking: z.boolean().optional(),
 });
 export const AfterCallSchema =z.object({ id, kind: z.enum(["save_contact", "add_row", "send_webhook", "post_message"]), integration: z.string().max(40), fields: z.array(z.string().max(64)).max(60), detail: text(1000) });
 

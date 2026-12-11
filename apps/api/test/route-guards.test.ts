@@ -19,7 +19,8 @@ const PERSONAL = new Set(["/me", "/workspaces"]);
 const TEAM = /^\/team\//;
 const PUBLIC = new Set(["/auth/code", "/auth/verify", "/auth/logout", "/healthz", "/integrations/oauth/callback"]);
 // A campaign's link for other apps (GHL): no session; the secret in the path is the key, tested in campaigns-engine.test.ts.
-const KEYED = new Set(["/hooks/campaigns/:token"]);
+// The opt-out link in a marketing text: the random code is the key and it only adds that number to do-not-call (sms.test.ts).
+const KEYED = new Set(["/hooks/campaigns/:token", "/opt-out/:code"]);
 // The voice agent's door: public to the session guard, but each request must be signed (RuntimeGuard, tested in voice.test.ts).
 // Stripe's events: checked against STRIPE_WEBHOOK_SECRET (billing.test.ts).
 const STRIPE = new Set(["/billing/stripe/webhook"]);

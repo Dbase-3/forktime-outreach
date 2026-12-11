@@ -40,7 +40,7 @@ export class NumbersController {
 
   /** Buying is off here: production says so; elsewhere sample numbers stand in. */
   private noBuying() {
-    if (this.env.NODE_ENV === "production") throw unprocessable("New numbers aren't available yet. Agents use the Minti line for now.");
+    if (this.env.NODE_ENV === "production" || this.env.LIVE_DATA === "on") throw unprocessable("New numbers aren't available yet. Agents use the Minti line for now.");
   }
 
   @Get()

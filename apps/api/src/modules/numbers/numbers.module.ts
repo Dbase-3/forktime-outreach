@@ -13,7 +13,7 @@ export class NumbersModule implements OnApplicationBootstrap {
 
   /** A trunk update that failed after a purchase is made good at the next start. */
   onApplicationBootstrap() {
-    if (this.env.NODE_ENV === "test") return;
+    if (this.env.NODE_ENV === "test" || this.env.LIVE_DATA === "on") return;
     void this.inbound.sync().catch((err) => new Logger("NumbersModule").error(`inbound trunk sync: ${err instanceof Error ? err.message : err}`));
   }
 }

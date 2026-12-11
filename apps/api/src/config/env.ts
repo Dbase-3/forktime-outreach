@@ -118,6 +118,12 @@ const EnvSchema = z.object({
    * API with WORKER_IN_PROCESS); on / off force it. Tests call its tick themselves.
    */
   CAMPAIGNS: z.enum(["auto", "on", "off"]).default("auto"),
+  /**
+   * on = this is a local API on the LIVE database (owner 2026-12-11). It then leaves live phone set-up
+   * alone (no inbound trunk sync at start) and hands out no sample numbers, like production.
+   * Run it with CAMPAIGNS=off and no STRIPE_SECRET_KEY, so it never dials or charges anyone.
+   */
+  LIVE_DATA: z.enum(["on", "off"]).default("off"),
   CAMPAIGN_TICK_MS: z.coerce.number().int().min(1000).max(600_000).default(5000),
   /** Where other apps reach this API for campaign links. Unset: APP_URL + /api/v1 (through the web app's proxy). */
   API_PUBLIC_URL: z.string().url().optional(),

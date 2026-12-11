@@ -15,7 +15,8 @@ import { useApp } from "@/lib/store";
 import { Sheet, Toggle } from "./ui";
 
 const dollars = (n: number) => `US$${n}`;
-const cents = (n: number) => `${(n * 100).toFixed(1).replace(/\.0$/, "")}¢`;
+/** A minute's price in dollars, "$0.143" (owner 2026-12-11: cents were confusing). */
+const perMinute = (n: number) => `$${n.toFixed(3)}`;
 
 /** Back from buying minutes (`?minutes=cs_…`): add them now rather than wait for Stripe's webhook. Says what was added. */
 export function useMinutesReturn(): string | null {
@@ -113,7 +114,7 @@ function BuyMinutesSheet({ open, onClose }: { open: boolean; onClose: () => void
             <span className={clsx("flex h-5 w-5 shrink-0 items-center justify-center rounded-full border", pick === p.id ? "border-accent bg-accent text-white" : "border-line")}>{pick === p.id && <Check size={12} />}</span>
             <span className="min-w-0 flex-1">
               <span className="block text-base font-medium">{p.minutes} minutes</span>
-              <span className="block text-sm text-fg-3">{cents(packPerMinute(p))} a minute{i > 0 ? ` · save ${Math.round((1 - packPerMinute(p) / packPerMinute(MINUTE_PACKS[0])) * 100)}%` : ""}</span>
+              <span className="block text-sm text-fg-3">{perMinute(packPerMinute(p))} a minute{i > 0 ? ` · save ${Math.round((1 - packPerMinute(p) / packPerMinute(MINUTE_PACKS[0])) * 100)}%` : ""}</span>
             </span>
             <span className="text-base font-semibold tabular-nums">{dollars(p.price)}</span>
           </button>
@@ -125,7 +126,7 @@ function BuyMinutesSheet({ open, onClose }: { open: boolean; onClose: () => void
           <label className="min-w-0 flex-1" onClick={() => setPick("custom")}>
             <span className="block text-base font-medium">Another amount</span>
             <span className="block text-sm text-fg-3">
-              {custom ? `${custom.minutes.toLocaleString()} minutes · ${cents(packPerMinute(custom))} a minute` : `Whole dollars, ${dollars(CUSTOM_TOPUP_MIN)} to ${dollars(CUSTOM_TOPUP_MAX)}`}
+              {custom ? `${custom.minutes.toLocaleString()} minutes · ${perMinute(packPerMinute(custom))} a minute` : `Whole dollars, ${dollars(CUSTOM_TOPUP_MIN)} to ${dollars(CUSTOM_TOPUP_MAX)}`}
             </span>
           </label>
           <span className="flex items-center gap-1 text-base font-semibold">

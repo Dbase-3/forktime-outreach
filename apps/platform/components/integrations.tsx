@@ -16,8 +16,13 @@ import { useApp, useCanManage } from "@/lib/store";
 import { Confirm } from "./confirm";
 import { Sheet } from "./ui";
 
+/** Logos shipped with the app (`public/integration-logos`), so they show at once: the ones a workspace can connect
+ *  today (owner 2026-12-12: fetched from Google's favicon service they "loaded really late"). Others still come from there. */
+const SHIPPED_LOGOS = new Set(["calcom", "gohighlevel", "twenty", "google_calendar", "outlook"]);
+
 export function IntegrationLogo({ info, size = "md" }: { info: IntegrationInfo; size?: "sm" | "md" | "lg" }) {
-  const url = logoUrl(info);
+  const shipped = SHIPPED_LOGOS.has(info.id);
+  const url = shipped ? `/integration-logos/${info.id}.png` : logoUrl(info);
   const box = { sm: "h-6 w-6 rounded-md", md: "h-9 w-9 rounded-lg", lg: "h-12 w-12 rounded-xl" }[size];
   const px = { sm: 14, md: 20, lg: 28 }[size];
   return (
@@ -25,7 +30,7 @@ export function IntegrationLogo({ info, size = "md" }: { info: IntegrationInfo; 
       {url ? (
         // Favicons from Google's service (as the Forktime dashboard does for booking systems).
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={url} alt="" width={px} height={px} className="rounded-sm" loading="lazy" />
+        <img src={url} alt="" width={px} height={px} className="rounded-sm" loading={shipped ? "eager" : "lazy"} decoding="async" />
       ) : (
         <Webhook size={px - 2} className="text-zinc-700" />
       )}

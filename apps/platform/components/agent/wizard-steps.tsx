@@ -318,28 +318,31 @@ export function StepBar({ steps, at, reached, onGo }: { steps: { id: string; lab
       <div className="h-1.5 overflow-hidden rounded-full bg-subtle" role="progressbar" aria-valuemin={0} aria-valuemax={n} aria-valuenow={at + 1} aria-label="Progress">
         <div className="progress-fill h-full rounded-full" style={{ width: `${((at + 1) / n) * 100}%` }} />
       </div>
-      <ol className="mt-2.5 flex items-center gap-1 overflow-x-auto" aria-label="Steps">
+      {/* Every step fits the width: no sideways scrolling (owner 2026-12-12). Labels sit under the dots, shortened
+          when tight; on phones only the current step's label shows. */}
+      <ol className="mt-3 flex items-start" aria-label="Steps">
         {steps.map((s, i) => {
           const done = i < at;
           return (
-            <li key={s.id} className="flex shrink-0 items-center gap-1">
-              {i > 0 && <span className={clsx("h-px w-3 transition-colors duration-500", i <= at ? "bg-accent" : "bg-line-strong")} aria-hidden />}
+            <li key={s.id} className="relative flex min-w-0 flex-1 flex-col items-center">
+              {i > 0 && <span className={clsx("absolute left-[calc(-50%+14px)] right-[calc(50%+14px)] top-2.5 h-px transition-colors duration-500", i <= at ? "bg-accent" : "bg-line-strong")} aria-hidden />}
               <button
                 type="button"
                 disabled={i > reached}
                 aria-current={i === at ? "step" : undefined}
+                aria-label={s.label}
                 onClick={() => onGo(i)}
-                className={clsx("inline-flex items-center gap-1.5 rounded-full py-1 pl-1 pr-2.5 text-xs font-medium transition-colors", i === at ? "bg-accent/10 text-fg" : i <= reached ? "text-fg-2 hover:bg-subtle hover:text-fg" : "text-fg-4")}
+                className={clsx("group flex max-w-full flex-col items-center gap-1 rounded-md px-1 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/30", i === at ? "text-fg" : i <= reached ? "text-fg-3 hover:text-fg" : "text-fg-4")}
               >
                 <span
                   className={clsx(
-                    "flex h-5 w-5 items-center justify-center rounded-full text-[11px] transition-colors",
-                    i === at ? "step-now bg-accent text-background" : done ? "bg-accent/15 text-accent" : "border border-line-strong",
+                    "flex h-5 w-5 items-center justify-center rounded-full transition-colors",
+                    i === at ? "step-now bg-accent text-background" : done ? "bg-accent/15 text-accent group-hover:bg-accent/25" : "border border-line-strong bg-surface",
                   )}
                 >
                   {done ? <Check size={11} strokeWidth={3} className="step-done-pop" aria-hidden /> : i + 1}
                 </span>
-                {s.label}
+                <span className={clsx("max-w-full truncate", i === at ? "block" : "hidden sm:block")}>{s.label}</span>
               </button>
             </li>
           );

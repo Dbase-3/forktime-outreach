@@ -219,8 +219,9 @@ body {
    the progress fill carries the Change with AI colours with a slow sheen; the current step breathes. */
 .wizard-fwd { animation: wizard-fwd 260ms cubic-bezier(0.16, 1, 0.3, 1); }
 .wizard-back { animation: wizard-back 260ms cubic-bezier(0.16, 1, 0.3, 1); }
-@keyframes wizard-fwd { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
-@keyframes wizard-back { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
+/* Up and down, never sideways: a step sliding in from the right made the window scroll sideways for a moment. */
+@keyframes wizard-fwd { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes wizard-back { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 .progress-fill {
   position: relative; overflow: hidden;
   background: linear-gradient(90deg, rgb(var(--accent)), rgb(168 85 247), rgb(56 189 248));

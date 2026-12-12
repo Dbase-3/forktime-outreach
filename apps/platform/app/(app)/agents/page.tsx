@@ -13,7 +13,7 @@ import { PROVIDER_LABEL, voiceById } from "@outreach/core/voices";
 import type { Direction } from "@outreach/core/types";
 import { Avatar, Badge, EmptyState, Modal, PageHeader } from "@/components/ui";
 import { ScratchCard } from "@/components/agent/build-preview";
-import { ALL_STEPS, CreateAgentModal } from "@/components/agent/create-agent-modal";
+import { CreateAgentModal } from "@/components/agent/create-agent-modal";
 import { createAgent } from "@/lib/actions";
 import { ApiError } from "@/lib/api";
 import { openUpgrade } from "@/lib/upgrade";
@@ -167,7 +167,7 @@ export default function AgentsPage() {
       <Modal open={picking} onClose={() => setPicking(false)} title="Create a new agent" wider>
         {/* One way to create (owner 2026-12-03): describing it and uploading a call script are the same box. */}
         <div className="mb-5">
-          <ScratchCard steps={ALL_STEPS} onPick={() => void create(null)} />
+          <ScratchCard onPick={() => void create(null)} />
         </div>
         <h3 className="eyebrow mb-2">Templates</h3>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">

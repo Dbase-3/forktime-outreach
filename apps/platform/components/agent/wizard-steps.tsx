@@ -241,7 +241,6 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
                 </li>
               ))}
             </ul>
-            <p className="mt-2 text-xs text-fg-3">Or write it your own way. Name the tools it should use (Cal.com, GoHighLevel, Twenty), who to put calls through to, or what to text people, and Minti sets it up.</p>
           </div>
         )}
       </div>

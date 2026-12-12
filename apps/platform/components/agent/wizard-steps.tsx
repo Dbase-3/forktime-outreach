@@ -305,19 +305,16 @@ export function StepReview({ rows, onEdit }: { rows: { step: string; label: stri
 }
 
 /**
- * The steps at the top, pinned while the step scrolls (owner 2026-12-12: "it scrolls away… show progress, 1 of 2
- * done"): where you are, how much is done as a filling bar, and the steps, done ones ticked and clickable.
+ * The steps at the top, pinned while the step scrolls (owner 2026-12-12: "it scrolls away… show progress"): where
+ * you are ("Step 2 of 6", said once: no separate "done" count), a filling bar, and the steps, done ones ticked and clickable.
  */
 export function StepBar({ steps, at, reached, onGo }: { steps: { id: string; label: string }[]; at: number; reached: number; onGo: (i: number) => void }) {
   const n = steps.length;
   return (
     <div className="sticky top-0 z-10 -mx-5 mb-4 border-b border-line bg-surface/90 px-5 pb-3 pt-1 backdrop-blur supports-[backdrop-filter]:bg-surface/75">
-      <div className="mb-1.5 flex items-baseline justify-between gap-3 text-xs">
-        <span className="text-fg-3">
-          Step {at + 1} of {n} · <span className="font-medium text-fg">{steps[at]?.label}</span>
-        </span>
-        <span className="tabular-nums text-fg-3">{at === 0 ? "Let's start" : at === n - 1 ? "Last step" : `${at} of ${n} done`}</span>
-      </div>
+      <p className="mb-1.5 text-xs text-fg-3">
+        Step {at + 1} of {n} · <span className="font-medium text-fg">{steps[at]?.label}</span>
+      </p>
       <div className="h-1.5 overflow-hidden rounded-full bg-subtle" role="progressbar" aria-valuemin={0} aria-valuemax={n} aria-valuenow={at + 1} aria-label="Progress">
         <div className="progress-fill h-full rounded-full" style={{ width: `${((at + 1) / n) * 100}%` }} />
       </div>

@@ -38,18 +38,19 @@ function presetsFor(direction: Flow["direction"], seeds: AgentMode[]): Preset[] 
     // Calling people, not businesses (Customers): the person on the list, sometimes someone else picks up.
     if (direction !== "inbound") {
       return [
-        { id: "mix", label: `The ${who}, or someone else`, hint: "Usually them. Sometimes a family member or a housemate picks up.", modes: seeds },
         { id: "one", label: `Just the ${who}`, hint: "Everyone who answers is handled the same way.", modes: [main] },
+        { id: "mix", label: `The ${who}, or someone else`, hint: "Usually them. Sometimes a family member or a housemate picks up.", modes: seeds },
       ];
     }
     return [
-      { id: "mix", label: "Customers and others", hint: "Mostly customers, sometimes a supplier or a sales call.", modes: seeds },
       { id: "one", label: "Just one kind of caller", hint: "Everyone who rings is handled as this one.", modes: [main] },
+      { id: "mix", label: "Customers and others", hint: "Mostly customers, sometimes a supplier or a sales call.", modes: seeds },
     ];
   }
   return [
-    { id: "path", label: `${seeds[0].name.trim()} first, then the ${who}`, hint: "Whoever picks up may put you through.", modes: seeds },
+    // The simple one first, and picked to start with (owner 2026-12-12).
     { id: "one", label: `Straight to the ${who}`, hint: "You reach them directly. Nobody to get past.", modes: [main] },
+    { id: "path", label: `${seeds[0].name.trim()} first, then the ${who}`, hint: "Whoever picks up may put you through.", modes: seeds },
   ];
 }
 

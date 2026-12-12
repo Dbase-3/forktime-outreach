@@ -219,6 +219,16 @@ export const PLAYBOOKS: Record<Industry, Playbook> = {
   },
 };
 
+/**
+ * The one person a new agent starts with (owner 2026-12-12: "the simple one should be selected first"): the owner or
+ * decision maker on calls out, the customer on calls in. The fuller path (staff first, then the owner) is one click.
+ */
+export function simplestPeople(industry: Industry, direction: Flow["direction"]): AgentMode[] {
+  const all = startingPeople(industry, direction);
+  const main = all.find((m) => m.kind === "decision_maker") ?? all.find((m) => m.kind === "customer") ?? all[all.length - 1];
+  return main ? [main] : [];
+}
+
 /** The modes a setup starts with, for this industry and direction ("both" = the calls-out people). */
 export function startingPeople(industry: Industry, direction: Flow["direction"]): AgentMode[] {
   const seeds = PLAYBOOKS[industry].people[direction === "inbound" ? "inbound" : "outbound"];

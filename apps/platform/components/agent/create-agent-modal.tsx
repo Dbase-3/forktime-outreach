@@ -12,7 +12,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BUILD_MIN_CHARS } from "@outreach/core/agent-build";
-import { CALLS_OUT_ONLY, PLAYBOOKS, exampleBriefs, startingPeople, type BuildSetup, type Industry } from "@outreach/core/agent-setup";
+import { CALLS_OUT_ONLY, PLAYBOOKS, exampleBriefs, simplestPeople, startingPeople, type BuildSetup, type Industry } from "@outreach/core/agent-setup";
 import { isBookingCalendar } from "@outreach/core/calendar";
 import { integrationName } from "@outreach/core/connections";
 import { modeIssues, peopleOf } from "@outreach/core/modes";
@@ -99,7 +99,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   // Who it talks to and the suggestions follow the kind of business and direction until the owner changes them.
   useEffect(() => {
     if (!industry) return;
-    if (!peopleTouched) setScratch((f) => ({ ...f, direction, modes: startingPeople(industry, direction) }));
+    if (!peopleTouched) setScratch((f) => ({ ...f, direction, modes: simplestPeople(industry, direction) }));
     const book = PLAYBOOKS[industry];
     setHooks(picks(book.hooks, (i) => i === 0));
     setGatekeeper(picks(book.gatekeeper, () => true));

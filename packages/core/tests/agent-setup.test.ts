@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentAdvice } from "../src/agent-advice";
 import { cantDoLine, CANT_DO_YET } from "../src/agent-document";
-import { APPROACH_SYSTEM, PLAYBOOKS, applySetup, approachOut, cantDoWith, setupBrief, setupOf, setupRules, startingPeople, type BuildSetup, exampleBriefs, INDUSTRIES } from "../src/agent-setup";
+import { APPROACH_SYSTEM, PLAYBOOKS, applySetup, approachOut, cantDoWith, setupBrief, setupOf, setupRules, startingPeople, type BuildSetup, exampleBriefs, INDUSTRIES, simplestPeople } from "../src/agent-setup";
 import { MODE_FIELD } from "../src/modes";
 import type { Flow, Step } from "../src/types";
 
@@ -22,6 +22,10 @@ describe("the step-by-step setup (owner 2026-12-12)", () => {
     for (const p of Object.values(PLAYBOOKS)) for (const m of [...p.people.outbound, ...p.people.inbound]) expect(m.name.trim()).not.toBe("");
     // Calling people, not businesses (owner 2026-12-12): the customer first, someone else may pick up; no staff.
     expect(startingPeople("customers", "outbound").map((m) => [m.kind, m.name])).toEqual([["customer", "Customer"], ["custom", "Someone else"]]);
+    // New agents start with the simple one (owner 2026-12-12): the owner on calls out, the customer on calls in.
+    expect(simplestPeople("clinic", "outbound").map((m) => m.name)).toEqual(["Practice manager"]);
+    expect(simplestPeople("customers", "outbound").map((m) => m.name)).toEqual(["Customer"]);
+    expect(simplestPeople("agency", "inbound").map((m) => m.name)).toEqual(["New enquiry"]);
     expect(setupOf({ direction: "outbound", industry: "customers" })?.industry).toBe("customers");
   });
 

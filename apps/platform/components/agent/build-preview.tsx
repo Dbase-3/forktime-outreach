@@ -18,7 +18,7 @@ const QUESTIONS: Record<string, string> = {
   calls: "Calls in or out?",
   job: "What does it do?",
   people: "Who's on the line?",
-  approach: "How does it open?",
+  approach: "What's your hook?",
   tools: "What can it use?",
   review: "Ready to build?",
 };

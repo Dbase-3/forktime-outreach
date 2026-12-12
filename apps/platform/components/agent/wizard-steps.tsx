@@ -4,20 +4,20 @@
 // steps are in create-agent-modal.tsx; the rules and the hand-written suggestions in @outreach/core/agent-setup.
 
 import clsx from "clsx";
-import { Check, FileText, Paperclip, PhoneIncoming, PhoneOutgoing, Plus, Repeat, ShieldCheck, Sparkles, X } from "lucide-react";
+import { Check, FileText, Paperclip, PhoneIncoming, PhoneOutgoing, Repeat, Sparkles, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DOCUMENT_MAX_CHARS } from "@outreach/core/agent-build";
-import { CALLS_OUT_ONLY, INDUSTRIES, PLAYBOOKS, type Industry, type Suggestion } from "@outreach/core/agent-setup";
+import { CALLS_OUT_ONLY, GOALS, INDUSTRIES, PLAYBOOKS, goalsFor, type Goal, type Industry } from "@outreach/core/agent-setup";
 import { integrationName } from "@outreach/core/connections";
+import { AVAILABLE_INTEGRATIONS, integrationInfo } from "@outreach/core/integrations";
+import { isBookingCalendar } from "@outreach/core/calendar";
 import { formatBytes } from "@outreach/core/knowledge";
 import type { AgentMode, AppState, Flow } from "@outreach/core/types";
 import { DOCUMENT_TYPES } from "@/lib/agent-build";
+import { IntegrationLogo } from "../integrations";
 import { CallerMessagesSection } from "./caller-messages";
 import { ModesSection } from "./modes";
 import { TransfersSection } from "./transfers";
-
-/** A suggestion the owner can switch on and reword. */
-export type Pick = Suggestion & { on: boolean };
 
 export const DIRECTIONS: { id: Flow["direction"]; label: string; hint: string; Icon: typeof PhoneIncoming }[] = [
   { id: "inbound", label: "Answers calls", hint: "Picks up when people ring your number.", Icon: PhoneIncoming },
@@ -55,7 +55,7 @@ function Choice({ picked, onPick, children, className }: { picked: boolean; onPi
 
 // ---- 1. Calls ----
 
-export function StepCalls(p: { direction: Flow["direction"]; industry: Industry | null; industryText: string; onDirection: (d: Flow["direction"]) => void; onIndustry: (i: Industry) => void; onIndustryText: (t: string) => void }) {
+export function StepCalls(p: { direction: Flow["direction"]; industry: Industry | null; industryText: string; goal: Goal | null; onGoal: (g: Goal) => void; onDirection: (d: Flow["direction"]) => void; onIndustry: (i: Industry) => void; onIndustryText: (t: string) => void }) {
   return (
     <div className="space-y-5">
       <section>
@@ -89,6 +89,20 @@ export function StepCalls(p: { direction: Flow["direction"]; industry: Industry 
           <input className="field mt-3" value={p.industryText} onChange={(e) => p.onIndustryText(e.target.value)} maxLength={120} placeholder={p.direction === "inbound" ? "e.g. a hair salon" : "e.g. real estate agents"} aria-label="What kind of business" autoFocus />
         )}
       </section>
+      {/* The goal (owner 2026-12-12, CEO notes: "every call has a purpose"): it shapes the examples, the hook and the welcome. */}
+      {p.industry && (
+        <section className="mode-in">
+          <Lead title={p.direction === "inbound" ? "What should it do for callers?" : "What's the goal of the calls?"} />
+          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="The goal of the calls">
+            {goalsFor(p.direction, p.industry).map((id) => (
+              <Choice key={id} picked={p.goal === id} onPick={() => p.onGoal(id)}>
+                <span className="block text-sm font-medium">{GOALS[id].label}</span>
+                <span className="mt-0.5 block text-xs leading-snug text-fg-3">{GOALS[id].hint}</span>
+              </Choice>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
@@ -238,63 +252,10 @@ export function StepPeople({ scratch, onEdit, problem, seeds }: { scratch: Flow;
   );
 }
 
-// ---- 4. How it opens, and whoever answers first (calls out) ----
-
-function PickList({ list, onChange, addLabel }: { list: Pick[]; onChange: (next: Pick[]) => void; addLabel: string }) {
-  const set = (id: string, p: Partial<Pick>) => onChange(list.map((x) => (x.id === id ? { ...x, ...p } : x)));
-  return (
-    <div className="space-y-2">
-      {list.map((x) => (
-        <div key={x.id} className={clsx("rounded-xl border p-3", x.on ? "border-accent/60 bg-accent/[0.03]" : "border-line")}>
-          <label className="flex cursor-pointer items-start gap-2.5">
-            <input type="checkbox" className="mt-0.5 accent-[rgb(var(--fg))]" checked={x.on} onChange={(e) => set(x.id, { on: e.target.checked })} />
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-medium">{x.label}</span>
-              {!x.on && <span className="mt-0.5 block text-sm text-fg-3">{x.text}</span>}
-            </span>
-          </label>
-          {x.on && <textarea className="field mt-2 min-h-[3.5rem] text-sm leading-relaxed" value={x.text} maxLength={400} onChange={(e) => set(x.id, { text: e.target.value })} aria-label={x.label} />}
-        </div>
-      ))}
-      <button type="button" className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-sm text-fg-2 hover:bg-subtle hover:text-fg" onClick={() => onChange([...list, { id: `own_${Date.now().toString(36)}`, label: "Your own", text: "", on: true }])}>
-        <Plus size={14} aria-hidden /> {addLabel}
-      </button>
-    </div>
-  );
-}
-
-export function StepApproach(p: { industry: Industry; hooks: Pick[]; gatekeeper: Pick[]; /** Someone may pick up before the person it's for (step 3 has more than one person). */ answeredFirst: boolean; onHooks: (l: Pick[]) => void; onGatekeeper: (l: Pick[]) => void; onSuggest: (() => void) | null; suggesting: boolean; suggestProblem: string | null }) {
-  return (
-    <div className="space-y-5">
-      {p.onSuggest && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-subtle/50 p-3">
-          <p className="min-w-0 flex-1 text-sm text-fg-2">Minti can suggest openers and ways past whoever answers for this kind of business.</p>
-          <button type="button" className="btn-secondary h-9" onClick={p.onSuggest} disabled={p.suggesting}>
-            <Sparkles size={15} aria-hidden /> {p.suggesting ? "Thinking…" : "Suggest some"}
-          </button>
-          {p.suggestProblem && <p className="w-full text-sm text-rose-700 dark:text-rose-400" role="alert">{p.suggestProblem}</p>}
-        </div>
-      )}
-      <section>
-        <Lead title="How it opens" hint="Pick what sounds like you, and reword it. It's said early in the call, after the welcome." />
-        <PickList list={p.hooks} onChange={p.onHooks} addLabel="Add your own opener" />
-      </section>
-      {/* Only when step 3 says someone else may pick up first (owner 2026-12-12: with "Just the customer" it made no sense). */}
-      {p.answeredFirst && (
-      <section>
-        <Lead title="With whoever answers first" hint="Reception, staff, a partner: what the agent does before it reaches the right person." />
-        <PickList list={p.gatekeeper} onChange={p.onGatekeeper} addLabel="Add your own" />
-        <p className="mt-3 flex items-start gap-2 text-sm text-fg-3">
-          <ShieldCheck size={15} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden />
-          Honest moves only: the agent says who it is and why it&apos;s calling, and never pretends to be a customer or to be returning a call.
-        </p>
-      </section>
-      )}
-    </div>
-  );
-}
-
 // ---- 5. What it can do ----
+
+/** The calendars a call can book into, for the "connect one" line (keyed ones; sign-in ones only where set up). */
+const BOOKABLE = AVAILABLE_INTEGRATIONS.filter((i) => isBookingCalendar(i.id) && !i.oauth);
 
 export function StepTools(p: { scratch: Flow; app: AppState; onEdit: (fn: (f: Flow) => Flow) => void; calendars: string[]; calendar: string; onCalendar: (id: string) => void; notes: string; onNotes: (t: string) => void }) {
   return (
@@ -302,23 +263,35 @@ export function StepTools(p: { scratch: Flow; app: AppState; onEdit: (fn: (f: Fl
       <Lead title="What can it do during a call?" hint="All optional. Skip this and the agent just talks; you can add these later." />
       <section>
         <h3 className="eyebrow mb-1">Booking</h3>
+        {/* Each calendar with its own logo (owner 2026-12-12: "people remember those services by their icons"). */}
         {p.calendars.length ? (
           <div className="flex flex-wrap gap-1.5">
-            {[...p.calendars, ""].map((id) => (
-              <button key={id || "none"} type="button" aria-pressed={p.calendar === id} onClick={() => p.onCalendar(id)} className={clsx("inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm", p.calendar === id ? "border-accent bg-accent/[0.06] text-fg" : "border-line text-fg-2 hover:border-line-strong")}>
-                {p.calendar === id && <Check size={13} aria-hidden />}
-                {id ? `Book into ${integrationName(id)}` : "Doesn't book"}
-              </button>
-            ))}
+            {[...p.calendars, ""].map((id) => {
+              const info = id ? integrationInfo(id) : null;
+              return (
+                <button key={id || "none"} type="button" aria-pressed={p.calendar === id} onClick={() => p.onCalendar(id)} className={clsx("inline-flex items-center gap-2 rounded-full border py-1 text-sm", info ? "pl-1 pr-3" : "px-3", p.calendar === id ? "glaze-pick border-accent text-fg" : "border-line text-fg-2 hover:border-line-strong")}>
+                  {info && <IntegrationLogo info={info} size="sm" />}
+                  {id ? `Book into ${integrationName(id)}` : "Doesn't book"}
+                  {p.calendar === id && <Check size={13} aria-hidden />}
+                </button>
+              );
+            })}
           </div>
         ) : (
-          <p className="text-sm text-fg-3">
-            To book times on calls, connect a calendar on{" "}
-            <a className="font-medium text-fg underline underline-offset-2" href="/integrations" target="_blank" rel="noreferrer">
-              Integrations
-            </a>
-            . You can add it after the build too.
-          </p>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="flex -space-x-1" aria-hidden>
+              {BOOKABLE.map((info) => (
+                <IntegrationLogo key={info.id} info={info} size="sm" />
+              ))}
+            </span>
+            <p className="min-w-0 flex-1 text-sm text-fg-3">
+              To book times on calls, connect {BOOKABLE.map((i) => i.name).join(", ")} on{" "}
+              <a className="font-medium text-fg underline underline-offset-2" href="/integrations" target="_blank" rel="noreferrer">
+                Integrations
+              </a>
+              . You can add it after the build too.
+            </p>
+          </div>
         )}
       </section>
       <TransfersSection flow={p.scratch} app={p.app} onEdit={p.onEdit} />

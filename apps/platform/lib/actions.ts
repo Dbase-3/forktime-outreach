@@ -8,8 +8,8 @@
 import type { AgentFact, FieldDef, FieldType, Flow, KnowledgeDoc, PhoneNumber, Campaign, Integration } from "@outreach/core/types";
 import type { Offer } from "@outreach/core/numbers";
 import { ApiError, currentWorkspace, ws } from "./api";
-import type { ChosenLinesT, LineKind, LineSetT, LineTweak } from "@outreach/core/call-lines";
-import { setupBrief, type BuildSetup, type Suggestion } from "@outreach/core/agent-setup";
+import type { ChosenLinesT, LineKind, LineSetT, LinesOnly, LineTweak } from "@outreach/core/call-lines";
+import { setupBrief, type BuildSetup, type Goal, type Suggestion } from "@outreach/core/agent-setup";
 
 /** What /agent-lines returns. */
 export type LineSuggestions = LineSetT & { rewritten: string[] };
@@ -90,14 +90,22 @@ export function inputOf(buildId: string): BuildInput | null {
 /** What the opening and closings are written for: the same input the build gets. */
 export type LinesSource = BuildInput;
 
-/** Three openings and three of each closing for what the agent will do, one of each recommended (owner 2026-12-05). */
-export async function suggestLines(source: LinesSource): Promise<LineSuggestions> {
-  return ws<LineSuggestions>("/agent-lines", { body: source.file ? asForm(source, "brief") : { brief: briefOf(source) } });
+/**
+ * Three openings and three of each closing for what the agent will do, one of each recommended (owner 2026-12-05).
+ * `only`: the builder's Hook & welcome step writes the openings, the picker after Review only the closings.
+ */
+export async function suggestLines(source: LinesSource, only?: LinesOnly): Promise<LineSuggestions> {
+  if (source.file) {
+    const form = asForm(source, "brief");
+    if (only) form.append("only", only);
+    return ws<LineSuggestions>("/agent-lines", { body: form });
+  }
+  return ws<LineSuggestions>("/agent-lines", { body: { brief: briefOf(source), ...(only ? { only } : {}) } });
 }
 
-/** Hooks and honest gatekeeper moves for a kind of business without hand-written ones ("Something else"). */
-export async function suggestApproach(o: { industry: string; direction: Flow["direction"]; goal: string }): Promise<{ hooks: Suggestion[]; gatekeeper: Suggestion[]; bestTimes: string }> {
-  return ws("/agent-lines/approach", { body: o });
+/** More hook ideas from everything set up so far (the builder's Hook & welcome step). */
+export async function suggestHooks(o: { who: string; direction: Flow["direction"]; goal: Goal | null; brief: string; people: string[]; have: string[]; round: number }): Promise<Suggestion[]> {
+  return (await ws<{ hooks: Suggestion[] }>("/agent-lines/hooks", { body: o })).hooks;
 }
 
 /** One picked line, changed one way. `brief` is what the agent does (a document's text is cut on the server). */

@@ -35,16 +35,21 @@ export const OpeningSet = z.object({
   recommended: z.number().int().describe("Index (0, 1 or 2) of the opening you'd pick"),
 });
 export const ClosingSet = z.object({
+  language: LineSet.shape.language,
   success: LineSet.shape.success,
   notNow: LineSet.shape.notNow,
   recommended: z.object({ success: z.number().int(), notNow: z.number().int() }).describe("Index (0, 1 or 2) of the one you'd pick in each list"),
 });
 export const ONLY_OPENINGS = "Write only the three openings now.";
 export const ONLY_CLOSINGS = "Write only the closings now: three success and three notNow.";
+/** Which half to write: the builder's Hook & welcome step writes the openings, the picker after Review the closings. */
+export type LinesOnly = "openings" | "closings";
+/** Said with ONLY_OPENINGS when the owner set a hook (the builder's Hook & welcome step, owner 2026-12-12). */
+export const OPENINGS_WITH_HOOK = "The owner's setup gives a hook: every opening carries it in its own words, said once, without adding to it or promising more. Where the setup says the welcome asks for someone, end by asking for them instead of a permission question.";
 
 /** The two halves as one set. */
 export function joinLineSets(o: z.infer<typeof OpeningSet>, c: z.infer<typeof ClosingSet>): LineSetT {
-  return { direction: o.direction, language: o.language, openings: o.openings, success: c.success, notNow: c.notNow, recommended: { opening: o.recommended, success: c.recommended.success, notNow: c.recommended.notNow } };
+  return { direction: o.direction, language: o.language || c.language, openings: o.openings, success: c.success, notNow: c.notNow, recommended: { opening: o.recommended, success: c.recommended.success, notNow: c.recommended.notNow } };
 }
 export type LineKind = "openings" | "success" | "notNow";
 export const LINE_KINDS: LineKind[] = ["openings", "success", "notNow"];

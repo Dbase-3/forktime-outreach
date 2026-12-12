@@ -1,7 +1,8 @@
 // Before a build (owner 2026-12-05): suggestions for the opening and the two closings, and hearing a line in a voice.
-//   POST /w/:ws/agent-lines        { brief } | { text } | multipart `file` (a call-script document, `brief` = notes) → suggestions
+//   POST /w/:ws/agent-lines        { brief, only? } | { text } | multipart `file` (a call-script document, `brief` = notes) → suggestions
+//                                  (`only`: "openings" (the builder's welcome) or "closings" (after Review, not an AI use))
 //   POST /w/:ws/agent-lines/tweak  { brief, kind, text, how } → { text }
-//   POST /w/:ws/agent-lines/approach { industry, direction, goal? } → { hooks, gatekeeper, bestTimes } (honest only)
+//   POST /w/:ws/agent-lines/hooks  { who, direction, goal?, brief, people, have, round } → { hooks } (honest only)
 //   POST /w/:ws/agent-lines/say    { voiceId, text, agent?, business?, speed? } → audio/mpeg
 
 import { Body, Controller, HttpCode, Post, Res, UploadedFile, UseInterceptors } from "@nestjs/common";
@@ -10,6 +11,7 @@ import type { Response } from "express";
 import { z } from "zod";
 import { LINE_KINDS, LINE_TWEAKS, sampleLine, type LineKind, type LineTweak } from "@outreach/core/call-lines";
 import { BRIEF_MAX } from "@outreach/core/schemas";
+import { GOAL_IDS } from "@outreach/core/agent-setup";
 import { DOCUMENT_MAX_CHARS } from "@outreach/core/agent-build";
 import { Ctx } from "../../common/decorators";
 import { unprocessable } from "../../common/errors";
@@ -31,6 +33,7 @@ export class LinesController {
   @UseInterceptors(FileInterceptor("file", { limits: { fileSize: MAX_UPLOAD, files: 1 } }))
   async suggest(@Ctx() ctx: RequestContext, @UploadedFile() file: Express.Multer.File | undefined, @Body() body: unknown) {
     let text: string;
+    const only = parse(z.object({ only: z.enum(["openings", "closings"]).optional() }).passthrough(), body ?? {}).only;
     if (file) {
       const name = Buffer.from(file.originalname, "latin1").toString("utf8").slice(0, 200);
       if (!UPLOADABLE.test(name) && !/\.doc$/i.test(name)) throw unprocessable("That kind of file can't be read. Use Word (.docx), PDF or a text file.");
@@ -47,16 +50,28 @@ export class LinesController {
       text = (input.brief ?? input.text ?? "").trim();
     }
     if (text.trim().length < 8) throw unprocessable("Say what the agent should do first."); // before it counts as a use
-    await this.billing.useAi(ctx.workspaceId!); // one AI use on the free plan, like any AI writing
-    return this.writer.suggest(ctx.workspaceId!, text);
+    // One AI use on the free plan, like any AI writing; the endings after the builder's welcome are the same use.
+    if (only !== "closings") await this.billing.useAi(ctx.workspaceId!);
+    return this.writer.suggest(ctx.workspaceId!, text, only);
   }
 
-  /** Hooks and gatekeeper moves for "Something else" in the step-by-step builder. Small: not counted as an AI use. */
-  @Post("approach")
+  /** More hook ideas for the builder's Hook & welcome step. Small: not counted as an AI use. */
+  @Post("hooks")
   @HttpCode(200)
-  approach(@Ctx() ctx: RequestContext, @Body() body: unknown) {
-    const input = parse(z.object({ industry: z.string().trim().min(2).max(120), direction: z.enum(["outbound", "inbound", "both"]), goal: z.string().trim().max(BRIEF_MAX).default("") }), body ?? {});
-    return this.writer.approach(ctx.workspaceId!, input);
+  hooks(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const input = parse(
+      z.object({
+        who: z.string().trim().min(2).max(120),
+        direction: z.enum(["outbound", "inbound", "both"]),
+        goal: z.enum(GOAL_IDS).nullable().default(null),
+        brief: z.string().trim().max(BRIEF_MAX).default(""),
+        people: z.array(z.string().trim().max(60)).max(6).default([]),
+        have: z.array(z.string().trim().max(400)).max(20).default([]),
+        round: z.number().int().min(0).max(99).default(0),
+      }),
+      body ?? {},
+    );
+    return this.writer.hookIdeas(ctx.workspaceId!, input);
   }
 
   /** One picked line, changed: { brief, kind, text, how } → { text }. Cheap and small: not counted as an AI use. */

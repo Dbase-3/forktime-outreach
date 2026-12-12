@@ -25,6 +25,7 @@ beforeAll(async () => {
           seen.push({ model: p.model, user, system, thinking: p.thinking });
           if (/You check lines/.test(system)) return { stop_reason: "end_turn", parsed_output: { lines: verdict } };
           if (/Rewrite this opening to be noticeably shorter/.test(user)) return { stop_reason: "end_turn", parsed_output: { text: "Hi {first_name|there}, {agent} from {business}. Got a sec?" } };
+          if (/You suggest hooks/.test(system)) return { stop_reason: "end_turn", parsed_output: { hooks: [{ label: "Free month", text: "Your first month is on us." }, { label: "", text: " " }] } };
           if (/broke a rule/.test(user)) return { stop_reason: "end_turn", parsed_output: { lines: [{ id: "n1", text: "No worries at all, thanks for your time." }] } };
           if (/Write only the three openings/.test(user))
             return { stop_reason: "end_turn", parsed_output: { direction: "outbound", language: "English", openings: [opt("Hi {first_name|there}, it's {agent} from {business}. Got thirty seconds?", "Warm"), opt("B", "Direct"), opt("C", "Curious")], recommended: 2 } };
@@ -60,6 +61,35 @@ describe("suggested lines before a build (owner 2026-12-05)", () => {
     expect(seen.map((s) => s.model)).toEqual(["claude-sonnet-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-5-5"]);
     expect(seen[2].thinking).toEqual({ type: "disabled" });
     expect(seen[0].user).toMatch(/Business: Walletly/);
+  });
+
+  // The builder's Hook & welcome step (owner 2026-12-12): the welcome is written there, the endings after Review.
+  it("writes only the openings (carrying the hook), or only the closings without another AI use", async () => {
+    const { agent, ws } = await withWorkspace(app, "lines-half@example.com");
+    verdict = [];
+    seen.length = 0;
+    const brief = "Sell our booking system to restaurants.\n\nThe hook (the owner's offer: say it early): Free gift cards.";
+    const o = await agent.post(`${ws}/agent-lines`).send({ brief, only: "openings" }).expect(200);
+    expect(o.body.openings).toHaveLength(3);
+    expect(o.body.success).toEqual([]);
+    expect(seen.filter((x) => /Write only/.test(x.user))).toHaveLength(1);
+    expect(seen[0].user).toMatch(/every opening carries it/);
+    seen.length = 0;
+    const c = await agent.post(`${ws}/agent-lines`).send({ brief: "Call our customers to thank them.", only: "closings" }).expect(200);
+    expect(c.body.openings).toEqual([]);
+    expect(c.body.success).toHaveLength(3);
+    expect(seen.filter((x) => /Write only the three openings/.test(x.user))).toHaveLength(0);
+    expect((await agent.post(`${ws}/agent-lines`).send({ brief, only: "sideways" })).status).toBe(422);
+  });
+
+  it("suggests more hooks from what's set up, and refuses a goal it doesn't know", async () => {
+    const { agent, ws } = await withWorkspace(app, "lines-hooks@example.com", { name: "Tovo" });
+    seen.length = 0;
+    const res = await agent.post(`${ws}/agent-lines/hooks`).send({ who: "restaurants", direction: "outbound", goal: "sell", brief: "Sell our booking system.", people: ["Owner"], have: ["Free gift cards"], round: 1 }).expect(200);
+    expect(res.body).toEqual({ hooks: [{ id: "ai1_0", label: "Free month", text: "Your first month is on us." }] });
+    expect(seen[0].user).toMatch(/Business: Tovo/);
+    expect(seen[0].user).toMatch(/- Free gift cards/);
+    expect((await agent.post(`${ws}/agent-lines/hooks`).send({ who: "restaurants", direction: "outbound", goal: "world_peace" })).status).toBe(422);
   });
 
   it("a long document is cut for the suggestions; nothing to go on is refused", async () => {

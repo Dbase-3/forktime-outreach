@@ -6,8 +6,8 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { Types } from "mongoose";
 import type { z } from "zod";
-import { ClosingSet, LINE_KINDS, LineTweakOut, tweakMessage, type LineKind, type LineTweak, LINES_CHECK_SYSTEM, LINES_SYSTEM, LinesRewrite, ONLY_CLOSINGS, ONLY_OPENINGS, OpeningSet, joinLineSets, LinesVerdict, lineId, linesCheckMessage, linesUserMessage, tidyLineSet, type LineSetT } from "@outreach/core/call-lines";
-import { APPROACH_SYSTEM, ApproachShape, approachOut, type Suggestion } from "@outreach/core/agent-setup";
+import { ClosingSet, LINE_KINDS, LineTweakOut, tweakMessage, type LineKind, type LinesOnly, type LineTweak, LINES_CHECK_SYSTEM, LINES_SYSTEM, LinesRewrite, ONLY_CLOSINGS, ONLY_OPENINGS, OPENINGS_WITH_HOOK, OpeningSet, joinLineSets, LinesVerdict, lineId, linesCheckMessage, linesUserMessage, tidyLineSet, type LineSetT } from "@outreach/core/call-lines";
+import { HOOKS_SYSTEM, HookIdeasShape, hookIdeasOut, hooksMessage, type Suggestion } from "@outreach/core/agent-setup";
 import { tooMany, unprocessable } from "../../common/errors";
 import { WorkspaceData } from "../../common/workspace-data";
 import { ENV, type Env } from "../../config/env";
@@ -34,7 +34,8 @@ export class LineWriter {
     private readonly data: WorkspaceData,
   ) {}
 
-  async suggest(ws: Types.ObjectId, brief: string): Promise<LineSuggestions> {
+  /** Three of each, or only one half (`only`): the builder writes the welcome on its own step, the endings after Review. */
+  async suggest(ws: Types.ObjectId, brief: string, only?: LinesOnly): Promise<LineSuggestions> {
     this.limit(String(ws));
     const text = brief.trim().slice(0, LINES_DOC_CHARS);
     if (text.length < 8) throw unprocessable("Say what the agent should do first.");
@@ -50,10 +51,16 @@ export class LineWriter {
         messages: [{ role: "user", content: `${linesUserMessage(text, settings.businessName)}\n\n${only}` }],
         output_config: { effort: "low", format: betaZodOutputFormat(schema) },
       });
-    const [opening, closing] = await Promise.all([write(OpeningSet, ONLY_OPENINGS), write(ClosingSet, ONLY_CLOSINGS)]);
-    if (!opening.parsed_output || !closing.parsed_output) throw unprocessable("Couldn't write lines for that. Try describing the agent differently.");
-    let set = tidyLineSet(joinLineSets(opening.parsed_output, closing.parsed_output));
-    if (!set.openings.length) throw unprocessable("Couldn't write lines for that. Try describing the agent differently.");
+    const wantOpenings = only !== "closings";
+    const wantClosings = only !== "openings";
+    const openingAsk = /^The hook \(/m.test(text) ? `${ONLY_OPENINGS} ${OPENINGS_WITH_HOOK}` : ONLY_OPENINGS;
+    const [opening, closing] = await Promise.all([wantOpenings ? write(OpeningSet, openingAsk) : null, wantClosings ? write(ClosingSet, ONLY_CLOSINGS) : null]);
+    const cantWrite = () => unprocessable("Couldn't write lines for that. Try describing the agent differently.");
+    if ((opening && !opening.parsed_output) || (closing && !closing.parsed_output)) throw cantWrite();
+    const o = opening?.parsed_output ?? { direction: "outbound" as const, language: "", openings: [], recommended: 0 };
+    const c = closing?.parsed_output ?? { language: "", success: [], notNow: [], recommended: { success: 0, notNow: 0 } };
+    let set = tidyLineSet(joinLineSets(o, c));
+    if ((wantOpenings && !set.openings.length) || (wantClosings && !set.success.length)) throw cantWrite();
 
     // The check: every line against the rules; the ones that fail are rewritten once, with what was wrong.
     const rewritten: string[] = [];
@@ -112,21 +119,19 @@ export class LineWriter {
     return { text: next };
   }
 
-  /**
-   * Hooks and honest gatekeeper moves for an industry without hand-written ones ("Something else" in the
-   * step-by-step builder, owner 2026-12-12). The owner picks and rewords them.
-   */
-  async approach(ws: Types.ObjectId, o: { industry: string; direction: string; goal: string }): Promise<{ hooks: Suggestion[]; gatekeeper: Suggestion[]; bestTimes: string }> {
+  /** More hook ideas for the builder's Hook & welcome step, from everything set up so far (owner 2026-12-12). */
+  async hookIdeas(ws: Types.ObjectId, o: Omit<Parameters<typeof hooksMessage>[0], "business"> & { round: number }): Promise<{ hooks: Suggestion[] }> {
     this.limit(String(ws));
+    const settings = await this.data.settings(ws);
     const res = await this.builder.client().beta.messages.parse({
       model: this.env.BUILDER_MODEL,
-      max_tokens: 2000,
-      system: [{ type: "text", text: APPROACH_SYSTEM, cache_control: { type: "ephemeral" } }],
-      messages: [{ role: "user", content: `The people called: ${o.industry}.\nThe agent ${o.direction === "inbound" ? "answers calls" : "makes calls"}.\nWhat it's for: ${o.goal || "(not said yet)"}` }],
-      output_config: { effort: "low", format: betaZodOutputFormat(ApproachShape) },
+      max_tokens: 1500,
+      system: [{ type: "text", text: HOOKS_SYSTEM, cache_control: { type: "ephemeral" } }],
+      messages: [{ role: "user", content: hooksMessage({ ...o, business: settings.businessName }) }],
+      output_config: { effort: "low", format: betaZodOutputFormat(HookIdeasShape) },
     });
-    if (res.stop_reason === "refusal" || !res.parsed_output) throw unprocessable("Couldn't suggest anything for that. Write your own instead.");
-    return approachOut(res.parsed_output);
+    if (res.stop_reason === "refusal" || !res.parsed_output) throw unprocessable("Couldn't think of ideas for that. Write your own instead.");
+    return { hooks: hookIdeasOut(res.parsed_output, o.round) };
   }
 
   private limit(ws: string) {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentAdvice } from "../src/agent-advice";
 import { cantDoLine, CANT_DO_YET } from "../src/agent-document";
-import { APPROACH_SYSTEM, PLAYBOOKS, applySetup, approachOut, cantDoWith, setupBrief, setupOf, setupRules, startingPeople, type BuildSetup, exampleBriefs, INDUSTRIES, simplestPeople } from "../src/agent-setup";
+import { GOALS, HOOKS_SYSTEM, PLAYBOOKS, applySetup, goalsFor, hookIdeas, hookIdeasOut, hooksMessage, cantDoWith, setupBrief, setupOf, setupRules, startingPeople, type BuildSetup, exampleBriefs, INDUSTRIES, simplestPeople } from "../src/agent-setup";
 import { MODE_FIELD } from "../src/modes";
 import type { Flow, Step } from "../src/types";
 
@@ -29,10 +29,43 @@ describe("the step-by-step setup (owner 2026-12-12)", () => {
     expect(setupOf({ direction: "outbound", industry: "customers" })?.industry).toBe("customers");
   });
 
-  it("hand-written gatekeeper moves are honest: none of them pretends", () => {
-    const all = Object.values(PLAYBOOKS).flatMap((p) => [...p.gatekeeper, ...p.hooks].map((x) => x.text.toLowerCase()));
-    for (const t of all.filter((x) => !x.includes("never pretend"))) expect(t).not.toMatch(/returning (your|a) call|personal matter|it'?s urgent|i'?m a customer|friend of/);
-    expect(APPROACH_SYSTEM).toMatch(/Never suggest a pretext/);
+  it("hand-written hook ideas are honest: none of them pretends", () => {
+    const all = INDUSTRIES.flatMap((i) => goalsFor("outbound", i).flatMap((g) => hookIdeas(i, "outbound", g))).map((x) => x.text.toLowerCase());
+    expect(all.length).toBeGreaterThan(10);
+    for (const t of all) expect(t).not.toMatch(/returning (your|a) call|personal matter|it'?s urgent|i'?m a customer|friend of|!|\[/);
+    expect(HOOKS_SYSTEM).toMatch(/Never a pretext/);
+  });
+
+  // The goal and the hook (owner 2026-12-12, CEO notes: "every call has a purpose", "what is your hook").
+  it("offers goals by direction and who's called, and hooks only where there's something to offer", () => {
+    expect(goalsFor("inbound", "clinic")).toEqual(["bookings", "questions", "messages", "qualify"]);
+    expect(goalsFor("outbound", "customers")).toContain("remind");
+    expect(goalsFor("both", "restaurant")).toEqual(["meeting", "sell", "follow_up", "win_back"]);
+    expect(hookIdeas("restaurant", "inbound", "bookings")).toEqual([]);
+    expect(hookIdeas("customers", "outbound", "remind")).toEqual([]);
+    expect(hookIdeas("other", "outbound", "sell")).toEqual([]); // AI suggests these
+    expect(hookIdeas("restaurant", "outbound", "sell").map((h) => h.label)).toContain("Free gift cards");
+    expect(hookIdeas("agency", "outbound", "win_back")[0].id).toBe("back"); // the goal's own idea first
+    for (const g of Object.keys(GOALS)) expect(setupOf({ direction: "outbound", industry: "restaurant", goal: g })?.goal).toBe(g);
+    expect(setupOf({ direction: "outbound", industry: "restaurant", goal: "world_peace" })).toBeNull();
+  });
+
+  it("tells the build the goal, the hook said as written, and a welcome that asks staff for the owner", () => {
+    const s = setup({ goal: "meeting", hook: "We'll set you up to sell gift cards, at no cost to you." });
+    const brief = setupBrief(s);
+    expect(brief).toContain("The goal of every call: book a meeting or demo.");
+    expect(brief).toContain("as written; never add to it");
+    expect(brief).toContain("We'll set you up to sell gift cards, at no cost to you.");
+    expect(brief).toContain("then asks for Owner or manager, not for their time");
+    expect(setupBrief(setup({ modes: simplestPeople("restaurant", "outbound") }))).not.toContain("picks up first");
+  });
+
+  it("asks AI for new hook ideas with everything set up so far", () => {
+    const msg = hooksMessage({ who: "restaurants", direction: "outbound", goal: "sell", brief: "Sell our booking system.", people: ["Staff", "Owner"], business: "Tovo", have: ["Free gift cards"] });
+    expect(msg).toContain("The goal of the calls: sell on the call.");
+    expect(msg).toContain("Who picks up: Staff, then Owner.");
+    expect(msg).toContain("- Free gift cards");
+    expect(hookIdeasOut({ hooks: [{ label: "Free", text: "First month free." }, { label: "", text: " " }] }, 2)).toEqual([{ id: "ai2_0", label: "Free", text: "First month free." }]);
   });
 
   it("tells the build who it may be talking to, and to start on a decision on talking_to with any_of", () => {
@@ -71,13 +104,6 @@ describe("the step-by-step setup (owner 2026-12-12)", () => {
     expect(agentAdvice({ ...flow, transfers: [{ id: "t", name: "Sales", phone: "+61400000000", when: "x" }] }, { connected: [], contactFields: [] }).some((a) => a.message.includes("put the caller through"))).toBe(false);
   });
 
-  it("AI suggestions keep the honest base moves first", () => {
-    const out = approachOut({ hooks: [{ label: "Hi", text: "Quick one." }, { label: "", text: " " }], gatekeeper: [{ label: "Ask", text: "Ask for the manager." }], bestTimes: " mornings " });
-    expect(out.hooks).toHaveLength(1);
-    expect(out.gatekeeper[0].id).toBe("why");
-    expect(out.bestTimes).toBe("mornings");
-  });
-
   // "See examples" (owner 2026-12-12): the business's own example first, then ones that name tools that work today.
   it("examples follow the business and direction, and name only tools that work", () => {
     const out = exampleBriefs("restaurant", "outbound");
@@ -85,6 +111,8 @@ describe("the step-by-step setup (owner 2026-12-12)", () => {
     expect(out.some((x) => x.text.includes("Cal.com"))).toBe(true);
     expect(exampleBriefs("other", "outbound", "real estate agents")[0].text).toContain("real estate agents");
     expect(exampleBriefs("clinic", "inbound")[0].text).toBe(PLAYBOOKS.clinic.example.inbound);
-    for (const i of INDUSTRIES) for (const d of ["inbound", "outbound", "both"] as const) for (const x of exampleBriefs(i, d)) expect(x.text).not.toMatch(/Google Calendar|Outlook|HubSpot|Salesforce|undefined/);
+    for (const i of INDUSTRIES) for (const d of ["inbound", "outbound", "both"] as const) for (const g of [null, ...goalsFor(d, i)]) for (const x of exampleBriefs(i, d, "", g)) expect(x.text).not.toMatch(/Google Calendar|Outlook|HubSpot|Salesforce|undefined/);
+    // The goal's own example comes first (it's also the box's placeholder).
+    expect(exampleBriefs("trades", "outbound", "", "win_back")[0]).toEqual({ label: "For your goal", text: expect.stringContaining("used to work with us") });
   });
 });

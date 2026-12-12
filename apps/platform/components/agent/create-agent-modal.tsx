@@ -1,18 +1,18 @@
 "use client";
 
 // "Start from scratch" is a step-by-step builder (owner 2026-12-12, "a clean wizard with the steps at the top"):
-//   1. Calls: answers / makes / both, and the kind of business (four with hand-written playbooks, or something else)
+//   1. Calls: answers / makes / both, who it calls (or the kind of business), and the goal of the calls
 //   2. Job: what it should do: a sentence, a pasted call script or an attached document (one creation path, 2026-12-03)
 //   3. People: who it may be talking to (modes: staff then the owner, a customer or a supplier…)
-//   4. Approach (calls out only): openers and honest moves with whoever answers first; AI suggests some for other kinds
+//   4. Hook & welcome: the offer that makes them listen (calls out) and the welcome written from it (step-opening.tsx)
 //   5. Tools: a calendar to book into, people to put calls through to, texts and emails
-//   6. Review, then the opening and closings (the line picker, same window), then the server build (about a minute).
+//   6. Review, then the endings (the line picker, same window), then the server build (about a minute).
 // The answers go with the text as `setup` (core agent-setup.ts). Skip = a blank agent. No name or number here.
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BUILD_MIN_CHARS } from "@outreach/core/agent-build";
-import { CALLS_OUT_ONLY, PLAYBOOKS, exampleBriefs, simplestPeople, startingPeople, type BuildSetup, type Industry } from "@outreach/core/agent-setup";
+import { CALLS_OUT_ONLY, GOALS, PLAYBOOKS, exampleBriefs, goalsFor, simplestPeople, startingPeople, wantsHook, type BuildSetup, type Goal, type Industry } from "@outreach/core/agent-setup";
 import { isBookingCalendar } from "@outreach/core/calendar";
 import { integrationName } from "@outreach/core/connections";
 import { modeIssues, peopleOf } from "@outreach/core/modes";
@@ -20,12 +20,13 @@ import { randomAgentName } from "@outreach/core/numbers";
 import { flowFromTemplate } from "@outreach/core/templates";
 import type { ChosenLinesT } from "@outreach/core/call-lines";
 import type { Flow } from "@outreach/core/types";
-import { buildAgent, createAgent, suggestApproach, type BuildInput } from "@/lib/actions";
+import { buildAgent, createAgent, type BuildInput } from "@/lib/actions";
 import { fileProblem, textProblem } from "@/lib/agent-build";
 import { useApp } from "@/lib/store";
 import { Modal } from "../ui";
 import { useLinePicker } from "./line-picker";
-import { DIRECTIONS, StepApproach, StepBar, StepCalls, StepJob, StepPeople, StepReview, StepTools, type Pick } from "./wizard-steps";
+import { StepOpening, useOpening, type OpeningInputs } from "./step-opening";
+import { DIRECTIONS, StepBar, StepCalls, StepJob, StepPeople, StepReview, StepTools } from "./wizard-steps";
 
 /** What an agent can do, as people would ask for it (also used on Home). */
 export const EXAMPLE_BRIEFS = [
@@ -41,12 +42,10 @@ export const ALL_STEPS = [
   { id: "calls", label: "Calls" },
   { id: "job", label: "What it does" },
   { id: "people", label: "Who it talks to" },
-  { id: "approach", label: "Approach" },
+  { id: "approach", label: "Hook & welcome" },
   { id: "tools", label: "Tools" },
   { id: "review", label: "Review" },
 ];
-
-const picks = (list: { id: string; label: string; text: string }[], on: (i: number) => boolean): Pick[] => list.map((x, i) => ({ ...x, on: on(i) }));
 
 export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onClose: () => void; /** Open on "What it does" with the file picker (Home's "Start from a document"). */ attach?: boolean }) {
   const app = useApp();
@@ -58,14 +57,12 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   const [direction, setDirection] = useState<Flow["direction"]>("outbound");
   const [industry, setIndustry] = useState<Industry | null>(null);
   const [industryText, setIndustryText] = useState("");
+  const [goal, setGoal] = useState<Goal | null>(null);
   const [brief, setBrief] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [scratch, setScratch] = useState<Flow>(blankFlow);
   const [peopleTouched, setPeopleTouched] = useState(false);
-  const [hooks, setHooks] = useState<Pick[]>([]);
-  const [gatekeeper, setGatekeeper] = useState<Pick[]>([]);
-  const [suggesting, setSuggesting] = useState(false);
-  const [suggestProblem, setSuggestProblem] = useState<string | null>(null);
+  const opening = useOpening();
   const [calendar, setCalendar] = useState("");
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
@@ -83,6 +80,8 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     setDirection("outbound");
     setIndustry(attach ? "other" : null);
     setIndustryText("");
+    setGoal(null);
+    opening.reset();
     setBrief("");
     setFile(null);
     setScratch(blankFlow());
@@ -95,14 +94,13 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a fresh start each time it opens
   }, [open, attach]);
 
-  // Who it talks to and the suggestions follow the kind of business and direction until the owner changes them.
+  // Who it talks to follows the kind of business and direction until the owner changes it; a goal that no longer
+  // fits is cleared, and AI hook ideas made for the old business are dropped.
   useEffect(() => {
+    if (goal && !goalsFor(direction, industry).includes(goal)) setGoal(null);
+    opening.forget();
     if (!industry) return;
     if (!peopleTouched) setScratch((f) => ({ ...f, direction, modes: simplestPeople(industry, direction) }));
-    const book = PLAYBOOKS[industry];
-    setHooks(picks(book.hooks, (i) => i === 0));
-    setGatekeeper(picks(book.gatekeeper, () => true));
-    setSuggestProblem(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the business or direction changes
   }, [industry, direction]);
 
@@ -111,18 +109,21 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     setScratch((f) => ({ ...f, steps: calendar ? [{ id: "wiz_book", kind: "action", action: "book", detail: "", integration: calendar }] : [] }));
   }, [calendar]);
 
-  const steps = ALL_STEPS.filter((s) => s.id !== "approach" || direction !== "inbound");
+  // Calls in have no hook (CEO notes): the step is just the welcome there.
+  const steps = ALL_STEPS.map((s) => (s.id === "approach" && direction === "inbound" ? { ...s, label: "Welcome" } : s));
   const step = steps[Math.min(at, steps.length - 1)].id;
-  const examples = industry ? exampleBriefs(industry, direction, industryText) : EXAMPLE_BRIEFS;
+  const examples = industry ? exampleBriefs(industry, direction, industryText, goal) : EXAMPLE_BRIEFS;
+  const hooked = wantsHook(direction, goal);
   const fileBad = file ? fileProblem(file) : null;
   const tooLong = textProblem(brief);
   const peopleProblem = modeIssues(scratch)[0] ?? null;
 
   /** What keeps a step from being left forwards (null = done). */
   const problemOf = (id: string): string | null =>
-    id === "calls" ? (!industry ? "Pick the kind of business." : industry === "other" && industryText.trim().length < 2 ? "Say what kind of business." : null)
+    id === "calls" ? (!industry ? "Pick the kind of business." : industry === "other" && industryText.trim().length < 2 ? "Say what kind of business." : !goal ? "Pick the goal of the calls." : null)
     : id === "job" ? (fileBad ?? tooLong ?? (file || brief.trim().length >= BUILD_MIN_CHARS ? null : "Say what it should do."))
     : id === "people" ? peopleProblem
+    : id === "approach" ? (opening.greeting ? null : opening.writing ? "The welcome is still being written." : "Pick a welcome.")
     : null;
   const blocked = problemOf(step);
   /** The furthest step the bar can jump to: never past one that isn't done (owner 2026-12-12: clicking step 2 skipped step 1). */
@@ -147,19 +148,16 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     setPicking({ text: brief.trim(), ...(file ? { file } : {}), setup: setupNow() });
   };
 
-  /** Someone may pick up before the person it's for: step 3 has more than one person. */
-  const answeredFirst = peopleOf(scratch).length > 1;
-
   const setupNow = (): BuildSetup => {
-    const out = direction !== "inbound";
-    const chosen = (l: Pick[]) => l.filter((x) => x.on && x.text.trim()).map(({ id, label, text }) => ({ id, label, text: text.trim() }));
     return {
       direction,
       industry: industry ?? "other",
       ...(industry === "other" && industryText.trim() ? { industryText: industryText.trim() } : {}),
+      ...(goal ? { goal } : {}),
+      ...(hooked && opening.hook.trim() ? { hook: opening.hook.trim() } : {}),
       modes: peopleOf(scratch),
-      hooks: out ? chosen(hooks) : [],
-      gatekeeper: out && answeredFirst ? chosen(gatekeeper) : [],
+      hooks: [],
+      gatekeeper: [],
       transfers: scratch.transfers ?? [],
       messages: scratch.messages ?? [],
       ...(calendar ? { calendar } : {}),
@@ -167,19 +165,25 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     };
   };
 
-  const suggest = async () => {
-    setSuggesting(true);
-    setSuggestProblem(null);
-    try {
-      const got = await suggestApproach({ industry: industryText.trim() || "businesses", direction, goal: brief.trim().slice(0, 2000) });
-      setHooks(picks(got.hooks, (i) => i === 0));
-      setGatekeeper(picks(got.gatekeeper, () => true));
-    } catch (err) {
-      setSuggestProblem(err instanceof Error ? err.message : "Couldn't suggest anything just now. Write your own instead.");
-    } finally {
-      setSuggesting(false);
-    }
+  // What the Hook & welcome step writes from: everything set up so far.
+  const people = peopleOf(scratch).map((m) => m.name);
+  const openingInputs: OpeningInputs = {
+    direction,
+    industry,
+    goal,
+    who: !industry || industry === "other" ? industryText.trim() || "businesses" : direction === "inbound" ? PLAYBOOKS[industry].answering : PLAYBOOKS[industry].calling,
+    brief: brief.trim() || file?.name || "",
+    people,
+    source: () => ({ text: brief.trim(), ...(file ? { file } : {}), setup: setupNow() }),
+    key: JSON.stringify([direction, industry, industryText.trim(), goal, hooked ? opening.hook.trim() : "", brief.trim(), file?.name ?? "", people]),
   };
+
+  // The welcome is written the first time the step opens, once there's a hook (or nothing to hook with).
+  useEffect(() => {
+    if (step !== "approach" || opening.welcomes || opening.writing || opening.writeProblem) return;
+    if (!hooked || opening.hook.trim()) void opening.write(openingInputs);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on arriving at the step
+  }, [step]);
 
   const skip = async () => {
     if (busy) return;
@@ -202,6 +206,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     brief: picking ? picking.text || picking.file?.name || "" : "",
     onClose,
     onBack: () => setPicking(null),
+    greeting: opening.greeting,
     onDone: async (chosen: ChosenLinesT) => {
       if (!picking) return;
       const buildId = await buildAgent(picking, chosen); // a problem is shown in the picker
@@ -219,12 +224,15 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   }
 
   const editScratch = (fn: (f: Flow) => Flow) => setScratch(fn);
-  const on = (l: Pick[]) => l.filter((x) => x.on && x.text.trim());
   const reviewRows = [
-    { step: "calls", label: "Calls", value: `${DIRECTIONS.find((d) => d.id === direction)?.label}${industry ? ` · ${industry === "other" ? industryText.trim() : PLAYBOOKS[industry].label}` : ""}` },
+    { step: "calls", label: "Calls", value: `${DIRECTIONS.find((d) => d.id === direction)?.label}${industry ? ` · ${industry === "other" ? industryText.trim() : PLAYBOOKS[industry].label}` : ""}${goal ? `\nGoal: ${GOALS[goal].label}` : ""}` },
     { step: "job", label: "What it does", value: [file?.name, brief.trim().slice(0, 220) + (brief.trim().length > 220 ? "…" : "")].filter(Boolean).join("\n") },
     { step: "people", label: "Talks to", value: peopleOf(scratch).map((m) => m.name).join(", ") || "Everyone the same way" },
-    ...(direction !== "inbound" ? [{ step: "approach", label: "Approach", value: [`${on(hooks).length} opener${on(hooks).length === 1 ? "" : "s"}`, ...(answeredFirst ? [`${on(gatekeeper).length} move${on(gatekeeper).length === 1 ? "" : "s"} with whoever answers`] : [])].join(" · ") }] : []),
+    {
+      step: "approach",
+      label: hooked ? "Hook & welcome" : "Welcome",
+      value: [hooked ? `Hook: ${opening.hook.trim() || "none"}` : "", opening.greeting ? `Welcome: “${opening.greeting}”` : ""].filter(Boolean).join("\n") || "Not picked yet",
+    },
     {
       step: "tools",
       label: "Tools",
@@ -257,14 +265,14 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
             </button>
           )}
           <button type="button" className="btn-primary" onClick={next} disabled={busy || (step === "calls" && blocked !== null)} title={step === "calls" && blocked ? blocked : undefined}>
-            {step === "review" ? "Pick the opening" : "Next"}
+            {step === "review" ? "Pick the ending" : "Next"}
           </button>
         </div>
       }
     >
       <StepBar steps={steps} at={at} reached={furthest} onGo={go} />
       <div key={step} className={way.current}>
-      {step === "calls" && <StepCalls direction={direction} industry={industry} industryText={industryText} onDirection={(d) => {
+      {step === "calls" && <StepCalls direction={direction} industry={industry} industryText={industryText} goal={goal} onGoal={setGoal} onDirection={(d) => {
             setDirection(d);
             if (d === "inbound" && industry && CALLS_OUT_ONLY.includes(industry)) setIndustry(null); // customers are called, never a business that answers
           }} onIndustry={setIndustry} onIndustryText={setIndustryText} />}
@@ -280,9 +288,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
           }}
         />
       )}
-      {step === "approach" && industry && (
-        <StepApproach industry={industry} hooks={hooks} gatekeeper={gatekeeper} answeredFirst={answeredFirst} onHooks={setHooks} onGatekeeper={setGatekeeper} onSuggest={industry === "other" ? () => void suggest() : null} suggesting={suggesting} suggestProblem={suggestProblem} />
-      )}
+      {step === "approach" && <StepOpening o={opening} inputs={openingInputs} />}
       {step === "tools" && <StepTools scratch={scratch} app={app} onEdit={editScratch} calendars={calendars} calendar={calendar} onCalendar={setCalendar} notes={notes} onNotes={setNotes} />}
       {step === "review" && <StepReview rows={reviewRows} onEdit={(id) => go(steps.findIndex((s) => s.id === id))} />}
       {error && step !== "people" && (

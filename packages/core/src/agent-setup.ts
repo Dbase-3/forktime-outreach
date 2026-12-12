@@ -1,10 +1,10 @@
-// The step-by-step agent builder (owner 2026-12-12, "move to 2"): direction and industry, what it should do, who it
-// talks to (modes), how it opens and gets past whoever answers (hooks and gatekeeper moves), and what it can do
+// The step-by-step agent builder (owner 2026-12-12): direction, industry and the goal of the calls; what it should
+// do; who it talks to (modes, which also cover staff picking up first); the hook and the welcome; and what it can do
 // (put calls through, texts and emails, a calendar). The answers go to the same server build as a typed brief
 // (one creation path, owner 2026-12-03): `setupBrief` is added to what the build reads, `setupRules` to what it's
 // told when it writes the workflow, and `applySetup` puts the owner's own modes, people and messages on the agent
-// word for word. Hooks and gatekeeper moves are hand-written for four industries; "Something else" asks AI for some
-// (`APPROACH_SYSTEM`). Honest moves only (owner 2026-12-12): no pretexts. Pure.
+// word for word. Hook ideas are hand-written per kind of business and goal (`hookIdeas`); AI adds more
+// (`HOOKS_SYSTEM`). Honest only (owner 2026-12-12): no pretexts. Pure.
 
 import { z } from "zod";
 import { MODE_FIELD, modesOf, newMode, peopleOf } from "./modes";
@@ -17,6 +17,35 @@ export const INDUSTRIES = ["restaurant", "clinic", "agency", "trades", "customer
 /** The kinds that are people rather than businesses: never offered for an agent that only answers calls. */
 export const CALLS_OUT_ONLY: readonly Industry[] = ["customers"];
 export type Industry = (typeof INDUSTRIES)[number];
+
+// ---- The goal of the calls (owner 2026-12-12, from the CEO notes: "every call has a purpose") ----
+
+export const GOALS = {
+  meeting: { label: "Book a meeting or demo", hint: "A short call or demo with the person who decides." },
+  sell: { label: "Sell on the call", hint: "Get a yes on the call itself." },
+  appointment: { label: "Book appointments", hint: "Get them booked in." },
+  remind: { label: "Remind or confirm", hint: "Like a dentist's call the day before." },
+  follow_up: { label: "Follow up leads", hint: "People who already showed interest." },
+  win_back: { label: "Win back old customers", hint: "People who haven't been back in a while." },
+  bookings: { label: "Take bookings", hint: "Book callers in." },
+  questions: { label: "Answer questions", hint: "Hours, prices, services." },
+  messages: { label: "Take messages", hint: "Who called and what about, for the team." },
+  qualify: { label: "Qualify new enquiries", hint: "What they need, budget and timing." },
+} as const;
+export type Goal = keyof typeof GOALS;
+export const GOAL_IDS = Object.keys(GOALS) as [Goal, ...Goal[]];
+
+/** The goals offered for this direction and kind of business (calls out to people differ from calls out to businesses). */
+export function goalsFor(direction: Flow["direction"], industry: Industry | null): Goal[] {
+  if (direction === "inbound") return ["bookings", "questions", "messages", "qualify"];
+  if (industry === "customers") return ["appointment", "remind", "follow_up", "win_back", "sell"];
+  return ["meeting", "sell", "follow_up", "win_back"];
+}
+
+/** Goals where a hook (an offer) has no place: a reminder call has nothing to sell. Calls in never have one. */
+export function wantsHook(direction: Flow["direction"], goal: Goal | null): boolean {
+  return direction !== "inbound" && goal !== "remind";
+}
 
 /** One suggestion the owner can pick and reword: a hook (said early) or a move with whoever answers (followed). */
 export interface Suggestion {
@@ -41,20 +70,13 @@ interface Playbook {
   /** What the agent might do, typed into the "What should it do?" box as an example. */
   example: { outbound: string; inbound: string };
   people: { outbound: PersonSeed[]; inbound: PersonSeed[] };
-  hooks: Suggestion[];
-  gatekeeper: Suggestion[];
+  /** Hook ideas when calling them to sell something: offers like this business's sellers make. The owner rewords. */
+  offers: Suggestion[];
   /** When the people called are least busy (said to the build; the draft campaign takes what it can). */
   bestTimes: string;
   /** Why people ring a business like this (calls in). */
   callers: string[];
 }
-
-// Honest gatekeeper moves shared by every industry: say who you are and why, ask for the person by role, get a time.
-const HONEST_BASE: Suggestion[] = [
-  { id: "why", label: "Say why, in one line", text: "If they ask what it's about, say who you are and why you're calling in one honest sentence. Never pretend to be a customer, a friend, or to be returning a call." },
-  { id: "time", label: "Get a better time", text: "If the person you need isn't there, ask when they usually are, offer to call back then, and end politely." },
-  { id: "name", label: "Ask their name", text: "Ask the name of the person you're talking to, use it once, and thank them for their help." },
-];
 
 export const PLAYBOOKS: Record<Industry, Playbook> = {
   restaurant: {
@@ -75,12 +97,11 @@ export const PLAYBOOKS: Record<Industry, Playbook> = {
         { kind: "custom", name: "Supplier or sales call", recognise: "They're selling something to the restaurant, or calling about a delivery or an invoice.", goal: "Take their name, company and what it's about for the manager, and end politely. Never take a booking for them." },
       ],
     },
-    hooks: [
-      { id: "rush", label: "Respect the rush", text: "I know service gets busy, so I'll keep this to thirty seconds." },
-      { id: "quick", label: "Ask for a moment", text: "Have you got a quick moment, or is it the middle of service?" },
-      { id: "local", label: "Local and specific", text: "I'm calling a few restaurants around {city|your area} this week." },
+    offers: [
+      { id: "diners", label: "More diners", text: "We help restaurants like yours fill more tables on the quiet nights." },
+      { id: "gift_cards", label: "Free gift cards", text: "We'll set you up to sell gift cards, at no cost to you." },
+      { id: "free_start", label: "Free to start", text: "You can try it free for the first three months, no contract." },
     ],
-    gatekeeper: [...HONEST_BASE, { id: "service", label: "Avoid service times", text: "Never keep them on the line during a rush: if it sounds busy, ask when's quieter (usually between lunch and dinner) and end." }],
     bestTimes: "Tuesday to Friday, 2:30 to 5 pm their time (between lunch and dinner service). Never Friday or Saturday evening.",
     callers: ["table bookings", "large groups and functions", "opening hours and the menu", "takeaway orders", "changing or cancelling a booking"],
   },
@@ -102,12 +123,11 @@ export const PLAYBOOKS: Record<Industry, Playbook> = {
         { kind: "custom", name: "Other clinic or supplier", recognise: "A lab, another clinic, a supplier or a sales call.", goal: "Take their name, where they're from and what it's about for the practice manager, and end politely." },
       ],
     },
-    hooks: [
-      { id: "brief", label: "Be brief", text: "I know reception is busy, so I'll be quick." },
-      { id: "role", label: "Ask by role", text: "Is the practice manager in today?" },
-      { id: "local", label: "Local and specific", text: "I'm calling a few clinics around {city|your area} this week." },
+    offers: [
+      { id: "patients", label: "More new patients", text: "We help clinics like yours book more new patients without adding to reception's load." },
+      { id: "no_shows", label: "Fewer no-shows", text: "We cut no-shows by reminding patients before every appointment." },
+      { id: "trial", label: "Free trial", text: "You can try it free for the first month." },
     ],
-    gatekeeper: [...HONEST_BASE, { id: "patients", label: "Mind the patients", text: "If they're with a patient or the waiting room is busy, ask when's quieter (often late morning or mid-afternoon) and end." }],
     bestTimes: "Monday to Friday, 10 am to 12 pm and 2 to 4 pm their time. Not first thing (they're opening) or lunchtime.",
     callers: ["booking a check-up", "moving or cancelling an appointment", "pain or an emergency", "fees and health insurance", "new patients"],
   },
@@ -130,12 +150,11 @@ export const PLAYBOOKS: Record<Industry, Playbook> = {
         { kind: "custom", name: "Sales call", recognise: "They're selling something to the agency.", goal: "Take their name, company and what it's about, and end politely." },
       ],
     },
-    hooks: [
-      { id: "google", label: "About being found", text: "It's about how {business_name|your business} shows up when people search on Google." },
-      { id: "question", label: "Open with a question", text: "Quick question: how do most of your new customers find you at the moment?" },
-      { id: "permission", label: "Ask permission", text: "It's a sales call, so I'll be upfront: have you got thirty seconds?" },
+    offers: [
+      { id: "audit", label: "A free audit", text: "We'll do a free audit of how {business_name|your business} shows up on Google, no strings attached." },
+      { id: "strategy", label: "A free strategy call", text: "We're offering a free 20-minute strategy call to a few businesses in {city|your area} this month." },
+      { id: "first_month", label: "First month free", text: "Your first month is on us, so you can see the results before you pay." },
     ],
-    gatekeeper: [...HONEST_BASE, { id: "who", label: "Ask who handles it", text: "Ask who looks after marketing or the website rather than for 'the owner': it's often someone else, and they'll put you through." }],
     bestTimes: "Tuesday to Thursday, 9 to 11:30 am their time.",
     callers: ["new enquiries about services", "existing clients about their project", "sales calls"],
   },
@@ -157,12 +176,11 @@ export const PLAYBOOKS: Record<Industry, Playbook> = {
         { kind: "custom", name: "Supplier or sales call", recognise: "A supplier, a builder they work for, or someone selling something.", goal: "Take their name, company and what it's about for the owner, and end politely." },
       ],
     },
-    hooks: [
-      { id: "onsite", label: "They may be on a job", text: "I'll be quick in case you're on a job." },
-      { id: "owner", label: "Check it's the owner", text: "Am I speaking with the owner?" },
-      { id: "local", label: "Local and specific", text: "I'm calling a few trades around {city|your area} this week." },
+    offers: [
+      { id: "missed", label: "Never miss a job", text: "We answer your calls while you're on the tools, so you never miss a job." },
+      { id: "more_jobs", label: "More jobs booked", text: "We help tradies like you book more jobs without more time on the phone." },
+      { id: "free_month", label: "Free to try", text: "You can try it free for the first month, no contract." },
     ],
-    gatekeeper: [...HONEST_BASE, { id: "onsite", label: "Respect the job site", text: "If they're on a job or driving, don't pitch: ask when's better (early morning or after 4 pm) and end." }],
     bestTimes: "Monday to Friday, 7 to 8:30 am or 4 to 6 pm their time (before and after jobs).",
     callers: ["a quote", "an emergency call-out", "an update on a job", "their service area and prices"],
   },
@@ -182,16 +200,7 @@ export const PLAYBOOKS: Record<Industry, Playbook> = {
       ],
       inbound: [{ kind: "customer", name: "Customer", recognise: "Someone calling about their own booking, order or question.", goal: "Help them with what they need, following the workflow." }],
     },
-    hooks: [
-      { id: "check", label: "Check it's them", text: "Am I speaking with {first_name|the right person}?" },
-      { id: "quick", label: "Say it's quick", text: "This will only take a minute." },
-      { id: "from", label: "Say who it's from", text: "I'm calling from {business_name|us} about your booking." },
-    ],
-    gatekeeper: [
-      { id: "private", label: "Keep it private", text: "If someone else answers, ask for the person by name and don't say what it's about: it's their business." },
-      { id: "time", label: "Get a better time", text: "If they're not there, ask when's a good time to reach them, offer to call back then, and end politely." },
-      { id: "why", label: "Say why, in one line", text: "If the person asks what it's about, say who you are and why you're calling in one honest sentence." },
-    ],
+    offers: [], // by goal: CUSTOMER_OFFERS
     bestTimes: "Weekdays 10 am to 7 pm, or Saturday 10 am to 2 pm, their time. Not early mornings, late evenings or Sundays.",
     callers: ["their booking or appointment", "a call they missed from you", "a question about their order or account"],
   },
@@ -213,12 +222,46 @@ export const PLAYBOOKS: Record<Industry, Playbook> = {
         { kind: "custom", name: "Someone else", recognise: "A supplier, a sales call, or anyone who isn't a customer.", goal: "Take their name and what it's about for the team, and end politely." },
       ],
     },
-    hooks: [],
-    gatekeeper: HONEST_BASE,
+    offers: [],
     bestTimes: "",
     callers: [],
   },
 };
+
+// Calling people (not businesses): the hook depends on the goal, not the kind of business.
+const CUSTOMER_OFFERS: Partial<Record<Goal, Suggestion[]>> = {
+  appointment: [
+    { id: "first_visit", label: "A first-visit offer", text: "Your first visit comes with 20% off." },
+    { id: "spots", label: "Spots this week", text: "We've got a few spots open this week." },
+  ],
+  follow_up: [
+    { id: "kept", label: "A spot kept for them", text: "You asked about us a little while ago, and we've kept a spot for you this week." },
+    { id: "special", label: "A special price", text: "We've got a special price this month for people who enquired." },
+  ],
+  win_back: [
+    { id: "miss", label: "We'd love you back", text: "It's been a while, so your next visit comes with 20% off." },
+    { id: "new", label: "Something new", text: "We've added a few new things since your last visit." },
+  ],
+  sell: [{ id: "existing", label: "For customers only", text: "We've got an offer just for our existing customers this month." }],
+};
+
+// Calling businesses back: one idea that fits the goal, before the kind of business's own.
+const GOAL_OFFERS: Partial<Record<Goal, Suggestion>> = {
+  follow_up: { id: "better", label: "A better offer now", text: "You asked about us a while back, and we've got a better offer for you now." },
+  win_back: { id: "back", label: "A come-back offer", text: "We'd love to have you back, so your first month back is on us." },
+};
+
+/**
+ * Hook ideas for the builder's Hook & welcome step (owner 2026-12-12, CEO notes: "free diners, gift cards, free for
+ * six months, SEO: a free audit"): what makes them want to listen. Ideas only: the owner picks one and makes it true
+ * for them, since the agent says it as written. None for calls in or reminders; "Something else" asks AI.
+ */
+export function hookIdeas(industry: Industry | null, direction: Flow["direction"], goal: Goal | null): Suggestion[] {
+  if (!industry || !wantsHook(direction, goal)) return [];
+  if (industry === "customers") return goal ? CUSTOMER_OFFERS[goal] ?? [] : [];
+  const lead = goal ? GOAL_OFFERS[goal] : undefined;
+  return [...(lead ? [lead] : []), ...PLAYBOOKS[industry].offers];
+}
 
 /**
  * The one person a new agent starts with (owner 2026-12-12: "the simple one should be selected first"): the owner or
@@ -249,7 +292,12 @@ export const BuildSetupSchema = z.object({
   industry: z.enum(INDUSTRIES),
   /** "Something else": what kind of business, in their words. */
   industryText: line(120).optional(),
+  /** What every call is for (step 1). */
+  goal: z.enum(GOAL_IDS).optional(),
+  /** The offer that makes them listen (calls out), in the owner's words: said as written. */
+  hook: line(400).optional(),
   modes: z.array(AgentModeSchema).max(6).default([]),
+  /** Older builders' openers and gatekeeper moves (the builder sends neither since 2026-12-12; still read). */
   hooks: z.array(SuggestionSchema).max(6).default([]),
   gatekeeper: z.array(SuggestionSchema).max(8).default([]),
   transfers: z.array(TransferTargetSchema).max(10).default([]),
@@ -284,7 +332,46 @@ export interface ExampleBrief { label: string; text: string }
  * really works on a call today: booking in Cal.com, saving to GoHighLevel or Twenty, putting calls through, texts.
  * Never a tool that isn't available (Google Calendar and Outlook need the server's sign-in apps).
  */
-export function exampleBriefs(industry: Industry | null, direction: Flow["direction"], industryText = ""): ExampleBrief[] {
+export function exampleBriefs(industry: Industry | null, direction: Flow["direction"], industryText = "", goal: Goal | null = null): ExampleBrief[] {
+  const own = goal ? goalExample(industry, direction, industryText, goal) : null;
+  const rest = baseExamples(industry, direction, industryText);
+  return own ? [{ label: "For your goal", text: own }, ...rest] : rest;
+}
+
+/** The example for the goal picked in step 1 (owner 2026-12-12): listed first and used as the box's placeholder. */
+function goalExample(industry: Industry | null, direction: Flow["direction"], industryText: string, goal: Goal): string | null {
+  const book = industry ? PLAYBOOKS[industry] : null;
+  if (direction === "inbound") {
+    const biz = industry === "other" || !book ? "my business" : book.answering;
+    const lines: Partial<Record<Goal, string>> = {
+      bookings: `Answer calls for ${biz}, take bookings with their name, time and number, and answer questions about our hours.`,
+      questions: `Answer calls for ${biz}: answer questions about our hours, prices and services, and take a message for anything else.`,
+      messages: `Answer calls for ${biz}: take the caller's name, number and what it's about for the team, and flag anything urgent.`,
+      qualify: `Answer calls for ${biz}: find out what new callers need, their budget and timing, and book a call with the good fits.`,
+    };
+    return lines[goal] ?? null;
+  }
+  if (industry === "customers") {
+    const lines: Partial<Record<Goal, string>> = {
+      appointment: "Call people who enquired, answer their questions, and book them in for an appointment.",
+      remind: PLAYBOOKS.customers.example.outbound,
+      follow_up: "Call people who enquired but didn't book, remind them who we are, share this month's offer, and book the ones who are ready.",
+      win_back: "Call customers who haven't been in for six months, offer them a deal to come back, and book them in.",
+      sell: "Call our existing customers about our new offer, answer their questions, and take their details when they want it.",
+    };
+    return lines[goal] ?? null;
+  }
+  const people = industry === "other" || !book ? industryText.trim() || "businesses" : book.calling;
+  const lines: Partial<Record<Goal, string>> = {
+    meeting: `Call ${people}, find the person who decides, say why we're calling in a sentence, and book a 15-minute meeting with the ones who are interested.`,
+    sell: `Call ${people}, explain our offer in a sentence, answer their questions, and take their details to sign them up when they say yes.`,
+    follow_up: `Call ${people} who enquired with us before, remind them who we are, share our current offer, and book a call with the ones still interested.`,
+    win_back: `Call ${people} who used to work with us, ask how things are going, offer them a come-back deal, and book a call with the interested ones.`,
+  };
+  return lines[goal] ?? null;
+}
+
+function baseExamples(industry: Industry | null, direction: Flow["direction"], industryText: string): ExampleBrief[] {
   const book = industry ? PLAYBOOKS[industry] : null;
   const typed = industryText.trim();
   if (direction === "inbound") {
@@ -321,12 +408,17 @@ const who = (s: BuildSetup) => (s.industry === "other" ? s.industryText?.trim() 
 export function setupBrief(s: BuildSetup): string {
   const out = ["", "# From the owner's step-by-step setup (where it differs from the text above, this wins)"];
   out.push(s.direction === "inbound" ? `Calls: it answers calls for ${who(s)}.` : `Calls: it ${s.direction === "both" ? "answers calls and also makes them" : "makes calls"}; the people called are ${who(s)}.`);
+  if (s.goal) out.push("", `The goal of every call: ${GOALS[s.goal].label.toLowerCase()}. Success means reaching it; the workflow leads there.`);
+  if (s.hook?.trim()) out.push("", `The hook (the owner's offer: say it early, in the welcome or right after it, as written; never add to it or promise more): ${s.hook.trim()}`);
   const people = peopleOf(s);
   const modes = modesOf(s);
   if (people.length === 1) out.push("", `Every call is with: ${people[0].name}. What to do: ${people[0].goal} (no one else to switch to: no decision on who they are).`);
   if (modes.length) {
     out.push("", `Who it may be talking to (the call notes it in ${MODE_FIELD}; it starts as ${modes[0].name}):`);
     for (const m of modes) out.push(`- ${m.name}: how to tell: ${m.recognise} What to do: ${m.goal}`);
+    const first = modes[0];
+    const target = modes.find((m) => m.kind === "decision_maker" || m.kind === "customer");
+    if (s.direction !== "inbound" && target && first.kind !== target.kind) out.push(`The welcome is heard by whoever picks up first (usually ${first.name}): it says who's calling${s.hook?.trim() ? " and the hook" : ""} in a line, then asks for ${target.name}, not for their time.`);
   }
   if (s.hooks.length) out.push("", "How it opens (the owner picked these; use their words early in the call):", ...s.hooks.map((h) => `- ${h.text}`));
   if (s.gatekeeper.length) out.push("", "With whoever answers before the right person (honest moves only):", ...s.gatekeeper.map((g) => `- ${g.text}`));
@@ -403,23 +495,32 @@ export function applySetup<F extends Pick<Flow, "steps"> & Partial<Pick<Flow, "m
   };
 }
 
-// ---- "Something else": hooks and gatekeeper moves from AI ----
+// ---- More hook ideas from AI (the Hook & welcome step's "More ideas", any kind of business) ----
 
-export const ApproachShape = z.object({
-  hooks: z.array(z.object({ label: z.string().describe("2 to 4 words"), text: z.string().describe("one short spoken line, under 20 words") })).describe("3 openers"),
-  gatekeeper: z.array(z.object({ label: z.string().describe("2 to 4 words"), text: z.string().describe("one instruction for the agent, one or two sentences") })).describe("2 or 3 moves for whoever answers first"),
-  bestTimes: z.string().describe("when these people are least busy, one short sentence; empty if unsure"),
+export const HookIdeasShape = z.object({
+  hooks: z.array(z.object({ label: z.string().describe("2 to 4 words"), text: z.string().describe("one spoken sentence, under 25 words") })).describe("3 hooks, each a different kind"),
 });
 
-export const APPROACH_SYSTEM = `You suggest how an AI phone agent opens its calls and gets past whoever answers first, for one kind of business. The owner picks what fits and rewords it.
+export const HOOKS_SYSTEM = `You suggest hooks for an AI phone agent's calls: the one thing, said early, that makes the person want to keep listening. Usually an offer (a free trial, a free audit, free gift cards, the first month free, a come-back discount) or a concrete thing the business does for them. The owner picks one and makes it true for their business; the agent says it as written.
 
-Honest only. Never suggest a pretext: pretending to be a customer, a friend, someone they know, returning a call that never happened, an "urgent" or "personal" matter, or anything that hides that it's a sales call when asked. Good moves are respectful and plain: say who you are and why in one line, ask for the right person by role, ask when they're free and call back then, respect their busy times.
+- Three ideas, each a different kind (an offer, what they get, why it's worth hearing now).
+- Fit the goal of the calls, who is called, and what the owner said the agent does. Build on what they wrote. An offer's own terms are fine ("the first month free"); never a result with a number the owner didn't give ("double your bookings").
+- One spoken sentence each, under 25 words, plain words: no hype (amazing, exclusive, incredible), no exclamation marks. You may use {city|your area} or {business_name|your business} (the called person's business).
+- Honest only. Never a pretext: pretending to be a customer, a friend, someone they know, returning a call that never happened, an "urgent" or "personal" matter, or hiding that it's a sales call when asked.`;
 
-Hooks are one short line each, said early, about the people being called (their busy times, their world), never a claim about the caller's product, a price or a result. Spoken English, no exclamation marks. You may use {city|your area} or {business_name|your business}.`;
+/** What the hook writer is told: everything the owner set up so far. */
+export function hooksMessage(o: { who: string; direction: Flow["direction"]; goal: Goal | null; brief: string; people: string[]; business: string; have: string[] }): string {
+  return [
+    `Business: ${o.business || "(not named)"}`,
+    `The agent ${o.direction === "inbound" ? "answers calls" : "makes calls"}; the people called: ${o.who}.`,
+    `The goal of the calls: ${o.goal ? GOALS[o.goal].label.toLowerCase() : "(not said)"}.`,
+    o.people.length ? `Who picks up: ${o.people.join(", then ")}.` : "",
+    `What the owner wants the agent to do:\n${o.brief || "(not said yet)"}`,
+    o.have.length ? `Ideas they already have (suggest different ones):\n${o.have.map((h) => `- ${h}`).join("\n")}` : "",
+  ].filter(Boolean).join("\n\n");
+}
 
-/** The AI's suggestions as the wizard's list (ids added, empty lines dropped). */
-export function approachOut(raw: z.infer<typeof ApproachShape>): { hooks: Suggestion[]; gatekeeper: Suggestion[]; bestTimes: string } {
-  const clean = (list: { label: string; text: string }[], prefix: string) =>
-    list.filter((x) => x.text.trim()).slice(0, 4).map((x, i) => ({ id: `${prefix}${i}`, label: x.label.trim().slice(0, 80) || "Suggestion", text: x.text.trim().slice(0, 400) }));
-  return { hooks: clean(raw.hooks, "ai_h"), gatekeeper: [...HONEST_BASE, ...clean(raw.gatekeeper, "ai_g")], bestTimes: raw.bestTimes.trim().slice(0, 200) };
+/** The AI's ideas as the step's list (ids added, empty ones dropped). */
+export function hookIdeasOut(raw: z.infer<typeof HookIdeasShape>, round = 0): Suggestion[] {
+  return raw.hooks.filter((x) => x.text.trim()).slice(0, 4).map((x, i) => ({ id: `ai${round}_${i}`, label: x.label.trim().slice(0, 80) || "Idea", text: x.text.trim().slice(0, 400) }));
 }

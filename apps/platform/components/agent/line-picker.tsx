@@ -5,7 +5,8 @@
 // "What should this agent do?" window "breaks the visual connection"). First how the call opens, then how it ends (when it goes well, and when
 // they say no thanks). Each offers three lines in different styles, one recommended with why; any can be heard in a
 // voice, edited, or changed with Shorter / Warmer / More direct. "Pick for me" takes the recommended ones. The build
-// then keeps the picked lines word for word.
+// then keeps the picked lines word for word. When the builder's Hook & welcome step already picked the welcome
+// (owner 2026-12-12), only the endings are written and shown here.
 
 import clsx from "clsx";
 import { ArrowLeft, Check, Loader2, Pause, Pencil, Play, Sparkles, Wand2 } from "lucide-react";
@@ -27,6 +28,12 @@ const WAIT_STEPS = [
   { at: 5000, label: "Writing how the call ends" },
   { at: 7500, label: "Checking every line against our call rules" },
 ];
+/** The wait when the welcome is already picked: only the endings. */
+const WAIT_ENDINGS = [
+  { at: 0, label: "Reading what your agent will do" },
+  { at: 2500, label: "Writing how the call ends" },
+  { at: 5000, label: "Checking every line against our call rules" },
+];
 
 /** The picker's parts (title, description, body, footer) for the window it's shown in. */
 export interface LinePickerView {
@@ -43,6 +50,7 @@ export function useLinePicker({
   onClose,
   onBack,
   onDone,
+  greeting,
 }: {
   /** Shown now: suggestions are written when it becomes active. */
   active: boolean;
@@ -55,7 +63,10 @@ export function useLinePicker({
   onBack: () => void;
   /** The picked lines: the parent starts the build. Throws to show a problem. */
   onDone: (lines: ChosenLinesT) => Promise<void>;
+  /** The welcome picked on the builder's Hook & welcome step: then only the endings are asked for. */
+  greeting?: string;
 }) {
+  const fixed = greeting?.trim() || "";
   const app = useApp();
   const business = app.settings.businessName || "your business";
   const [data, setData] = useState<LineSuggestions | null>(null);
@@ -78,10 +89,10 @@ export function useLinePicker({
     let live = true;
     setData(null);
     setProblem(null);
-    setStep("opening");
+    setStep(fixed ? "closing" : "opening");
     setEditing(null);
     setBuilding(false);
-    suggestLines(source)
+    suggestLines(source, fixed ? "closings" : undefined)
       .then((d) => {
         if (!live) return;
         setData(d);
@@ -106,7 +117,7 @@ export function useLinePicker({
 
   const chosen = (over?: Partial<Picks>): ChosenLinesT => {
     const p = { ...picks, ...over };
-    return { greeting: texts.openings[p.openings]?.trim() ?? "", success: texts.success[p.success]?.trim() ?? "", notNow: texts.notNow[p.notNow]?.trim() ?? "" };
+    return { greeting: fixed || (texts.openings[p.openings]?.trim() ?? ""), success: texts.success[p.success]?.trim() ?? "", notNow: texts.notNow[p.notNow]?.trim() ?? "" };
   };
   const finish = async (lines: ChosenLinesT) => {
     if (building || !lines.greeting) return;
@@ -262,8 +273,8 @@ export function useLinePicker({
     </div>
   ) : (
     <div className="flex items-center justify-between gap-2">
-      <button type="button" className="btn-ghost" onClick={() => { player.stop(); setEditing(null); setStep("opening"); }} disabled={building}>
-        <ArrowLeft size={15} aria-hidden /> Opening
+      <button type="button" className="btn-ghost" onClick={() => { player.stop(); setEditing(null); if (fixed) onBack(); else setStep("opening"); }} disabled={building}>
+        <ArrowLeft size={15} aria-hidden /> {fixed ? "Back" : "Opening"}
       </button>
       <button type="button" className="btn-primary" onClick={() => void finish(chosen())} disabled={building || !texts.success[picks.success]?.trim() || !texts.notNow[picks.notNow]?.trim()}>
         {building ? <Loader2 size={15} className="animate-spin" aria-hidden /> : <Sparkles size={15} aria-hidden />} {building ? "Starting…" : "Build agent"}
@@ -272,8 +283,10 @@ export function useLinePicker({
   );
 
   const description = !data
-    ? "A few seconds: three ways to open the call and two ways to end it."
-    : step === "opening"
+    ? fixed ? "A few seconds: how the call ends, when it goes well and when they say no thanks." : "A few seconds: three ways to open the call and two ways to end it."
+    : fixed
+      ? "Your welcome is picked. Now how the call ends: when it goes well, and when they say no thanks."
+      : step === "opening"
       ? `Step 1 of 2. ${inbound ? "The first thing callers hear when the agent answers." : "The first few seconds decide whether they stay on the line."} Pick one, play it, or change it.`
       : "Step 2 of 2. How the call ends: when it goes well, and when they say no thanks.";
   const body = (
@@ -282,7 +295,7 @@ export function useLinePicker({
         problem ? (
           <p className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-3 text-sm text-rose-700 dark:text-rose-300" role="alert">{problem}</p>
         ) : (
-          <Waiting />
+          <Waiting steps={fixed ? WAIT_ENDINGS : WAIT_STEPS} />
         )
       ) : step === "opening" ? (
         list("openings", data.openings, data.recommended.opening, "Openings")
@@ -311,18 +324,18 @@ export function useLinePicker({
 }
 
 /** The wait: what's happening now, and three cards taking shape. */
-function Waiting() {
+function Waiting({ steps }: { steps: { at: number; label: string }[] }) {
   const [now, setNow] = useState(0);
   useEffect(() => {
     const start = Date.now();
     const t = setInterval(() => setNow(Date.now() - start), 250);
     return () => clearInterval(t);
   }, []);
-  const at = WAIT_STEPS.filter((s) => now >= s.at).length - 1;
+  const at = steps.filter((s) => now >= s.at).length - 1;
   return (
     <div className="space-y-5" aria-live="polite" aria-busy>
       <ol className="space-y-2">
-        {WAIT_STEPS.map((s, i) => (
+        {steps.map((s, i) => (
           <li key={s.label} className={clsx("flex items-center gap-2.5 text-sm transition-colors", i < at ? "text-fg-2" : i === at ? "font-medium text-fg" : "text-fg-3")}>
             <span className="flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden>
               {i < at ? <Check size={15} className="text-emerald-600 dark:text-emerald-400" /> : i === at ? <Loader2 size={15} className="animate-spin text-accent" /> : <span className="h-1.5 w-1.5 rounded-full bg-line-strong" />}
@@ -351,7 +364,7 @@ function Waiting() {
 }
 
 /** One player for all the lines: a line is fetched once (its audio kept), and pressing another stops the first. */
-function useLinePlayer() {
+export function useLinePlayer() {
   const audio = useRef<HTMLAudioElement | null>(null);
   const urls = useRef(new Map<string, string>());
   const [playing, setPlaying] = useState<string | null>(null);

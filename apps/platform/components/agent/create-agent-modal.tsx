@@ -7,9 +7,12 @@
 //   3. People: who it may be talking to (modes: staff then the owner, a customer or a supplier…)
 //   4. Hook & welcome: the offer that makes them listen (calls out) and the welcome written from it (step-opening.tsx)
 //   5. Tools: a calendar to book into, people to put calls through to, texts and emails
-//   6. Review, then the endings (the line picker, same window), then the server build (about a minute).
+//   6. Ending: how the call ends, when it goes well and when they say no thanks (step-ending.tsx), after Tools so it
+//      knows what really happens
+//   7. Review, then Build agent: the server build (about a minute).
 // The answers go with the text as `setup` (core agent-setup.ts). Skip = a blank agent. No name or number here.
 
+import { Loader2, Sparkles } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BUILD_MIN_CHARS } from "@outreach/core/agent-build";
@@ -19,13 +22,13 @@ import { integrationName } from "@outreach/core/connections";
 import { modeIssues, peopleOf } from "@outreach/core/modes";
 import { randomAgentName } from "@outreach/core/numbers";
 import { flowFromTemplate } from "@outreach/core/templates";
-import type { ChosenLinesT } from "@outreach/core/call-lines";
 import type { Flow } from "@outreach/core/types";
 import { buildAgent, createAgent, type BuildInput } from "@/lib/actions";
 import { fileProblem, textProblem } from "@/lib/agent-build";
 import { useApp } from "@/lib/store";
 import { Modal } from "../ui";
-import { useLinePicker } from "./line-picker";
+import { ApiError } from "@/lib/api";
+import { StepEnding, useEnding } from "./step-ending";
 import { StepOpening, useOpening, type OpeningInputs } from "./step-opening";
 import { AUDIENCES, AudiencePick, DIRECTIONS, StepBar, StepCalls, StepJob, StepPeople, StepReview, StepTools } from "./wizard-steps";
 
@@ -45,6 +48,7 @@ export const ALL_STEPS = [
   { id: "people", label: "Who it talks to" },
   { id: "approach", label: "Hook & welcome" },
   { id: "tools", label: "Tools" },
+  { id: "ending", label: "Ending" },
   { id: "review", label: "Review" },
 ];
 
@@ -68,11 +72,12 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   const [scratch, setScratch] = useState<Flow>(blankFlow);
   const [peopleTouched, setPeopleTouched] = useState(false);
   const opening = useOpening();
+  const ending = useEnding();
   const [calendar, setCalendar] = useState("");
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [picking, setPicking] = useState<BuildInput | null>(null);
+  const [building, setBuilding] = useState(false);
   /** Which way the last step change went, so the next step slides in from that side. */
   const way = useRef("wizard-fwd");
 
@@ -90,6 +95,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     setOwnText("");
     setGoal(null);
     opening.reset();
+    ending.reset();
     setBrief("");
     setFile(null);
     setScratch(blankFlow());
@@ -97,7 +103,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     setNotes("");
     setError(null);
     setBusy(false);
-    setPicking(null);
+    setBuilding(false);
     setCalendar(calendars[0] ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a fresh start each time it opens
   }, [open, attach]);
@@ -145,6 +151,8 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     : id === "job" ? (fileBad ?? tooLong ?? (file || brief.trim().length >= BUILD_MIN_CHARS ? null : "Say what it should do."))
     : id === "people" ? peopleProblem
     : id === "approach" ? (opening.greeting ? null : opening.writing ? "The welcome is still being written." : "Pick a welcome.")
+    // Endings that couldn't be written don't hold anyone up: the build writes its own then.
+    : id === "ending" ? (ending.writing ? "The endings are still being written." : ending.endings && !(ending.success && ending.notNow) ? "Pick both endings." : !ending.endings && !ending.problem ? "Write the endings first." : null)
     : null;
   const blocked = problemOf(step);
   /** The furthest step the bar can jump to: never past one that isn't done (owner 2026-12-12: clicking step 2 skipped step 1). */
@@ -166,7 +174,23 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   const next = () => {
     if (blocked) return setError(blocked);
     if (at < steps.length - 1) return go(at + 1);
-    setPicking({ text: brief.trim(), ...(file ? { file } : {}), setup: setupNow() });
+    void build();
+  };
+
+  /** Review's Build agent: everything, with the picked lines word for word, to the server build. */
+  const build = async () => {
+    if (building) return;
+    setBuilding(true);
+    setError(null);
+    try {
+      const buildId = await buildAgent(sourceNow(), { greeting: opening.greeting, success: ending.success, notNow: ending.notNow });
+      onClose();
+      router.push(`/agents/build/${buildId}`);
+    } catch (err) {
+      setBuilding(false);
+      if (err instanceof ApiError && err.code === "upgrade") return onClose(); // the upgrade sheet says why
+      setError(err instanceof Error ? err.message : "Couldn't start the build. Try again.");
+    }
   };
 
   const setupNow = (): BuildSetup => {
@@ -188,6 +212,8 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     };
   };
 
+  const sourceNow = (): BuildInput => ({ text: brief.trim(), ...(file ? { file } : {}), setup: setupNow() });
+
   // What the Hook & welcome step writes from: everything set up so far.
   const people = peopleOf(scratch).map((m) => m.name);
   const openingInputs: OpeningInputs = {
@@ -197,14 +223,18 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     who: b2c && direction !== "inbound" ? `customers of ${ownWords || "the business"}` : !industry || industry === "other" ? industryText.trim() || "businesses" : direction === "inbound" ? PLAYBOOKS[industry].answering : PLAYBOOKS[industry].calling,
     brief: brief.trim() || file?.name || "",
     people,
-    source: () => ({ text: brief.trim(), ...(file ? { file } : {}), setup: setupNow() }),
+    source: sourceNow,
     key: JSON.stringify([audience, ownWords, direction, industry, industryText.trim(), goal, hooked ? opening.hook.trim() : "", brief.trim(), file?.name ?? "", people]),
   };
 
-  // The welcome is written the first time the step opens, once there's a hook (or nothing to hook with).
+  /** What the endings depend on: everything before them, Tools included. */
+  const endingKey = JSON.stringify([openingInputs.key, opening.greeting, calendar, scratch.transfers ?? [], scratch.messages ?? [], notes.trim()]);
+
+  // The welcome is written the first time its step opens, once there's a hook (or nothing to hook with).
   useEffect(() => {
-    if (step !== "approach" || opening.welcomes || opening.writing || opening.writeProblem) return;
-    if (!hooked || opening.hook.trim()) void opening.write(openingInputs);
+    if (step === "approach" && !opening.welcomes && !opening.writing && !opening.writeProblem && (!hooked || opening.hook.trim())) void opening.write(openingInputs);
+    // The endings: the first time their step opens.
+    if (step === "ending" && !ending.endings && !ending.writing && !ending.problem) void ending.write(sourceNow(), endingKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on arriving at the step
   }, [step]);
 
@@ -221,30 +251,6 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
       setError(err instanceof Error ? err.message : "Couldn't create the agent.");
     }
   };
-
-  // After Review, the same window shows the opening and closing picker (owner 2026-12-05: one window, not a drawer).
-  const lines = useLinePicker({
-    active: open && picking !== null,
-    source: picking,
-    brief: picking ? picking.text || picking.file?.name || "" : "",
-    onClose,
-    onBack: () => setPicking(null),
-    greeting: opening.greeting,
-    onDone: async (chosen: ChosenLinesT) => {
-      if (!picking) return;
-      const buildId = await buildAgent(picking, chosen); // a problem is shown in the picker
-      onClose();
-      router.push(`/agents/build/${buildId}`);
-    },
-  });
-
-  if (picking) {
-    return (
-      <Modal open={open} onClose={onClose} title={lines.title} description={lines.description} footer={lines.footer} wider>
-        {lines.body}
-      </Modal>
-    );
-  }
 
   // The first screen: businesses or customers. Picking one slides into step 1; picking the other later starts step 1 over.
   const pickAudience = (a: Audience) => {
@@ -311,6 +317,11 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
           .filter(Boolean)
           .join("\n") || "Talks only",
     },
+    {
+      step: "ending",
+      label: "Ending",
+      value: [ending.success ? `Goes well: “${ending.success}”` : "", ending.notNow ? `No thanks: “${ending.notNow}”` : ""].filter(Boolean).join("\n") || "Minti writes them with the agent",
+    },
   ];
 
   return (
@@ -332,8 +343,14 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
           >
             Back
           </button>
-          <button type="button" className="btn-primary" onClick={next} disabled={busy || (step === "calls" && blocked !== null)} title={step === "calls" && blocked ? blocked : undefined}>
-            {step === "review" ? "Pick the ending" : "Next"}
+          <button type="button" className="btn-primary" onClick={next} disabled={busy || building || (step === "calls" && blocked !== null)} title={step === "calls" && blocked ? blocked : undefined}>
+            {step === "review" ? (
+              <>
+                {building ? <Loader2 size={15} className="animate-spin" aria-hidden /> : <Sparkles size={15} aria-hidden />} {building ? "Starting…" : "Build agent"}
+              </>
+            ) : (
+              "Next"
+            )}
           </button>
         </div>
       }
@@ -379,6 +396,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
         />
       )}
       {step === "approach" && <StepOpening o={opening} inputs={openingInputs} />}
+      {step === "ending" && <StepEnding e={ending} source={sourceNow} inputKey={endingKey} brief={openingInputs.brief} />}
       {step === "tools" && <StepTools scratch={scratch} app={app} onEdit={editScratch} calendars={calendars} calendar={calendar} onCalendar={setCalendar} notes={notes} onNotes={setNotes} />}
       {step === "review" && <StepReview rows={reviewRows} onEdit={(id) => go(steps.findIndex((s) => s.id === id))} />}
       {error && step !== "people" && (

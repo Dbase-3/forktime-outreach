@@ -378,7 +378,7 @@ export function StepTools(p: { scratch: Flow; app: AppState; onEdit: (fn: (f: Fl
 export function StepReview({ rows, onEdit }: { rows: { step: string; label: string; value: string }[]; onEdit: (step: string) => void }) {
   return (
     <div>
-      <Lead title="Ready to build" hint="Next you pick how it opens and closes, then Minti builds it in about a minute. You can change anything after." />
+      <Lead title="Ready to build" hint="Build agent and Minti builds it in about a minute. You can change anything after." />
       <dl className="divide-y divide-line rounded-xl border border-line">
         {rows.map((r) => (
           <div key={r.label} className="flex items-start gap-3 px-3 py-2.5">

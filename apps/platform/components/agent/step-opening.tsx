@@ -5,26 +5,20 @@
 // gift cards, a free audit, the first month free): hand-written ideas for the kind of business and the goal, more
 // from AI built on everything set up so far, and the owner's own words win. The welcome is written from all of it
 // (the line writer's openings, with the hook and who picks up first) and picked here, so the picker after Review only
-// asks for the endings. The state lives in the window (`useOpening`), so going back and forth keeps it.
+// the hook and who picks up first) and picked here; the endings are the Ending step (step-ending.tsx). The state lives
+// in the window (`useOpening`), so going back and forth keeps it.
 
 import clsx from "clsx";
-import { Check, Loader2, Pause, Pencil, Play, RefreshCw, Sparkles, Wand2 } from "lucide-react";
+import { Check, Loader2, RefreshCw, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { hookIdeas, wantsHook, type Goal, type Industry, type Suggestion } from "@outreach/core/agent-setup";
-import { LINE_TWEAKS, sampleLine, speakingSeconds, type LineOptionT, type LineTweak } from "@outreach/core/call-lines";
-import { DEFAULT_AGENT } from "@outreach/core/templates";
-import { voiceById, voiceFor } from "@outreach/core/voices";
 import type { Flow } from "@outreach/core/types";
-import { sayLine, suggestHooks, suggestLines, tweakLine, type BuildInput } from "@/lib/actions";
+import { suggestHooks, suggestLines, type BuildInput } from "@/lib/actions";
 import { ApiError } from "@/lib/api";
-import { useApp } from "@/lib/store";
-import { useLinePlayer } from "./line-picker";
+import { LineChoices, LinesWaiting, lineListOf, pickedLine, type LineList } from "./line-choices";
 
 interface Welcomes {
-  list: LineOptionT[];
-  recommended: number;
-  texts: string[];
-  pick: number;
+  list: LineList;
   language: string;
   /** What they were written from: when it changes, "Write again" is offered. */
   forKey: string;
@@ -94,7 +88,7 @@ export function useOpening() {
     setWriteProblem(null);
     try {
       const d = await suggestLines(o.source(), "openings");
-      setWelcomes({ list: d.openings, recommended: d.recommended.opening, texts: d.openings.map((x) => x.text), pick: d.recommended.opening, language: d.language, forKey: o.key });
+      setWelcomes({ list: lineListOf(d.openings, d.recommended.opening), language: d.language, forKey: o.key });
     } catch (err) {
       if (err instanceof ApiError && err.code === "upgrade") setWriteProblem("You've used the free plan's AI writing. Write your welcome below.");
       else setWriteProblem(err instanceof Error ? err.message : "Couldn't write welcomes just now. Write your own below.");
@@ -104,7 +98,7 @@ export function useOpening() {
   };
 
   /** The welcome that goes to the build ("" = none yet). */
-  const greeting = welcomes ? welcomes.texts[welcomes.pick]?.trim() ?? "" : own.trim();
+  const greeting = welcomes ? pickedLine(welcomes.list) : own.trim();
   return { hook, setHook, extra, thinking, ideasProblem, moreIdeas, welcomes, setWelcomes, writing, writeProblem, write, own, setOwn, greeting, reset, forget };
 }
 export type Opening = ReturnType<typeof useOpening>;
@@ -119,33 +113,10 @@ function Lead({ title, hint }: { title: string; hint?: string }) {
 }
 
 export function StepOpening({ o, inputs }: { o: Opening; inputs: OpeningInputs }) {
-  const app = useApp();
-  const business = app.settings.businessName || "your business";
-  const player = useLinePlayer();
-  const [editing, setEditing] = useState<number | null>(null);
-  const [tweaking, setTweaking] = useState<{ i: number; how: LineTweak } | null>(null);
-  const [tweakProblem, setTweakProblem] = useState<string | null>(null);
-
   const hooked = wantsHook(inputs.direction, inputs.goal);
   const ideas = [...hookIdeas(inputs.industry, inputs.direction, inputs.goal), ...o.extra];
   const w = o.welcomes;
   const stale = w !== null && w.forKey !== inputs.key;
-  const voiceId = voiceFor(w?.language || "English", voiceById(DEFAULT_AGENT.voiceId)).id;
-  const agentName = DEFAULT_AGENT.name;
-
-  const tweak = async (i: number, how: LineTweak) => {
-    if (!w || tweaking) return;
-    setTweaking({ i, how });
-    setTweakProblem(null);
-    try {
-      const next = await tweakLine(inputs.brief, "openings", w.texts[i], how);
-      o.setWelcomes((cur) => (cur ? { ...cur, texts: cur.texts.map((x, j) => (j === i ? next : x)) } : cur));
-    } catch (err) {
-      setTweakProblem(err instanceof Error ? err.message : "Couldn't change that line. Try again.");
-    } finally {
-      setTweaking(null);
-    }
-  };
 
   return (
     <div className="space-y-7">
@@ -199,18 +170,7 @@ export function StepOpening({ o, inputs }: { o: Opening; inputs: OpeningInputs }
           hint={inputs.direction === "inbound" ? "The first thing callers hear when it answers." : hooked ? "The first thing they hear. Written from your hook, your goal and who picks up." : "The first thing they hear. Written from your goal and who picks up."}
         />
         {o.writing ? (
-          <div className="space-y-2.5" aria-live="polite" aria-busy>
-            <p className="flex items-center gap-2 text-sm text-fg-2">
-              <Loader2 size={15} className="animate-spin text-accent" aria-hidden /> Writing three welcomes{hooked && o.hook.trim() ? " from your hook" : ""}…
-            </p>
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="rounded-xl border border-line p-3.5 motion-safe:animate-pulse" style={{ animationDelay: `${i * 150}ms` }}>
-                <div className="h-3.5 w-16 rounded bg-subtle" />
-                <div className="mt-3 h-3.5 w-full rounded bg-subtle" />
-                <div className="mt-1.5 h-3.5 w-4/5 rounded bg-subtle" />
-              </div>
-            ))}
-          </div>
+          <LinesWaiting label={`Writing three welcomes${hooked && o.hook.trim() ? " from your hook" : ""}…`} />
         ) : !w ? (
           <div className="space-y-3">
             {o.writeProblem ? (
@@ -235,92 +195,7 @@ export function StepOpening({ o, inputs }: { o: Opening; inputs: OpeningInputs }
                 </button>
               </div>
             )}
-            <div role="radiogroup" aria-label="Welcomes" className="space-y-2.5">
-              {w.list.map((x, i) => {
-                const text = w.texts[i] ?? x.text;
-                const picked = w.pick === i;
-                const heard = sampleLine(text, { agent: agentName, business });
-                const key = `w:${i}:${text}`;
-                const busy = tweaking?.i === i;
-                return (
-                  <div
-                    key={i}
-                    role="radio"
-                    aria-checked={picked}
-                    tabIndex={0}
-                    onClick={() => o.setWelcomes((cur) => (cur ? { ...cur, pick: i } : cur))}
-                    onKeyDown={(e) => {
-                      if (e.target === e.currentTarget && (e.key === " " || e.key === "Enter")) {
-                        e.preventDefault();
-                        o.setWelcomes((cur) => (cur ? { ...cur, pick: i } : cur));
-                      }
-                    }}
-                    className={clsx(
-                      "cursor-pointer rounded-xl border p-3.5 outline-none transition-[border-color,background-color] focus-visible:ring-[3px] focus-visible:ring-accent/25",
-                      picked ? "choice-card choice-card-on border-accent" : "border-line hover:border-line-strong hover:bg-subtle/60",
-                    )}
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className={clsx("flex h-4 w-4 shrink-0 items-center justify-center rounded-full border", picked ? "border-accent bg-accent text-white" : "border-line-strong")} aria-hidden>
-                        {picked && <Check size={11} strokeWidth={3} />}
-                      </span>
-                      <span className="text-sm font-medium text-fg">{x.style}</span>
-                      {i === w.recommended && (
-                        <span className="chip bg-accent/10 text-accent">
-                          <Sparkles size={11} aria-hidden /> Recommended
-                        </span>
-                      )}
-                      <span className="ml-auto text-xs tabular-nums text-fg-3" title="About how long it takes to say">~{speakingSeconds(heard)} s</span>
-                      <button
-                        type="button"
-                        className="btn-icon h-8 w-8 shrink-0 rounded-full border border-line"
-                        aria-label={player.playing === key ? "Stop" : `Hear this welcome (${x.style})`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void player.toggle(key, () => sayLine({ voiceId, text, agent: agentName, business }));
-                        }}
-                      >
-                        {player.loading === key ? <Loader2 size={14} className="animate-spin" /> : player.playing === key ? <Pause size={14} /> : <Play size={14} />}
-                      </button>
-                    </div>
-                    {editing === i ? (
-                      <div className="mt-2.5" onClick={(e) => e.stopPropagation()}>
-                        <textarea
-                          className="field min-h-[5rem] resize-y leading-relaxed sm:text-[15px]"
-                          value={text}
-                          maxLength={400}
-                          autoFocus
-                          aria-label={`Edit this welcome (${x.style})`}
-                          onChange={(e) => o.setWelcomes((cur) => (cur ? { ...cur, texts: cur.texts.map((t, j) => (j === i ? e.target.value : t)) } : cur))}
-                        />
-                        <div className="mt-1.5 flex items-center justify-between gap-2">
-                          <span className="text-xs text-fg-3">Words in {"{braces}"} are filled in on each call, like the person&apos;s first name.</span>
-                          <button type="button" className="btn-secondary h-8 px-3 text-sm" onClick={() => setEditing(null)} disabled={!text.trim()}>
-                            Done
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <p className={clsx("mt-2 text-[15px] leading-relaxed text-fg", busy && "animate-pulse")}>{heard}</p>
-                    )}
-                    {i === w.recommended && x.why && editing !== i && <p className="mt-1.5 text-sm leading-relaxed text-fg-2">{x.why}</p>}
-                    {picked && editing !== i && (
-                      <div className="mt-3 flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                        <button type="button" className="btn-ghost h-8 px-2.5 text-sm" onClick={() => setEditing(i)} disabled={Boolean(tweaking)}>
-                          <Pencil size={13} aria-hidden /> Edit
-                        </button>
-                        {(Object.keys(LINE_TWEAKS) as LineTweak[]).map((how) => (
-                          <button key={how} type="button" className="btn-ghost h-8 px-2.5 text-sm" onClick={() => void tweak(i, how)} disabled={Boolean(tweaking)}>
-                            {busy && tweaking?.how === how ? <Loader2 size={13} className="animate-spin" aria-hidden /> : <Wand2 size={13} aria-hidden />} {LINE_TWEAKS[how]}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            {tweakProblem && <p className="mt-2 text-sm text-rose-700 dark:text-rose-400" role="alert">{tweakProblem}</p>}
+            <LineChoices kind="openings" list={w.list} onChange={(fn) => o.setWelcomes((cur) => (cur ? { ...cur, list: fn(cur.list) } : cur))} brief={inputs.brief} language={w.language} label="Welcomes" />
           </>
         )}
       </section>

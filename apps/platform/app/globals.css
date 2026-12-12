@@ -317,13 +317,6 @@ body {
 }
 .tile-in { animation: tile-in 420ms cubic-bezier(0.34, 1.56, 0.64, 1); }
 @keyframes tile-in { from { opacity: 0; transform: scale(0.82) rotate(-6deg); } to { opacity: 1; transform: none; } }
-/* The colour balls behind the card (owner 2026-12-12, after his glass examples): solid, softly shaded circles that
-   peek out around the card's edges; where the card covers them, its frost blurs them. */
-.glass-ball { position: absolute; z-index: 0; border-radius: 9999px; pointer-events: none; animation: ball-drift 12s ease-in-out infinite alternate; }
-.glass-ball-1 { width: 84px; height: 84px; left: -14px; bottom: 0; background: radial-gradient(circle at 35% 30%, rgb(244 114 182), rgb(219 39 119)); }
-.glass-ball-2 { width: 96px; height: 96px; right: -14px; top: 0; background: radial-gradient(circle at 35% 30%, rgb(192 132 252), rgb(126 34 206)); animation-duration: 15s; animation-delay: -5s; }
-.glass-ball-3 { width: 58px; height: 58px; left: 42%; top: 2px; background: radial-gradient(circle at 35% 30%, rgb(125 211 252), rgb(79 70 229)); animation-duration: 10s; animation-delay: -3s; }
-@keyframes ball-drift { from { transform: translate(0, 0); } to { transform: translate(6px, -4px); } }
 @media (prefers-reduced-motion: reduce) {
-  .glass-card::after, .tile-in, .glass-ball { animation: none; }
+  .glass-card::after, .tile-in { animation: none; }
 }

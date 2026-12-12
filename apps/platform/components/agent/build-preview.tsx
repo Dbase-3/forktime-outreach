@@ -38,13 +38,7 @@ export function ScratchCard({ steps, onPick }: { steps: { id: string; label: str
   const Icon = ICONS[step.id] ?? BadgeCheck;
 
   return (
-    // Colour balls BEHIND the card, peeking out at its edges (owner 2026-12-12): the frosted card blurs the parts it
-    // covers, which is what makes glass read as glass. They stay inside the window's side padding.
-    <span className="relative isolate block pb-3 pt-4">
-      <span className="glass-ball glass-ball-1" aria-hidden />
-      <span className="glass-ball glass-ball-2" aria-hidden />
-      <span className="glass-ball glass-ball-3" aria-hidden />
-    <button type="button" onClick={onPick} className="glass-card group relative z-10 flex w-full items-center gap-3 rounded-2xl p-3 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-accent/30 sm:gap-4">
+<button type="button" onClick={onPick} className="glass-card group flex w-full items-center gap-3 rounded-2xl p-3 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-accent/30 sm:gap-4">
       {/* The icons' gradient ink, used by every icon's stroke. */}
       <svg width="0" height="0" className="absolute" aria-hidden>
         <defs>
@@ -75,6 +69,5 @@ export function ScratchCard({ steps, onPick }: { steps: { id: string; label: str
       </span>
       <ChevronRight size={18} className="shrink-0 text-fg-3 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-fg" aria-hidden />
     </button>
-    </span>
   );
 }

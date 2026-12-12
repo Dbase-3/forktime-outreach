@@ -13,6 +13,16 @@ import { useEffect, useId, useState } from "react";
 
 const TICK_MS = 2400;
 
+/** Each step as the question it answers (owner 2026-12-12: "Approach", "Tools", "Review" alone are vague). */
+const QUESTIONS: Record<string, string> = {
+  calls: "Calls in or out?",
+  job: "What does it do?",
+  people: "Who's on the line?",
+  approach: "How does it open?",
+  tools: "What can it use?",
+  review: "Ready to build?",
+};
+
 const ICONS: Record<string, LucideIcon> = { calls: PhoneCall, job: FileText, people: Users, approach: MessagesSquare, tools: Blocks, review: BadgeCheck };
 
 export function ScratchCard({ steps, onPick }: { steps: { id: string; label: string }[]; onPick: () => void }) {
@@ -28,7 +38,15 @@ export function ScratchCard({ steps, onPick }: { steps: { id: string; label: str
   const Icon = ICONS[step.id] ?? BadgeCheck;
 
   return (
-    <button type="button" onClick={onPick} className="glass-card group flex w-full items-center gap-4 rounded-2xl p-3 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-accent/30 sm:gap-5 sm:p-4">
+    <button type="button" onClick={onPick} className="glass-card group flex w-full items-center gap-3 rounded-2xl p-3 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-accent/30 sm:gap-4">
+      {/* Glass = colour seen through frost (owner 2026-12-12, "I'm not getting the glass feel"): blurred colour blobs
+          drifting inside the card, a frosted layer over them, the glaze, then a bright edge. All behind the content. */}
+      <span className="glass-blobs" aria-hidden>
+        <span className="glass-blob glass-blob-1" />
+        <span className="glass-blob glass-blob-2" />
+        <span className="glass-blob glass-blob-3" />
+      </span>
+      <span className="glass-frost" aria-hidden />
       {/* The icons' gradient ink, used by every icon's stroke. */}
       <svg width="0" height="0" className="absolute" aria-hidden>
         <defs>
@@ -41,15 +59,13 @@ export function ScratchCard({ steps, onPick }: { steps: { id: string; label: str
       </svg>
 
       {/* Left: what changes. The step's name on top, its icon on a frosted tile below. */}
-      <span className="relative flex w-[7.5rem] shrink-0 flex-col items-center sm:w-36" aria-hidden>
+      <span className="relative flex w-24 shrink-0 flex-col items-center sm:w-28" aria-hidden>
         <span key={`t-${step.id}`} className="wizard-fwd flex flex-col items-center text-center">
-          <span className="text-[10px] font-medium uppercase tracking-wider text-fg-3">Step {at + 1} of {n}</span>
-          <span className="mt-0.5 text-xs font-semibold text-fg">{step.label}</span>
+          <span className="max-w-full truncate text-[11px] font-semibold text-fg">{QUESTIONS[step.id] ?? step.label}</span>
         </span>
-        <span className="relative mt-2.5 flex h-16 w-16 items-center justify-center">
-          <span className="glass-glow absolute inset-0 rounded-2xl" />
-          <span key={`i-${step.id}`} className="glass-tile tile-in relative flex h-16 w-16 items-center justify-center rounded-2xl">
-            <Icon size={28} strokeWidth={1.75} stroke={`url(#${ink})`} />
+        <span className="relative mt-1.5 flex h-11 w-11 items-center justify-center">
+          <span key={`i-${step.id}`} className="glass-tile tile-in relative flex h-11 w-11 items-center justify-center rounded-xl">
+            <Icon size={20} strokeWidth={1.9} stroke={`url(#${ink})`} />
           </span>
         </span>
       </span>
@@ -57,9 +73,9 @@ export function ScratchCard({ steps, onPick }: { steps: { id: string; label: str
       {/* Right: still. */}
       <span className="min-w-0 flex-1">
         <span className="block text-base font-semibold tracking-[-0.01em] text-fg">Start from scratch</span>
-        <span className="mt-1 block text-sm leading-relaxed text-fg-3">Describe what it should do, or attach your call script. A few quick steps, then Minti builds your agent in about a minute.</span>
+        <span className="mt-1 block text-sm leading-relaxed text-fg-2">Describe what it should do, or attach your call script. A few quick steps, then Minti builds your agent in about a minute.</span>
       </span>
-      <ChevronRight size={18} className="shrink-0 text-fg-3 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-fg" aria-hidden />
+      <ChevronRight size={18} className="shrink-0 text-fg-2 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-fg" aria-hidden />
     </button>
   );
 }

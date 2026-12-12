@@ -279,45 +279,46 @@ body {
 .scroll-thin::-webkit-scrollbar-thumb { background: rgb(var(--line-strong)); border-radius: 9999px; }
 .scroll-thin::-webkit-scrollbar-track { background: transparent; }
 
-/* "Start from scratch" (owner 2026-12-12: "the entire card glassy, the glaze over the whole card"). Glass on a
-   plain page = a soft wash of the Change with AI colours with blurred colour light behind it, a bright top edge and
-   a thin tinted border; a bright band sweeps across the whole card at an angle, left to right. */
+/* "Start from scratch" (owner 2026-12-12: "the entire card glassy", then "I'm not getting the glass feel"). Glass
+   needs colour behind the frost: on a plain white window a blur has nothing to blur. So the card holds its own colour,
+   three blobs of the Change with AI colours, blurred and drifting slowly; a frosted layer of the surface colour over
+   them; a slow glaze across all of it at an angle; and a glass edge, bright at the top left and fading out. Every layer
+   sits behind the content (negative z-index inside the card's own stacking context). Text on it is fg / fg-2. */
 .glass-card {
   position: relative; overflow: hidden; isolation: isolate;
-  background:
-    radial-gradient(120% 140% at 0% 0%, rgb(var(--accent) / 0.16), transparent 55%),
-    radial-gradient(90% 120% at 100% 100%, rgb(56 189 248 / 0.14), transparent 60%),
-    linear-gradient(135deg, rgb(var(--accent) / 0.06), rgb(168 85 247 / 0.06) 50%, rgb(56 189 248 / 0.06)),
-    rgb(var(--surface) / 0.7);
-  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
-  border: 1px solid rgb(var(--accent) / 0.2);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.65), inset 0 0 0 1px rgb(255 255 255 / 0.15), 0 10px 30px -18px rgb(var(--accent) / 0.55);
-  transition: border-color 200ms, box-shadow 200ms, transform 200ms;
+  background: rgb(var(--surface));
+  box-shadow: 0 12px 32px -20px rgb(var(--accent) / 0.6);
+  transition: box-shadow 200ms, transform 200ms;
 }
-.dark .glass-card { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 10px 30px -18px rgb(var(--accent) / 0.6); }
-.glass-card:hover { border-color: rgb(var(--accent) / 0.4); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.65), 0 14px 34px -16px rgb(var(--accent) / 0.6); }
+.glass-card:hover { box-shadow: 0 16px 36px -18px rgb(var(--accent) / 0.7); }
+.glass-blobs { position: absolute; inset: 0; z-index: -3; filter: blur(22px); pointer-events: none; }
+.glass-blob { position: absolute; border-radius: 9999px; opacity: 0.75; animation: blob-drift 14s ease-in-out infinite alternate; }
+.glass-blob-1 { width: 150px; height: 150px; left: -40px; top: -60px; background: rgb(79 70 229); }
+.glass-blob-2 { width: 140px; height: 140px; left: 38%; bottom: -80px; background: rgb(217 70 239); animation-duration: 17s; animation-delay: -4s; }
+.glass-blob-3 { width: 120px; height: 120px; right: -30px; top: -50px; background: rgb(56 189 248); animation-duration: 12s; animation-delay: -7s; }
+@keyframes blob-drift { from { transform: translate(0, 0) scale(1); } to { transform: translate(24px, 10px) scale(1.12); } }
+.glass-frost { position: absolute; inset: 0; z-index: -2; background: rgb(var(--surface) / 0.6); pointer-events: none; }
+.dark .glass-frost { background: rgb(var(--surface) / 0.5); }
 .glass-card::after {
   content: ""; position: absolute; inset: -60% -40%; pointer-events: none; z-index: -1;
-  background: linear-gradient(125deg, transparent 42%, rgb(255 255 255 / 0.55) 50%, transparent 58%);
-  transform: translateX(-60%); animation: glaze 8s ease-in-out infinite; /* slow, leaning more (owner 2026-12-12) */
+  background: linear-gradient(125deg, transparent 42%, rgb(255 255 255 / 0.5) 50%, transparent 58%);
+  transform: translateX(-60%); animation: glaze 8s ease-in-out infinite; /* slow, leaning (owner 2026-12-12) */
 }
 .dark .glass-card::after { background: linear-gradient(125deg, transparent 42%, rgb(255 255 255 / 0.1) 50%, transparent 58%); }
 @keyframes glaze { 0% { transform: translateX(-60%); } 70%, 100% { transform: translateX(60%); } }
-/* The frosted tile the step's icon sits on, with a soft glow of the gradient behind it. */
-.glass-tile {
-  background: linear-gradient(150deg, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.55));
-  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
-  border: 1px solid rgb(255 255 255 / 0.9);
-  box-shadow: inset 0 1px 0 rgb(255 255 255), 0 8px 20px -10px rgb(79 70 229 / 0.55);
+/* The glass edge: a 1 px ring, bright where the light hits (top left), fading to a faint tint. */
+.glass-card::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; z-index: 1;
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.2) 35%, rgb(var(--accent) / 0.25) 70%, rgb(255 255 255 / 0.6));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
-.dark .glass-tile {
-  background: linear-gradient(150deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.05));
-  border-color: rgb(255 255 255 / 0.18);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 8px 20px -10px rgb(0 0 0 / 0.6);
-}
-.glass-glow { background: linear-gradient(135deg, rgb(79 70 229), rgb(168 85 247), rgb(56 189 248)); filter: blur(14px); opacity: 0.45; transform: scale(0.85) translateY(4px); }
-.tile-in { animation: tile-in 420ms cubic-bezier(0.34, 1.56, 0.64, 1); }
-@keyframes tile-in { from { opacity: 0; transform: scale(0.82) rotate(-6deg); } to { opacity: 1; transform: none; } }
+.dark .glass-card::before { background: linear-gradient(135deg, rgb(255 255 255 / 0.35), rgb(255 255 255 / 0.05) 35%, rgb(var(--accent) / 0.3) 70%, rgb(255 255 255 / 0.15)); }
+/* The icon's tile: plain frosted, no glow and no shadow (owner 2026-12-12: "it pops out too much"). */
+.glass-tile { background: rgb(255 255 255 / 0.55); border: 1px solid rgb(255 255 255 / 0.75); }
+.dark .glass-tile { background: rgb(255 255 255 / 0.07); border-color: rgb(255 255 255 / 0.14); }
+.tile-in { animation: tile-in 380ms cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes tile-in { from { opacity: 0; transform: scale(0.9); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .glass-card::after, .tile-in { animation: none; }
+  .glass-card::after, .glass-blob, .tile-in { animation: none; }
 }

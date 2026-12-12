@@ -38,12 +38,12 @@ function presetsFor(direction: Flow["direction"], seeds: AgentMode[]): Preset[] 
     // Calling people, not businesses (Customers): the person on the list, sometimes someone else picks up.
     if (direction !== "inbound") {
       return [
-        { id: "one", label: `Just the ${who}`, hint: "Everyone who answers is handled the same way.", modes: [main] },
+        { id: "one", label: `Just the ${who}`, hint: "The person on your list answers. Nobody else to handle.", modes: [main] },
         { id: "mix", label: `The ${who}, or someone else`, hint: "Usually them. Sometimes a family member or a housemate picks up.", modes: seeds },
       ];
     }
     return [
-      { id: "one", label: "Just one kind of caller", hint: "Everyone who rings is handled as this one.", modes: [main] },
+      { id: "one", label: "Just one kind of caller", hint: `Everyone who rings is a ${who}. Nobody else to handle.`, modes: [main] },
       { id: "mix", label: "Customers and others", hint: "Mostly customers, sometimes a supplier or a sales call.", modes: seeds },
     ];
   }
@@ -107,7 +107,9 @@ export function ModesSection({ flow, onEdit, bare, seeds }: { flow: Flow; onEdit
       {!bare && <h3 className="eyebrow mb-1">Who it talks to</h3>}
       {!bare && <p className="mb-3 text-sm text-fg-3">Who may be on the line, in the order they usually come. The agent switches the moment it knows, and your workflow can branch on <span className="font-medium text-fg-2">Talking to</span>.</p>}
 
-      <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Start from">
+      {/* No "Everyone the same way" card (owner 2026-12-12): with one person it did the same thing, and two cards that
+          look alike confuse. Removing every person on the path still leaves the agent with no one to tell apart. */}
+      <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Start from">
         {presets.map((p) => (
           <PresetCard
             key={p.id}
@@ -121,7 +123,6 @@ export function ModesSection({ flow, onEdit, bare, seeds }: { flow: Flow; onEdit
             }}
           />
         ))}
-        <PresetCard picked={picked === "none"} onPick={() => set([])} label="Everyone the same way" hint="No one to tell apart. It follows your instructions with everybody." names={["Anyone"]} />
       </div>
 
       {modes.length > 0 && (

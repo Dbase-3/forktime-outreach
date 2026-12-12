@@ -257,7 +257,7 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
 export function StepPeople({ scratch, onEdit, problem, seeds }: { scratch: Flow; onEdit: (fn: (f: Flow) => Flow) => void; problem: string | null; seeds: AgentMode[] }) {
   return (
     <div>
-      <Lead title="Who picks up when it calls?" hint="Pick how calls usually go. It works out who's on the line and handles each their own way." />
+      <Lead title={scratch.direction === "inbound" ? "Who might be calling?" : "Who picks up when it calls?"} hint="Pick how calls usually go. It works out who's on the line and handles each their own way." />
       <ModesSection flow={scratch} onEdit={onEdit} bare seeds={seeds} />
       {problem && <p className="mt-2 text-sm text-rose-700 dark:text-rose-400" role="alert">{problem}</p>}
     </div>
@@ -327,6 +327,7 @@ export function StepApproach(p: { industry: Industry; hooks: Pick[]; gatekeeper:
 export function StepTools(p: { scratch: Flow; app: AppState; onEdit: (fn: (f: Flow) => Flow) => void; calendars: string[]; calendar: string; onCalendar: (id: string) => void; notes: string; onNotes: (t: string) => void }) {
   return (
     <div className="space-y-6">
+      <Lead title="What can it do during a call?" hint="All optional. Skip this and the agent just talks; you can add these later." />
       <section>
         <h3 className="eyebrow mb-1">Booking</h3>
         {p.calendars.length ? (

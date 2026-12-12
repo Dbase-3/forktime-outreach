@@ -36,7 +36,8 @@ export const EXAMPLE_BRIEFS = [
   { label: "Save to my CRM", text: "Take enquiries for our real estate agency: get their name, phone, email and what they're looking for, and save them to Twenty." },
 ];
 
-const ALL_STEPS = [
+/** The builder's steps, in order (the step bar, and the preview on "Start from scratch"). */
+export const ALL_STEPS = [
   { id: "calls", label: "Calls" },
   { id: "job", label: "What it does" },
   { id: "people", label: "Who it talks to" },

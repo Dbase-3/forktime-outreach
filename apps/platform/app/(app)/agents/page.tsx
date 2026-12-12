@@ -12,7 +12,8 @@ import { TEMPLATES, type FlowTemplate } from "@outreach/core/templates";
 import { PROVIDER_LABEL, voiceById } from "@outreach/core/voices";
 import type { Direction } from "@outreach/core/types";
 import { Avatar, Badge, EmptyState, Modal, PageHeader } from "@/components/ui";
-import { CreateAgentModal } from "@/components/agent/create-agent-modal";
+import { BuildPreview } from "@/components/agent/build-preview";
+import { ALL_STEPS, CreateAgentModal } from "@/components/agent/create-agent-modal";
 import { createAgent } from "@/lib/actions";
 import { ApiError } from "@/lib/api";
 import { openUpgrade } from "@/lib/upgrade";
@@ -168,9 +169,10 @@ export default function AgentsPage() {
         <div className="mb-5">
           <button type="button" onClick={() => void create(null)} className="flex w-full items-start gap-3 rounded-xl border border-dashed border-line-strong p-3.5 text-left transition-colors hover:bg-subtle">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-fg-2"><FilePlus2 size={16} /></span>
-            <span>
+            <span className="min-w-0 flex-1">
               <span className="block text-sm font-medium">Start from scratch</span>
               <span className="block text-xs text-fg-3">Describe it, or attach your call script or playbook: AI builds the agent in about a minute. Or build it yourself.</span>
+              <BuildPreview steps={ALL_STEPS} />
             </span>
           </button>
         </div>

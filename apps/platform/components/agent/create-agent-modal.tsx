@@ -1,7 +1,8 @@
 "use client";
 
-// "Start from scratch" is a step-by-step builder (owner 2026-12-12, "a clean wizard with the steps at the top"):
-//   1. Calls: answers / makes / both, who it calls (or the kind of business), and the goal of the calls
+// "Start from scratch" is a step-by-step builder (owner 2026-12-12, "a clean wizard with the steps at the top"). It
+// opens on two cards, businesses (B2B) or customers (B2C) (`AudiencePick`, not a numbered step), then:
+//   1. Calls: answers / makes / both, who it calls (B2B) or their own business (B2C), and the goal of the calls
 //   2. Job: what it should do: a sentence, a pasted call script or an attached document (one creation path, 2026-12-03)
 //   3. People: who it may be talking to (modes: staff then the owner, a customer or a supplier…)
 //   4. Hook & welcome: the offer that makes them listen (calls out) and the welcome written from it (step-opening.tsx)
@@ -12,7 +13,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BUILD_MIN_CHARS } from "@outreach/core/agent-build";
-import { CALLS_OUT_ONLY, GOALS, PLAYBOOKS, exampleBriefs, goalsFor, simplestPeople, startingPeople, wantsHook, type BuildSetup, type Goal, type Industry } from "@outreach/core/agent-setup";
+import { GOALS, OWN_BUSINESSES, PLAYBOOKS, exampleBriefs, goalsFor, industriesFor, simplestPeople, startingPeople, wantsHook, type Audience, type BuildSetup, type Goal, type Industry, type OwnBusiness } from "@outreach/core/agent-setup";
 import { isBookingCalendar } from "@outreach/core/calendar";
 import { integrationName } from "@outreach/core/connections";
 import { modeIssues, peopleOf } from "@outreach/core/modes";
@@ -26,7 +27,7 @@ import { useApp } from "@/lib/store";
 import { Modal } from "../ui";
 import { useLinePicker } from "./line-picker";
 import { StepOpening, useOpening, type OpeningInputs } from "./step-opening";
-import { DIRECTIONS, StepBar, StepCalls, StepJob, StepPeople, StepReview, StepTools } from "./wizard-steps";
+import { AUDIENCES, AudiencePick, DIRECTIONS, StepBar, StepCalls, StepJob, StepPeople, StepReview, StepTools } from "./wizard-steps";
 
 /** What an agent can do, as people would ask for it (also used on Home). */
 export const EXAMPLE_BRIEFS = [
@@ -55,8 +56,12 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   const [at, setAt] = useState(0);
   const [reached, setReached] = useState(0);
   const [direction, setDirection] = useState<Flow["direction"]>("outbound");
-  const [industry, setIndustry] = useState<Industry | null>(null);
-  const [industryText, setIndustryText] = useState("");
+  const [audience, setAudience] = useState<Audience | null>(null);
+  // B2B: the kind of business picked. B2C: their own business (`own`); calls out then run on the customers playbook.
+  const [picked, setIndustry] = useState<Industry | null>(null);
+  const [pickedText, setIndustryText] = useState("");
+  const [own, setOwn] = useState<OwnBusiness | null>(null);
+  const [ownText, setOwnText] = useState("");
   const [goal, setGoal] = useState<Goal | null>(null);
   const [brief, setBrief] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -78,8 +83,11 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     setAt(attach ? 1 : 0);
     setReached(attach ? 1 : 0);
     setDirection("outbound");
+    setAudience(attach ? "b2b" : null);
     setIndustry(attach ? "other" : null);
     setIndustryText("");
+    setOwn(null);
+    setOwnText("");
     setGoal(null);
     opening.reset();
     setBrief("");
@@ -93,6 +101,13 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     setCalendar(calendars[0] ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a fresh start each time it opens
   }, [open, attach]);
+
+  // What the rest of the builder runs on. B2C: the customers playbook on calls out; on calls in, their own business's.
+  const b2c = audience === "b2c";
+  const ownInfo = b2c ? OWN_BUSINESSES.find((b) => b.id === own) ?? null : null;
+  const ownWords = ownInfo ? (ownInfo.id === "other" ? ownText.trim() : ownInfo.words) : "";
+  const industry: Industry | null = !b2c ? picked : direction !== "inbound" ? "customers" : ownInfo ? ownInfo.industry : null;
+  const industryText = !b2c ? pickedText : industry === "other" ? ownWords : "";
 
   // Who it talks to follows the kind of business and direction until the owner changes it; a goal that no longer
   // fits is cleared, and AI hook ideas made for the old business are dropped.
@@ -120,7 +135,13 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
 
   /** What keeps a step from being left forwards (null = done). */
   const problemOf = (id: string): string | null =>
-    id === "calls" ? (!industry ? "Pick the kind of business." : industry === "other" && industryText.trim().length < 2 ? "Say what kind of business." : !goal ? "Pick the goal of the calls." : null)
+    id === "calls"
+      ? b2c && !ownInfo ? "Pick your business."
+        : b2c && ownInfo?.id === "other" && ownText.trim().length < 2 ? "Say what your business is."
+        : !industry ? "Pick the kind of business."
+        : industry === "other" && industryText.trim().length < 2 ? "Say what kind of business."
+        : !goal ? "Pick the goal of the calls."
+        : null
     : id === "job" ? (fileBad ?? tooLong ?? (file || brief.trim().length >= BUILD_MIN_CHARS ? null : "Say what it should do."))
     : id === "people" ? peopleProblem
     : id === "approach" ? (opening.greeting ? null : opening.writing ? "The welcome is still being written." : "Pick a welcome.")
@@ -153,6 +174,8 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
       direction,
       industry: industry ?? "other",
       ...(industry === "other" && industryText.trim() ? { industryText: industryText.trim() } : {}),
+      ...(audience ? { audience } : {}),
+      ...(b2c && ownWords ? { business: ownWords } : {}),
       ...(goal ? { goal } : {}),
       ...(hooked && opening.hook.trim() ? { hook: opening.hook.trim() } : {}),
       modes: peopleOf(scratch),
@@ -171,11 +194,11 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     direction,
     industry,
     goal,
-    who: !industry || industry === "other" ? industryText.trim() || "businesses" : direction === "inbound" ? PLAYBOOKS[industry].answering : PLAYBOOKS[industry].calling,
+    who: b2c && direction !== "inbound" ? `customers of ${ownWords || "the business"}` : !industry || industry === "other" ? industryText.trim() || "businesses" : direction === "inbound" ? PLAYBOOKS[industry].answering : PLAYBOOKS[industry].calling,
     brief: brief.trim() || file?.name || "",
     people,
     source: () => ({ text: brief.trim(), ...(file ? { file } : {}), setup: setupNow() }),
-    key: JSON.stringify([direction, industry, industryText.trim(), goal, hooked ? opening.hook.trim() : "", brief.trim(), file?.name ?? "", people]),
+    key: JSON.stringify([audience, ownWords, direction, industry, industryText.trim(), goal, hooked ? opening.hook.trim() : "", brief.trim(), file?.name ?? "", people]),
   };
 
   // The welcome is written the first time the step opens, once there's a hook (or nothing to hook with).
@@ -223,9 +246,52 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     );
   }
 
+  // The first screen: businesses or customers. Picking one slides into step 1; picking the other later starts step 1 over.
+  const pickAudience = (a: Audience) => {
+    if (a !== audience) {
+      setIndustry(null);
+      setIndustryText("");
+      setOwn(null);
+      setOwnText("");
+      setGoal(null);
+      setPeopleTouched(false);
+    }
+    way.current = "wizard-fwd";
+    setAudience(a);
+    setError(null);
+  };
+  if (!audience) {
+    return (
+      <Modal
+        open={open}
+        onClose={onClose}
+        title="Create a new agent"
+        wider
+        footer={
+          <div className="flex items-center justify-between gap-2">
+            <button type="button" className="btn-ghost" onClick={() => void skip()} disabled={busy}>
+              {busy ? "Creating…" : "Skip, start blank"}
+            </button>
+          </div>
+        }
+      >
+        <AudiencePick onPick={pickAudience} />
+        {error && <p className="mt-3 text-sm text-rose-700 dark:text-rose-400" role="alert">{error}</p>}
+      </Modal>
+    );
+  }
+
   const editScratch = (fn: (f: Flow) => Flow) => setScratch(fn);
   const reviewRows = [
-    { step: "calls", label: "Calls", value: `${DIRECTIONS.find((d) => d.id === direction)?.label}${industry ? ` · ${industry === "other" ? industryText.trim() : PLAYBOOKS[industry].label}` : ""}${goal ? `\nGoal: ${GOALS[goal].label}` : ""}` },
+    {
+      step: "calls",
+      label: "Calls",
+      value: [
+        `${AUDIENCES.find((a) => a.id === audience)?.title ?? ""} · ${DIRECTIONS.find((d) => d.id === direction)?.label}`,
+        b2c ? `Your business: ${ownInfo?.id === "other" ? ownWords : ownInfo?.label ?? ""}` : industry ? (industry === "other" ? industryText.trim() : PLAYBOOKS[industry].label) : "",
+        goal ? `Goal: ${GOALS[goal].label}` : "",
+      ].filter(Boolean).join("\n"),
+    },
     { step: "job", label: "What it does", value: [file?.name, brief.trim().slice(0, 220) + (brief.trim().length > 220 ? "…" : "")].filter(Boolean).join("\n") },
     { step: "people", label: "Talks to", value: peopleOf(scratch).map((m) => m.name).join(", ") || "Everyone the same way" },
     {
@@ -255,15 +321,17 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
       wider
       footer={
         <div className="flex items-center justify-between gap-2">
-          {at === 0 ? (
-            <button type="button" className="btn-ghost" onClick={() => void skip()} disabled={busy}>
-              {busy ? "Creating…" : "Skip, start blank"}
-            </button>
-          ) : (
-            <button type="button" className="btn-ghost" onClick={() => go(at - 1)}>
-              Back
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => {
+              if (at > 0) return go(at - 1);
+              way.current = "wizard-back";
+              setAudience(null); // back to businesses or customers
+            }}
+          >
+            Back
+          </button>
           <button type="button" className="btn-primary" onClick={next} disabled={busy || (step === "calls" && blocked !== null)} title={step === "calls" && blocked ? blocked : undefined}>
             {step === "review" ? "Pick the ending" : "Next"}
           </button>
@@ -272,10 +340,32 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     >
       <StepBar steps={steps} at={at} reached={furthest} onGo={go} />
       <div key={step} className={way.current}>
-      {step === "calls" && <StepCalls direction={direction} industry={industry} industryText={industryText} goal={goal} onGoal={setGoal} onDirection={(d) => {
+      {step === "calls" && (
+        <StepCalls
+          audience={audience}
+          direction={direction}
+          industry={picked}
+          industryText={pickedText}
+          own={own}
+          ownText={ownText}
+          goal={goal}
+          goals={goalsFor(direction, industry)}
+          ready={b2c ? Boolean(ownInfo) : Boolean(picked)}
+          onGoal={setGoal}
+          onDirection={(d) => {
             setDirection(d);
-            if (d === "inbound" && industry && CALLS_OUT_ONLY.includes(industry)) setIndustry(null); // customers are called, never a business that answers
-          }} onIndustry={setIndustry} onIndustryText={setIndustryText} />}
+            if (!b2c && picked && !industriesFor(d).includes(picked)) setIndustry(null); // a kind not offered that way
+          }}
+          onIndustry={setIndustry}
+          onIndustryText={setIndustryText}
+          onOwn={setOwn}
+          onOwnText={setOwnText}
+          onAudience={() => {
+            way.current = "wizard-back";
+            setAudience(null);
+          }}
+        />
+      )}
       {step === "job" && <StepJob brief={brief} file={file} examples={examples} fileBad={fileBad} tooLong={tooLong} onBrief={setBrief} onFile={setFile} attachNow={attach && at === 1 && !file} />}
       {step === "people" && (
         <StepPeople

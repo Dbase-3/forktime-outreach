@@ -4,10 +4,10 @@
 // steps are in create-agent-modal.tsx; the rules and the hand-written suggestions in @outreach/core/agent-setup.
 
 import clsx from "clsx";
-import { Check, FileText, Paperclip, PhoneIncoming, PhoneOutgoing, Repeat, Sparkles, X } from "lucide-react";
+import { Building2, Check, FileText, Paperclip, PhoneIncoming, PhoneOutgoing, Repeat, Sparkles, UsersRound, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DOCUMENT_MAX_CHARS } from "@outreach/core/agent-build";
-import { CALLS_OUT_ONLY, GOALS, INDUSTRIES, PLAYBOOKS, goalsFor, type Goal, type Industry } from "@outreach/core/agent-setup";
+import { GOALS, OWN_BUSINESSES, PLAYBOOKS, industriesFor, type Audience, type Goal, type Industry, type OwnBusiness } from "@outreach/core/agent-setup";
 import { integrationName } from "@outreach/core/connections";
 import { AVAILABLE_INTEGRATIONS, integrationInfo } from "@outreach/core/integrations";
 import { isBookingCalendar } from "@outreach/core/calendar";
@@ -53,11 +53,71 @@ function Choice({ picked, onPick, children, className }: { picked: boolean; onPi
   );
 }
 
+// ---- First: businesses or customers (owner 2026-12-12: "two big cards… clean, a little description") ----
+
+export const AUDIENCES: { id: Audience; title: string; tag: string; hint: string; Icon: typeof Building2 }[] = [
+  { id: "b2b", title: "Businesses", tag: "B2B", hint: "Restaurants, clinics, agencies, trades.", Icon: Building2 },
+  { id: "b2c", title: "Customers", tag: "B2C", hint: "Bookings, reminders, follow-ups.", Icon: UsersRound },
+];
+
+export function AudiencePick({ onPick }: { onPick: (a: Audience) => void }) {
+  return (
+    <div className="wizard-fwd py-2">
+      <Lead title="Who are the calls with?" />
+      <div className="audience-in grid gap-3 sm:grid-cols-2">
+        {AUDIENCES.map(({ id, title, tag, hint, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onPick(id)}
+            className="choice-card glaze-sweep group flex min-h-[10rem] flex-col items-start justify-between rounded-2xl border border-line p-5 text-left outline-none transition-[border-color,background-color] hover:border-line-strong focus-visible:ring-[3px] focus-visible:ring-accent/25"
+          >
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-accent/25 bg-surface text-accent" aria-hidden>
+              <Icon size={20} />
+            </span>
+            <span className="mt-6 block">
+              <span className="flex items-baseline gap-2">
+                <span className="text-lg font-semibold tracking-[-0.01em] text-fg">{title}</span>
+                <span className="text-xs font-medium text-fg-3">{tag}</span>
+              </span>
+              <span className="mt-0.5 block text-sm text-fg-3">{hint}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // ---- 1. Calls ----
 
-export function StepCalls(p: { direction: Flow["direction"]; industry: Industry | null; industryText: string; goal: Goal | null; onGoal: (g: Goal) => void; onDirection: (d: Flow["direction"]) => void; onIndustry: (i: Industry) => void; onIndustryText: (t: string) => void }) {
+const chip = (on: boolean) => clsx("rounded-full border px-3 py-1.5 text-sm transition-colors", on ? "glaze-pick border-accent text-fg" : "border-line bg-surface text-fg-2 hover:border-line-strong hover:text-fg");
+
+export function StepCalls(p: {
+  audience: Audience;
+  direction: Flow["direction"];
+  industry: Industry | null;
+  industryText: string;
+  own: OwnBusiness | null;
+  ownText: string;
+  goal: Goal | null;
+  goals: Goal[];
+  /** The business question is answered, so the goals show. */
+  ready: boolean;
+  onGoal: (g: Goal) => void;
+  onDirection: (d: Flow["direction"]) => void;
+  onIndustry: (i: Industry) => void;
+  onIndustryText: (t: string) => void;
+  onOwn: (b: OwnBusiness) => void;
+  onOwnText: (t: string) => void;
+  onAudience: () => void;
+}) {
+  const aud = AUDIENCES.find((a) => a.id === p.audience)!;
   return (
     <div className="space-y-5">
+      <button type="button" onClick={p.onAudience} className="-mt-1 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface py-1 pl-2 pr-3 text-xs text-fg-2 hover:border-line-strong hover:text-fg" title="Change businesses or customers">
+        <aud.Icon size={13} className="text-accent" aria-hidden /> {aud.title} · {aud.tag} <span className="text-fg-3">· Change</span>
+      </button>
       <section>
         <Lead title="What does it do on the phone?" />
         <div className="grid gap-2 sm:grid-cols-3">
@@ -70,31 +130,40 @@ export function StepCalls(p: { direction: Flow["direction"]; industry: Industry 
           ))}
         </div>
       </section>
-      <section>
-        <Lead title={p.direction === "inbound" ? "What kind of business is it for?" : "Who does it call?"} hint="Minti starts you off with what works for them." />
-        <div className="flex flex-wrap gap-1.5">
-          {INDUSTRIES.filter((id) => p.direction !== "inbound" || !CALLS_OUT_ONLY.includes(id)).map((id) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={p.industry === id}
-              onClick={() => p.onIndustry(id)}
-              className={clsx("rounded-full border px-3 py-1.5 text-sm transition-colors", p.industry === id ? "glaze-pick border-accent text-fg" : "border-line bg-surface text-fg-2 hover:border-line-strong hover:text-fg")}
-            >
-              {PLAYBOOKS[id].label}
-            </button>
-          ))}
-        </div>
-        {p.industry === "other" && (
-          <input className="field mt-3" value={p.industryText} onChange={(e) => p.onIndustryText(e.target.value)} maxLength={120} placeholder={p.direction === "inbound" ? "e.g. a hair salon" : "e.g. real estate agents"} aria-label="What kind of business" autoFocus />
-        )}
-      </section>
+      {p.audience === "b2c" ? (
+        // B2C: the people are its customers, so the question is their own business (owner 2026-12-12).
+        <section>
+          <Lead title="What's your business?" hint="Its customers are who it talks to." />
+          <div className="flex flex-wrap gap-1.5">
+            {OWN_BUSINESSES.map((b) => (
+              <button key={b.id} type="button" aria-pressed={p.own === b.id} onClick={() => p.onOwn(b.id)} className={chip(p.own === b.id)}>
+                {b.label}
+              </button>
+            ))}
+          </div>
+          {p.own === "other" && <input className="field mt-3" value={p.ownText} onChange={(e) => p.onOwnText(e.target.value)} maxLength={120} placeholder="e.g. a pet groomer" aria-label="What your business is" autoFocus />}
+        </section>
+      ) : (
+        <section>
+          <Lead title={p.direction === "inbound" ? "What kind of business is it for?" : "Who does it call?"} hint="Minti starts you off with what works for them." />
+          <div className="flex flex-wrap gap-1.5">
+            {industriesFor(p.direction).map((id) => (
+              <button key={id} type="button" aria-pressed={p.industry === id} onClick={() => p.onIndustry(id)} className={chip(p.industry === id)}>
+                {PLAYBOOKS[id].label}
+              </button>
+            ))}
+          </div>
+          {p.industry === "other" && (
+            <input className="field mt-3" value={p.industryText} onChange={(e) => p.onIndustryText(e.target.value)} maxLength={120} placeholder={p.direction === "inbound" ? "e.g. a software company" : "e.g. real estate agents"} aria-label="What kind of business" autoFocus />
+          )}
+        </section>
+      )}
       {/* The goal (owner 2026-12-12, CEO notes: "every call has a purpose"): it shapes the examples, the hook and the welcome. */}
-      {p.industry && (
-        <section className="mode-in">
+      {p.ready && (
+        <section className="mode-node">
           <Lead title={p.direction === "inbound" ? "What should it do for callers?" : "What's the goal of the calls?"} />
           <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="The goal of the calls">
-            {goalsFor(p.direction, p.industry).map((id) => (
+            {p.goals.map((id) => (
               <Choice key={id} picked={p.goal === id} onPick={() => p.onGoal(id)}>
                 <span className="block text-sm font-medium">{GOALS[id].label}</span>
                 <span className="mt-0.5 block text-xs leading-snug text-fg-3">{GOALS[id].hint}</span>

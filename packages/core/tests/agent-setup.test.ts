@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentAdvice } from "../src/agent-advice";
 import { cantDoLine, CANT_DO_YET } from "../src/agent-document";
-import { GOALS, HOOKS_SYSTEM, PLAYBOOKS, applySetup, goalsFor, hookIdeas, hookIdeasOut, hooksMessage, cantDoWith, setupBrief, setupOf, setupRules, startingPeople, type BuildSetup, exampleBriefs, INDUSTRIES, simplestPeople } from "../src/agent-setup";
+import { GOALS, HOOKS_SYSTEM, OWN_BUSINESSES, industriesFor, PLAYBOOKS, applySetup, goalsFor, hookIdeas, hookIdeasOut, hooksMessage, cantDoWith, setupBrief, setupOf, setupRules, startingPeople, type BuildSetup, exampleBriefs, INDUSTRIES, simplestPeople } from "../src/agent-setup";
 import { MODE_FIELD } from "../src/modes";
 import type { Flow, Step } from "../src/types";
 
@@ -48,6 +48,15 @@ describe("the step-by-step setup (owner 2026-12-12)", () => {
     expect(hookIdeas("agency", "outbound", "win_back")[0].id).toBe("back"); // the goal's own idea first
     for (const g of Object.keys(GOALS)) expect(setupOf({ direction: "outbound", industry: "restaurant", goal: g })?.goal).toBe(g);
     expect(setupOf({ direction: "outbound", industry: "restaurant", goal: "world_peace" })).toBeNull();
+  });
+
+  // The first screen (owner 2026-12-12): businesses or people.
+  it("B2B never offers Customers; B2C says whose customers they are", () => {
+    for (const d of ["inbound", "outbound", "both"] as const) expect(industriesFor(d)).not.toContain("customers");
+    for (const b of OWN_BUSINESSES) expect(INDUSTRIES).toContain(b.industry);
+    const s = setup({ audience: "b2c", industry: "customers", business: "a salon or spa", modes: simplestPeople("customers", "outbound") });
+    expect(setupBrief(s)).toContain("The business making the calls: a salon or spa; the people called are its customers.");
+    expect(setupBrief({ ...s, direction: "inbound" })).not.toContain("making the calls");
   });
 
   it("tells the build the goal, the hook said as written, and a welcome that asks staff for the owner", () => {

@@ -18,6 +18,29 @@ export const INDUSTRIES = ["restaurant", "clinic", "agency", "trades", "customer
 export const CALLS_OUT_ONLY: readonly Industry[] = ["customers"];
 export type Industry = (typeof INDUSTRIES)[number];
 
+// ---- Businesses or people (owner 2026-12-12: the builder opens on two cards, B2B and B2C) ----
+
+export type Audience = "b2b" | "b2c";
+
+/** B2B: the kinds of business offered ("Who does it call?" on calls out; their own business on calls in). */
+export function industriesFor(direction: Flow["direction"]): Industry[] {
+  return direction === "inbound" ? ["agency", "trades", "other"] : ["restaurant", "clinic", "agency", "trades", "other"];
+}
+
+/**
+ * B2C: "What's your business?" (the people called or calling are its customers). Calls out run on the customers
+ * playbook; calls in on the business's own one, or "Something else" in its words.
+ */
+export const OWN_BUSINESSES = [
+  { id: "restaurant", label: "Restaurant or café", industry: "restaurant", words: "a restaurant or café" },
+  { id: "clinic", label: "Dental or medical clinic", industry: "clinic", words: "a dental or medical clinic" },
+  { id: "salon", label: "Salon or spa", industry: "other", words: "a salon or spa" },
+  { id: "fitness", label: "Gym or fitness", industry: "other", words: "a gym or fitness studio" },
+  { id: "trades", label: "Trades or home services", industry: "trades", words: "a trade or home-service business" },
+  { id: "other", label: "Something else", industry: "other", words: "" },
+] as const satisfies readonly { id: string; label: string; industry: Industry; words: string }[];
+export type OwnBusiness = (typeof OWN_BUSINESSES)[number]["id"];
+
 // ---- The goal of the calls (owner 2026-12-12, from the CEO notes: "every call has a purpose") ----
 
 export const GOALS = {
@@ -292,6 +315,10 @@ export const BuildSetupSchema = z.object({
   industry: z.enum(INDUSTRIES),
   /** "Something else": what kind of business, in their words. */
   industryText: line(120).optional(),
+  /** Businesses or people (the builder's first screen). */
+  audience: z.enum(["b2b", "b2c"]).optional(),
+  /** B2C: the business making or taking the calls, in words ("a salon or spa"). */
+  business: line(120).optional(),
   /** What every call is for (step 1). */
   goal: z.enum(GOAL_IDS).optional(),
   /** The offer that makes them listen (calls out), in the owner's words: said as written. */
@@ -408,6 +435,7 @@ const who = (s: BuildSetup) => (s.industry === "other" ? s.industryText?.trim() 
 export function setupBrief(s: BuildSetup): string {
   const out = ["", "# From the owner's step-by-step setup (where it differs from the text above, this wins)"];
   out.push(s.direction === "inbound" ? `Calls: it answers calls for ${who(s)}.` : `Calls: it ${s.direction === "both" ? "answers calls and also makes them" : "makes calls"}; the people called are ${who(s)}.`);
+  if (s.audience === "b2c" && s.business?.trim() && s.direction !== "inbound") out.push(`The business making the calls: ${s.business.trim()}; the people called are its customers.`);
   if (s.goal) out.push("", `The goal of every call: ${GOALS[s.goal].label.toLowerCase()}. Success means reaching it; the workflow leads there.`);
   if (s.hook?.trim()) out.push("", `The hook (the owner's offer: say it early, in the welcome or right after it, as written; never add to it or promise more): ${s.hook.trim()}`);
   const people = peopleOf(s);

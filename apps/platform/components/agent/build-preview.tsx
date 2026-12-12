@@ -1,9 +1,9 @@
 "use client";
 
 // "Start from scratch" in the Create a new agent window (owner 2026-12-12, after several tries: the changing steps on
-// the left "looked cheap"). One still icon for "scratch" (a blank page with a plus), compact, and dressed exactly
-// like a picked card in the builder's step 1 ("Makes calls"): the same soft wash of the Change with AI colours, the
-// same 1 px accent border, the same slow glaze. Hovering doesn't darken it. The whole card is the button.
+// the left "looked cheap"). One still icon for "scratch" (a blank page with a plus), compact, and dressed like an
+// unpicked card in the builder's step 1 ("Makes calls"): the same soft wash, the same plain border and hover (a
+// slightly stronger border and wash), plus the slow glaze. The whole card is the button.
 
 import { ChevronRight, FilePlus2 } from "lucide-react";
 
@@ -12,7 +12,7 @@ export function ScratchCard({ onPick }: { onPick: () => void }) {
     <button
       type="button"
       onClick={onPick}
-      className="choice-card choice-card-on glaze-sweep group flex w-full items-center gap-3 rounded-xl border border-accent px-3 py-2.5 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-accent/25"
+      className="choice-card glaze-sweep group flex w-full items-center gap-3 rounded-xl border border-line px-3 py-2.5 text-left outline-none transition-[border-color,background-color] hover:border-line-strong focus-visible:ring-[3px] focus-visible:ring-accent/25"
     >
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-accent/25 bg-surface text-accent" aria-hidden>
         <FilePlus2 size={17} />

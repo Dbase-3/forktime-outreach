@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, FilePlus2, Plus, Search, Sparkles, Workflow } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, Plus, Search, Sparkles, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -12,7 +12,7 @@ import { TEMPLATES, type FlowTemplate } from "@outreach/core/templates";
 import { PROVIDER_LABEL, voiceById } from "@outreach/core/voices";
 import type { Direction } from "@outreach/core/types";
 import { Avatar, Badge, EmptyState, Modal, PageHeader } from "@/components/ui";
-import { BuildPreview } from "@/components/agent/build-preview";
+import { ScratchCard } from "@/components/agent/build-preview";
 import { ALL_STEPS, CreateAgentModal } from "@/components/agent/create-agent-modal";
 import { createAgent } from "@/lib/actions";
 import { ApiError } from "@/lib/api";
@@ -167,14 +167,7 @@ export default function AgentsPage() {
       <Modal open={picking} onClose={() => setPicking(false)} title="Create a new agent" wider>
         {/* One way to create (owner 2026-12-03): describing it and uploading a call script are the same box. */}
         <div className="mb-5">
-          <button type="button" onClick={() => void create(null)} className="flex w-full items-start gap-3 rounded-xl border border-dashed border-line-strong p-3.5 text-left transition-colors hover:bg-subtle">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-fg-2"><FilePlus2 size={16} /></span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-medium">Start from scratch</span>
-              <span className="block text-xs text-fg-3">Describe it, or attach your call script or playbook: AI builds the agent in about a minute. Or build it yourself.</span>
-              <BuildPreview steps={ALL_STEPS} />
-            </span>
-          </button>
+          <ScratchCard steps={ALL_STEPS} onPick={() => void create(null)} />
         </div>
         <h3 className="eyebrow mb-2">Templates</h3>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">

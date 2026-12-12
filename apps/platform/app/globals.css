@@ -278,3 +278,34 @@ body {
 .scroll-thin::-webkit-scrollbar { width: 6px; }
 .scroll-thin::-webkit-scrollbar-thumb { background: rgb(var(--line-strong)); border-radius: 9999px; }
 .scroll-thin::-webkit-scrollbar-track { background: transparent; }
+
+/* "Start from scratch" picture (owner 2026-12-12: "glassy, with a glaze going across at an angle"). The panel is the
+   same gradient as the Change with AI ring, with a soft light in one corner; a bright band sweeps across it at an
+   angle, left to right. The glass pieces are frosted white with dark text in both themes (they sit on the gradient,
+   not on the page), so their text is a fixed dark ink, not a theme token. */
+.glass-panel {
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 15% 15%, rgb(255 255 255 / 0.35), transparent 50%),
+    linear-gradient(135deg, rgb(79 70 229), rgb(168 85 247) 55%, rgb(56 189 248));
+}
+.glass-panel::after {
+  content: ""; position: absolute; inset: -40% -60%; pointer-events: none;
+  background: linear-gradient(110deg, transparent 42%, rgb(255 255 255 / 0.38) 50%, transparent 58%);
+  transform: translateX(-55%); animation: glaze 3.6s ease-in-out infinite;
+}
+@keyframes glaze { 0% { transform: translateX(-55%); } 55%, 100% { transform: translateX(55%); } }
+.glass-chip {
+  background: rgb(255 255 255 / 0.74);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  border: 1px solid rgb(255 255 255 / 0.7);
+  color: rgb(24 24 40);
+  box-shadow: 0 6px 16px -8px rgb(30 27 75 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.8);
+}
+.glass-float { animation: glass-float 3.2s ease-in-out infinite; }
+@keyframes glass-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+.typing-bar { width: 100%; transform-origin: left; animation: typing-bar 2.4s ease-in-out infinite; }
+@keyframes typing-bar { 0% { transform: scaleX(0); } 45%, 100% { transform: scaleX(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .glass-panel::after, .glass-float, .typing-bar { animation: none; }
+}

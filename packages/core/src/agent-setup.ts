@@ -7,7 +7,7 @@
 // (`APPROACH_SYSTEM`). Honest moves only (owner 2026-12-12): no pretexts. Pure.
 
 import { z } from "zod";
-import { MODE_FIELD, modesOf, newMode } from "./modes";
+import { MODE_FIELD, modesOf, newMode, peopleOf } from "./modes";
 import { AgentModeSchema, CallerMessageSchema, TransferTargetSchema } from "./schemas";
 import type { AgentMode, CallerMessage, Flow, ModeKind, Step, TransferTarget } from "./types";
 
@@ -238,7 +238,9 @@ const who = (s: BuildSetup) => (s.industry === "other" ? s.industryText?.trim() 
 export function setupBrief(s: BuildSetup): string {
   const out = ["", "# From the owner's step-by-step setup (where it differs from the text above, this wins)"];
   out.push(s.direction === "inbound" ? `Calls: it answers calls for ${who(s)}.` : `Calls: it ${s.direction === "both" ? "answers calls and also makes them" : "makes calls"}; the people called are ${who(s)}.`);
+  const people = peopleOf(s);
   const modes = modesOf(s);
+  if (people.length === 1) out.push("", `Every call is with: ${people[0].name}. What to do: ${people[0].goal} (no one else to switch to: no decision on who they are).`);
   if (modes.length) {
     out.push("", `Who it may be talking to (the call notes it in ${MODE_FIELD}; it starts as ${modes[0].name}):`);
     for (const m of modes) out.push(`- ${m.name}: how to tell: ${m.recognise} What to do: ${m.goal}`);
@@ -311,7 +313,7 @@ export function applySetup<F extends Pick<Flow, "steps"> & Partial<Pick<Flow, "m
   const sendable = s.messages.filter((m) => !m.afterBooking);
   return {
     ...flow,
-    ...(modesOf(s).length ? { modes: s.modes } : {}),
+    ...(peopleOf(s).length ? { modes: peopleOf(s) } : {}),
     ...(s.transfers.length ? { transfers: s.transfers } : {}),
     ...(s.messages.length ? { messages: s.messages } : {}),
     steps: link(flow.steps, s.transfers, sendable),

@@ -31,7 +31,12 @@ export const MODE_KINDS: Record<ModeKind, { label: string; name: string; recogni
     recognise: "Someone calling about their own booking, order or question.",
     goal: "Help them with what they need, following the workflow.",
   },
-  custom: { label: "Someone else", name: "", recognise: "", goal: "" },
+  custom: {
+    label: "Someone else",
+    name: "",
+    recognise: "Anyone who isn't one of the others: a supplier, a sales call, a wrong number.",
+    goal: "Take their name and what it's about for the team, and end politely.",
+  },
 };
 
 /** A new mode of a kind, with its suggested wording. */
@@ -40,9 +45,14 @@ export function newMode(kind: ModeKind, name?: string): AgentMode {
   return { id: `mode_${Math.random().toString(36).slice(2, 10)}`, kind, name: name ?? k.name, recognise: k.recognise, goal: k.goal };
 }
 
-/** The agent's modes when it has two or more (one mode is no switching at all). */
+/** Everyone the agent may talk to, as the owner set them (one is fine: every call is with that person). */
+export function peopleOf(flow: Partial<Pick<Flow, "modes">>): AgentMode[] {
+  return (flow.modes ?? []).filter((m) => m.name.trim());
+}
+
+/** The agent's modes when it switches between two or more (one person is no switching at all). */
 export function modesOf(flow: Partial<Pick<Flow, "modes">>): AgentMode[] {
-  const list = (flow.modes ?? []).filter((m) => m.name.trim());
+  const list = peopleOf(flow);
   return list.length >= 2 ? list : [];
 }
 
@@ -75,8 +85,16 @@ export function currentMode(flow: Partial<Pick<Flow, "modes">>, values: Record<s
   return modes.find((m) => m.name.trim().toLowerCase() === said) ?? modes[0];
 }
 
-/** The part of the call instructions about modes (the same all call: cached). "" without modes. */
+/** The part of the call instructions about modes (the same all call: cached). "" without anyone set. */
 export function modesSection(flow: Partial<Pick<Flow, "modes">>): string {
+  const people = peopleOf(flow);
+  if (people.length === 1) {
+    // Owner 2026-12-12: "we call the owners directly, there's no staff". One person, no switching.
+    const p = people[0];
+    return `# Who you're talking to
+Your calls are with: ${p.name.trim()}${p.recognise.trim() ? ` (${p.recognise.trim()})` : ""}.
+What to do: ${p.goal.trim() || "follow the workflow"}`;
+  }
   const modes = modesOf(flow);
   if (!modes.length) return "";
   return `# Who you may be talking to
@@ -97,14 +115,13 @@ export function modeIssues(flow: Partial<Pick<Flow, "modes">>): string[] {
   const list = flow.modes ?? [];
   if (!list.length) return [];
   const out: string[] = [];
-  if (list.length === 1) out.push("An agent with one kind of person doesn't need modes. Add another, or remove it: Config → Who it talks to.");
   const names = new Set<string>();
   for (const m of list) {
     const name = m.name.trim();
     if (!name) out.push("Name every kind of person the agent may talk to: Config → Who it talks to.");
     else if (names.has(name.toLowerCase())) out.push(`Two kinds of person are called "${name}": give each its own name.`);
     names.add(name.toLowerCase());
-    if (name && !m.recognise.trim()) out.push(`Say how the agent tells it's talking to ${name}.`);
+    if (name && !m.recognise.trim() && list.length > 1) out.push(`Say how the agent tells it's talking to ${name}.`);
     if (name && !m.goal.trim()) out.push(`Say what the agent does with ${name}.`);
   }
   return out;

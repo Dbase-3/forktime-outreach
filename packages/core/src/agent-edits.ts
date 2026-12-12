@@ -152,11 +152,11 @@ export interface ModeInput { kind: ModeKind; name?: string; recognise?: string; 
 
 /**
  * Sets who the agent may be talking to (modes), the first being who it assumes until it knows. An empty list
- * removes them. A mode whose name is already there keeps its id. The workflow branches on MODE_FIELD.
+ * removes them; one person = every call is with them (no switching). A mode whose name is already there keeps its
+ * id. With two or more the workflow branches on MODE_FIELD.
  */
 export function setModes<A extends EditableAgent>(agent: A, input: ModeInput[]): Edit<A> {
   if (!input.length) return { agent: { ...agent, modes: [] }, said: "Talks to everyone the same way (no modes)" };
-  if (input.length === 1) throw new EditError("Modes need at least two kinds of person; with one, leave modes off.");
   if (input.length > 6) throw new EditError("At most six kinds of person.");
   const before = agent.modes ?? [];
   const modes: AgentMode[] = input.map((m) => {
@@ -166,5 +166,6 @@ export function setModes<A extends EditableAgent>(agent: A, input: ModeInput[]):
   });
   const problems = modeIssues({ modes });
   if (problems.length) throw new EditError(problems[0]);
+  if (modes.length === 1) return { agent: { ...agent, modes }, said: `Every call is with: ${modes[0].name}` };
   return { agent: { ...agent, modes }, said: `Who it may be talking to: ${modes.map((m) => m.name).join(", ")} (starts as ${modes[0].name}; decide on ${MODE_FIELD})` };
 }

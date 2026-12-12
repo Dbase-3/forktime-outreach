@@ -70,10 +70,10 @@ describe("modes", () => {
   });
 
   it("are checked before going live", () => {
-    expect(modeIssues({ modes: [staff] })[0]).toMatch(/doesn't need modes/);
+    expect(modeIssues({ modes: [owner] })).toEqual([]); // one person is fine
     expect(modeIssues({ modes: [staff, { ...owner, name: "staff" }] })).toContain('Two kinds of person are called "staff": give each its own name.');
     expect(modeIssues({ modes: [staff, { ...owner, goal: " " }] })).toEqual(["Say what the agent does with Owner."]);
-    expect(modesSection({ modes: [staff] })).toBe("");
+    expect(modesSection({ modes: [] })).toBe("");
     expect(AgentModeSchema.safeParse(staff).success).toBe(true);
   });
 });
@@ -90,9 +90,23 @@ describe("setModes (Change with AI)", () => {
     expect(again.agent.modes?.[0].goal).toBe("Pitch.");
   });
 
-  it("refuses one mode or a duplicate, and an empty list removes them", () => {
-    expect(() => setModes(base, [{ kind: "customer" }])).toThrow(EditError);
+  it("refuses a duplicate, and an empty list removes them", () => {
     expect(() => setModes(base, [{ kind: "customer" }, { kind: "custom", name: "customer" }])).toThrow(EditError);
     expect(setModes(base, []).agent.modes).toEqual([]);
+  });
+
+  // Owner 2026-12-12: "we call the owners directly, there's no staff". One box stays; every call is with them.
+  it("one person: told who every call is with and what to do, no switching", () => {
+    const solo = { steps, modes: [owner], dataFields: [], askRequired: {} };
+    expect(modesSection(solo)).toBe(`# Who you're talking to\nYour calls are with: Owner (${owner.recognise}).\nWhat to do: ${owner.goal}`);
+    expect(dataSchema(solo).find((f) => f.key === MODE_FIELD)).toBeUndefined();
+    expect(startingValues(solo, {})).toEqual({});
+    expect(currentMode(solo, {})).toBeNull();
+    expect(modeIssues(solo)).toEqual([]);
+    // "How it tells" isn't needed when there's no one to tell apart.
+    expect(modeIssues({ modes: [{ ...owner, recognise: "" }] })).toEqual([]);
+    const set = setModes({ modes: [] } as unknown as EditableAgent, [{ kind: "decision_maker" }]);
+    expect(set.said).toBe("Every call is with: Owner");
+    expect(set.agent.modes).toHaveLength(1);
   });
 });

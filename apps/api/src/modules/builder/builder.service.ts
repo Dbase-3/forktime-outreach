@@ -172,7 +172,7 @@ export class BuilderService {
       betaZodTool({ name: "set_check", description: "Add or change a success check: how to tell the call did its job.", inputSchema: z.object({ label: z.string(), description: z.string() }), run: async (c) => apply((a) => setCheck(a, c)) }),
       betaZodTool({
         name: "set_modes",
-        description: "Set who the agent may be talking to, each handled its own way (e.g. staff who pick up, then the owner). The first is who it assumes until it knows. Give the whole list; an empty list removes modes. Blank wording takes the suggestion for that kind. Then branch the workflow on talking_to (op any_of, value = the mode's name).",
+        description: "Set who the agent may be talking to, each handled its own way (e.g. staff who pick up, then the owner). The first is who it assumes until it knows. Give the whole list; an empty list removes modes; one person = every call is with them (no branch). Blank wording takes the suggestion for that kind. With two or more, branch the workflow on talking_to (op any_of, value = the mode's name).",
         inputSchema: z.object({ modes: z.array(z.object({ kind: z.enum(["gatekeeper", "decision_maker", "customer", "custom"]), name: z.string().optional().describe("What the owner calls them, e.g. Staff, Owner, Supplier"), recognise: z.string().optional().describe("How the agent tells it's them"), goal: z.string().optional().describe("What the agent does with them") })).max(6) }),
         run: async ({ modes }) => apply((a) => setModes(a, modes)),
       }),

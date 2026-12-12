@@ -15,7 +15,7 @@ import { BUILD_MIN_CHARS } from "@outreach/core/agent-build";
 import { PLAYBOOKS, startingPeople, type BuildSetup, type Industry } from "@outreach/core/agent-setup";
 import { isBookingCalendar } from "@outreach/core/calendar";
 import { integrationName } from "@outreach/core/connections";
-import { modeIssues, modesOf } from "@outreach/core/modes";
+import { modeIssues, peopleOf } from "@outreach/core/modes";
 import { randomAgentName } from "@outreach/core/numbers";
 import { flowFromTemplate } from "@outreach/core/templates";
 import type { ChosenLinesT } from "@outreach/core/call-lines";
@@ -141,7 +141,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
       direction,
       industry: industry ?? "other",
       ...(industry === "other" && industryText.trim() ? { industryText: industryText.trim() } : {}),
-      modes: modesOf(scratch).length ? (scratch.modes ?? []) : [],
+      modes: peopleOf(scratch),
       hooks: out ? chosen(hooks) : [],
       gatekeeper: out ? chosen(gatekeeper) : [],
       transfers: scratch.transfers ?? [],
@@ -208,7 +208,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   const reviewRows = [
     { step: "calls", label: "Calls", value: `${DIRECTIONS.find((d) => d.id === direction)?.label}${industry ? ` · ${industry === "other" ? industryText.trim() : PLAYBOOKS[industry].label}` : ""}` },
     { step: "job", label: "What it does", value: [file?.name, brief.trim().slice(0, 220) + (brief.trim().length > 220 ? "…" : "")].filter(Boolean).join("\n") },
-    { step: "people", label: "Talks to", value: modesOf(scratch).map((m) => m.name).join(", ") || "Everyone the same way" },
+    { step: "people", label: "Talks to", value: peopleOf(scratch).map((m) => m.name).join(", ") || "Everyone the same way" },
     ...(direction !== "inbound" ? [{ step: "approach", label: "Approach", value: [`${on(hooks).length} opener${on(hooks).length === 1 ? "" : "s"}`, `${on(gatekeeper).length} move${on(gatekeeper).length === 1 ? "" : "s"} with whoever answers`].join(" · ") }] : []),
     {
       step: "tools",

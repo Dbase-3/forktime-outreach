@@ -21,7 +21,7 @@ describe("the step-by-step setup (owner 2026-12-12)", () => {
     expect(startingPeople("agency", "inbound").map((m) => m.name)).toEqual(["New enquiry", "Existing client", "Sales call"]);
     for (const p of Object.values(PLAYBOOKS)) for (const m of [...p.people.outbound, ...p.people.inbound]) expect(m.name.trim()).not.toBe("");
     // Calling people, not businesses (owner 2026-12-12): the customer first, someone else may pick up; no staff.
-    expect(startingPeople("customers", "outbound").map((m) => [m.kind, m.name])).toEqual([["customer", "Customer"], ["custom", "Someone else"]]);
+    expect(startingPeople("customers", "outbound").map((m) => [m.kind, m.name])).toEqual([["custom", "Someone else"], ["customer", "Customer"]]);
     // New agents start with the simple one (owner 2026-12-12): the owner on calls out, the customer on calls in.
     expect(simplestPeople("clinic", "outbound").map((m) => m.name)).toEqual(["Practice manager"]);
     expect(simplestPeople("customers", "outbound").map((m) => m.name)).toEqual(["Customer"]);

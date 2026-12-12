@@ -175,9 +175,10 @@ export const PLAYBOOKS: Record<Industry, Playbook> = {
       inbound: "Answer calls from our customers about their bookings, and take a message for anything else.",
     },
     people: {
+      // Someone else first (owner 2026-12-12): until they say they're the person on the list, nothing private is said.
       outbound: [
-        { kind: "customer", name: "Customer", recognise: "The person on your list: they answer to their name.", goal: "Say who you are, the business, and why you're calling in a sentence, then follow the workflow." },
-        { kind: "custom", name: "Someone else", recognise: "A family member, a housemate or a colleague picks up.", goal: "Ask for the person by name. Share nothing about why you're calling. If they're not there, ask when's a good time and end politely." },
+        { kind: "custom", name: "Someone else", recognise: "Whoever picks up, until they say they're the person you're calling: a family member, a housemate, a colleague.", goal: "Ask for the person by name. Share nothing about why you're calling. If they're not there, ask when's a good time and end politely." },
+        { kind: "customer", name: "Customer", recognise: "They say they're the person on your list, or answer to their name.", goal: "Say who you are, the business, and why you're calling in a sentence, then follow the workflow." },
       ],
       inbound: [{ kind: "customer", name: "Customer", recognise: "Someone calling about their own booking, order or question.", goal: "Help them with what they need, following the workflow." }],
     },

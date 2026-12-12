@@ -39,7 +39,7 @@ function presetsFor(direction: Flow["direction"], seeds: AgentMode[]): Preset[] 
     if (direction !== "inbound") {
       return [
         { id: "one", label: `Just the ${who}`, hint: "The person on your list answers. Nobody else to handle.", modes: [main] },
-        { id: "mix", label: `The ${who}, or someone else`, hint: "Usually them. Sometimes a family member or a housemate picks up.", modes: seeds },
+        { id: "mix", label: `Someone else first, then the ${who}`, hint: "A family member or a housemate may pick up and hand you over.", modes: seeds },
       ];
     }
     return [
@@ -185,7 +185,7 @@ export function ModesSection({ flow, onEdit, bare, seeds }: { flow: Flow; onEdit
                         </div>
                       </div>
                     </div>
-                    {!last && <p className="mt-1.5 pl-1 text-xs text-fg-3">{out && m.kind === "gatekeeper" ? "↓ if they put you through" : "↓ or it may be"}</p>}
+                    {!last && <p className="mt-1.5 pl-1 text-xs text-fg-3">{out && (m.kind === "gatekeeper" || (m.kind === "custom" && ["decision_maker", "customer"].includes(modes[i + 1].kind))) ? "↓ if they put you through" : "↓ or it may be"}</p>}
                   </div>
                 </li>
               );

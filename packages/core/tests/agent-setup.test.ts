@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentAdvice } from "../src/agent-advice";
 import { cantDoLine, CANT_DO_YET } from "../src/agent-document";
-import { APPROACH_SYSTEM, PLAYBOOKS, applySetup, approachOut, cantDoWith, setupBrief, setupOf, setupRules, startingPeople, type BuildSetup } from "../src/agent-setup";
+import { APPROACH_SYSTEM, PLAYBOOKS, applySetup, approachOut, cantDoWith, setupBrief, setupOf, setupRules, startingPeople, type BuildSetup, exampleBriefs, INDUSTRIES } from "../src/agent-setup";
 import { MODE_FIELD } from "../src/modes";
 import type { Flow, Step } from "../src/types";
 
@@ -72,5 +72,15 @@ describe("the step-by-step setup (owner 2026-12-12)", () => {
     expect(out.hooks).toHaveLength(1);
     expect(out.gatekeeper[0].id).toBe("why");
     expect(out.bestTimes).toBe("mornings");
+  });
+
+  // "See examples" (owner 2026-12-12): the business's own example first, then ones that name tools that work today.
+  it("examples follow the business and direction, and name only tools that work", () => {
+    const out = exampleBriefs("restaurant", "outbound");
+    expect(out[0]).toEqual({ label: "A good start", text: PLAYBOOKS.restaurant.example.outbound });
+    expect(out.some((x) => x.text.includes("Cal.com"))).toBe(true);
+    expect(exampleBriefs("other", "outbound", "real estate agents")[0].text).toContain("real estate agents");
+    expect(exampleBriefs("clinic", "inbound")[0].text).toBe(PLAYBOOKS.clinic.example.inbound);
+    for (const i of INDUSTRIES) for (const d of ["inbound", "outbound", "both"] as const) for (const x of exampleBriefs(i, d)) expect(x.text).not.toMatch(/Google Calendar|Outlook|HubSpot|Salesforce|undefined/);
   });
 });

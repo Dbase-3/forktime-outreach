@@ -12,7 +12,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BUILD_MIN_CHARS } from "@outreach/core/agent-build";
-import { CALLS_OUT_ONLY, PLAYBOOKS, startingPeople, type BuildSetup, type Industry } from "@outreach/core/agent-setup";
+import { CALLS_OUT_ONLY, PLAYBOOKS, exampleBriefs, startingPeople, type BuildSetup, type Industry } from "@outreach/core/agent-setup";
 import { isBookingCalendar } from "@outreach/core/calendar";
 import { integrationName } from "@outreach/core/connections";
 import { modeIssues, peopleOf } from "@outreach/core/modes";
@@ -114,7 +114,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
 
   const steps = ALL_STEPS.filter((s) => s.id !== "approach" || direction !== "inbound");
   const step = steps[Math.min(at, steps.length - 1)].id;
-  const example = industry ? PLAYBOOKS[industry].example[direction === "inbound" ? "inbound" : "outbound"] : EXAMPLE_BRIEFS[0].text;
+  const examples = industry ? exampleBriefs(industry, direction, industryText) : EXAMPLE_BRIEFS;
   const fileBad = file ? fileProblem(file) : null;
   const tooLong = textProblem(brief);
   const peopleProblem = modeIssues(scratch)[0] ?? null;
@@ -267,7 +267,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
             setDirection(d);
             if (d === "inbound" && industry && CALLS_OUT_ONLY.includes(industry)) setIndustry(null); // customers are called, never a business that answers
           }} onIndustry={setIndustry} onIndustryText={setIndustryText} />}
-      {step === "job" && <StepJob brief={brief} file={file} example={example} fileBad={fileBad} tooLong={tooLong} onBrief={setBrief} onFile={setFile} attachNow={attach && at === 1 && !file} />}
+      {step === "job" && <StepJob brief={brief} file={file} examples={examples} fileBad={fileBad} tooLong={tooLong} onBrief={setBrief} onFile={setFile} attachNow={attach && at === 1 && !file} />}
       {step === "people" && (
         <StepPeople
           scratch={scratch}

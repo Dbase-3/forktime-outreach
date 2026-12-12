@@ -264,6 +264,46 @@ export function setupOf(raw: unknown): BuildSetup | null {
   return parsed.success ? parsed.data : null;
 }
 
+/** One example for "What should it do?": a short label and the sentence it types into the box. */
+export interface ExampleBrief { label: string; text: string }
+
+/**
+ * The examples behind "See examples" (owner 2026-12-12: "show them examples with the integrations we give them, so
+ * they know they can write that part freely"). The kind of business's own example first, then ones that use what
+ * really works on a call today: booking in Cal.com, saving to GoHighLevel or Twenty, putting calls through, texts.
+ * Never a tool that isn't available (Google Calendar and Outlook need the server's sign-in apps).
+ */
+export function exampleBriefs(industry: Industry | null, direction: Flow["direction"], industryText = ""): ExampleBrief[] {
+  const book = industry ? PLAYBOOKS[industry] : null;
+  const typed = industryText.trim();
+  if (direction === "inbound") {
+    const biz = industry === "other" || !book ? "my business" : book.answering;
+    return [
+      ...(book && industry !== "other" ? [{ label: "A good start", text: book.example.inbound }] : []),
+      { label: "Book into Cal.com", text: `Answer calls for ${biz}, answer questions about our prices and hours, and book appointments in my Cal.com calendar. Text them a confirmation after they book.` },
+      { label: "Save to GoHighLevel", text: `Take enquiries for ${biz}: get their name, phone, email and what they need, and save them to GoHighLevel.` },
+      { label: "Put urgent calls through", text: `Answer calls after hours for ${biz}, take a message, and put anything urgent through to the owner's mobile.` },
+      { label: "Save to Twenty", text: `Answer questions from our website and documents, and save every new caller to Twenty with a note of what they asked.` },
+    ];
+  }
+  const people = industry === "customers" || !book ? "" : industry === "other" ? typed || "businesses" : book.calling;
+  if (industry === "customers") {
+    return [
+      { label: "A good start", text: PLAYBOOKS.customers.example.outbound },
+      { label: "Book into Cal.com", text: "Call people who enquired on our website, answer their questions, and book the ones who are ready into my Cal.com calendar." },
+      { label: "From GoHighLevel", text: "Call new leads from GoHighLevel within minutes of them signing up, ask what they need and when, and save the answers back to GoHighLevel." },
+      { label: "Text after the call", text: "Call customers who haven't been in for six months, offer them a time to come back, and text them our booking link if they'd rather book themselves." },
+    ];
+  }
+  return [
+    ...(book && industry !== "other" ? [{ label: "A good start", text: book.example.outbound }] : []),
+    { label: "Book into Cal.com", text: `Call ${people} on my list, find the person who decides, say why we're calling in a sentence, and book a 15-minute call in my Cal.com calendar with the ones who are interested.` },
+    { label: "Save to GoHighLevel", text: `Call ${people} from my list, ask if they're open to a quick chat about what we do, and save every answer and outcome to GoHighLevel.` },
+    { label: "Put them through", text: `Call ${people}, ask for the owner, and if they want to talk now, put them through to me. Otherwise ask when's a good time and call back then.` },
+    { label: "Text the details", text: `Call ${people} on my list, explain our offer in a sentence, and text the interested ones a link to our prices.` },
+  ];
+}
+
 const who = (s: BuildSetup) => (s.industry === "other" ? s.industryText?.trim() || "businesses" : s.direction === "inbound" ? PLAYBOOKS[s.industry].answering : PLAYBOOKS[s.industry].calling);
 
 /** What the owner set up, as text added to what the build reads. It wins over the brief where they differ. */

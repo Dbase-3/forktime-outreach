@@ -94,8 +94,11 @@ export function StepCalls(p: { direction: Flow["direction"]; industry: Industry 
 
 // ---- 2. The job ----
 
-export function StepJob(p: { brief: string; file: File | null; example: string; fileBad: string | null; tooLong: string | null; onBrief: (t: string) => void; onFile: (f: File | null) => void; attachNow?: boolean }) {
+export function StepJob(p: { brief: string; file: File | null; examples: { label: string; text: string }[]; fileBad: string | null; tooLong: string | null; onBrief: (t: string) => void; onFile: (f: File | null) => void; attachNow?: boolean }) {
   const [over, setOver] = useState(false);
+  const [showing, setShowing] = useState(false);
+  /** What the box held before an example replaced it, for Undo. */
+  const [before, setBefore] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -135,7 +138,7 @@ export function StepJob(p: { brief: string; file: File | null; example: string; 
               maxLength={DOCUMENT_MAX_CHARS + 1}
               autoFocus
               aria-label="What this agent should do"
-              placeholder={p.file ? "Anything to add? (Optional: the document is enough.)" : `e.g. ${p.example}`}
+              placeholder={p.file ? "Anything to add? (Optional: the document is enough.)" : `e.g. ${p.examples[0]?.text ?? ""}`}
             />
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2 pl-[26px]">
@@ -168,11 +171,49 @@ export function StepJob(p: { brief: string; file: File | null; example: string; 
         </div>
       </div>
       {(p.fileBad ?? p.tooLong) && <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{p.fileBad ?? p.tooLong}</p>}
-      {!p.brief.trim() && !p.file && (
-        <button type="button" className="rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-fg-2 transition-colors hover:border-line-strong hover:text-fg" onClick={() => p.onBrief(p.example)}>
-          Use the example
-        </button>
-      )}
+      <div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <button type="button" aria-expanded={showing} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-fg-2 transition-colors hover:border-line-strong hover:text-fg" onClick={() => setShowing((v) => !v)}>
+            <Sparkles size={14} className="text-accent" aria-hidden /> {showing ? "Hide examples" : "See examples"}
+          </button>
+          {before !== null && (
+            <button
+              type="button"
+              className="text-sm text-fg-2 underline-offset-2 hover:text-fg hover:underline"
+              onClick={() => {
+                p.onBrief(before);
+                setBefore(null);
+              }}
+            >
+              Undo
+            </button>
+          )}
+        </div>
+        {showing && (
+          <div className="mt-2">
+            <ul className="stagger-in grid gap-2 sm:grid-cols-2">
+              {p.examples.map((x) => (
+                <li key={x.label}>
+                  <button
+                    type="button"
+                    className="mode-preset h-full w-full rounded-xl border border-line p-3 text-left hover:border-accent/60 hover:bg-accent/[0.03]"
+                    onClick={() => {
+                      setBefore(p.brief.trim() && p.brief !== x.text ? p.brief : null);
+                      p.onBrief(x.text);
+                      setShowing(false);
+                      box.current?.focus();
+                    }}
+                  >
+                    <span className="block text-xs font-medium text-accent">{x.label}</span>
+                    <span className="mt-1 block text-sm leading-snug text-fg-2">{x.text}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs text-fg-3">Or write it your own way. Name the tools it should use (Cal.com, GoHighLevel, Twenty), who to put calls through to, or what to text people, and Minti sets it up.</p>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -155,7 +155,7 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
             <Sparkles size={16} className="ai-twinkle mt-1 shrink-0 text-accent" aria-hidden />
             <textarea
               ref={box}
-              className={clsx("flex-1 resize-none bg-transparent text-[16px] leading-relaxed text-fg outline-none transition-[min-height,max-height] duration-200 placeholder:text-fg-4 sm:text-sm", stuck ? "max-h-[4.5rem] min-h-[4.5rem]" : "max-h-[36vh] min-h-[7rem]")}
+              className={clsx("flex-1 resize-none bg-transparent text-[16px] leading-relaxed text-fg outline-none transition-[min-height,max-height] duration-200 ease-out motion-reduce:transition-none placeholder:text-fg-4 sm:text-sm", stuck ? "max-h-[4.5rem] min-h-[4.5rem]" : "max-h-[36vh] min-h-[7rem]")}
               value={p.brief}
               onChange={(e) => p.onBrief(e.target.value)}
               maxLength={DOCUMENT_MAX_CHARS + 1}
@@ -199,6 +199,10 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
         </div>
       </div>
       </div>
+      {/* Gives back what the pinned box loses (7rem → 4.5rem), so the page never gets shorter while it's pinned. Without
+          it, at the bottom of the page the shorter page pushed the scroll up, which un-pinned the box, which grew it
+          back, which pinned it again: the box jumped up and down on its own (owner 2026-12-12). */}
+      <div className={clsx("!mt-0 transition-[height] duration-200 ease-out motion-reduce:transition-none", stuck ? "h-10" : "h-0")} aria-hidden />
       {(p.fileBad ?? p.tooLong) && <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{p.fileBad ?? p.tooLong}</p>}
       <div className="pt-1">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

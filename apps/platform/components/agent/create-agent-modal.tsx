@@ -232,7 +232,6 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
       open={open}
       onClose={onClose}
       title="New agent"
-      description="A few steps, then Minti builds it in about a minute."
       wide
       footer={
         <div className="flex items-center justify-between gap-2">
@@ -245,7 +244,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
               Back
             </button>
           )}
-          <button type="button" className="btn-primary" onClick={next} disabled={busy}>
+          <button type="button" className="btn-primary" onClick={next} disabled={busy || (step === "calls" && blocked !== null)} title={step === "calls" && blocked ? blocked : undefined}>
             {step === "review" ? "Pick the opening" : "Next"}
           </button>
         </div>

@@ -211,7 +211,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
 
   if (picking) {
     return (
-      <Modal open={open} onClose={onClose} title={lines.title} description={lines.description} footer={lines.footer} wide>
+      <Modal open={open} onClose={onClose} title={lines.title} description={lines.description} footer={lines.footer} wider>
         {lines.body}
       </Modal>
     );
@@ -243,7 +243,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
       open={open}
       onClose={onClose}
       title="New agent"
-      wide
+      wider
       footer={
         <div className="flex items-center justify-between gap-2">
           {at === 0 ? (

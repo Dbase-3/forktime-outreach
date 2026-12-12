@@ -279,33 +279,45 @@ body {
 .scroll-thin::-webkit-scrollbar-thumb { background: rgb(var(--line-strong)); border-radius: 9999px; }
 .scroll-thin::-webkit-scrollbar-track { background: transparent; }
 
-/* "Start from scratch" picture (owner 2026-12-12: "glassy, with a glaze going across at an angle"). The panel is the
-   same gradient as the Change with AI ring, with a soft light in one corner; a bright band sweeps across it at an
-   angle, left to right. The glass pieces are frosted white with dark text in both themes (they sit on the gradient,
-   not on the page), so their text is a fixed dark ink, not a theme token. */
-.glass-panel {
-  overflow: hidden;
+/* "Start from scratch" (owner 2026-12-12: "the entire card glassy, the glaze over the whole card"). Glass on a
+   plain page = a soft wash of the Change with AI colours with blurred colour light behind it, a bright top edge and
+   a thin tinted border; a bright band sweeps across the whole card at an angle, left to right. */
+.glass-card {
+  position: relative; overflow: hidden; isolation: isolate;
   background:
-    radial-gradient(circle at 15% 15%, rgb(255 255 255 / 0.35), transparent 50%),
-    linear-gradient(135deg, rgb(79 70 229), rgb(168 85 247) 55%, rgb(56 189 248));
+    radial-gradient(120% 140% at 0% 0%, rgb(var(--accent) / 0.16), transparent 55%),
+    radial-gradient(90% 120% at 100% 100%, rgb(56 189 248 / 0.14), transparent 60%),
+    linear-gradient(135deg, rgb(var(--accent) / 0.06), rgb(168 85 247 / 0.06) 50%, rgb(56 189 248 / 0.06)),
+    rgb(var(--surface) / 0.7);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  border: 1px solid rgb(var(--accent) / 0.2);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.65), inset 0 0 0 1px rgb(255 255 255 / 0.15), 0 10px 30px -18px rgb(var(--accent) / 0.55);
+  transition: border-color 200ms, box-shadow 200ms, transform 200ms;
 }
-.glass-panel::after {
-  content: ""; position: absolute; inset: -40% -60%; pointer-events: none;
-  background: linear-gradient(110deg, transparent 42%, rgb(255 255 255 / 0.38) 50%, transparent 58%);
-  transform: translateX(-55%); animation: glaze 3.6s ease-in-out infinite;
+.dark .glass-card { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 10px 30px -18px rgb(var(--accent) / 0.6); }
+.glass-card:hover { border-color: rgb(var(--accent) / 0.4); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.65), 0 14px 34px -16px rgb(var(--accent) / 0.6); }
+.glass-card::after {
+  content: ""; position: absolute; inset: -60% -40%; pointer-events: none; z-index: -1;
+  background: linear-gradient(125deg, transparent 42%, rgb(255 255 255 / 0.55) 50%, transparent 58%);
+  transform: translateX(-60%); animation: glaze 8s ease-in-out infinite; /* slow, leaning more (owner 2026-12-12) */
 }
-@keyframes glaze { 0% { transform: translateX(-55%); } 55%, 100% { transform: translateX(55%); } }
-.glass-chip {
-  background: rgb(255 255 255 / 0.74);
+.dark .glass-card::after { background: linear-gradient(125deg, transparent 42%, rgb(255 255 255 / 0.1) 50%, transparent 58%); }
+@keyframes glaze { 0% { transform: translateX(-60%); } 70%, 100% { transform: translateX(60%); } }
+/* The frosted tile the step's icon sits on, with a soft glow of the gradient behind it. */
+.glass-tile {
+  background: linear-gradient(150deg, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.55));
   -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
-  border: 1px solid rgb(255 255 255 / 0.7);
-  color: rgb(24 24 40);
-  box-shadow: 0 6px 16px -8px rgb(30 27 75 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.8);
+  border: 1px solid rgb(255 255 255 / 0.9);
+  box-shadow: inset 0 1px 0 rgb(255 255 255), 0 8px 20px -10px rgb(79 70 229 / 0.55);
 }
-.glass-float { animation: glass-float 3.2s ease-in-out infinite; }
-@keyframes glass-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
-.typing-bar { width: 100%; transform-origin: left; animation: typing-bar 2.4s ease-in-out infinite; }
-@keyframes typing-bar { 0% { transform: scaleX(0); } 45%, 100% { transform: scaleX(1); } }
+.dark .glass-tile {
+  background: linear-gradient(150deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.05));
+  border-color: rgb(255 255 255 / 0.18);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 8px 20px -10px rgb(0 0 0 / 0.6);
+}
+.glass-glow { background: linear-gradient(135deg, rgb(79 70 229), rgb(168 85 247), rgb(56 189 248)); filter: blur(14px); opacity: 0.45; transform: scale(0.85) translateY(4px); }
+.tile-in { animation: tile-in 420ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+@keyframes tile-in { from { opacity: 0; transform: scale(0.82) rotate(-6deg); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .glass-panel::after, .glass-float, .typing-bar { animation: none; }
+  .glass-card::after, .tile-in { animation: none; }
 }

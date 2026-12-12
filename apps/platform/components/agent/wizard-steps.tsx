@@ -10,7 +10,7 @@ import { DOCUMENT_MAX_CHARS } from "@outreach/core/agent-build";
 import { INDUSTRIES, PLAYBOOKS, type Industry, type Suggestion } from "@outreach/core/agent-setup";
 import { integrationName } from "@outreach/core/connections";
 import { formatBytes } from "@outreach/core/knowledge";
-import type { AppState, Flow } from "@outreach/core/types";
+import type { AgentMode, AppState, Flow } from "@outreach/core/types";
 import { DOCUMENT_TYPES } from "@/lib/agent-build";
 import { CallerMessagesSection } from "./caller-messages";
 import { ModesSection } from "./modes";
@@ -179,11 +179,11 @@ export function StepJob(p: { brief: string; file: File | null; example: string; 
 
 // ---- 3. Who it talks to ----
 
-export function StepPeople({ scratch, onEdit, problem }: { scratch: Flow; onEdit: (fn: (f: Flow) => Flow) => void; problem: string | null }) {
+export function StepPeople({ scratch, onEdit, problem, seeds }: { scratch: Flow; onEdit: (fn: (f: Flow) => Flow) => void; problem: string | null; seeds: AgentMode[] }) {
   return (
     <div>
-      <Lead title="Who might it be talking to?" hint="It works out who's on the line and handles each their own way. The first is who it assumes until it knows." />
-      <ModesSection flow={scratch} onEdit={onEdit} bare />
+      <Lead title="Who picks up when it calls?" hint="Pick how calls usually go. It works out who's on the line and handles each their own way." />
+      <ModesSection flow={scratch} onEdit={onEdit} bare seeds={seeds} />
       {problem && <p className="mt-2 text-sm text-rose-700 dark:text-rose-400" role="alert">{problem}</p>}
     </div>
   );
@@ -304,24 +304,50 @@ export function StepReview({ rows, onEdit }: { rows: { step: string; label: stri
   );
 }
 
-/** The steps at the top: done ones can be gone back to. */
+/**
+ * The steps at the top, pinned while the step scrolls (owner 2026-12-12: "it scrolls away… show progress, 1 of 2
+ * done"): where you are, how much is done as a filling bar, and the steps, done ones ticked and clickable.
+ */
 export function StepBar({ steps, at, reached, onGo }: { steps: { id: string; label: string }[]; at: number; reached: number; onGo: (i: number) => void }) {
+  const n = steps.length;
   return (
-    <ol className="mb-4 flex gap-1 overflow-x-auto pb-1" aria-label="Steps">
-      {steps.map((s, i) => (
-        <li key={s.id} className="shrink-0">
-          <button
-            type="button"
-            disabled={i > reached}
-            aria-current={i === at ? "step" : undefined}
-            onClick={() => onGo(i)}
-            className={clsx("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors", i === at ? "bg-fg text-background" : i <= reached ? "text-fg-2 hover:bg-subtle hover:text-fg" : "text-fg-4")}
-          >
-            <span className={clsx("flex h-4 w-4 items-center justify-center rounded-full text-[11px]", i === at ? "bg-background/20" : i < reached || (i <= reached && i !== at) ? "bg-subtle" : "")}>{i < at ? <Check size={11} aria-hidden /> : i + 1}</span>
-            {s.label}
-          </button>
-        </li>
-      ))}
-    </ol>
+    <div className="sticky top-0 z-10 -mx-5 mb-4 border-b border-line bg-surface/90 px-5 pb-3 pt-1 backdrop-blur supports-[backdrop-filter]:bg-surface/75">
+      <div className="mb-1.5 flex items-baseline justify-between gap-3 text-xs">
+        <span className="text-fg-3">
+          Step {at + 1} of {n} · <span className="font-medium text-fg">{steps[at]?.label}</span>
+        </span>
+        <span className="tabular-nums text-fg-3">{at === 0 ? "Let's start" : at === n - 1 ? "Last step" : `${at} of ${n} done`}</span>
+      </div>
+      <div className="h-1.5 overflow-hidden rounded-full bg-subtle" role="progressbar" aria-valuemin={0} aria-valuemax={n} aria-valuenow={at + 1} aria-label="Progress">
+        <div className="progress-fill h-full rounded-full" style={{ width: `${((at + 1) / n) * 100}%` }} />
+      </div>
+      <ol className="mt-2.5 flex items-center gap-1 overflow-x-auto" aria-label="Steps">
+        {steps.map((s, i) => {
+          const done = i < at;
+          return (
+            <li key={s.id} className="flex shrink-0 items-center gap-1">
+              {i > 0 && <span className={clsx("h-px w-3 transition-colors duration-500", i <= at ? "bg-accent" : "bg-line-strong")} aria-hidden />}
+              <button
+                type="button"
+                disabled={i > reached}
+                aria-current={i === at ? "step" : undefined}
+                onClick={() => onGo(i)}
+                className={clsx("inline-flex items-center gap-1.5 rounded-full py-1 pl-1 pr-2.5 text-xs font-medium transition-colors", i === at ? "bg-accent/10 text-fg" : i <= reached ? "text-fg-2 hover:bg-subtle hover:text-fg" : "text-fg-4")}
+              >
+                <span
+                  className={clsx(
+                    "flex h-5 w-5 items-center justify-center rounded-full text-[11px] transition-colors",
+                    i === at ? "step-now bg-accent text-background" : done ? "bg-accent/15 text-accent" : "border border-line-strong",
+                  )}
+                >
+                  {done ? <Check size={11} strokeWidth={3} className="step-done-pop" aria-hidden /> : i + 1}
+                </span>
+                {s.label}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
   );
 }

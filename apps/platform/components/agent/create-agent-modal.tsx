@@ -10,7 +10,7 @@
 // The answers go with the text as `setup` (core agent-setup.ts). Skip = a blank agent. No name or number here.
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BUILD_MIN_CHARS } from "@outreach/core/agent-build";
 import { PLAYBOOKS, startingPeople, type BuildSetup, type Industry } from "@outreach/core/agent-setup";
 import { isBookingCalendar } from "@outreach/core/calendar";
@@ -71,6 +71,8 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState<BuildInput | null>(null);
+  /** Which way the last step change went, so the next step slides in from that side. */
+  const way = useRef("wizard-fwd");
 
   const calendars = useMemo(() => app.integrations.filter((i) => i.connected && isBookingCalendar(i.id)).map((i) => i.id), [app.integrations]);
 
@@ -124,6 +126,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     : null;
 
   const go = (i: number) => {
+    way.current = i >= at ? "wizard-fwd" : "wizard-back";
     setAt(i);
     setReached((r) => Math.max(r, i));
     setError(null);
@@ -249,11 +252,13 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
       }
     >
       <StepBar steps={steps} at={at} reached={reached} onGo={go} />
+      <div key={step} className={way.current}>
       {step === "calls" && <StepCalls direction={direction} industry={industry} industryText={industryText} onDirection={setDirection} onIndustry={setIndustry} onIndustryText={setIndustryText} />}
       {step === "job" && <StepJob brief={brief} file={file} example={example} fileBad={fileBad} tooLong={tooLong} onBrief={setBrief} onFile={setFile} attachNow={attach && at === 1 && !file} />}
       {step === "people" && (
         <StepPeople
           scratch={scratch}
+          seeds={industry ? startingPeople(industry, direction) : []}
           problem={error ? peopleProblem : null}
           onEdit={(fn) => {
             setPeopleTouched(true);
@@ -271,6 +276,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
           {error}
         </p>
       )}
+      </div>
     </Modal>
   );
 }

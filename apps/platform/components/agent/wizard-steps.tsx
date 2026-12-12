@@ -164,7 +164,7 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
               placeholder={p.file ? "Anything to add? (Optional: the document is enough.)" : `e.g. ${p.examples[0]?.text ?? ""}`}
             />
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2 pl-[26px]">
+          <div className="-mb-1 -ml-1.5 mt-1 flex flex-wrap items-center gap-2">
             {p.file ? (
               <span className={clsx("inline-flex max-w-full items-center gap-2 rounded-lg border bg-surface py-1 pl-2.5 pr-1 text-sm", p.fileBad ? "border-rose-500/50" : "border-line")}>
                 <FileText size={14} className="shrink-0 text-fg-3" aria-hidden />
@@ -175,8 +175,13 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
                 </button>
               </span>
             ) : (
-              <button type="button" className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-sm text-fg-2 transition-colors hover:bg-subtle hover:text-fg" onClick={() => picker.current?.click()}>
-                <Paperclip size={14} aria-hidden /> Attach a call script or document
+              // Just the paperclip; the words slide out beside it on hover or keyboard focus (owner 2026-12-12: the text
+              // on its own clutters the box). The paperclip never moves: the words grow to its right.
+              <button type="button" aria-label="Attach a call script or document" className="group inline-flex h-8 items-center rounded-lg px-2 text-sm text-fg-3 outline-none transition-colors hover:bg-subtle hover:text-fg focus-visible:bg-subtle focus-visible:text-fg focus-visible:ring-2 focus-visible:ring-accent/30" onClick={() => picker.current?.click()}>
+                <Paperclip size={15} className="shrink-0" aria-hidden />
+                <span className="max-w-0 -translate-x-1 overflow-hidden whitespace-nowrap opacity-0 transition-[max-width,opacity,transform,margin] duration-300 ease-out group-hover:ml-1.5 group-hover:max-w-[16rem] group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:ml-1.5 group-focus-visible:max-w-[16rem] group-focus-visible:translate-x-0 group-focus-visible:opacity-100 motion-reduce:transition-none" aria-hidden>
+                  Attach a call script or document
+                </span>
               </button>
             )}
             <input

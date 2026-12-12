@@ -272,3 +272,9 @@ body {
 .box-flash { animation: box-flash 900ms ease-out; }
 @keyframes box-flash { 0% { box-shadow: 0 0 0 0 rgb(var(--accent) / 0.55); } 100% { box-shadow: 0 0 0 10px rgb(var(--accent) / 0); } }
 @media (prefers-reduced-motion: reduce) { .box-flash { animation: none; } }
+
+/* A slim scrollbar for windows (owner 2026-12-12: "the scroll is too thick"). */
+.scroll-thin { scrollbar-width: thin; scrollbar-color: rgb(var(--line-strong)) transparent; }
+.scroll-thin::-webkit-scrollbar { width: 6px; }
+.scroll-thin::-webkit-scrollbar-thumb { background: rgb(var(--line-strong)); border-radius: 9999px; }
+.scroll-thin::-webkit-scrollbar-track { background: transparent; }

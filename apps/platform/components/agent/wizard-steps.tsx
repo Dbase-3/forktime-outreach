@@ -134,7 +134,7 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
     <div className="space-y-3">
       <Lead title="What should it do?" hint="A sentence or two is enough. Or paste your call script, or attach a document." />
       <div ref={mark} className="h-0 !mt-0" aria-hidden />
-      <div ref={pin} className="z-[5] bg-surface sm:sticky sm:top-[var(--wizard-bar,96px)] sm:-mx-5 sm:px-5 sm:pb-4 sm:pt-2">
+      <div ref={pin} className="z-[5] bg-surface sm:sticky sm:top-[var(--wizard-bar,96px)] sm:-mx-5 sm:px-5 sm:pb-2 sm:pt-2">
       <div
         className={clsx("ai-ring", flash && "box-flash")}
         onDragOver={(e) => {
@@ -199,12 +199,8 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
         </div>
       </div>
       </div>
-      {/* Gives back what the pinned box loses (7rem → 4.5rem), so the page never gets shorter while it's pinned. Without
-          it, at the bottom of the page the shorter page pushed the scroll up, which un-pinned the box, which grew it
-          back, which pinned it again: the box jumped up and down on its own (owner 2026-12-12). */}
-      <div className={clsx("!mt-0 transition-[height] duration-200 ease-out motion-reduce:transition-none", stuck ? "h-10" : "h-0")} aria-hidden />
       {(p.fileBad ?? p.tooLong) && <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{p.fileBad ?? p.tooLong}</p>}
-      <div className="pt-1">
+      <div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <button type="button" aria-expanded={showing} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-fg-2 transition-colors hover:border-line-strong hover:text-fg" onClick={() => setShowing((v) => !v)}>
             <Sparkles size={14} className="text-accent" aria-hidden /> {showing ? "Hide examples" : "See examples"}
@@ -248,6 +244,10 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
           </div>
         )}
       </div>
+      {/* Gives back what the pinned box loses (7rem → 4.5rem), so the page never gets shorter while it's pinned. At the end of the step, not under the box, so it never shows as a gap. Without
+          it, at the bottom of the page the shorter page pushed the scroll up, which un-pinned the box, which grew it
+          back, which pinned it again: the box jumped up and down on its own (owner 2026-12-12). */}
+      <div className={clsx("!mt-0 transition-[height] duration-200 ease-out motion-reduce:transition-none", stuck ? "h-10" : "h-0")} aria-hidden />
     </div>
   );
 }

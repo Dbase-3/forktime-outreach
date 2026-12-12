@@ -239,7 +239,7 @@ export function Modal({ open, onClose, title, description, children, footer, wid
             </div>
             <Dialog.Close className="btn-icon -mr-2 -mt-1 h-8 w-8 focus-visible:ring-0" aria-label="Close"><X size={16} /></Dialog.Close>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-4">{children}</div>
+          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 pb-4">{children}</div>
           {footer && <div className="border-t border-line px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:pb-4">{footer}</div>}
         </Dialog.Content>
       </Dialog.Portal>

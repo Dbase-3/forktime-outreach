@@ -102,11 +102,16 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
   const [before, setBefore] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  /** Pinned under the step bar while the examples scroll (owner 2026-12-12); not on phones. It keeps its size when
-   *  pinned: a pinned box that shrank made the page shorter, which at the bottom un-pinned it in a loop, and the
-   *  filler that stopped that added scroll below the examples (owner: "remove that extra space"). */
+  /**
+   * Pinned under the step bar while the examples scroll, and shorter while pinned (owner 2026-12-12); not on phones.
+   * The page's length must never change with it: a shrinking box made the page shorter, which at the bottom un-pinned
+   * it in a loop, and a filler that fixed that added scroll under the examples. So the pinned holder keeps its full
+   * height (measured while not pinned) and only the box inside shrinks; the rest of the holder is see-through and
+   * lets clicks through, so the examples show and work beneath it.
+   */
   const mark = useRef<HTMLDivElement>(null);
   const pin = useRef<HTMLDivElement>(null);
+  const fullHeight = useRef(0);
   const [stuck, setStuck] = useState(false);
   const [flash, setFlash] = useState(false);
   useEffect(() => {
@@ -118,7 +123,9 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
     const check = () => {
       const m = mark.current?.getBoundingClientRect();
       const b = pin.current?.getBoundingClientRect();
-      setStuck(Boolean(m && b && window.matchMedia("(min-width: 640px)").matches && m.top < b.top - 1));
+      const now = Boolean(m && b && window.matchMedia("(min-width: 640px)").matches && m.top < b.top - 1);
+      if (!now && pin.current) fullHeight.current = pin.current.offsetHeight;
+      setStuck(now);
     };
     check();
     host.addEventListener("scroll", check, { passive: true });
@@ -137,7 +144,8 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
     <div className="space-y-3">
       <Lead title="What should it do?" hint="A sentence or two is enough. Or paste your call script, or attach a document." />
       <div ref={mark} className="h-0 !mt-0" aria-hidden />
-      <div ref={pin} className="z-[5] bg-surface sm:sticky sm:top-[var(--wizard-bar,96px)] sm:-mx-5 sm:px-5 sm:pb-2 sm:pt-2">
+      <div ref={pin} className="pointer-events-none z-[5] sm:sticky sm:top-[var(--wizard-bar,96px)]" style={stuck && fullHeight.current ? { height: fullHeight.current } : undefined}>
+      <div className="pointer-events-auto bg-surface sm:-mx-5 sm:px-5 sm:pb-2 sm:pt-2">
       <div
         className={clsx("ai-ring", flash && "box-flash")}
         onDragOver={(e) => {
@@ -158,7 +166,7 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
             <Sparkles size={16} className="ai-twinkle mt-1 shrink-0 text-accent" aria-hidden />
             <textarea
               ref={box}
-              className="max-h-[36vh] min-h-[7rem] flex-1 resize-none bg-transparent text-[16px] leading-relaxed text-fg outline-none placeholder:text-fg-4 sm:text-sm"
+              className={clsx("flex-1 resize-none bg-transparent text-[16px] leading-relaxed text-fg outline-none transition-[min-height,max-height] duration-200 ease-out motion-reduce:transition-none placeholder:text-fg-4 sm:text-sm", stuck ? "max-h-[4.5rem] min-h-[4.5rem]" : "max-h-[36vh] min-h-[7rem]")}
               value={p.brief}
               onChange={(e) => p.onBrief(e.target.value)}
               maxLength={DOCUMENT_MAX_CHARS + 1}
@@ -200,6 +208,7 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
             />
           </div>
         </div>
+      </div>
       </div>
       </div>
       {(p.fileBad ?? p.tooLong) && <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{p.fileBad ?? p.tooLong}</p>}

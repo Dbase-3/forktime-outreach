@@ -44,7 +44,7 @@ function Choice({ picked, onPick, children, className }: { picked: boolean; onPi
       className={clsx(
         // A faint wash of the Change with AI colours so the cards stand out (owner 2026-12-12), stronger when picked.
         "choice-card rounded-xl border p-3 text-left outline-none transition-[border-color,box-shadow,background-color] focus-visible:ring-[3px] focus-visible:ring-accent/25",
-        picked ? "choice-card-on border-accent shadow-[0_0_0_1px_rgb(var(--accent))]" : "border-line hover:border-line-strong",
+        picked ? "choice-card-on border-accent" : "border-line hover:border-line-strong", // a 1 px accent border, like the picked chip
         className,
       )}
     >

@@ -119,13 +119,24 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   const tooLong = textProblem(brief);
   const peopleProblem = modeIssues(scratch)[0] ?? null;
 
-  const blocked: string | null =
-    step === "calls" ? (!industry ? "Pick the kind of business." : industry === "other" && industryText.trim().length < 2 ? "Say what kind of business." : null)
-    : step === "job" ? (fileBad ?? tooLong ?? (file || brief.trim().length >= BUILD_MIN_CHARS ? null : "Say what it should do."))
-    : step === "people" ? peopleProblem
+  /** What keeps a step from being left forwards (null = done). */
+  const problemOf = (id: string): string | null =>
+    id === "calls" ? (!industry ? "Pick the kind of business." : industry === "other" && industryText.trim().length < 2 ? "Say what kind of business." : null)
+    : id === "job" ? (fileBad ?? tooLong ?? (file || brief.trim().length >= BUILD_MIN_CHARS ? null : "Say what it should do."))
+    : id === "people" ? peopleProblem
     : null;
+  const blocked = problemOf(step);
+  /** The furthest step the bar can jump to: never past one that isn't done (owner 2026-12-12: clicking step 2 skipped step 1). */
+  const firstUndone = steps.findIndex((s) => problemOf(s.id) !== null);
+  const limit = firstUndone === -1 ? steps.length - 1 : firstUndone; // Next may land on it, never pass it
+  const furthest = Math.min(reached, limit); // the bar: only steps already visited, up to that one
 
   const go = (i: number) => {
+    if (i > limit) {
+      // Going forwards past a step that isn't done: land on that step and say what it needs.
+      if (limit !== at) setAt(limit);
+      return setError(problemOf(steps[limit].id));
+    }
     way.current = i >= at ? "wizard-fwd" : "wizard-back";
     setAt(i);
     setReached((r) => Math.max(r, i));
@@ -250,7 +261,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
         </div>
       }
     >
-      <StepBar steps={steps} at={at} reached={reached} onGo={go} />
+      <StepBar steps={steps} at={at} reached={furthest} onGo={go} />
       <div key={step} className={way.current}>
       {step === "calls" && <StepCalls direction={direction} industry={industry} industryText={industryText} onDirection={setDirection} onIndustry={setIndustry} onIndustryText={setIndustryText} />}
       {step === "job" && <StepJob brief={brief} file={file} example={example} fileBad={fileBad} tooLong={tooLong} onBrief={setBrief} onFile={setFile} attachNow={attach && at === 1 && !file} />}

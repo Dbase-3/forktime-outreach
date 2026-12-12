@@ -242,7 +242,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     <Modal
       open={open}
       onClose={onClose}
-      title="New agent"
+      title="Create a new agent"
       wider
       footer={
         <div className="flex items-center justify-between gap-2">

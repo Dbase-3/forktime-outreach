@@ -263,7 +263,7 @@ function PickList({ list, onChange, addLabel }: { list: Pick[]; onChange: (next:
   );
 }
 
-export function StepApproach(p: { industry: Industry; hooks: Pick[]; gatekeeper: Pick[]; onHooks: (l: Pick[]) => void; onGatekeeper: (l: Pick[]) => void; onSuggest: (() => void) | null; suggesting: boolean; suggestProblem: string | null; bestTimes: string }) {
+export function StepApproach(p: { industry: Industry; hooks: Pick[]; gatekeeper: Pick[]; /** Someone may pick up before the person it's for (step 3 has more than one person). */ answeredFirst: boolean; onHooks: (l: Pick[]) => void; onGatekeeper: (l: Pick[]) => void; onSuggest: (() => void) | null; suggesting: boolean; suggestProblem: string | null; bestTimes: string }) {
   return (
     <div className="space-y-5">
       {p.onSuggest && (
@@ -279,6 +279,8 @@ export function StepApproach(p: { industry: Industry; hooks: Pick[]; gatekeeper:
         <Lead title="How it opens" hint="Pick what sounds like you, and reword it. It's said early in the call, after the welcome." />
         <PickList list={p.hooks} onChange={p.onHooks} addLabel="Add your own opener" />
       </section>
+      {/* Only when step 3 says someone else may pick up first (owner 2026-12-12: with "Just the customer" it made no sense). */}
+      {p.answeredFirst && (
       <section>
         <Lead title="With whoever answers first" hint="Reception, staff, a partner: what the agent does before it reaches the right person." />
         <PickList list={p.gatekeeper} onChange={p.onGatekeeper} addLabel="Add your own" />
@@ -287,6 +289,7 @@ export function StepApproach(p: { industry: Industry; hooks: Pick[]; gatekeeper:
           Honest moves only: the agent says who it is and why it&apos;s calling, and never pretends to be a customer or to be returning a call.
         </p>
       </section>
+      )}
       {p.bestTimes && (
         <p className="rounded-xl border border-line p-3 text-sm text-fg-2">
           <span className="font-medium text-fg">Best times to call them:</span> {p.bestTimes} The campaign it gets starts with these hours.

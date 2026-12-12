@@ -149,6 +149,9 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     setPicking({ text: brief.trim(), ...(file ? { file } : {}), setup: setupNow() });
   };
 
+  /** Someone may pick up before the person it's for: step 3 has more than one person. */
+  const answeredFirst = peopleOf(scratch).length > 1;
+
   const setupNow = (): BuildSetup => {
     const out = direction !== "inbound";
     const chosen = (l: Pick[]) => l.filter((x) => x.on && x.text.trim()).map(({ id, label, text }) => ({ id, label, text: text.trim() }));
@@ -158,7 +161,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
       ...(industry === "other" && industryText.trim() ? { industryText: industryText.trim() } : {}),
       modes: peopleOf(scratch),
       hooks: out ? chosen(hooks) : [],
-      gatekeeper: out ? chosen(gatekeeper) : [],
+      gatekeeper: out && answeredFirst ? chosen(gatekeeper) : [],
       transfers: scratch.transfers ?? [],
       messages: scratch.messages ?? [],
       ...(calendar ? { calendar } : {}),
@@ -224,7 +227,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     { step: "calls", label: "Calls", value: `${DIRECTIONS.find((d) => d.id === direction)?.label}${industry ? ` · ${industry === "other" ? industryText.trim() : PLAYBOOKS[industry].label}` : ""}` },
     { step: "job", label: "What it does", value: [file?.name, brief.trim().slice(0, 220) + (brief.trim().length > 220 ? "…" : "")].filter(Boolean).join("\n") },
     { step: "people", label: "Talks to", value: peopleOf(scratch).map((m) => m.name).join(", ") || "Everyone the same way" },
-    ...(direction !== "inbound" ? [{ step: "approach", label: "Approach", value: [`${on(hooks).length} opener${on(hooks).length === 1 ? "" : "s"}`, `${on(gatekeeper).length} move${on(gatekeeper).length === 1 ? "" : "s"} with whoever answers`].join(" · ") }] : []),
+    ...(direction !== "inbound" ? [{ step: "approach", label: "Approach", value: [`${on(hooks).length} opener${on(hooks).length === 1 ? "" : "s"}`, ...(answeredFirst ? [`${on(gatekeeper).length} move${on(gatekeeper).length === 1 ? "" : "s"} with whoever answers`] : [])].join(" · ") }] : []),
     {
       step: "tools",
       label: "Tools",
@@ -281,7 +284,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
         />
       )}
       {step === "approach" && industry && (
-        <StepApproach industry={industry} hooks={hooks} gatekeeper={gatekeeper} onHooks={setHooks} onGatekeeper={setGatekeeper} onSuggest={industry === "other" ? () => void suggest() : null} suggesting={suggesting} suggestProblem={suggestProblem} bestTimes={bestTimes} />
+        <StepApproach industry={industry} hooks={hooks} gatekeeper={gatekeeper} answeredFirst={answeredFirst} onHooks={setHooks} onGatekeeper={setGatekeeper} onSuggest={industry === "other" ? () => void suggest() : null} suggesting={suggesting} suggestProblem={suggestProblem} bestTimes={bestTimes} />
       )}
       {step === "tools" && <StepTools scratch={scratch} app={app} onEdit={editScratch} calendars={calendars} calendar={calendar} onCalendar={setCalendar} notes={notes} onNotes={setNotes} />}
       {step === "review" && <StepReview rows={reviewRows} onEdit={(id) => go(steps.findIndex((s) => s.id === id))} />}

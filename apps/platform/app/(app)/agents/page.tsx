@@ -11,7 +11,7 @@ import { useApp } from "@/lib/store";
 import { TEMPLATES, type FlowTemplate } from "@outreach/core/templates";
 import { PROVIDER_LABEL, voiceById } from "@outreach/core/voices";
 import type { Direction } from "@outreach/core/types";
-import { Avatar, Badge, EmptyState, PageHeader, Sheet } from "@/components/ui";
+import { Avatar, Badge, EmptyState, Modal, PageHeader } from "@/components/ui";
 import { CreateAgentModal } from "@/components/agent/create-agent-modal";
 import { createAgent } from "@/lib/actions";
 import { ApiError } from "@/lib/api";
@@ -161,7 +161,9 @@ export default function AgentsPage() {
         </>
       )}
 
-      <Sheet open={picking} onClose={() => setPicking(false)} title="New agent" size="lg">
+      {/* A window in the middle, like the builder it leads to (owner 2026-12-12: "a sheet from the right pulls your eye
+          away; keep the attention in the centre"). */}
+      <Modal open={picking} onClose={() => setPicking(false)} title="New agent" wide>
         {/* One way to create (owner 2026-12-03): describing it and uploading a call script are the same box. */}
         <div className="mb-5">
           <button type="button" onClick={() => void create(null)} className="flex w-full items-start gap-3 rounded-xl border border-dashed border-line-strong p-3.5 text-left transition-colors hover:bg-subtle">
@@ -189,7 +191,7 @@ export default function AgentsPage() {
             );
           })}
         </div>
-      </Sheet>
+      </Modal>
       <CreateAgentModal open={describing !== null} attach={describing?.attach} onClose={() => setDescribing(null)} />
     </div>
   );

@@ -102,7 +102,9 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
   const [before, setBefore] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  /** Pinned under the step bar while the examples scroll (owner 2026-12-12), shorter while pinned; not on phones. */
+  /** Pinned under the step bar while the examples scroll (owner 2026-12-12); not on phones. It keeps its size when
+   *  pinned: a pinned box that shrank made the page shorter, which at the bottom un-pinned it in a loop, and the
+   *  filler that stopped that added scroll below the examples (owner: "remove that extra space"). */
   const mark = useRef<HTMLDivElement>(null);
   const pin = useRef<HTMLDivElement>(null);
   const [stuck, setStuck] = useState(false);
@@ -156,7 +158,7 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
             <Sparkles size={16} className="ai-twinkle mt-1 shrink-0 text-accent" aria-hidden />
             <textarea
               ref={box}
-              className={clsx("flex-1 resize-none bg-transparent text-[16px] leading-relaxed text-fg outline-none transition-[min-height,max-height] duration-200 ease-out motion-reduce:transition-none placeholder:text-fg-4 sm:text-sm", stuck ? "max-h-[4.5rem] min-h-[4.5rem]" : "max-h-[36vh] min-h-[7rem]")}
+              className="max-h-[36vh] min-h-[7rem] flex-1 resize-none bg-transparent text-[16px] leading-relaxed text-fg outline-none placeholder:text-fg-4 sm:text-sm"
               value={p.brief}
               onChange={(e) => p.onBrief(e.target.value)}
               maxLength={DOCUMENT_MAX_CHARS + 1}
@@ -245,10 +247,6 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
           </div>
         )}
       </div>
-      {/* Gives back what the pinned box loses (7rem → 4.5rem), so the page never gets shorter while it's pinned. At the end of the step, not under the box, so it never shows as a gap. Without
-          it, at the bottom of the page the shorter page pushed the scroll up, which un-pinned the box, which grew it
-          back, which pinned it again: the box jumped up and down on its own (owner 2026-12-12). */}
-      <div className={clsx("!mt-0 transition-[height] duration-200 ease-out motion-reduce:transition-none", stuck ? "h-10" : "h-0")} aria-hidden />
     </div>
   );
 }

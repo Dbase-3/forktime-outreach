@@ -101,9 +101,30 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
   const [before, setBefore] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  /** Pinned under the step bar while the examples scroll (owner 2026-12-12), shorter while pinned; not on phones. */
+  const mark = useRef<HTMLDivElement>(null);
+  const pin = useRef<HTMLDivElement>(null);
+  const [stuck, setStuck] = useState(false);
+  const [flash, setFlash] = useState(false);
   useEffect(() => {
     if (p.attachNow) setTimeout(() => picker.current?.click(), 50);
   }, [p.attachNow]);
+  useEffect(() => {
+    const host = pin.current?.closest(".overflow-y-auto");
+    if (!host) return;
+    const check = () => {
+      const m = mark.current?.getBoundingClientRect();
+      const b = pin.current?.getBoundingClientRect();
+      setStuck(Boolean(m && b && window.matchMedia("(min-width: 640px)").matches && m.top < b.top - 1));
+    };
+    check();
+    host.addEventListener("scroll", check, { passive: true });
+    window.addEventListener("resize", check);
+    return () => {
+      host.removeEventListener("scroll", check);
+      window.removeEventListener("resize", check);
+    };
+  }, []);
   const take = (list: FileList | null) => {
     const f = list?.[0];
     if (f) p.onFile(f);
@@ -112,8 +133,10 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
   return (
     <div className="space-y-3">
       <Lead title="What should it do?" hint="A sentence or two is enough. Or paste your call script, or attach a document." />
+      <div ref={mark} className="h-0 !mt-0" aria-hidden />
+      <div ref={pin} className="z-[5] bg-surface sm:sticky sm:top-[var(--wizard-bar,96px)] sm:-mx-5 sm:px-5 sm:py-2">
       <div
-        className="ai-ring"
+        className={clsx("ai-ring", flash && "box-flash")}
         onDragOver={(e) => {
           if (!e.dataTransfer.types.includes("Files")) return;
           e.preventDefault();
@@ -127,12 +150,12 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
           take(e.dataTransfer.files);
         }}
       >
-        <div className={clsx("ai-card rounded-2xl p-3 transition-shadow focus-within:shadow-[0_0_0_3px_rgb(var(--accent)/0.12)]", over && "shadow-[0_0_0_3px_rgb(var(--accent)/0.25)]")}>
+        <div className={clsx("ai-card rounded-2xl p-3 transition-shadow focus-within:shadow-[0_0_0_3px_rgb(var(--accent)/0.12)]", over && "shadow-[0_0_0_3px_rgb(var(--accent)/0.25)]", stuck && "shadow-pop")}>
           <div className="flex gap-2.5">
             <Sparkles size={16} className="ai-twinkle mt-1 shrink-0 text-accent" aria-hidden />
             <textarea
               ref={box}
-              className="max-h-[36vh] min-h-[7rem] flex-1 resize-none bg-transparent text-[16px] leading-relaxed text-fg outline-none placeholder:text-fg-4 sm:text-sm"
+              className={clsx("flex-1 resize-none bg-transparent text-[16px] leading-relaxed text-fg outline-none transition-[min-height,max-height] duration-200 placeholder:text-fg-4 sm:text-sm", stuck ? "max-h-[4.5rem] min-h-[4.5rem]" : "max-h-[36vh] min-h-[7rem]")}
               value={p.brief}
               onChange={(e) => p.onBrief(e.target.value)}
               maxLength={DOCUMENT_MAX_CHARS + 1}
@@ -170,6 +193,7 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
           </div>
         </div>
       </div>
+      </div>
       {(p.fileBad ?? p.tooLong) && <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{p.fileBad ?? p.tooLong}</p>}
       <div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -202,6 +226,8 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
                       p.onBrief(x.text);
                       setShowing(false);
                       box.current?.focus();
+                      setFlash(true);
+                      setTimeout(() => setFlash(false), 900);
                     }}
                   >
                     <span className="block text-xs font-medium text-accent">{x.label}</span>
@@ -351,8 +377,20 @@ export function StepReview({ rows, onEdit }: { rows: { step: string; label: stri
  */
 export function StepBar({ steps, at, reached, onGo }: { steps: { id: string; label: string }[]; at: number; reached: number; onGo: (i: number) => void }) {
   const n = steps.length;
+  const bar = useRef<HTMLDivElement>(null);
+  // Its height goes on the scrolling window as --wizard-bar, so a step can pin something just under it.
+  useEffect(() => {
+    const el = bar.current;
+    const host = el?.parentElement;
+    if (!el || !host) return;
+    const put = () => host.style.setProperty("--wizard-bar", `${el.offsetHeight}px`);
+    put();
+    const watch = new ResizeObserver(put);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
   return (
-    <div className="sticky top-0 z-10 -mx-5 mb-4 border-b border-line bg-surface/90 px-5 pb-3 pt-1 backdrop-blur supports-[backdrop-filter]:bg-surface/75">
+    <div ref={bar} className="sticky top-0 z-10 -mx-5 mb-4 border-b border-line bg-surface/90 px-5 pb-3 pt-1 backdrop-blur supports-[backdrop-filter]:bg-surface/75">
       <p className="mb-1.5 text-xs text-fg-3">
         Step {at + 1} of {n} · <span className="font-medium text-fg">{steps[at]?.label}</span>
       </p>

@@ -267,3 +267,8 @@ body {
 .stagger-in > *:nth-child(4) { animation-delay: 120ms; }
 .stagger-in > *:nth-child(n + 5) { animation-delay: 160ms; }
 @media (prefers-reduced-motion: reduce) { .stagger-in > * { animation: none; } }
+
+/* The builder's writing box glows once when an example fills it. */
+.box-flash { animation: box-flash 900ms ease-out; }
+@keyframes box-flash { 0% { box-shadow: 0 0 0 0 rgb(var(--accent) / 0.55); } 100% { box-shadow: 0 0 0 10px rgb(var(--accent) / 0); } }
+@media (prefers-reduced-motion: reduce) { .box-flash { animation: none; } }

@@ -421,22 +421,22 @@ export function StepBar({ steps, at, reached, onGo }: { steps: { id: string; lab
           const done = i < at;
           return (
             <li key={s.id} className="relative flex min-w-0 flex-1 flex-col items-center">
-              {i > 0 && <span className={clsx("absolute left-[calc(-50%+14px)] right-[calc(50%+14px)] top-2.5 h-px transition-colors duration-500", i <= at ? "bg-accent" : "bg-line-strong")} aria-hidden />}
+              {i > 0 && <span className={clsx("absolute left-[calc(-50%+16px)] right-[calc(50%+16px)] top-3 h-px transition-colors duration-500", i <= at ? "bg-accent" : "bg-line-strong")} aria-hidden />}
               <button
                 type="button"
                 disabled={i > reached}
                 aria-current={i === at ? "step" : undefined}
                 aria-label={s.label}
                 onClick={() => onGo(i)}
-                className={clsx("group flex max-w-full flex-col items-center gap-1 rounded-md px-1 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/30", i === at ? "text-fg" : i <= reached ? "text-fg-3 hover:text-fg" : "text-fg-4")}
+                className={clsx("group flex max-w-full flex-col items-center gap-1 rounded-md px-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/30", i === at ? "text-fg" : i <= reached ? "text-fg-2 hover:text-fg" : "text-fg-3")}
               >
                 <span
                   className={clsx(
-                    "flex h-5 w-5 items-center justify-center rounded-full transition-colors",
+                    "flex h-6 w-6 items-center justify-center rounded-full text-[12px] transition-colors",
                     i === at ? "step-now bg-accent text-background" : done ? "bg-accent/15 text-accent group-hover:bg-accent/25" : "border border-line-strong bg-surface",
                   )}
                 >
-                  {done ? <Check size={11} strokeWidth={3} className="step-done-pop" aria-hidden /> : i + 1}
+                  {done ? <Check size={12} strokeWidth={3} className="step-done-pop" aria-hidden /> : i + 1}
                 </span>
                 <span className={clsx("max-w-full truncate", i === at ? "block" : "hidden sm:block")}>{s.label}</span>
               </button>

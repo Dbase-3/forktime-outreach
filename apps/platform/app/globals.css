@@ -320,3 +320,20 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .glass-card::after, .tile-in { animation: none; }
 }
+
+/* Builder step 1 (owner 2026-12-12): the call cards carry a faint wash of the Change with AI colours, a little more
+   when picked; the picked business chip gets the same slow glaze as Start from scratch, and only that one. */
+.choice-card { background: linear-gradient(135deg, rgb(var(--accent) / 0.05), rgb(168 85 247 / 0.035) 50%, rgb(56 189 248 / 0.05)), rgb(var(--surface)); }
+.choice-card:hover { background: linear-gradient(135deg, rgb(var(--accent) / 0.08), rgb(168 85 247 / 0.05) 50%, rgb(56 189 248 / 0.07)), rgb(var(--surface)); }
+.choice-card-on, .choice-card-on:hover { background: linear-gradient(135deg, rgb(var(--accent) / 0.12), rgb(168 85 247 / 0.08) 50%, rgb(56 189 248 / 0.1)), rgb(var(--surface)); }
+.glaze-pick {
+  position: relative; overflow: hidden; isolation: isolate;
+  background: linear-gradient(135deg, rgb(var(--accent) / 0.12), rgb(168 85 247 / 0.09) 50%, rgb(56 189 248 / 0.12)), rgb(var(--surface));
+}
+.glaze-pick::after {
+  content: ""; position: absolute; inset: -60% -40%; pointer-events: none; z-index: -1;
+  background: linear-gradient(125deg, transparent 40%, rgb(255 255 255 / 0.7) 50%, transparent 60%);
+  transform: translateX(-60%); animation: glaze 8s ease-in-out infinite;
+}
+.dark .glaze-pick::after { background: linear-gradient(125deg, transparent 40%, rgb(255 255 255 / 0.14) 50%, transparent 60%); }
+@media (prefers-reduced-motion: reduce) { .glaze-pick::after { animation: none; } }

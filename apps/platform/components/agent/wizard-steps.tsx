@@ -42,8 +42,9 @@ function Choice({ picked, onPick, children, className }: { picked: boolean; onPi
       aria-pressed={picked}
       onClick={onPick}
       className={clsx(
-        "rounded-xl border p-3 text-left outline-none transition-[border-color,box-shadow,background-color] focus-visible:ring-[3px] focus-visible:ring-accent/25",
-        picked ? "border-accent bg-accent/[0.04] shadow-[0_0_0_1px_rgb(var(--accent))]" : "border-line hover:border-line-strong hover:bg-subtle/60",
+        // A faint wash of the Change with AI colours so the cards stand out (owner 2026-12-12), stronger when picked.
+        "choice-card rounded-xl border p-3 text-left outline-none transition-[border-color,box-shadow,background-color] focus-visible:ring-[3px] focus-visible:ring-accent/25",
+        picked ? "choice-card-on border-accent shadow-[0_0_0_1px_rgb(var(--accent))]" : "border-line hover:border-line-strong",
         className,
       )}
     >
@@ -78,7 +79,7 @@ export function StepCalls(p: { direction: Flow["direction"]; industry: Industry 
               type="button"
               aria-pressed={p.industry === id}
               onClick={() => p.onIndustry(id)}
-              className={clsx("rounded-full border px-3 py-1.5 text-sm transition-colors", p.industry === id ? "border-accent bg-accent/[0.06] text-fg" : "border-line bg-surface text-fg-2 hover:border-line-strong hover:text-fg")}
+              className={clsx("rounded-full border px-3 py-1.5 text-sm transition-colors", p.industry === id ? "glaze-pick border-accent text-fg" : "border-line bg-surface text-fg-2 hover:border-line-strong hover:text-fg")}
             >
               {PLAYBOOKS[id].label}
             </button>

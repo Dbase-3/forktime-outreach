@@ -218,7 +218,7 @@ export function Avatar({ name, className }: { name: string; className?: string }
  * number). Bottom-aligned on phones so thumbs reach the buttons. Use Sheet for
  * anything longer or for editing.
  */
-export function Modal({ open, onClose, title, description, children, footer, wide }: { open: boolean; onClose: () => void; title: string; description?: string; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+export function Modal({ open, onClose, title, description, children, footer, wide, wider }: { open: boolean; onClose: () => void; title: string; description?: string; children: ReactNode; footer?: ReactNode; wide?: boolean; /** Wide, and wider again on big screens (the New agent picker: three templates a row). */ wider?: boolean }) {
   const focus = useFocusReturn(open);
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
@@ -229,7 +229,7 @@ export function Modal({ open, onClose, title, description, children, footer, wid
           className={clsx(
             "fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col rounded-t-2xl border border-line bg-surface shadow-lift outline-none transition-[max-width] duration-200 ease-out data-[state=open]:animate-sheet-up sm:top-0 sm:m-auto sm:h-fit sm:w-[calc(100%-2rem)] sm:rounded-xl sm:data-[state=open]:animate-pop-in motion-reduce:transition-none",
             // wide: room for cards side by side with their controls (the line picker, 2026-12-05)
-            wide ? "sm:max-h-[86vh] sm:max-w-2xl" : "sm:max-h-[80vh] sm:max-w-lg",
+            wider ? "sm:max-h-[86vh] sm:max-w-2xl lg:max-w-4xl" : wide ? "sm:max-h-[86vh] sm:max-w-2xl" : "sm:max-h-[80vh] sm:max-w-lg",
           )}
         >
           <div className="flex items-start gap-3 px-5 pb-3 pt-5">

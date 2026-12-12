@@ -163,7 +163,7 @@ export default function AgentsPage() {
 
       {/* A window in the middle, like the builder it leads to (owner 2026-12-12: "a sheet from the right pulls your eye
           away; keep the attention in the centre"). */}
-      <Modal open={picking} onClose={() => setPicking(false)} title="New agent" wide>
+      <Modal open={picking} onClose={() => setPicking(false)} title="New agent" wider>
         {/* One way to create (owner 2026-12-03): describing it and uploading a call script are the same box. */}
         <div className="mb-5">
           <button type="button" onClick={() => void create(null)} className="flex w-full items-start gap-3 rounded-xl border border-dashed border-line-strong p-3.5 text-left transition-colors hover:bg-subtle">
@@ -175,7 +175,7 @@ export default function AgentsPage() {
           </button>
         </div>
         <h3 className="eyebrow mb-2">Templates</h3>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {TEMPLATES.map((t) => {
             const DirIcon = DIRECTION[t.direction].icon;
             return (

@@ -263,7 +263,7 @@ function PickList({ list, onChange, addLabel }: { list: Pick[]; onChange: (next:
   );
 }
 
-export function StepApproach(p: { industry: Industry; hooks: Pick[]; gatekeeper: Pick[]; /** Someone may pick up before the person it's for (step 3 has more than one person). */ answeredFirst: boolean; onHooks: (l: Pick[]) => void; onGatekeeper: (l: Pick[]) => void; onSuggest: (() => void) | null; suggesting: boolean; suggestProblem: string | null; bestTimes: string }) {
+export function StepApproach(p: { industry: Industry; hooks: Pick[]; gatekeeper: Pick[]; /** Someone may pick up before the person it's for (step 3 has more than one person). */ answeredFirst: boolean; onHooks: (l: Pick[]) => void; onGatekeeper: (l: Pick[]) => void; onSuggest: (() => void) | null; suggesting: boolean; suggestProblem: string | null }) {
   return (
     <div className="space-y-5">
       {p.onSuggest && (
@@ -289,11 +289,6 @@ export function StepApproach(p: { industry: Industry; hooks: Pick[]; gatekeeper:
           Honest moves only: the agent says who it is and why it&apos;s calling, and never pretends to be a customer or to be returning a call.
         </p>
       </section>
-      )}
-      {p.bestTimes && (
-        <p className="rounded-xl border border-line p-3 text-sm text-fg-2">
-          <span className="font-medium text-fg">Best times to call them:</span> {p.bestTimes} The campaign it gets starts with these hours.
-        </p>
       )}
     </div>
   );

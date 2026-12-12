@@ -64,7 +64,6 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   const [peopleTouched, setPeopleTouched] = useState(false);
   const [hooks, setHooks] = useState<Pick[]>([]);
   const [gatekeeper, setGatekeeper] = useState<Pick[]>([]);
-  const [bestTimes, setBestTimes] = useState("");
   const [suggesting, setSuggesting] = useState(false);
   const [suggestProblem, setSuggestProblem] = useState<string | null>(null);
   const [calendar, setCalendar] = useState("");
@@ -103,7 +102,6 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     const book = PLAYBOOKS[industry];
     setHooks(picks(book.hooks, (i) => i === 0));
     setGatekeeper(picks(book.gatekeeper, () => true));
-    setBestTimes(book.bestTimes);
     setSuggestProblem(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the business or direction changes
   }, [industry, direction]);
@@ -176,7 +174,6 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
       const got = await suggestApproach({ industry: industryText.trim() || "businesses", direction, goal: brief.trim().slice(0, 2000) });
       setHooks(picks(got.hooks, (i) => i === 0));
       setGatekeeper(picks(got.gatekeeper, () => true));
-      setBestTimes(got.bestTimes);
     } catch (err) {
       setSuggestProblem(err instanceof Error ? err.message : "Couldn't suggest anything just now. Write your own instead.");
     } finally {
@@ -284,7 +281,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
         />
       )}
       {step === "approach" && industry && (
-        <StepApproach industry={industry} hooks={hooks} gatekeeper={gatekeeper} answeredFirst={answeredFirst} onHooks={setHooks} onGatekeeper={setGatekeeper} onSuggest={industry === "other" ? () => void suggest() : null} suggesting={suggesting} suggestProblem={suggestProblem} bestTimes={bestTimes} />
+        <StepApproach industry={industry} hooks={hooks} gatekeeper={gatekeeper} answeredFirst={answeredFirst} onHooks={setHooks} onGatekeeper={setGatekeeper} onSuggest={industry === "other" ? () => void suggest() : null} suggesting={suggesting} suggestProblem={suggestProblem} />
       )}
       {step === "tools" && <StepTools scratch={scratch} app={app} onEdit={editScratch} calendars={calendars} calendar={calendar} onCalendar={setCalendar} notes={notes} onNotes={setNotes} />}
       {step === "review" && <StepReview rows={reviewRows} onEdit={(id) => go(steps.findIndex((s) => s.id === id))} />}

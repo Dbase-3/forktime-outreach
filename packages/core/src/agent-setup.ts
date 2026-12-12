@@ -11,7 +11,11 @@ import { MODE_FIELD, modesOf, newMode, peopleOf } from "./modes";
 import { AgentModeSchema, CallerMessageSchema, TransferTargetSchema } from "./schemas";
 import type { AgentMode, CallerMessage, Flow, ModeKind, Step, TransferTarget } from "./types";
 
-export const INDUSTRIES = ["restaurant", "clinic", "agency", "trades", "other"] as const;
+// "customers" = calling people, not businesses (owner 2026-12-12: "the suggestions are mostly B2B"); offered for calls
+// out only (an agent that answers calls is for a business, so the builder hides it there).
+export const INDUSTRIES = ["restaurant", "clinic", "agency", "trades", "customers", "other"] as const;
+/** The kinds that are people rather than businesses: never offered for an agent that only answers calls. */
+export const CALLS_OUT_ONLY: readonly Industry[] = ["customers"];
 export type Industry = (typeof INDUSTRIES)[number];
 
 /** One suggestion the owner can pick and reword: a hook (said early) or a move with whoever answers (followed). */
@@ -161,6 +165,34 @@ export const PLAYBOOKS: Record<Industry, Playbook> = {
     gatekeeper: [...HONEST_BASE, { id: "onsite", label: "Respect the job site", text: "If they're on a job or driving, don't pitch: ask when's better (early morning or after 4 pm) and end." }],
     bestTimes: "Monday to Friday, 7 to 8:30 am or 4 to 6 pm their time (before and after jobs).",
     callers: ["a quote", "an emergency call-out", "an update on a job", "their service area and prices"],
+  },
+  customers: {
+    label: "Customers",
+    calling: "customers (people, not businesses)",
+    answering: "a business's customers",
+    example: {
+      outbound: "Call our customers the day before their appointment to confirm it, and move it to a new time if they can't make it.",
+      inbound: "Answer calls from our customers about their bookings, and take a message for anything else.",
+    },
+    people: {
+      outbound: [
+        { kind: "customer", name: "Customer", recognise: "The person on your list: they answer to their name.", goal: "Say who you are, the business, and why you're calling in a sentence, then follow the workflow." },
+        { kind: "custom", name: "Someone else", recognise: "A family member, a housemate or a colleague picks up.", goal: "Ask for the person by name. Share nothing about why you're calling. If they're not there, ask when's a good time and end politely." },
+      ],
+      inbound: [{ kind: "customer", name: "Customer", recognise: "Someone calling about their own booking, order or question.", goal: "Help them with what they need, following the workflow." }],
+    },
+    hooks: [
+      { id: "check", label: "Check it's them", text: "Am I speaking with {first_name|the right person}?" },
+      { id: "quick", label: "Say it's quick", text: "This will only take a minute." },
+      { id: "from", label: "Say who it's from", text: "I'm calling from {business_name|us} about your booking." },
+    ],
+    gatekeeper: [
+      { id: "private", label: "Keep it private", text: "If someone else answers, ask for the person by name and don't say what it's about: it's their business." },
+      { id: "time", label: "Get a better time", text: "If they're not there, ask when's a good time to reach them, offer to call back then, and end politely." },
+      { id: "why", label: "Say why, in one line", text: "If the person asks what it's about, say who you are and why you're calling in one honest sentence." },
+    ],
+    bestTimes: "Weekdays 10 am to 7 pm, or Saturday 10 am to 2 pm, their time. Not early mornings, late evenings or Sundays.",
+    callers: ["their booking or appointment", "a call they missed from you", "a question about their order or account"],
   },
   other: {
     label: "Something else",

@@ -32,9 +32,16 @@ function generic(direction: Flow["direction"]): AgentMode[] {
 interface Preset { id: string; label: string; hint: string; modes: AgentMode[] }
 
 function presetsFor(direction: Flow["direction"], seeds: AgentMode[]): Preset[] {
-  const main = seeds.find((m) => m.kind === (direction === "inbound" ? "customer" : "decision_maker")) ?? seeds[seeds.length - 1];
+  const main = seeds.find((m) => m.kind === "decision_maker") ?? seeds.find((m) => m.kind === "customer") ?? seeds[seeds.length - 1];
   const who = main.name.trim().toLowerCase();
-  if (direction === "inbound") {
+  if (direction === "inbound" || !seeds.some((m) => m.kind === "gatekeeper")) {
+    // Calling people, not businesses (Customers): the person on the list, sometimes someone else picks up.
+    if (direction !== "inbound") {
+      return [
+        { id: "mix", label: `The ${who}, or someone else`, hint: "Usually them. Sometimes a family member or a housemate picks up.", modes: seeds },
+        { id: "one", label: `Just the ${who}`, hint: "Everyone who answers is handled the same way.", modes: [main] },
+      ];
+    }
     return [
       { id: "mix", label: "Customers and others", hint: "Mostly customers, sometimes a supplier or a sales call.", modes: seeds },
       { id: "one", label: "Just one kind of caller", hint: "Everyone who rings is handled as this one.", modes: [main] },

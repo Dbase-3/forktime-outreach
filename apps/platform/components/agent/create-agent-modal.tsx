@@ -12,7 +12,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BUILD_MIN_CHARS } from "@outreach/core/agent-build";
-import { PLAYBOOKS, startingPeople, type BuildSetup, type Industry } from "@outreach/core/agent-setup";
+import { CALLS_OUT_ONLY, PLAYBOOKS, startingPeople, type BuildSetup, type Industry } from "@outreach/core/agent-setup";
 import { isBookingCalendar } from "@outreach/core/calendar";
 import { integrationName } from "@outreach/core/connections";
 import { modeIssues, peopleOf } from "@outreach/core/modes";
@@ -263,7 +263,10 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     >
       <StepBar steps={steps} at={at} reached={furthest} onGo={go} />
       <div key={step} className={way.current}>
-      {step === "calls" && <StepCalls direction={direction} industry={industry} industryText={industryText} onDirection={setDirection} onIndustry={setIndustry} onIndustryText={setIndustryText} />}
+      {step === "calls" && <StepCalls direction={direction} industry={industry} industryText={industryText} onDirection={(d) => {
+            setDirection(d);
+            if (d === "inbound" && industry && CALLS_OUT_ONLY.includes(industry)) setIndustry(null); // customers are called, never a business that answers
+          }} onIndustry={setIndustry} onIndustryText={setIndustryText} />}
       {step === "job" && <StepJob brief={brief} file={file} example={example} fileBad={fileBad} tooLong={tooLong} onBrief={setBrief} onFile={setFile} attachNow={attach && at === 1 && !file} />}
       {step === "people" && (
         <StepPeople

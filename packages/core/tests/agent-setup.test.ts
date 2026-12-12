@@ -20,6 +20,9 @@ describe("the step-by-step setup (owner 2026-12-12)", () => {
     expect(startingPeople("clinic", "outbound").map((m) => [m.kind, m.name])).toEqual([["gatekeeper", "Reception"], ["decision_maker", "Practice manager"]]);
     expect(startingPeople("agency", "inbound").map((m) => m.name)).toEqual(["New enquiry", "Existing client", "Sales call"]);
     for (const p of Object.values(PLAYBOOKS)) for (const m of [...p.people.outbound, ...p.people.inbound]) expect(m.name.trim()).not.toBe("");
+    // Calling people, not businesses (owner 2026-12-12): the customer first, someone else may pick up; no staff.
+    expect(startingPeople("customers", "outbound").map((m) => [m.kind, m.name])).toEqual([["customer", "Customer"], ["custom", "Someone else"]]);
+    expect(setupOf({ direction: "outbound", industry: "customers" })?.industry).toBe("customers");
   });
 
   it("hand-written gatekeeper moves are honest: none of them pretends", () => {

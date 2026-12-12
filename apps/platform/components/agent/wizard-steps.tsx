@@ -7,7 +7,7 @@ import clsx from "clsx";
 import { Check, FileText, Paperclip, PhoneIncoming, PhoneOutgoing, Plus, Repeat, ShieldCheck, Sparkles, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DOCUMENT_MAX_CHARS } from "@outreach/core/agent-build";
-import { INDUSTRIES, PLAYBOOKS, type Industry, type Suggestion } from "@outreach/core/agent-setup";
+import { CALLS_OUT_ONLY, INDUSTRIES, PLAYBOOKS, type Industry, type Suggestion } from "@outreach/core/agent-setup";
 import { integrationName } from "@outreach/core/connections";
 import { formatBytes } from "@outreach/core/knowledge";
 import type { AgentMode, AppState, Flow } from "@outreach/core/types";
@@ -72,7 +72,7 @@ export function StepCalls(p: { direction: Flow["direction"]; industry: Industry 
       <section>
         <Lead title={p.direction === "inbound" ? "What kind of business is it for?" : "Who does it call?"} hint="Minti starts you off with what works for them." />
         <div className="flex flex-wrap gap-1.5">
-          {INDUSTRIES.map((id) => (
+          {INDUSTRIES.filter((id) => p.direction !== "inbound" || !CALLS_OUT_ONLY.includes(id)).map((id) => (
             <button
               key={id}
               type="button"

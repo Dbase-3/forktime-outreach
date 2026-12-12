@@ -134,7 +134,7 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
     <div className="space-y-3">
       <Lead title="What should it do?" hint="A sentence or two is enough. Or paste your call script, or attach a document." />
       <div ref={mark} className="h-0 !mt-0" aria-hidden />
-      <div ref={pin} className="z-[5] bg-surface sm:sticky sm:top-[var(--wizard-bar,96px)] sm:-mx-5 sm:px-5 sm:py-2">
+      <div ref={pin} className="z-[5] bg-surface sm:sticky sm:top-[var(--wizard-bar,96px)] sm:-mx-5 sm:px-5 sm:pb-4 sm:pt-2">
       <div
         className={clsx("ai-ring", flash && "box-flash")}
         onDragOver={(e) => {
@@ -195,7 +195,7 @@ export function StepJob(p: { brief: string; file: File | null; examples: { label
       </div>
       </div>
       {(p.fileBad ?? p.tooLong) && <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{p.fileBad ?? p.tooLong}</p>}
-      <div>
+      <div className="pt-1">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <button type="button" aria-expanded={showing} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-fg-2 transition-colors hover:border-line-strong hover:text-fg" onClick={() => setShowing((v) => !v)}>
             <Sparkles size={14} className="text-accent" aria-hidden /> {showing ? "Hide examples" : "See examples"}

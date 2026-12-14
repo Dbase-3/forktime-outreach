@@ -117,7 +117,7 @@ Rules for every line:
 2. States no fact that isn't in the owner's description: no invented price, discount, date, deadline, person's name or claim.
 3. Promises nothing after the call (an email, a text, a call back, someone getting in touch) unless the description says it happens.
 4. Uses no braces other than {agent}, {business}, {first_name|…} (with a fallback) and {booked_time}, and never writes the business name itself.
-5. An opening never says it is an AI and never mentions recording. When the agent makes the call, a closing ends with one short sentence saying it's an AI assistant (allowed up to 12 words past its range); on calls it answers, a closing says neither.
+5. An opening never says it is an AI and never mentions recording. A success or notNow line marked outbound (the agent made the call) that doesn't end with a short sentence saying it's an AI assistant breaks this rule (that sentence may run up to 12 words past the range); one marked inbound says neither.
 Rules by kind:
 - opening, outbound: says who is calling and from where ({agent} and {business}), gives a reason to listen and ends with a permission question, 18 to 35 words; or, where the description says staff usually pick up first, ends with one short question about the result it offers (12 to 25 words).
 - opening, inbound: names the business and the agent and offers help, 10 to 22 words.
@@ -141,7 +141,7 @@ export const LinesRewrite = z.object({ lines: z.array(z.object({ id: z.string(),
 
 /** The checker's user message: the description and every line, with an id each (o0, s1, n2…). */
 export function linesCheckMessage(brief: string, set: LineSetT): string {
-  const rows = LINE_KINDS.flatMap((k) => set[k].map((l, i) => `${lineId(k, i)} [${k === "openings" ? `opening, ${set.direction}` : k}]: ${l.text}`));
+  const rows = LINE_KINDS.flatMap((k) => set[k].map((l, i) => `${lineId(k, i)} [${k === "openings" ? "opening" : k}, ${set.direction}]: ${l.text}`));
   return `What the owner wants the agent to do:\n${brief}\n\nThe lines:\n${rows.join("\n")}`;
 }
 

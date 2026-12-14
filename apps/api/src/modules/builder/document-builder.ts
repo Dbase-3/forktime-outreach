@@ -260,6 +260,8 @@ export class DocumentBuilder implements OnModuleInit {
     // a text) is fixed once before the agent is shown: only when there is something, and no calls are made for it.
     const mistakes = await this.structural(ws, made.agentId);
     if (mistakes.length) {
+      // What the build got wrong, so a builder prompt can be fixed at the source (each fix is an Opus tool run).
+      this.log.log(`build ${String(b._id)} fixing: ${mistakes.map((g) => g.what).join(" | ")}`);
       await this.stage(b._id, "building", "Checking the workflow");
       report.fixed = await this.fix(ws, made.agentId, mistakes.map((g) => `${g.what} → ${g.fix}`), "checking", await this.material(ws, made.agentId, spec));
     }

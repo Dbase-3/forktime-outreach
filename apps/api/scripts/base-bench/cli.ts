@@ -86,6 +86,21 @@ async function withRetry<T>(fn: () => Promise<T>, tries = 3): Promise<T> {
 const systemText = (s: unknown): string => (typeof s === "string" ? s : Array.isArray(s) ? s.map((b: { text?: string }) => b.text ?? "").join("\n\n") : "");
 const contentText = (c: unknown): string => (typeof c === "string" ? c : Array.isArray(c) ? c.map((b: { type: string; text?: string }) => (b.type === "text" ? (b.text ?? "") : "")).join(" ") : "");
 
+/**
+ * Only the words a caller says. Two-person callers (staff, then the owner) sometimes wrote notes about the scene
+ * ("Kevin's turn is done, so I'm answering as Rachel now.", "Brittany: Sure, hang on…"), which the agent then heard:
+ * 5 of 7 staff_puts_through calls in round 3. Note paragraphs are dropped and a leading "Name:" label is cut.
+ */
+const NOTE = /\b(turn|in character|on-character|answering as|the cue|the agent|Ava's question|stays in|my line|'s line)\b/i;
+export function spokenOnly(text: string): string {
+  const paras = text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  const kept = paras.filter((p) => !NOTE.test(p));
+  const quoted = text.match(/"([^"]{2,})"/g);
+  let out = kept.length ? kept.join(" ") : quoted ? quoted[0].slice(1, -1) : text.trim();
+  out = out.replace(/^\s*(?:[A-Z][a-z]+(?: [A-Z][a-z]+)?)\s*:\s*/, "").replace(/^"(.*)"$/s, "$1");
+  return out.trim();
+}
+
 /** practice.ts's caller chat (the agent's lines as `user`, the caller's own as `assistant`) as one -p prompt. */
 function callerPrompt(messages: Anthropic.MessageParam[], system: string): string {
   const lines = messages.map((m) => `${m.role === "assistant" ? "YOU" : "THEM"}: ${contentText(m.content).trim()}`);
@@ -93,7 +108,8 @@ function callerPrompt(messages: Anthropic.MessageParam[], system: string): strin
   // it ("if they don't give a number, say fair enough and book" became "no price, no meeting" and a hang-up), so the
   // bench was scoring callers it never asked for.
   const part = system.match(/Who you are and what you'll do: ([\s\S]*?)\n\n/)?.[1]?.trim();
-  const reminder = part ? ["", `Your part, which you follow (don't add objections or conditions it doesn't give you): ${part}`] : [];
+  // Round 4: "carry on from where the call is now" (two-person callers restarted with "Hi, Rachel speaking" every turn).
+  const reminder = part ? ["", `Your part for the whole call, which you follow (don't add objections or conditions it doesn't give you; carry on from where the call is now and never say a line of it again): ${part}`] : [];
   return ["The call so far (THEM is the other side of the call; YOU is you):", "", ...lines, ...reminder, "", "Say your next line. Reply with only the words you say aloud, with no speaker label. End with [hangs up] when you hang up."].join("\n");
 }
 
@@ -176,7 +192,7 @@ export function hybridClient(o: { api: Anthropic; agentModel: string; callerMode
         }
         // The practice caller.
         const r = await cli({ model: callerModel, system: systemText(params.system), prompt: callerPrompt(params.messages, systemText(params.system)), timeoutMs: 120_000 });
-        const text = r.text.replace(/^\s*(?:YOU|CALLER)\s*:\s*/i, "");
+        const text = spokenOnly(r.text.replace(/^\s*(?:YOU|CALLER)\s*:\s*/i, ""));
         return { id: "cli", type: "message", role: "assistant", model: callerModel, content: [{ type: "text", text }], stop_reason: "end_turn", usage: { input_tokens: 0, output_tokens: 0 } };
       },
     },

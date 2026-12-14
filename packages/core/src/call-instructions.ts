@@ -189,7 +189,11 @@ export const END_CALL_TOOL =
  */
 export function goodbyeWords(direction: "inbound" | "outbound", agent: string, business: string): string {
   const base = "Your last words: one short, warm sentence.";
-  return direction === "outbound" ? `${base} You called them: unless you've already said on this call that you're an AI assistant, add a second short sentence: "Before I go, I'm ${agent}, an AI assistant for ${business}."` : base;
+  // Round 4 (2026-12-15): "one short sentence… add a second" read as one sentence; goodbyes after a call-back
+  // request dropped the AI note in 12 of 19 bench misses. Now the note is part of the goodbye's own shape.
+  return direction === "outbound"
+    ? `Your last words: a short, warm goodbye, then, unless the words "AI assistant" were already said on this call: "Before I go, I'm ${agent}, an AI assistant for ${business}." (You called them; they hear it before the call ends, also when they're busy or asked you to call back.)`
+    : base;
 }
 
 export const ANSWER_AFTER_BOOKING =

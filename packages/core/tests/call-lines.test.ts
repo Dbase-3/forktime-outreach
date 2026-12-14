@@ -75,6 +75,6 @@ describe("the owner's chosen lines (owner 2026-12-05)", () => {
     expect(lineId("openings", 2)).toBe("o2");
     const m = linesCheckMessage("Call my customers", set());
     expect(m).toContain("o0 [opening, outbound]: Hi {first_name|there}");
-    expect(m).toContain("n2 [notNow]: N2");
+    expect(m).toContain("n2 [notNow, outbound]: N2");
   });
 });

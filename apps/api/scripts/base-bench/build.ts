@@ -4,8 +4,9 @@
 // throwaway in-memory MongoDB (like the API tests): the live database is never opened, and the process refuses to
 // start on any other database. Cal.com is marked connected in that throwaway database (nothing is sent to Cal.com).
 //
-// Costs dollars on the eval key (the builder's own models: about $1.5–2 an agent). Run again only when the builder
-// changes (its prompts, the setup, the line writer); runs reuse the saved agents.
+// The builder's structured calls (reading, building, lines) run on the Claude subscription through `claude -p`
+// (`builderClient`, owner 2026-12-15); only a Change with AI fix (a tool runner) still uses the eval key. Run again
+// only when the builder changes (its prompts, the setup, the line writer); runs reuse the saved agents.
 //
 //   cd apps/api && npx tsc -p scripts/base-bench/tsconfig.json
 //   node scripts/base-bench/out/dist/scripts/base-bench/build.js [--only id,id] [--force]
@@ -20,7 +21,8 @@ import { MongoMemoryServer } from "mongodb-memory-server-core";
 import type { Model } from "mongoose";
 import request from "supertest";
 import { contactKeys } from "../../src/modules/builder/practice";
-import { runCli } from "./cli";
+import { BuilderService } from "../../src/modules/builder/builder.service";
+import { builderClient, newSpend, runCli } from "./cli";
 import { BENCH_AGENTS, type BenchAgent } from "./setups";
 
 // Compiled to scripts/base-bench/out/dist/scripts/base-bench/: six levels up is apps/api.
@@ -74,6 +76,12 @@ async function main() {
   const { createApp } = require("../../src/app.factory") as typeof import("../../src/app.factory");
   const app = await createApp();
   await app.init();
+  // The builder's structured calls run on the Claude subscription (owner 2026-12-15); only a tool-runner fix uses the key.
+  const spend = newSpend();
+  const builder = app.get(BuilderService);
+  const apiClient = builder.client();
+  const viaCli = builderClient(apiClient, spend);
+  builder.client = () => viaCli;
   const integrations = app.get<Model<Record<string, unknown>>>(getModelToken("Integration"));
   const agents = app.get<Model<{ draft: AgentDraft }>>(getModelToken("Agent"));
   const knowledge = app.get<Model<{ name: string; content?: string }>>(getModelToken("Knowledge"));
@@ -129,6 +137,7 @@ async function main() {
   );
   await app.close();
   await mongo.stop();
+  console.log(`Subscription: ${spend.cli.calls} builder calls (would have been $${spend.cli.wouldCostUsd.toFixed(2)} on the API). Eval key: ${spend.agent.requests} Change with AI fixes.`);
   if (failures.length) {
     console.error(`${failures.length} failed`);
     process.exitCode = 1;

@@ -106,6 +106,42 @@ export function agentUsd(s: Spend): number {
 }
 
 /**
+ * The builder's client for bench builds (owner 2026-12-15: "use my subscription", after two rebuilds cost ~$30 on the
+ * eval key). Every structured request (reading, building, line writing, checks) goes to the Claude subscription with
+ * the model the builder asked for; anything else (the one Change with AI fix, a tool runner) stays on the API.
+ */
+export function builderClient(api: Anthropic, spend: Spend): Anthropic {
+  const effortOf = (e: unknown): "low" | "medium" | "high" => (e === "low" || e === "medium" || e === "high" ? e : e === "max" || e === "xhigh" ? "high" : "medium");
+  const parse = async (params: { model: string; system?: unknown; messages: Anthropic.MessageParam[]; output_config?: { effort?: string; format?: { schema: object; parse: (s: string) => unknown } } }) => {
+    const format = params.output_config?.format;
+    if (!format) return (api.beta.messages.parse as (p: unknown) => Promise<unknown>)(params);
+    const r = await withRetry(() => runCli({ model: params.model, system: systemText(params.system), prompt: params.messages.map((m) => contentText(m.content)).join("\n\n"), schema: format.schema, effort: effortOf(params.output_config?.effort), timeoutMs: 600_000 }));
+    spend.cli.calls += 1;
+    spend.cli.wouldCostUsd += r.wouldCostUsd;
+    const json = r.structured ? JSON.stringify(r.structured) : r.text;
+    return { parsed_output: format.parse(json), stop_reason: "end_turn", content: [{ type: "text", text: json }], usage: { input_tokens: 0, output_tokens: 0 } };
+  };
+  return new Proxy(api, {
+    get(target, prop, recv) {
+      if (prop !== "beta") return Reflect.get(target, prop, recv);
+      const beta = target.beta;
+      return new Proxy(beta, {
+        get(b, p, r) {
+          if (p !== "messages") return Reflect.get(b, p, r);
+          return new Proxy(b.messages, {
+            get: (m, q, rr) => {
+              if (q === "parse") return parse;
+              if (q === "toolRunner") spend.agent.requests += 1; // on the eval key: counted so the build can say so
+              return Reflect.get(m, q, rr);
+            },
+          });
+        },
+      });
+    },
+  });
+}
+
+/**
  * A client for practice.ts: `agentModel` requests go to `api` (the real call model), the rest to the CLI.
  * `callerModel` / `judgeModel` are what the CLI runs for those roles.
  */

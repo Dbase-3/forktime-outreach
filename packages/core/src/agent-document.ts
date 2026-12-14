@@ -152,7 +152,7 @@ export function specBrief(spec: AgentSpecT): string {
 
 /** The knowledge document made from the spec: what the agent looks up mid-call. */
 /** In every call guide: a document's reply often ends "I can have that emailed to you" or "I'll put you through". */
-export const CANT_DO_YET = "WHAT A CALL CAN'T DO YET: put the caller through to a person, send a text, or send an email (a calendar booking sends its own confirmation). Where a reply below offers one of those, leave that offer out: say what this call can do instead (everything said is saved for the team; a call back at a time that suits can be arranged), never that the team will get in touch.";
+export const CANT_DO_YET = "WHAT A CALL CAN'T DO YET: put the caller through to a person, send a text, or send an email (a calendar booking sends its own confirmation). Where a reply below offers one of those, leave that offer out: say plainly this call can't do that and what it can do instead (a call back at a time that suits), never that the team will get in touch or follow up.";
 
 /** The "can't do yet" line for what's still missing (an agent set up with people to put through or messages to send can do those). */
 export function cantDoLine(missing: { transfer: boolean; text: boolean; email: boolean } = { transfer: true, text: true, email: true }): string {
@@ -182,7 +182,7 @@ export function insteadOf(spec: AgentSpecT): { asked: string; does: string }[] {
   const out: { asked: string; does: string }[] = [];
   const need = new Set(spec.needsTools);
   if (need.has("send_text")) out.push({ asked: "Texts to the person (confirmations, reminders, links)", does: "The agent doesn't offer or promise texts. A calendar booking sends its own confirmation by email." });
-  if (need.has("send_email")) out.push({ asked: "Emails after the call", does: "The agent doesn't promise an email; it says the team will follow up. Each call's details can go to your own system with an after-call webhook." });
+  if (need.has("send_email")) out.push({ asked: "Emails after the call", does: "The agent doesn't promise an email; it says plainly the call can't send one and offers a call back. Each call's details can go to your own system with an after-call webhook." });
   if (need.has("transfer_to_person")) out.push({ asked: "Putting the caller through to a person", does: "The agent takes their details, flags the call as urgent and says they'll be called back." });
   return out;
 }

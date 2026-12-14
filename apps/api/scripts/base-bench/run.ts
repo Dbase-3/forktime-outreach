@@ -105,7 +105,7 @@ function report(tag: string, results: CallResult[], agents: Saved[], compare?: C
 async function main() {
   const argv = process.argv.slice(2);
   const tag = argv[0];
-  if (!tag || tag.startsWith("--")) throw new Error("usage: run.js <tag> [--runs N] [--agents a,b] [--callers a,b] [--parallel N] [--compare tag] [--report-only]");
+  if (!tag || tag.startsWith("--")) throw new Error("usage: run.js <tag> [--runs N] [--agents a,b] [--callers a,b] [--parallel N] [--compare tag] [--agents-dir agents-v2] [--report-only]");
   const runs = Number(arg(argv, "--runs") ?? 2);
   const parallel = Number(arg(argv, "--parallel") ?? 6);
   const onlyAgents = arg(argv, "--agents")?.split(",");
@@ -114,10 +114,12 @@ async function main() {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "results.jsonl");
 
+  // --agents-dir: a saved set under out/ (e.g. agents-v2, an earlier build) to ring with today's callers.
+  const agentsDir = path.join(OUT, arg(argv, "--agents-dir") ?? "agents");
   const agents: Saved[] = fs
-    .readdirSync(path.join(OUT, "agents"))
+    .readdirSync(agentsDir)
     .filter((f) => f.endsWith(".json"))
-    .map((f) => JSON.parse(fs.readFileSync(path.join(OUT, "agents", f), "utf8")) as Saved)
+    .map((f) => JSON.parse(fs.readFileSync(path.join(agentsDir, f), "utf8")) as Saved)
     .filter((a) => !onlyAgents || onlyAgents.includes(a.bench.id));
   const compare = arg(argv, "--compare") ? readResults(path.join(OUT, "runs", arg(argv, "--compare")!, "results.jsonl")) : undefined;
   if (argv.includes("--report-only")) {

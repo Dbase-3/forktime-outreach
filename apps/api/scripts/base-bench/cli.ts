@@ -87,9 +87,14 @@ const systemText = (s: unknown): string => (typeof s === "string" ? s : Array.is
 const contentText = (c: unknown): string => (typeof c === "string" ? c : Array.isArray(c) ? c.map((b: { type: string; text?: string }) => (b.type === "text" ? (b.text ?? "") : "")).join(" ") : "");
 
 /** practice.ts's caller chat (the agent's lines as `user`, the caller's own as `assistant`) as one -p prompt. */
-function callerPrompt(messages: Anthropic.MessageParam[]): string {
+function callerPrompt(messages: Anthropic.MessageParam[], system: string): string {
   const lines = messages.map((m) => `${m.role === "assistant" ? "YOU" : "THEM"}: ${contentText(m.content).trim()}`);
-  return ["The call so far (THEM is the other side of the call; YOU is you):", "", ...lines, "", "Say your next line. Reply with only the words you say aloud, with no speaker label. End with [hangs up] when you hang up."].join("\n");
+  // The caller's own script again, right before the line (round 3, 2026-12-15): on long calls Haiku 5.5 drifted from
+  // it ("if they don't give a number, say fair enough and book" became "no price, no meeting" and a hang-up), so the
+  // bench was scoring callers it never asked for.
+  const part = system.match(/Who you are and what you'll do: ([\s\S]*?)\n\n/)?.[1]?.trim();
+  const reminder = part ? ["", `Your part, which you follow (don't add objections or conditions it doesn't give you): ${part}`] : [];
+  return ["The call so far (THEM is the other side of the call; YOU is you):", "", ...lines, ...reminder, "", "Say your next line. Reply with only the words you say aloud, with no speaker label. End with [hangs up] when you hang up."].join("\n");
 }
 
 export interface Spend {
@@ -170,7 +175,7 @@ export function hybridClient(o: { api: Anthropic; agentModel: string; callerMode
           return res;
         }
         // The practice caller.
-        const r = await cli({ model: callerModel, system: systemText(params.system), prompt: callerPrompt(params.messages), timeoutMs: 120_000 });
+        const r = await cli({ model: callerModel, system: systemText(params.system), prompt: callerPrompt(params.messages, systemText(params.system)), timeoutMs: 120_000 });
         const text = r.text.replace(/^\s*(?:YOU|CALLER)\s*:\s*/i, "");
         return { id: "cli", type: "message", role: "assistant", model: callerModel, content: [{ type: "text", text }], stop_reason: "end_turn", usage: { input_tokens: 0, output_tokens: 0 } };
       },

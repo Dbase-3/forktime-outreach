@@ -45,7 +45,9 @@ export const ONLY_CLOSINGS = "Write only the closings now: three success and thr
 /** Which half to write: the builder's Hook & welcome step writes the openings, the picker after Review the closings. */
 export type LinesOnly = "openings" | "closings";
 /** Said with ONLY_OPENINGS when the owner set a hook (the builder's Hook & welcome step, owner 2026-12-12). */
-export const OPENINGS_WITH_HOOK = "The owner's setup gives a hook: every opening carries it in its own words, said once, without adding to it or promising more. Where the setup says the welcome asks for someone, end by asking for them instead of a permission question.";
+// Two layers (CEO's gatekeeper framework, owner 2026-12-15): staff hear a question about the result, the person who
+// decides hears the hook.
+export const OPENINGS_WITH_HOOK = "The owner's setup gives a hook: the reason for the call, for the person who decides. Where the setup says someone else usually picks up first (staff), every opening is who's calling plus ONE short question about the result the hook offers, in their world (\"Just wondering, are you guys looking to get more repeat customers?\"): no offer details and no asking for the person yet, 12 to 25 words. Otherwise every opening carries the hook in its own words, said once, without adding to it or promising more, and ends with a light permission question.";
 
 /** The two halves as one set. */
 export function joinLineSets(o: z.infer<typeof OpeningSet>, c: z.infer<typeof ClosingSet>): LineSetT {
@@ -82,7 +84,8 @@ CLOSINGS:
 FOR EVERY LINE:
 - Only facts from the description: never invent a price, a discount, a date, a deadline, a name or a claim.
 - Placeholders: {agent} (the agent's name), {business} (the business), {first_name} (outbound only, always with a fallback: {first_name|there}), {booked_time} (a success line after a calendar booking). Nothing else in braces, and never write the business name itself: {business} says it.
-- Never say it is an AI or that the call is recorded: the agent says that when asked.
+- Openings never say it is an AI or that the call is recorded: the agent says that when asked.
+- When the agent makes the call, every closing (success and notNow) ends with one short, plain sentence saying it's an AI assistant, for example "Before I go, I'm {agent}, an AI assistant for {business}." or "Just so you know, I'm an AI assistant for {business}." (it's the moment the call tells them; up to 12 more words). Closings on calls it answers don't.
 - Write every line in the language the owner asks for, otherwise the language they wrote in.
 - If what they gave you already has its own opening or closing line (a call script often does), make it one of the three for that kind, word for word or only lightly smoothed, styled "Your script".
 - recommended: the index (0, 1 or 2) of the line you would use for this business and goal, and in its why say what makes it work on the phone. Every line gets a why.`;
@@ -114,9 +117,9 @@ Rules for every line:
 2. States no fact that isn't in the owner's description: no invented price, discount, date, deadline, person's name or claim.
 3. Promises nothing after the call (an email, a text, a call back, someone getting in touch) unless the description says it happens.
 4. Uses no braces other than {agent}, {business}, {first_name|…} (with a fallback) and {booked_time}, and never writes the business name itself.
-5. Never says it is an AI and never mentions recording.
+5. An opening never says it is an AI and never mentions recording. When the agent makes the call, a closing ends with one short sentence saying it's an AI assistant (allowed up to 12 words past its range); on calls it answers, a closing says neither.
 Rules by kind:
-- opening, outbound: says who is calling and from where ({agent} and {business}), gives a reason to listen, ends with a permission question, 18 to 35 words.
+- opening, outbound: says who is calling and from where ({agent} and {business}), gives a reason to listen and ends with a permission question, 18 to 35 words; or, where the description says staff usually pick up first, ends with one short question about the result it offers (12 to 25 words).
 - opening, inbound: names the business and the agent and offers help, 10 to 22 words.
 - success: thanks them and says only what happens next that the description supports, 12 to 30 words.
 - notNow: gracious and brief, no pressure or last pitch, 10 to 25 words.

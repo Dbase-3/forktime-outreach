@@ -122,7 +122,7 @@ export function StepOpening({ o, inputs }: { o: Opening; inputs: OpeningInputs }
     <div className="space-y-7">
       {hooked && (
         <section>
-          <Lead title="What's your hook?" hint="The one thing that makes them want to listen: an offer, a free trial, what you do for them. The agent says it as written, so make it true." />
+          <Lead title="What's your hook?" hint="The one thing that makes them want to listen: an offer, a free trial, what you do for them. The agent says it close to your words, so make it true." />
           <textarea
             className="field min-h-[4rem] text-[16px] leading-relaxed sm:text-sm"
             value={o.hook}

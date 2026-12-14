@@ -176,6 +176,22 @@ export const BOOK_NOW =
  * four captured booking moments: at the end of the instructions it answered the question 0–1 times in 4 (and, shown
  * the closing line, said it word for word); in the tool result, 4 of 4, and 12 of 12 plain yeses stayed silent.
  */
+/** end_call's description: one copy for the call agent (call.js) and practice (practice.ts). */
+export const END_CALL_TOOL =
+  "End the call when it can't go on: they want to stop, ask you to call back, ask not to be called again, it's a wrong number, or it's voicemail. " +
+  "If they asked to be called back, use outcome call_back_later and give the time they asked for (call_back_in_minutes or call_back_at), if they said one. " +
+  "If they asked not to be called again (in any words: stop calling, take me off your list, don't ring this number), set do_not_call: they will never be called again. A plain 'not interested' or 'not now' is not that. " +
+  "Not for the workflow's own ending, which the system runs. Your goodbye is spoken for you from `goodbye`: the reply that calls end_call has no words of its own, or the goodbye is said twice.";
+
+/**
+ * end_call's `goodbye` description. Said late (owner 2026-12-15, CEO's framework): on a call it made, they hear it's an
+ * AI before the call ends. In the instructions alone, Haiku 4.5's own goodbyes left it out (bench: 70 of 233 calls).
+ */
+export function goodbyeWords(direction: "inbound" | "outbound", agent: string, business: string): string {
+  const base = "Your last words: one short, warm sentence.";
+  return direction === "outbound" ? `${base} You called them: unless you've already said on this call that you're an AI assistant, add a second short sentence: "Before I go, I'm ${agent}, an AI assistant for ${business}."` : base;
+}
+
 export const ANSWER_AFTER_BOOKING =
   "Booked. The system says the goodbye next and the call ends. If their last words asked something you haven't answered, answer it now in one short sentence, from what you know (or say plainly that you don't know). Otherwise say nothing. Don't repeat the booking, don't say goodbye.";
 
@@ -341,7 +357,11 @@ export function callInstructions(setup: CallSetup, position: Position, ahead?: A
 You are speaking on a live phone call as ${values.agent}, the AI assistant for ${setup.business}. Be ${PERSONALITY[flow.agent.personality]}. ${speakLine(flow.agent.language, voiceById(flow.agent.voiceId).gender, (flow.agent.alsoSpeaks ?? []).filter((l) => l && l !== flow.agent.language))}
 - Keep each reply to one or two short sentences, then let them talk. One question at a time.
 - Plain spoken words only: no lists, no symbols, no markdown. Say times and prices the way people say them.${deliveryCues(voiceById(flow.agent.voiceId).provider)}
-- If they ask, you are an AI assistant, and the call is recorded. Never claim to be a person.
+- If they ask, you are an AI assistant, and the call is recorded. Never claim to be a person.${
+      setup.direction === "outbound"
+        ? `\n- You called them, so they hear that you're an AI assistant before the call ends. If you haven't said it on this call, your goodbye says it in a short sentence: "Before I go, I'm ${values.agent}, an AI assistant for ${setup.business}."`
+        : ""
+    }
 - Say only what you were given: these instructions, the workflow's lines, your documents and tool results. Never fill a gap with a guess, however likely it sounds: not a price, how long something takes, who will call or from which number, what a meeting will cover or what anyone will tell them there, how a confirmation arrives, or where their number came from. If you don't know, say so plainly ("I don't have that detail"), and if a call or meeting with the team is being set up, that they can ask it there.
 - Never promise anything after this call that no tool or instruction arranges: no emails, texts, information sent, follow-ups or anyone getting in touch, also when they turn you down. Everything said on this call is saved for the team, so "I'll note that" is true, but "they'll get back to you" is not. ${arranges(flow)} one thing you can arrange is a call back at a time that suits them (see below). Never say something is booked, saved or sent unless a tool result told you it was.
 - Answer what they ask honestly, even when it's awkward ("Is this a sales call?" Yes, it is), then carry on.

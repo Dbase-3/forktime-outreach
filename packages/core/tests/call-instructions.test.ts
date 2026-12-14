@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CALL_BACK_RULE, callBackRule, callInstructions, callOutcomes, historySection, noteValue, splitForCache, CHANGES_FROM, type CallSetup } from "../src/call-instructions";
+import { CALL_BACK_RULE, END_CALL_TOOL, goodbyeWords, callBackRule, callInstructions, callOutcomes, historySection, noteValue, splitForCache, CHANGES_FROM, type CallSetup } from "../src/call-instructions";
 import { dataSchema } from "../src/agent-data";
 import { nextStep } from "../src/workflow-run";
 import type { Flow, Step } from "../src/types";
@@ -30,6 +30,21 @@ const setup = (over: Partial<CallSetup> = {}): CallSetup => ({
 });
 
 describe("callInstructions", () => {
+  // Said late (owner 2026-12-15): on a call it made, they hear it's an AI before the call ends.
+  it("tells a call it made to say it's an AI before it ends; a call to it, only when asked", () => {
+    const out = callInstructions(setup({ direction: "outbound" }), nextStep(steps, {}));
+    expect(out).toContain("Before I go, I'm Mia, an AI assistant for Harbour Bistro.");
+    expect(callInstructions(setup(), nextStep(steps, {}))).not.toContain("Before I go");
+  });
+
+  // The model's own goodbye (end_call) is where Haiku 4.5 ends call-backs and "stop calling": the instructions alone
+  // didn't reach it (bench 2026-12-15, 70 calls), so the goodbye's own description says it. One copy for both loops.
+  it("end_call's goodbye asks for the AI note on calls it made", () => {
+    expect(goodbyeWords("outbound", "Mia", "Harbour Bistro")).toContain('"Before I go, I\'m Mia, an AI assistant for Harbour Bistro."');
+    expect(goodbyeWords("inbound", "Mia", "Harbour Bistro")).toBe("Your last words: one short, warm sentence.");
+    expect(END_CALL_TOOL).toMatch(/^End the call when it can't go on/);
+  });
+
   it("has the owner's prompt filled in, the call's facts, the current step and the knowledge", () => {
     const text = callInstructions(setup(), nextStep(steps, { first_name: "Sam" }));
     expect(text).toMatch(/^You are Mia at Harbour Bistro\./);

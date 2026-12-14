@@ -40,6 +40,15 @@ describe("agent advice (owner 2026-12-03: block only what breaks a call; the res
     expect(w?.level).toBe("suggest");
     expect(w?.message).toMatch(/it's an AI or that the call is recorded/);
   });
+
+  // Said late (owner 2026-12-15, CEO's framework): on calls it makes, the closing lines may carry it instead.
+  it("an AI note in the closing lines counts on calls it makes", () => {
+    const late: Step[] = [steps[0], { id: "e1", kind: "end", outcome: "booked", text: "Thanks. Before I go, I'm {agent}, an AI assistant for {business}." }];
+    const out = { ...base, steps: late, direction: "outbound" as const, greeting: "Hi {first_name|there}, it's {agent} from {business}. This call is recorded." };
+    expect(agentAdvice(out, { connected: [], contactFields: [] }).some((a) => /AI/.test(a.message))).toBe(false);
+    // Answering calls: the closing doesn't count, the caller hears the welcome first.
+    expect(agentAdvice({ ...out, direction: "inbound" as const }, { connected: [], contactFields: [] }).some((a) => /welcome doesn't say it's an AI/.test(a.message))).toBe(true);
+  });
 });
 
 describe("reading a document into an agent", () => {

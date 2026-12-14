@@ -9,7 +9,7 @@ const fishaudio = require("@livekit/agents-plugin-fishaudio");
 const soniox = require("@livekit/agents-plugin-soniox");
 const { z } = require("zod");
 const { nextStep, answerFormat, lookahead, askedInReply } = require("@outreach/core/workflow-run");
-const { callInstructions, noteValue, BOOK_NOW, ANSWER_AFTER_BOOKING, OFFER_TIMES, knownDetailsCheck } = require("@outreach/core/call-instructions");
+const { callInstructions, noteValue, BOOK_NOW, ANSWER_AFTER_BOOKING, OFFER_TIMES, knownDetailsCheck, END_CALL_TOOL, goodbyeWords } = require("@outreach/core/call-instructions");
 const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
@@ -711,13 +711,9 @@ class PlatformCall {
     const keys = [...this.fields.keys()];
     const tools = {
       end_call: llm.tool({
-        description:
-          "End the call when it can't go on: they want to stop, ask you to call back, ask not to be called again, it's a wrong number, or it's voicemail. " +
-          "If they asked to be called back, use outcome call_back_later and give the time they asked for (call_back_in_minutes or call_back_at), if they said one. " +
-          "If they asked not to be called again (in any words: stop calling, take me off your list, don't ring this number), set do_not_call: they will never be called again. A plain 'not interested' or 'not now' is not that. " +
-          "Not for the workflow's own ending, which the system runs. Your goodbye is spoken for you from `goodbye`: the reply that calls end_call has no words of its own, or the goodbye is said twice.",
+        description: END_CALL_TOOL,
         parameters: z.object({
-          goodbye: z.string().describe("Your last words: one short, warm sentence."),
+          goodbye: z.string().describe(goodbyeWords(cfg.direction, cfg.voice.name, cfg.business)),
           outcome: z.enum(cfg.outcomes).describe("How the call ended."),
           summary: z.string().describe("Two short factual sentences: who you spoke to and what happened."),
           do_not_call: z.boolean().optional().describe("True only when they asked not to be called again."),

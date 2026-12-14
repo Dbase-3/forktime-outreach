@@ -24,7 +24,7 @@ import type { PracticeLine, PracticeResult } from "@outreach/core/agent-build";
 import { specBrief, type AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { choiceLists, dataSchema, type SchemaField } from "@outreach/core/agent-data";
-import { ANSWER_AFTER_BOOKING, BOOK_NOW, OFFER_TIMES, callInstructions, callOutcomes, knownDetailsCheck, noteValue, type CallSetup } from "@outreach/core/call-instructions";
+import { ANSWER_AFTER_BOOKING, BOOK_NOW, END_CALL_TOOL, goodbyeWords, OFFER_TIMES, callInstructions, callOutcomes, knownDetailsCheck, noteValue, type CallSetup } from "@outreach/core/call-instructions";
 import { answerFormat, askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
 import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
@@ -402,12 +402,9 @@ class AgentSide {
     };
     add(
       "end_call",
-      "End the call when it can't go on: they want to stop, ask you to call back, ask not to be called again, it's a wrong number, or it's voicemail. " +
-        "If they asked to be called back, use outcome call_back_later and give the time they asked for (call_back_in_minutes or call_back_at), if they said one. " +
-        "If they asked not to be called again (in any words: stop calling, take me off your list, don't ring this number), set do_not_call: they will never be called again. A plain 'not interested' or 'not now' is not that. " +
-        "Not for the workflow's own ending, which the system runs. Your goodbye is spoken for you from `goodbye`: the reply that calls end_call has no words of its own, or the goodbye is said twice.",
+      END_CALL_TOOL,
       z.object({
-        goodbye: z.string().describe("Your last words: one short, warm sentence."),
+        goodbye: z.string().describe(goodbyeWords(this.setup.direction, this.values.agent, this.setup.business)),
         outcome: z.enum(this.outcomes as [string, ...string[]]).describe("How the call ended."),
         summary: z.string().describe("Two short factual sentences: who you spoke to and what happened."),
         do_not_call: z.boolean().optional().describe("True only when they asked not to be called again."),

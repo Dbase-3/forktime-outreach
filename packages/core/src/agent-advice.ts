@@ -12,7 +12,7 @@ export interface AdviceItem {
   stepId?: string;
 }
 
-type Lines = Pick<Flow, "greeting" | "steps" | "prompt"> & Partial<Pick<Flow, "facts" | "agent" | "transfers" | "messages">>;
+type Lines = Pick<Flow, "greeting" | "steps" | "prompt"> & Partial<Pick<Flow, "facts" | "agent" | "transfers" | "messages" | "direction">>;
 
 /** Every line the agent says word for word, with its step (the welcome has none). */
 function spokenLines(flow: Pick<Flow, "greeting" | "steps">): { text: string; stepId?: string; kind: string }[] {
@@ -171,10 +171,13 @@ export function agentAdvice(flow: Lines, ctx: { connected: string[]; contactFiel
     if (hit) out.push({ level: "suggest", stepId: l.stepId, message: `${l.kind === "welcome" ? "The welcome" : "A line"} offers to ${hit.what} ("${l.text.trim().slice(0, 70)}${l.text.trim().length > 70 ? "…" : ""}"), which a call can't do yet. Take the offer out, or offer to call them back instead.` });
   }
 
-  // The welcome's AI and recording wording: advice only (owner 2026-12-03).
+  // The welcome's AI and recording wording: advice only (owner 2026-12-03). On calls it makes, saying it's an AI in
+  // the closing lines counts (owner 2026-12-15, CEO's framework: said before the call ends, not in the opening).
   const welcome = flow.greeting;
   if (welcome.trim()) {
-    const ai = /\b(ai|a\.i\.|artificial|virtual assistant|automated)\b/i.test(welcome);
+    const saysAi = (t: string) => /\b(ai|a\.i\.|artificial|virtual assistant|automated)\b/i.test(t);
+    const ends = lines.filter((l) => l.kind === "end").map((l) => l.text);
+    const ai = saysAi(welcome) || (flow.direction !== "inbound" && ends.length > 0 && ends.every(saysAi));
     const rec = /\brecord/i.test(welcome);
     if (!ai || !rec) out.push({ level: "suggest", message: `The welcome doesn't say ${!ai && !rec ? "it's an AI or that the call is recorded" : !ai ? "it's an AI" : "the call is recorded"}. Many places expect both; add them if you want.` });
   }

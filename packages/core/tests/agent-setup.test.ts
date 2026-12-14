@@ -59,13 +59,21 @@ describe("the step-by-step setup (owner 2026-12-12)", () => {
     expect(setupBrief({ ...s, direction: "inbound" })).not.toContain("making the calls");
   });
 
-  it("tells the build the goal, the hook said as written, and a welcome that asks staff for the owner", () => {
+  // Two layers (CEO's gatekeeper framework, owner 2026-12-15): staff hear a short question about the result, the
+  // person who decides hears the hook. "As written; never add" made the agent repeat it or dodge "what do you do?".
+  it("tells the build the goal, the hook for the person who decides, and a welcome that asks staff a question first", () => {
     const s = setup({ goal: "meeting", hook: "We'll set you up to sell gift cards, at no cost to you." });
     const brief = setupBrief(s);
     expect(brief).toContain("The goal of every call: book a meeting or demo.");
-    expect(brief).toContain("as written; never add to it");
+    expect(brief).toMatch(/^The hook \(/m); // the line writer looks for this
     expect(brief).toContain("We'll set you up to sell gift cards, at no cost to you.");
-    expect(brief).toContain("then asks for Owner or manager, not for their time");
+    expect(brief).not.toContain("never add to it");
+    expect(brief).toContain("one short sentence of your own");
+    expect(brief).toContain("one short question about the result the hook offers");
+    expect(brief).toContain("Can I speak to Owner or manager about that?");
+    expect(brief).toContain("ask \"Have you got thirty seconds?\", then say the hook");
+    const noHook = setupBrief(setup({ goal: "meeting" }));
+    expect(noHook).toContain("then asks for Owner or manager, not for their time");
     expect(setupBrief(setup({ modes: simplestPeople("restaurant", "outbound") }))).not.toContain("picks up first");
   });
 

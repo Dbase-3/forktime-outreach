@@ -437,7 +437,11 @@ export function setupBrief(s: BuildSetup): string {
   out.push(s.direction === "inbound" ? `Calls: it answers calls for ${who(s)}.` : `Calls: it ${s.direction === "both" ? "answers calls and also makes them" : "makes calls"}; the people called are ${who(s)}.`);
   if (s.audience === "b2c" && s.business?.trim() && s.direction !== "inbound") out.push(`The business making the calls: ${s.business.trim()}; the people called are its customers.`);
   if (s.goal) out.push("", `The goal of every call: ${GOALS[s.goal].label.toLowerCase()}. Success means reaching it; the workflow leads there.`);
-  if (s.hook?.trim()) out.push("", `The hook (the owner's offer: say it early, in the welcome or right after it, as written; never add to it or promise more): ${s.hook.trim()}`);
+  // Two layers (CEO's gatekeeper framework, owner 2026-12-15): "as written; never add" left the agent two moves when
+  // asked "what's this about?" or "what do you do?": say the hook again word for word, or dodge (bench: 89 and 75 of
+  // 266 calls). The hook is for the person who decides; anything else about it is a sentence of the agent's own.
+  if (s.hook?.trim())
+    out.push("", `The hook (the reason for the call, for the person who decides: say it to them once, close to these words; never add a number, price, result or promise it doesn't have. Asked again, or asked what you do, answer in one short sentence of your own from this setup and the text above: that question is never "I don't have those details". Anything this setup and the text above don't say (how long it takes, what it covers, a price) still gets a plain "I don't have that detail", never a guess): ${s.hook.trim()}`);
   const people = peopleOf(s);
   const modes = modesOf(s);
   if (people.length === 1) out.push("", `Every call is with: ${people[0].name}. What to do: ${people[0].goal} (no one else to switch to: no decision on who they are).`);
@@ -446,7 +450,12 @@ export function setupBrief(s: BuildSetup): string {
     for (const m of modes) out.push(`- ${m.name}: how to tell: ${m.recognise} What to do: ${m.goal}`);
     const first = modes[0];
     const target = modes.find((m) => m.kind === "decision_maker" || m.kind === "customer");
-    if (s.direction !== "inbound" && target && first.kind !== target.kind) out.push(`The welcome is heard by whoever picks up first (usually ${first.name}): it says who's calling${s.hook?.trim() ? " and the hook" : ""} in a line, then asks for ${target.name}, not for their time.`);
+    if (s.direction !== "inbound" && target && first.kind !== target.kind)
+      out.push(
+        s.hook?.trim()
+          ? `The welcome is heard by whoever picks up first (usually ${first.name}): it says who's calling, then asks one short question about the result the hook offers, in their world ("Just wondering, are you guys looking to get more repeat customers?"), with no offer details. A yes, or "what's it about?", gets the reason in a sentence and "Can I speak to ${target.name} about that?". When ${target.name} comes on, they haven't heard any of it: introduce yourself again in a sentence, ask "Have you got thirty seconds?", then say the hook.`
+          : `The welcome is heard by whoever picks up first (usually ${first.name}): it says who's calling in a line, then asks for ${target.name}, not for their time.`,
+      );
   }
   if (s.hooks.length) out.push("", "How it opens (the owner picked these; use their words early in the call):", ...s.hooks.map((h) => `- ${h.text}`));
   if (s.gatekeeper.length) out.push("", "With whoever answers before the right person (honest moves only):", ...s.gatekeeper.map((g) => `- ${g.text}`));

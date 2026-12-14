@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { dataSchema } from "../src/agent-data";
+import { choiceLists, dataSchema } from "../src/agent-data";
 import { unaskedDecisions } from "../src/agent-advice";
-import { callInstructions, type CallSetup } from "../src/call-instructions";
+import { callInstructions, noteValue, type CallSetup } from "../src/call-instructions";
 import { flowIssues } from "../src/flow-tree";
 import { MODE_FIELD, MODE_KINDS, currentMode, modeIssues, modesSection, newMode, startingValues } from "../src/modes";
 import { EditError, setModes, type EditableAgent } from "../src/agent-edits";
@@ -108,5 +108,25 @@ describe("setModes (Change with AI)", () => {
     const set = setModes({ modes: [] } as unknown as EditableAgent, [{ kind: "decision_maker" }]);
     expect(set.said).toBe("Every call is with: Owner");
     expect(set.agent.modes).toHaveLength(1);
+  });
+});
+
+// Bench 2026-12-15: practice and real calls built their choice lists from data fields and Ask steps only, so
+// talking_to had none and "Raj Mehta, owner" was saved as typed: the workflow never moved to the owner's side.
+describe("choiceLists", () => {
+  it("gives talking_to its people, so a free-text name is refused and the owner's side follows", () => {
+    const nested: Step[] = [{ ...steps[0], yes: [{ id: "q9", kind: "ask", question: "Which day?", field: "day", answerType: "choice", choices: ["Mon", "Tue"] }, ...(steps[0] as Extract<Step, { kind: "branch" }>).yes] } as Step];
+    const lists = choiceLists({ ...flow, steps: nested });
+    expect(lists[MODE_FIELD]).toEqual(["Staff", "Owner"]);
+    expect(lists.day).toEqual(["Mon", "Tue"]);
+    const def = dataSchema(flow).find((f) => f.key === MODE_FIELD)!;
+    const note = (said: string) => noteValue({ ...def, choices: lists[MODE_FIELD] }, said);
+    // Read to one of the people (what the workflow branches on), or refused so the model picks one.
+    expect(note("Raj Mehta, owner")).toEqual({ ok: true, value: "Owner" });
+    expect(note("Kevin").ok).toBe(false);
+  });
+
+  it("one person: no talking_to list", () => {
+    expect(choiceLists({ ...flow, modes: [owner] })[MODE_FIELD]).toBeUndefined();
   });
 });

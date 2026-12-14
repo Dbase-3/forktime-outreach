@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { businessOf } from "@outreach/core/variables";
-import { dataSchema, structuredResult } from "@outreach/core/agent-data";
+import { choiceLists, dataSchema, structuredResult } from "@outreach/core/agent-data";
 import { INLINE_KNOWLEDGE_CHARS, callOutcomes, type CallHistory, type CallSetup } from "@outreach/core/call-instructions";
 import { AFTER_CALL_LABELS, integrationName, needsConnection } from "@outreach/core/connections";
 import { CRMS, addDays, bookingCalendarOf, dateIn, describeSlots, whenLabel } from "@outreach/core/calendar";
@@ -417,10 +417,7 @@ export class VoiceService {
     const inline = total <= INLINE_KNOWLEDGE_CHARS ? docs.filter((d) => d.content).map((d) => ({ name: d.name, text: fillKnown(d.content, factValues) })) : [];
 
     const schema = dataSchema(draft);
-    const choices: Record<string, string[]> = {};
-    for (const f of draft.dataFields) if (f.choices?.length) choices[f.key] = f.choices;
-    const walk = (steps: AgentDraft["steps"]): void => steps.forEach((s) => (s.kind === "ask" && s.choices?.length ? (choices[s.field] = s.choices) : s.kind === "branch" ? (walk(s.yes), walk(s.no)) : undefined));
-    walk(draft.steps);
+    const choices = choiceLists(draft); // who it's talking to included: a name is read to one of the people
 
     const connected = await this.data.connected(ws);
     const provider = bookingCalendarOf(draft, connected);

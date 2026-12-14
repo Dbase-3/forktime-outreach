@@ -44,6 +44,20 @@ export function dataSchema(flow: Pick<Flow, "steps" | "dataFields" | "askRequire
   return [...fromSteps, ...extra];
 }
 
+/**
+ * Each field's list of allowed answers: data fields, Ask steps (nested ones too) and who it's talking to (modes).
+ * `note` checks a choice answer against it; without the talking_to list a name like "Raj, owner" was saved as typed
+ * and the workflow never moved to the owner's side (bench, 2026-12-15). One owner: practice and real calls use it.
+ */
+export function choiceLists(flow: Pick<Flow, "steps" | "dataFields"> & Partial<Pick<Flow, "modes">>): Record<string, string[]> {
+  const lists: Record<string, string[]> = {};
+  for (const f of flow.dataFields) if (f.choices?.length) lists[f.key] = f.choices;
+  for (const s of allSteps(flow.steps)) if (s.kind === "ask" && s.choices?.length) lists[s.field] = s.choices;
+  const mode = modeField(flow);
+  if (mode?.choices?.length) lists[MODE_FIELD] = mode.choices;
+  return lists;
+}
+
 export interface StructuredResult {
   data: Record<string, string | null>;
   missingRequired: string[]; // labels

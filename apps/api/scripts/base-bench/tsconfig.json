@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "outDir": "./out/dist",
+    "sourceMap": false,
+    "types": ["node", "multer"]
+  },
+  "include": ["./*.ts", "../../src/**/*.ts"],
+  "exclude": ["../../src/**/*.spec.ts"]
+}

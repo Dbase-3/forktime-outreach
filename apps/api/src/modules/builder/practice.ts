@@ -14,7 +14,7 @@
 //  - Say lines with the End line and end_call's goodbye are spoken by the code, and the call hangs up.
 // Not ported (audio only): screening, voicemail, phone-number fragments, silence nudges, language switching, wrap-up.
 
-import { startingValues } from "@outreach/core/modes";
+import { MODE_FIELD, startingValues } from "@outreach/core/modes";
 import { readsSpeechTags, stripSpeechTags, withoutSpeechTags } from "@outreach/core/speech-tags";
 import { voiceById } from "@outreach/core/voices";
 import Anthropic from "@anthropic-ai/sdk";
@@ -23,7 +23,7 @@ import { z } from "zod";
 import type { PracticeLine, PracticeResult } from "@outreach/core/agent-build";
 import { specBrief, type AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
-import { dataSchema, type SchemaField } from "@outreach/core/agent-data";
+import { choiceLists, dataSchema, type SchemaField } from "@outreach/core/agent-data";
 import { ANSWER_AFTER_BOOKING, BOOK_NOW, OFFER_TIMES, callInstructions, callOutcomes, knownDetailsCheck, noteValue, type CallSetup } from "@outreach/core/call-instructions";
 import { answerFormat, askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
 import { fill, fillKnown } from "@outreach/core/variables";
@@ -156,7 +156,7 @@ const ScenarioOut = z.object({
 });
 
 /** The person's own details the agent's lines use ({city}, {utility}…): every {key} that isn't the call's, a fact, or an answer. */
-function contactKeys(draft: AgentDraft): string[] {
+export function contactKeys(draft: AgentDraft): string[] {
   const own = new Set(["agent", "business", "today", "first_name", "name", "phone", "email", "booked", "booked_time", ...(draft.facts ?? []).map((f) => f.key), ...dataSchema(draft).map((f) => f.key)]);
   const texts: string[] = [draft.greeting, draft.prompt];
   const walk = (steps: AgentDraft["steps"]) =>
@@ -343,9 +343,7 @@ class AgentSide {
     this.connected = o.connected ?? namedIntegrations(draft);
     const provider = bookingCalendarOf(draft, this.connected);
     const schema = dataSchema(draft);
-    const choices: Record<string, string[]> = {};
-    for (const f of draft.dataFields) if (f.choices?.length) choices[f.key] = f.choices;
-    for (const s of allSteps(draft.steps)) if (s.kind === "ask" && s.choices?.length) choices[s.field] = s.choices;
+    const choices = choiceLists(draft);
     this.fields = new Map(schema.map((f) => [f.key, { ...f, choices: choices[f.key] }]));
     this.setup = {
       flow: draft,
@@ -895,8 +893,12 @@ export async function judgeCall(
 ): Promise<{ passed: boolean; problems: string[]; notes: string[] }> {
   const saved = Object.entries(o.saved);
   const facts = (o.draft.facts ?? []).map((f) => `- ${f.label} {${f.key}} = ${o.values?.[f.key] ?? f.value}`);
+  // What the call knows about this person (their contact fields: "enquiry_topic = scheduling for two vans"). Without it
+  // the reviewer called the contact's own details invented (bench, 2026-12-15).
+  const factKeys = new Set((o.draft.facts ?? []).map((f) => f.key));
+  const contact = Object.entries(o.values ?? {}).filter(([k, v]) => v?.trim() && !factKeys.has(k) && !["agent", "business", "today", MODE_FIELD].includes(k)).map(([k, v]) => `- ${k} = ${v}`);
   const content = [
-    `# The agent\n${agentBrief(o.draft)}${facts.length ? `\n\n## Business details (each {key} is said as this value)\n${facts.join("\n")}` : ""}`,
+    `# The agent\n${agentBrief(o.draft)}${facts.length ? `\n\n## Business details (each {key} is said as this value)\n${facts.join("\n")}` : ""}${contact.length ? `\n\n## What the call knows about this person (from their contact record; the agent may use it)\n${contact.join("\n")}` : ""}`,
     // What the agent can read on the call. Without it the reviewer called the document's own replies "invented"
     // (solar, 2026-12-03: "a lot of homeowners end up paying less a month" is the client's line).
     ...(o.knowledge?.trim() ? [`# Its knowledge (the business's own script, which the agent reads on the call)\n${o.knowledge.trim().slice(0, 24000)}`] : []),

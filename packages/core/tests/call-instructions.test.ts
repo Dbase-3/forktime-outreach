@@ -74,6 +74,11 @@ describe("callInstructions", () => {
     expect(text).toMatch(/- If Maybe: call note and wait; its result says what's next\./);
     expect(text).toMatch(/- If Getting them: say "Sure, thanks, I'll hold\.", then call note in that same reply\. That line isn't a question, so the note is what ends your reply: never leave it out\./);
     expect(callInstructions(setup(), nextStep(steps, {}))).not.toMatch(/they answer it, reply in one turn/);
+    // Busy isn't a no where a no ends the call (the CEO's call 2026-12-15: "No, thank you. I'm busy at the moment." got the goodbye).
+    expect(text).toMatch(/- If they're busy right now, even with a "no thanks" .*that's none of these, so no note: ask when's a better time/);
+    const noEnd = { ...ahead, cases: ahead.cases.filter((c) => c.then.kind !== "end") };
+    expect(callInstructions(setup(), nextStep(steps, { first_name: "Sam" }), noEnd)).not.toMatch(/If they're busy right now/);
+    expect(callInstructions(setup(), nextStep(steps, {}))).toMatch(/Busy right now is this, not a no, even said with "no thanks"/);
   });
 
   it("points to search when the knowledge is too big to include", () => {
@@ -107,8 +112,8 @@ describe("the list of days uses the zone `today` was worked out in (review 2026-
 
 describe("who calls back when they ask (review 2026-12-02: only campaign calls book a call back)", () => {
   const OLD_RULE =
-    // 2026-12-04: "or the person you need isn't there" added (a receptionist was promised the team would reach out).
-    "If they're busy, ask you to call back (in any words: \"call me back in an hour\", \"I'm driving\", \"not a good time, try later\"), or the person you need isn't there (a receptionist or someone else answers: ask when that person is free), stop the workflow: don't ask its question, don't pitch. If they haven't said when, ask once when suits them. Then confirm the time in a few words (\"Sure, I'll call you back around 3:15\") and call end_call with outcome call_back_later and the time: call_back_in_minutes for a length of time (\"in an hour\" = 60), or call_back_at for a day or clock time (their time, worked out from \"Their time now\"). If they won't say a time, end with call_back_later and no time.";
+    // 2026-12-16: busy isn't a no, even with "no thanks" (the CEO's call). 2026-12-04: "or the person you need isn't there" added (a receptionist was promised the team would reach out).
+    "If they're busy, ask you to call back (in any words: \"call me back in an hour\", \"I'm driving\", \"not a good time, try later\"), or the person you need isn't there (a receptionist or someone else answers: ask when that person is free), stop the workflow: don't ask its question, don't pitch. Busy right now is this, not a no, even said with \"no thanks\" (\"No, thank you, I'm busy at the moment\"): never note it as not interested and never say goodbye to it. A no with nothing about time (\"not interested\", \"we don't need it\") is a no. If they haven't said when, ask once when suits them. Then confirm the time in a few words (\"Sure, I'll call you back around 3:15\") and call end_call with outcome call_back_later and the time: call_back_in_minutes for a length of time (\"in an hour\" = 60), or call_back_at for a day or clock time (their time, worked out from \"Their time now\"). If they won't say a time, end with call_back_later and no time.";
 
   it("a campaign call keeps the rule word for word: \"I'll call you back\"", () => {
     expect(CALL_BACK_RULE).toBe(OLD_RULE);

@@ -69,7 +69,7 @@ export function callBackRule(by: CallSetup["callBackBy"] = "team"): string {
     by === "campaign"
       ? 'Then confirm the time in a few words ("Sure, I\'ll call you back around 3:15") and'
       : 'Then confirm the time in a few words, saying someone from the team will call them back then ("Sure, I\'ll have the team call you back around 3:15"): never say you will call them yourself. Then';
-  return `If they're busy, ask you to call back (in any words: "call me back in an hour", "I'm driving", "not a good time, try later"), or the person you need isn't there (a receptionist or someone else answers: ask when that person is free), stop the workflow: don't ask its question, don't pitch. If they haven't said when, ask once when suits them. ${confirm} call end_call with outcome call_back_later and the time: call_back_in_minutes for a length of time ("in an hour" = 60), or call_back_at for a day or clock time (their time, worked out from "Their time now"). If they won't say a time, end with call_back_later and no time.`;
+  return `If they're busy, ask you to call back (in any words: "call me back in an hour", "I'm driving", "not a good time, try later"), or the person you need isn't there (a receptionist or someone else answers: ask when that person is free), stop the workflow: don't ask its question, don't pitch. Busy right now is this, not a no, even said with "no thanks" ("No, thank you, I'm busy at the moment"): never note it as not interested and never say goodbye to it. A no with nothing about time ("not interested", "we don't need it") is a no. If they haven't said when, ask once when suits them. ${confirm} call end_call with outcome call_back_later and the time: call_back_in_minutes for a length of time ("in an hour" = 60), or call_back_at for a day or clock time (their time, worked out from "Their time now"). If they won't say a time, end with call_back_later and no time.`;
 }
 
 /** The rule on a campaign call (it books the call back itself). */
@@ -256,7 +256,12 @@ function describeAhead(ahead: Ahead, checks = ""): string {
     if (!/[?？؟]/.test(c.then.question)) return `${lead} say "${words}"${check ? ` (${check.slice(6)})` : ""}, then call note in that same reply. That line isn't a question, so the note is what ends your reply: never leave it out.`;
     return `${lead} say "${words}" (ending with the question${check}), then call note.`;
   };
-  return [`Once you've asked it and they answer it, reply in one turn (a reply to anything else, like the welcome, is not an answer: then just ask it, with no note): first say the words out loud (a word to acknowledge, then the line below in your own words, dropping any part they've already heard, like who you are), then call note with their answer to "${ahead.field}". Words first, then the note. But if your instructions say to read this answer back, this turn is only the read-back: no note, no next line until they confirm.`, ...ahead.cases.map(line)].join("\n");
+  // Busy isn't a no (the CEO's test call 2026-12-15: "No, thank you. I'm busy at the moment." was noted Not interested
+  // and got the goodbye, 6/6 in replays; the call-back rule in "On the phone" alone: 4/6). Shown where an answer ends the call.
+  const busy = ahead.cases.some((c) => c.then.kind === "end")
+    ? [`- If they're busy right now, even with a "no thanks" ("No, thank you, I'm busy at the moment"): that's none of these, so no note: ask when's a better time for a couple of minutes (a call back, see On the phone).`]
+    : [];
+  return [`Once you've asked it and they answer it, reply in one turn (a reply to anything else, like the welcome, is not an answer: then just ask it, with no note): first say the words out loud (a word to acknowledge, then the line below in your own words, dropping any part they've already heard, like who you are), then call note with their answer to "${ahead.field}". Words first, then the note. But if your instructions say to read this answer back, this turn is only the read-back: no note, no next line until they confirm.`, ...ahead.cases.map(line), ...busy].join("\n");
 }
 
 /**

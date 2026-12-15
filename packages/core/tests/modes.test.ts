@@ -84,7 +84,7 @@ describe("modes", () => {
       }) as unknown as CallSetup;
     const withStaff = setup({});
     const staffText = callInstructions(withStaff, nextStep(steps, withStaff.values));
-    expect(staffText.slice(staffText.indexOf("Right now:"))).toMatch(/you're still talking to Staff: say you'll hold[\s\S]*next new voice after that \(even just "hi"\) is that person: then call only note "talking_to" = "Owner" \(who they are, not their name\), and say nothing/);
+    expect(staffText.slice(staffText.indexOf("Right now:"))).toMatch(/next new voice \(even just "hi"\) is that person: your whole reply is note "talking_to" as them, with no words/);
     const withOwner = setup({ [MODE_FIELD]: "Owner" });
     const ownerText = callInstructions(withOwner, nextStep(steps, withOwner.values));
     expect(ownerText.slice(ownerText.indexOf("Right now:"))).not.toMatch(/next new voice/);

@@ -239,8 +239,7 @@ const PERSONALITY: Record<Flow["agent"]["personality"], string> = {
 function newVoice(flow: CallSetup["flow"], values: Record<string, string>): string {
   const modes = modesOf(flow);
   if (modes.length < 2 || currentMode(flow, values)?.id !== modes[0].id) return "";
-  const others = modes.slice(1).map((m) => `"${m.name.trim()}"`).join(" or ");
-  return `\n- If they go to get someone ("hang on, I'll grab him"), you're still talking to ${modes[0].name.trim()}: say you'll hold, and note their answer if the question above asks for it. The next new voice after that (even just "hi") is that person: then call only note "${MODE_FIELD}" = ${others} (who they are, not their name), and say nothing until its result gives you your words.`;
+  return `\n- Once they've gone to get someone and you're holding, the next new voice (even just "hi") is that person: your whole reply is note "${MODE_FIELD}" as them, with no words; its result gives your words to them. Someone saying they'll fetch them ("hang on, I'll grab him") isn't them yet.`;
 }
 
 /** The next line for each answer, in words for the model (from `lookahead`). */

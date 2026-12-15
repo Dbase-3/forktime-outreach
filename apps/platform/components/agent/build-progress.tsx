@@ -18,7 +18,7 @@ import { buildFinished, stageRows } from "@/lib/agent-build";
 import { ApiError, ws } from "@/lib/api";
 import { useApp } from "@/lib/store";
 import { BuildSkeleton } from "../skeleton";
-import { EmptyState, PageHeader } from "../ui";
+import { EmptyState, Notice, PageHeader } from "../ui";
 import { ScoreRing } from "./report-parts";
 
 const notFound = (err: unknown) => err instanceof ApiError && err.status === 404;
@@ -123,17 +123,22 @@ export function BuildPage({ id }: { id: string }) {
       <div className="max-w-3xl">
         <PageHeader title="The build stopped" subtitle={`${source} · started ${relativeTime(data.createdAt)}`} />
         <div className="space-y-4">
-          <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-4" role="alert">
-            <div className="text-sm font-medium text-rose-700 dark:text-rose-400">It couldn&apos;t finish</div>
-            <p className="mt-1 text-sm text-fg-2">{data.error || "Something went wrong while building."}</p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button type="button" className="btn-primary" disabled={retrying} onClick={() => void retry()}>
-                {retrying ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <RotateCcw size={14} aria-hidden />} Try again
-              </button>
-              <Link href="/agents" className="btn-ghost">Back to agents</Link>
-            </div>
-            {retryProblem && <p className="mt-2 text-sm text-rose-700 dark:text-rose-400">{retryProblem}</p>}
-          </div>
+          <Notice
+            tone="danger"
+            role="alert"
+            title="It couldn't finish."
+            action={
+              <>
+                <button type="button" className="btn-primary h-8 px-3" disabled={retrying} onClick={() => void retry()}>
+                  {retrying ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <RotateCcw size={14} aria-hidden />} Try again
+                </button>
+                <Link href="/agents" className="btn-ghost h-8 px-3">Back to agents</Link>
+              </>
+            }
+          >
+            {data.error || "Something went wrong while building."}
+            {retryProblem && <span className="block text-rose-700 dark:text-rose-400">{retryProblem}</span>}
+          </Notice>
           {stageRows(data.status, build.lastRunning, CREATION_STAGES) && (
             <div className="card p-4 sm:p-5">
               <BuildStages build={data} lastRunning={build.lastRunning} />

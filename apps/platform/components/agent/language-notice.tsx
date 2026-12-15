@@ -14,6 +14,7 @@ import type { Flow } from "@outreach/core/types";
 import { PROVIDER_LABEL, speaks, voiceById, voiceFor } from "@outreach/core/voices";
 import { ws } from "@/lib/api";
 import { flush } from "@/lib/store";
+import { Notice } from "../ui";
 
 type Lines = Pick<Flow, "greeting" | "steps" | "textsIn">;
 
@@ -45,7 +46,8 @@ export function LanguageNotice({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: 
   };
 
   return (
-    <div className="mb-4 space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-900 dark:text-amber-200" role="status">
+    <Notice className="mb-4">
+      <div className="space-y-2">
       {written !== language && (
         <div>
           <p>
@@ -78,6 +80,7 @@ export function LanguageNotice({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: 
         </div>
       )}
       {problem && <p className="text-rose-700 dark:text-rose-400" role="alert">{problem}</p>}
-    </div>
+      </div>
+    </Notice>
   );
 }

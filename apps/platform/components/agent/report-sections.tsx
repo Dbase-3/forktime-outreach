@@ -13,7 +13,7 @@ import type { Campaign, Flow, KnowledgeDoc } from "@outreach/core/types";
 import { PROVIDER_LABEL, voiceById } from "@outreach/core/voices";
 import type { GoLiveStep } from "@/lib/agent-build";
 import { Skeleton } from "../skeleton";
-import { Badge } from "../ui";
+import { Badge, Notice } from "../ui";
 import { Heading } from "./report-parts";
 
 /** What was built, in a line or two, under the agent's name. */
@@ -92,15 +92,14 @@ export function CampaignSection({ report, campaign }: { report: BuildReport; cam
         )}
 
         {rules.length > 0 && (
-          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-900 dark:text-amber-200">
-            <div className="font-medium">Rules from your document that Minti can&apos;t apply by itself</div>
-            <ul className="mt-2 list-disc space-y-1 pl-5">
+          <Notice title="Rules from your document that Minti can't apply by itself">
+            <ul className="mt-1 list-disc space-y-1 pl-5">
               {rules.map((rule, i) => (
                 <li key={i}>{rule}</li>
               ))}
             </ul>
-            <p className="mt-2.5 text-xs">Calls only go out in the campaign&apos;s days and hours. These extra rules are yours to keep.</p>
-          </div>
+            <p className="mt-2 text-xs text-fg-3">Calls only go out in the campaign&apos;s days and hours. These extra rules are yours to keep.</p>
+          </Notice>
         )}
 
         {columns.length > 0 && (

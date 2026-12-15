@@ -6,7 +6,7 @@
 // first. Each value is saved on its own route (PUT …/agents/:id/facts: it works any time, and is the one edit the
 // API takes while the agent is being built or practised), a moment after typing stops and when the box is left.
 
-import { AlertTriangle, Check, CheckCircle2, ChevronDown, Loader2 } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Loader2 } from "lucide-react";
 import clsx from "clsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FillIn } from "@outreach/core/agent-build";
@@ -16,7 +16,7 @@ import { FILL_INS_FIRST, fillInTag, fillInsLeft } from "@/lib/agent-build";
 import { findFact, setFactValue } from "@/lib/facts";
 import { nowIso, update, useApp } from "@/lib/store";
 import { Skeleton } from "../skeleton";
-import { Badge } from "../ui";
+import { Badge, Notice } from "../ui";
 import { Heading } from "./report-parts";
 
 const SAVE_AFTER_MS = 800;
@@ -56,10 +56,7 @@ export function FillInSection({ items, flow, locked, title = "Fill in your detai
           <Skeleton className="h-28 w-full rounded-xl" />
         </div>
       ) : listed.length === 0 ? (
-        <p className="flex items-start gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5 text-sm text-fg">
-          <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden />
-          Nothing left to fill in. You can change any of them in the agent, under Setup → Business facts.
-        </p>
+        <Notice tone="ok" title="Nothing left to fill in.">You can change any of them in the agent, under Setup → Business facts.</Notice>
       ) : (
         <>
           <ul className={clsx("grid gap-2", wide && "sm:grid-cols-2")}>

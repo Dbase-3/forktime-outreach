@@ -26,7 +26,7 @@ import { useApp } from "@/lib/store";
 import { agentBuildsKey } from "@/lib/use-agent-build";
 import { useBilling } from "../billing";
 import { Confirm } from "../confirm";
-import { Badge } from "../ui";
+import { Badge, Notice } from "../ui";
 import { ScoreRing } from "./report-parts";
 
 /** How many callers a rehearsal plays (the server writes ten). */
@@ -86,10 +86,7 @@ export function RehearsalPanel({ flow, builds, onUndone, onFacts, onBuilt }: {
         ) : (
           <>
             {failed && (
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-3.5 text-sm" role="alert">
-                <span className="font-medium text-rose-700 dark:text-rose-400">The last rehearsal stopped. </span>
-                <span className="text-fg-2">{failed.error || "Something went wrong. Start it again."}</span>
-              </div>
+              <Notice tone="danger" role="alert" title="The last rehearsal stopped.">{failed.error || "Something went wrong. Start it again."}</Notice>
             )}
             <section className="card overflow-hidden">
               <div className="ai-card border-b border-line p-5 sm:p-6">

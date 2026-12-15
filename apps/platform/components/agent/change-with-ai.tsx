@@ -9,7 +9,7 @@
 // the agent lives on the right (Preview), so the two never mix.
 
 import clsx from "clsx";
-import { AlertTriangle, ArrowUp, Check, ChevronDown, ChevronUp, Loader2, Sparkles, Undo2, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, ChevronUp, Loader2, Sparkles, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { missingIntegrations, type Missing } from "@outreach/core/agent-edits";
 import { BRIEF_MAX } from "@outreach/core/schemas";
@@ -17,6 +17,7 @@ import type { Flow } from "@outreach/core/types";
 import { ApiError, ws } from "@/lib/api";
 import { flush, useApp } from "@/lib/store";
 import { ConnectSheet } from "../integrations";
+import { Notice, NOTICE_BUTTON } from "../ui";
 
 /** The parts of an agent a change can touch: what Undo puts back. */
 const PARTS = ["name", "description", "direction", "agent", "greeting", "business", "prompt", "steps", "dataFields", "askRequired", "checks", "tools", "knowledgeIds", "afterCall"] as const;
@@ -240,13 +241,9 @@ export function ChangeWithAi({
           {needNames.length > 0 && (
             <div className="mx-4 mt-2 space-y-1">
               {needNames.map((m) => (
-                <div key={m.integration} className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-900 dark:text-amber-200">
-                  <AlertTriangle size={13} className="shrink-0" />
-                  <span className="flex-1">{m.name} isn&apos;t connected. Test calls skip it, and the agent can&apos;t go live until it is.</span>
-                  <button type="button" className="btn-secondary h-7 px-2 text-xs" onClick={() => setConnect(m.integration)}>
-                    Connect
-                  </button>
-                </div>
+                <Notice key={m.integration} title={`${m.name} isn't connected.`} action={<button type="button" className={NOTICE_BUTTON} onClick={() => setConnect(m.integration)}>Connect</button>}>
+                  Test calls skip it, and the agent can&apos;t go live until it is.
+                </Notice>
               ))}
             </div>
           )}

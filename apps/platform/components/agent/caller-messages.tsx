@@ -15,7 +15,7 @@ import { variableGroups } from "@outreach/core/variables";
 import type { AppState, CallerMessage, Flow } from "@outreach/core/types";
 import { callerMessagesReady } from "@/lib/actions";
 import { withFacts } from "../flow/step-sheet";
-import { Field, Sheet } from "../ui";
+import { Field, Notice, Sheet } from "../ui";
 import { VarText } from "../var-text";
 
 type Ready = Awaited<ReturnType<typeof callerMessagesReady>>;
@@ -186,5 +186,5 @@ function MessageSheet({ message, flow, app, onClose, onSave }: { message: Caller
 }
 
 function Note({ children }: { children: ReactNode }) {
-  return <p className="mb-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">{children}</p>;
+  return <Notice className="mb-3">{children}</Notice>;
 }

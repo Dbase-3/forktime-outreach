@@ -46,7 +46,7 @@ export const ALL_STEPS = [
   { id: "calls", label: "Calls" },
   { id: "job", label: "What it does" },
   { id: "people", label: "Who it talks to" },
-  { id: "approach", label: "Primary offer & welcome" },
+  { id: "approach", label: "Offer" },
   { id: "tools", label: "Tools" },
   { id: "ending", label: "Ending" },
   { id: "review", label: "Review" },
@@ -305,7 +305,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     { step: "people", label: "Talks to", value: peopleOf(scratch).map((m) => m.name).join(", ") || "Everyone the same way" },
     {
       step: "approach",
-      label: hooked ? "Primary offer & welcome" : "Welcome",
+      label: hooked ? "Offer" : "Welcome",
       value: [
         hooked && opening.result.trim() ? `Result they want: ${opening.result.trim()}` : "",
         hooked ? `Primary offer: ${opening.hook.trim() || "none"}` : "",

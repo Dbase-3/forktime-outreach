@@ -38,6 +38,7 @@ import type { M, Row } from "../../db/models";
 import { BillingService } from "../billing/billing.service";
 import { JobsService } from "../jobs/jobs.service";
 import { BuilderService } from "./builder.service";
+import { SaidAsService } from "./said-as";
 import { PRACTICE_FAILED, practise, type PracticeModels, type PracticeScenario } from "./practice";
 import { todayIn, validZone } from "../voice/voice.service";
 
@@ -102,6 +103,7 @@ export class DocumentBuilder implements OnModuleInit {
     private readonly jobs: JobsService,
     private readonly builder: BuilderService,
     private readonly lock: BuildLock,
+    private readonly saidAs: SaidAsService,
   ) {}
 
   onModuleInit() {
@@ -265,7 +267,10 @@ export class DocumentBuilder implements OnModuleInit {
       await this.stage(b._id, "building", "Checking the workflow");
       report.fixed = await this.fix(ws, made.agentId, mistakes.map((g) => `${g.what} → ${g.fix}`), "checking", await this.material(ws, made.agentId, spec));
     }
-    report.fillIn = this.fillIns(spec, await this.draftOf(ws, made.agentId));
+    // "Said as": its lines checked once, so a line written to be read (a headline hook) is said as a sentence.
+    const built = await this.draftOf(ws, made.agentId);
+    await this.agents.updateOne({ _id: made.agentId }, { $set: { "draft.saidAs": await this.saidAs.check(ws, built) }, $inc: { version: 1 } });
+    report.fillIn = this.fillIns(spec, built);
     report.contactColumns = spec.contactFields.map((f) => ({ key: fieldKey(f.key).slice(0, 60), label: f.label, example: f.example }));
     report.instead = insteadOf(spec);
     if (spec.direction !== "inbound") report.campaign = { summary: campaignSummary(spec.calling), rules: campaignRulesOf(spec) };

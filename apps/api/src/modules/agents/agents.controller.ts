@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put } from "@nestjs/common";
 import { AgentDraftSchema } from "@outreach/core/schemas";
 import { z } from "zod";
 import { BuildLock } from "../../common/build-lock";
@@ -54,6 +54,13 @@ export class AgentsController {
   async publish(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
     await this.lock.assertFree(ctx.workspaceId!, oid(id, "That agent"));
     return this.service.publish(ctx.workspaceId!, oid(id, "That agent"), parse(V, body).version, ctx.userId);
+  }
+
+  /** POST /w/:ws/agents/:id/said-as: the spoken version of lines changed since they were checked ({ saidAs }, not saved). */
+  @Post(":id/said-as")
+  @HttpCode(200)
+  async saidAs(@Ctx() ctx: RequestContext, @Param("id") id: string) {
+    return this.service.checkSaidAs(ctx.workspaceId!, oid(id, "That agent"));
   }
 
   @Post(":id/unpublish")

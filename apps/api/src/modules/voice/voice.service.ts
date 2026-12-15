@@ -25,6 +25,7 @@ import { countryOfZone, dncSet, toE164 } from "@outreach/core/phone";
 import { callBackLabel, callBackTime, contactZone, zoneOfNumber } from "@outreach/core/dialing";
 import { readTimezone } from "@outreach/core/timezones";
 import { readsSpeechTags, withoutSpeechTags } from "@outreach/core/speech-tags";
+import { withSaidAs } from "@outreach/core/said-as";
 import { voiceById } from "@outreach/core/voices";
 import { TRANSFER_RING_SEC, dtmfOf, nextOpenWords, transferOpen } from "@outreach/core/transfer";
 import { ENV, type Env } from "../../config/env";
@@ -382,6 +383,8 @@ export class VoiceService {
     let draft = call.config as AgentDraft | undefined;
     if (!draft && call.agentVersionId) draft = (await this.versions.findById(call.agentVersionId).lean())?.config as AgentDraft | undefined;
     if (!draft) throw notFound("That agent");
+    // "Said as": each line's spoken version where it's current (@outreach/core/said-as); before cues are stripped, which would change the lines.
+    draft = withSaidAs(draft);
     // Delivery cues ([warm], <emphasis>…</emphasis>) are for Fish Audio's S3 Pro only: any other voice gets the lines without them.
     if (!readsSpeechTags(voiceById(draft.agent.voiceId).provider)) draft = withoutSpeechTags(draft);
     const settings = await this.data.settings(ws);

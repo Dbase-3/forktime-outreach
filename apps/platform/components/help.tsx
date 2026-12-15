@@ -16,6 +16,7 @@ const WORDS: { word: string; means: string }[] = [
   { word: "Agent", means: "The voice on the phone: what it says, what it knows and the steps it follows." },
   { word: "Workflow", means: "The agent's steps, in order: what it says, what it asks, and how the call ends." },
   { word: "Preview", means: "Talk to an agent from your browser before any real call." },
+  { word: "Said as", means: "A line you wrote, put the way it sounds best said out loud, with every fact kept. Calls say that version; yours stays as you typed it." },
   { word: "Rehearsal", means: "Minti rings the agent with practice callers and improves what goes wrong." },
   { word: "Go live", means: "Give the agent a phone number so it takes real calls. A draft agent never does." },
   { word: "Publish changes", means: "Calls use the agent as it was when it last went live. Publishing puts your newer edits on calls." },

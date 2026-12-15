@@ -16,6 +16,7 @@
 
 import { MODE_FIELD, SWITCH_NOTE, startingValues } from "@outreach/core/modes";
 import { readsSpeechTags, stripSpeechTags, withoutSpeechTags } from "@outreach/core/speech-tags";
+import { withSaidAs } from "@outreach/core/said-as";
 import { voiceById } from "@outreach/core/voices";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
@@ -333,7 +334,9 @@ class AgentSide {
     o: CallOptions,
   ) {
     // A voice that doesn't read delivery cues gets the lines without them, as a real call does (voice.service runtimeConfig).
-    const draft = readsSpeechTags(voiceById(o.draft.agent.voiceId).provider) ? o.draft : withoutSpeechTags(o.draft);
+    // and each line's "said as" version where it's current, as calls get them.
+    const spoken = withSaidAs(o.draft);
+    const draft = readsSpeechTags(voiceById(o.draft.agent.voiceId).provider) ? spoken : withoutSpeechTags(spoken);
     o = { ...o, draft };
 
     this.now = o.now ?? new Date();

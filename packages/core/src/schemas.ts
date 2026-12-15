@@ -102,6 +102,8 @@ export const AgentDraftSchema = z.object({
   facts: z.array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_]{0,59}$/), label: short(120), value: text(2000) })).max(40).optional(), // business facts said as {key}
   // Its lines prepared in each "also speaks" language: { [language]: { lines: [{key, text}], from: linesHash when prepared } }.
   translations: z.record(z.string().max(40), z.object({ lines: z.array(z.object({ key: z.string().max(80), text: z.string().max(2000) })).max(400), from: z.string().max(40) })).optional(),
+  // "Said as": each Say / Ask line's spoken version, by step id: { from: lineFingerprint of the line, text } (said-as.ts).
+  saidAs: z.record(z.string().max(80), z.object({ from: z.string().max(40), text: z.string().max(2000) })).optional(),
   business: short(120).optional(),
   prompt: text(12000),
   brief: text(BRIEF_MAX).optional(),

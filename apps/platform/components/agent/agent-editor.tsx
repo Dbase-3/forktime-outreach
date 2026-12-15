@@ -54,6 +54,8 @@ import { openUpgrade } from "@/lib/upgrade";
 import { BuildStrip } from "./build-strip";
 import { ChangeWithAi } from "./change-with-ai";
 import { StepPanel, TabBar } from "./editor-parts";
+import { useSaidAs } from "./said-as";
+import { saidAsFor, staleSaidAs } from "@outreach/core/said-as";
 import { LockedFields } from "./locked-fields";
 import { BuiltSheet } from "./readiness";
 import { RehearsalPanel } from "./rehearsal";
@@ -99,6 +101,7 @@ export function AgentEditor({ id }: { id: string }) {
     },
   });
   const locked = build.locked;
+  const checkingSaidAs = useSaidAs(flow, locked);
   const writer = useAgentWriter();
   const held = useLiveHeld(); // the plan ended: live agents show as Paused
   // Contacts to try the preview as (a few from the server).
@@ -443,6 +446,7 @@ export function AgentEditor({ id }: { id: string }) {
                 facts={flow.facts}
                 transfers={flow.transfers}
                 messages={flow.messages}
+                saidAs={selected.kind === "say" || selected.kind === "ask" ? { text: saidAsFor(flow, selected.id), checking: checkingSaidAs && staleSaidAs(flow).some((l) => l.key === selected.id) } : undefined}
                 locked={locked}
                 onChange={(patch) => setSteps((s) => updateStep(s, selected.id, patch))}
                 onMove={(d) => setSteps((s) => moveStep(s, selected.id, d))}

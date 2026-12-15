@@ -8,7 +8,7 @@ import clsx from "clsx";
 import { ArrowDown, ArrowUp, Trash2, X } from "lucide-react";
 import type { Flow, Step } from "@outreach/core/types";
 import { metaOf } from "../flow/meta";
-import { StepForm, type decisionFields } from "../flow/step-sheet";
+import { StepForm, type SaidAsView, type decisionFields } from "../flow/step-sheet";
 import { LockedFields } from "./locked-fields";
 
 export function TabBar<T extends string>({ tabs, value, onChange, bare }: { tabs: { id: T; label: string; count?: number }[]; value: T; onChange: (t: T) => void; bare?: boolean }) {
@@ -31,7 +31,7 @@ export function TabBar<T extends string>({ tabs, value, onChange, bare }: { tabs
   );
 }
 
-export function StepPanel({ step, fields, facts, transfers, messages, locked, onChange, onMove, onDelete, onClose }: { step: Step; fields: ReturnType<typeof decisionFields>; facts?: Flow["facts"]; transfers?: Flow["transfers"]; messages?: Flow["messages"]; locked?: boolean; onChange: (p: Partial<Step>) => void; onMove: (d: -1 | 1) => void; onDelete: () => void; onClose: () => void }) {
+export function StepPanel({ step, fields, facts, transfers, messages, saidAs, locked, onChange, onMove, onDelete, onClose }: { step: Step; fields: ReturnType<typeof decisionFields>; facts?: Flow["facts"]; transfers?: Flow["transfers"]; messages?: Flow["messages"]; saidAs?: SaidAsView; locked?: boolean; onChange: (p: Partial<Step>) => void; onMove: (d: -1 | 1) => void; onDelete: () => void; onClose: () => void }) {
   const meta = metaOf(step);
   const Icon = meta.icon;
   return (
@@ -50,7 +50,7 @@ export function StepPanel({ step, fields, facts, transfers, messages, locked, on
       </div>
       <div className="flex-1 overflow-y-auto p-4">
         <LockedFields locked={Boolean(locked)}>
-          <StepForm key={step.id} step={step} fields={fields} facts={facts} transfers={transfers} messages={messages} onChange={onChange} />
+          <StepForm key={step.id} step={step} fields={fields} facts={facts} transfers={transfers} messages={messages} saidAs={saidAs} onChange={onChange} />
         </LockedFields>
       </div>
     </div>

@@ -6,6 +6,7 @@
 
 import { agentAdvice } from "@outreach/core/agent-advice";
 import { BillingService } from "../billing/billing.service";
+import { SaidAsService } from "../builder/said-as";
 import { draftHash } from "../../common/draft-hash";
 import { Injectable, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
@@ -30,6 +31,7 @@ export class AgentsService implements OnModuleInit {
     @InjectModel("Knowledge") private readonly knowledge: M<"Knowledge">,
     private readonly data: WorkspaceData,
     private readonly billing: BillingService,
+    private readonly saidAs: SaidAsService,
   ) {}
 
   /** Agents published before fingerprints existed (2026-12-01): fingerprint their live version, so unpublished edits show. */
@@ -109,9 +111,19 @@ export class AgentsService implements OnModuleInit {
     // Business facts the agent says but nobody filled in (agentAdvice's one blocker; the rest is advice).
     issues.push(...agentAdvice(flow, { connected: [], contactFields: [] }).filter((a) => a.level === "block").map((a) => a.message));
     if (issues.length) throw unprocessable("Fix these before going live.", { issues });
+    // "Said as": lines changed since they were last checked are checked now, so live calls say them as spoken sentences
+    // (a check that fails leaves them as written; it never stops going live).
+    const draft: AgentDraft = { ...(current.draft as AgentDraft), saidAs: await this.saidAs.check(ws, current.draft as AgentDraft) };
     const last = await this.versions.findOne({ agentId: id }).sort({ n: -1 }).lean();
-    const v = await this.versions.create({ workspaceId: ws, agentId: id, n: (last?.n ?? 0) + 1, config: current.draft, publishedBy: userId });
-    return agentOut(await saveVersioned(this.agents, { _id: id, workspaceId: ws }, version, { $set: { status: "live", publishedVersionId: v._id, publishedHash: draftHash(current.draft) } }, agentOut, "That agent"));
+    const v = await this.versions.create({ workspaceId: ws, agentId: id, n: (last?.n ?? 0) + 1, config: draft, publishedBy: userId });
+    return agentOut(await saveVersioned(this.agents, { _id: id, workspaceId: ws }, version, { $set: { status: "live", publishedVersionId: v._id, publishedHash: draftHash(draft), "draft.saidAs": draft.saidAs } }, agentOut, "That agent"));
+  }
+
+  /** "Said as" for the saved draft's lines not checked since they changed (the editor asks once typing stops). Not saved: the editor merges it. */
+  async checkSaidAs(ws: Types.ObjectId, id: Types.ObjectId) {
+    const row = await this.agents.findOne({ _id: id, workspaceId: ws, deletedAt: null }).lean();
+    if (!row) throw notFound("That agent");
+    return { saidAs: await this.saidAs.check(ws, row.draft as AgentDraft, { strict: true }) };
   }
 
   async unpublish(ws: Types.ObjectId, id: Types.ObjectId, version: number) {

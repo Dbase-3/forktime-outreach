@@ -11,6 +11,7 @@ import type { ActionKind, AgentFact, FieldDef, Flow, Step, StepKind, TransferTar
 import { variableGroups, type VarGroup } from "@outreach/core/variables";
 import { RuleRow } from "../rules-editor";
 import { VarText } from "../var-text";
+import { SaidAsNote } from "../agent/said-as";
 import { Field, Sheet, useLastPresent } from "../ui";
 import { ACTION_META, ANSWER_TYPES, STEP_META, metaOf } from "./meta";
 
@@ -124,15 +125,19 @@ export function decisionFields(steps: Step[], defs: FieldDef[], flow?: Pick<Flow
 
 const ANSWER_FIELD = { text: "text", yesno: "yesno", number: "number", date: "date", choice: "choice" } as const;
 
-export function StepForm({ step, fields, facts, transfers, messages, onChange }: { step: Step; fields: FieldDef[]; facts?: AgentFact[]; transfers?: TransferTarget[]; messages?: CallerMessage[]; onChange: (patch: Partial<Step>) => void }) {
+/** "Said as" under a Say or Ask line: its spoken version, or that it's being checked (components/agent/said-as.tsx). */
+export type SaidAsView = { text: string | null; checking: boolean };
+
+export function StepForm({ step, fields, facts, transfers, messages, saidAs, onChange }: { step: Step; fields: FieldDef[]; facts?: AgentFact[]; transfers?: TransferTarget[]; messages?: CallerMessage[]; saidAs?: SaidAsView; onChange: (patch: Partial<Step>) => void }) {
   if (step.kind === "say") {
     return (
       <Field label="The agent says">
         <VarText className="field min-h-28" value={step.text} autoFocus onChange={(text) => onChange({ text })} groups={stepVars(fields, undefined, facts)} />
+        {saidAs && <SaidAsNote text={saidAs.text} checking={saidAs.checking} />}
       </Field>
     );
   }
-  if (step.kind === "ask") return <AskForm step={step} vars={stepVars(fields, step.field, facts)} onChange={onChange} />;
+  if (step.kind === "ask") return <AskForm step={step} vars={stepVars(fields, step.field, facts)} saidAs={saidAs} onChange={onChange} />;
   if (step.kind === "branch") return <BranchForm step={step} fields={fields} onChange={onChange} />;
   if (step.kind === "action") return <ActionForm step={step} transfers={transfers ?? []} messages={messages ?? []} onChange={onChange} />;
   return (
@@ -147,7 +152,7 @@ export function StepForm({ step, fields, facts, transfers, messages, onChange }:
   );
 }
 
-function AskForm({ step, vars, onChange }: { step: Extract<Step, { kind: "ask" }>; vars: VarGroup[]; onChange: (patch: Partial<Step>) => void }) {
+function AskForm({ step, vars, saidAs, onChange }: { step: Extract<Step, { kind: "ask" }>; vars: VarGroup[]; saidAs?: SaidAsView; onChange: (patch: Partial<Step>) => void }) {
   const suggestField = () => {
     if (step.field || !step.question.trim()) return;
     onChange({ field: toFieldKey(step.question.split(/\s+/).slice(-3).join(" ")) });
@@ -156,6 +161,7 @@ function AskForm({ step, vars, onChange }: { step: Extract<Step, { kind: "ask" }
     <div className="space-y-5">
       <Field label="Question" hint="The agent asks it in its own words if the caller has already answered part of it.">
         <VarText value={step.question} autoFocus onBlur={suggestField} onChange={(question) => onChange({ question })} groups={vars} />
+        {saidAs && <SaidAsNote text={saidAs.text} checking={saidAs.checking} />}
       </Field>
       <div>
         <span className="label">Answer type</span>

@@ -115,6 +115,8 @@ export interface Flow {
   facts?: AgentFact[];
   /** Its lines prepared in each "also speaks" language, and the fingerprint of the lines they were made from. */
   translations?: Record<string, { lines: { key: string; text: string }[]; from: string }>;
+  /** "Said as": each Say / Ask line's spoken version, by step id, and the fingerprint of the line it was made from (said-as.ts). */
+  saidAs?: Record<string, { from: string; text: string }>;
   greeting: string;
   /** The company the agent says it's from, when it isn't the workspace's own (an agency building for a client). Blank = the workspace's business name. Fills {business}. */
   business?: string;

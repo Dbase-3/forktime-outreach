@@ -773,14 +773,14 @@ describe("edits to a live agent", () => {
     const get = async () => (await w.agent.get(`${w.ws}/agents`)).body.find((f: { id: string }) => f.id === flow.id);
     let a = await get();
     expect(a).toMatchObject({ status: "live", unpublishedChanges: false });
-    a = (await w.agent.patch(`${w.ws}/agents/${flow.id}`).send({ version: a.version, draft: { agent: { ...a.agent, voiceId: "fish_sarah" } } }).expect(200)).body;
+    a = (await w.agent.patch(`${w.ws}/agents/${flow.id}`).send({ version: a.version, draft: { agent: { ...a.agent, voiceId: "el_mark" } } }).expect(200)).body;
     expect(a.unpublishedChanges).toBe(true);
     const versions: Model<{ config: { agent: { voiceId: string } } }> = app.get(getModelToken("AgentVersion"));
     const live = async () => (await versions.findById((await agents.findById(flow.id).lean())!.publishedVersionId as Types.ObjectId).lean())!.config.agent.voiceId;
-    expect(await live()).not.toBe("fish_sarah");
+    expect(await live()).not.toBe("el_mark");
     a = (await w.agent.post(`${w.ws}/agents/${flow.id}/publish`).send({ version: a.version }).expect(201)).body;
     expect(a.unpublishedChanges).toBe(false);
-    expect(await live()).toBe("fish_sarah");
+    expect(await live()).toBe("el_mark");
   });
 });
 

@@ -439,12 +439,14 @@ export class DocumentBuilder implements OnModuleInit {
     return { agentId: agent._id, campaignId, knowledgeId: String(doc._id), summary: `${draft.name}: ${draft.description || spec.summary} Speaks for ${businessName}, as ${draft.agent.name}; a workflow, a call guide with ${spec.objections.length} objection answers${campaignId ? ", and a draft campaign with the document's calling settings" : ""}.` };
   }
 
-  /** A voice that speaks the language, matching the document's accent and gender when it names them. */
+  /** A voice that speaks the language, matching the document's accent and gender when it names them; the default
+   * voice (Fish Sarah, owner 2026-12-15) whenever it fits. */
   private pickVoice(spec: AgentSpecT, language: string, fallback: string): string {
     const accent = spec.voice.accent.trim().toLowerCase();
     const fits = PICKABLE_VOICES.filter((v) => speaks(v, language) && (spec.voice.gender === "any" || v.gender === spec.voice.gender));
-    const byAccent = accent ? fits.find((v) => v.accent.toLowerCase().includes(accent)) : undefined;
-    return (byAccent ?? fits[0] ?? voiceFor(language, voiceById(fallback))).id;
+    const asked = (v: (typeof fits)[number]) => !accent || v.accent.toLowerCase().includes(accent);
+    const usual = fits.find((v) => v.id === fallback);
+    return ((usual && asked(usual) ? usual : undefined) ?? fits.find(asked) ?? usual ?? fits[0] ?? voiceFor(language, voiceById(fallback))).id;
   }
 
   /** The blanks the client fills in: the agent's facts with no value. Those in a line it says on calls first (going

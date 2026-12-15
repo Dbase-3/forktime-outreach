@@ -244,13 +244,20 @@ function newVoice(flow: CallSetup["flow"], values: Record<string, string>): stri
 
 /** How the agent answers what they just said before the workflow's next line (owner 2026-12-16: "it didn't acknowledge me,
  *  it read the next line like a robot"; and "keep it open like a book": a principle, no example phrases, any language).
- *  Without it Haiku 4.5 noted in silence and read note's "Say:" word for word: 9 of 36 replays reacted, 33 of 36 with it. */
+ *  Without it Haiku 4.5 noted in silence and read note's "Say:" word for word: 9 of 36 replays reacted, 36 of 36 with it.
+ *  Only in note's result (REACT_FIRST): in the lookahead line or the cached section it made the model note first and speak
+ *  in a second round (the hold step, "they're not available": 11/12 in one round before, 1-3/12 with it there). */
 export const REACTION = "a few words of your own that react to what they actually said and how they said it, as someone really listening would, in the language you're speaking with them (never a stock word you could say to anything, never the same one twice in a call, and no facts or claims you weren't given, about them, others or the offer)";
+/** An answer is what they mean, not the question's words (owner 2026-12-16: "Who does not want repeat customers?" was
+ *  asked again three times, "why is this agent so rigid"). A principle, no example answers: any language, any way of saying it.
+ *  Shown only under Right now, and only when the answer must become Yes/No or a choice: anywhere else (the cached section,
+ *  a text answer) it made the model note first and speak in a second round (the hold step: 11/12 in one round before, 0-2/12). */
+export const MEANING = "An answer can come in any form, a question back or a joke too: when what they mean is plain, that is their answer. Ask again only when you really can't tell, never the same thing in other words or to confirm what they plainly meant.";
 /** Put before note's "Say:" / "Then ask:" (call.js and practice.ts `advance`). */
 export const REACT_FIRST = `Start your reply with ${REACTION}. Then the lines below, joined on naturally, in the same reply.`;
 
 /** The next line for each answer, in words for the model (from `lookahead`). */
-function describeAhead(ahead: Ahead, checks = ""): string {
+function describeAhead(ahead: Ahead, checks = "", picks = false): string {
   const check = checks ? `; but ${checks}, since you already have it` : "";
   const line = (c: Ahead["cases"][number]) => {
     const lead = c.when === "any answer" ? "- Whatever they answer:" : `- If ${c.when}:`;
@@ -263,12 +270,16 @@ function describeAhead(ahead: Ahead, checks = ""): string {
     if (!/[?？؟]/.test(c.then.question)) return `${lead} say "${words}"${check ? ` (${check.slice(6)})` : ""}, then call note in that same reply. That line isn't a question, so the note is what ends your reply: never leave it out.`;
     return `${lead} say "${words}" (ending with the question${check}), then call note.`;
   };
+  // Every answer leads to the same line: one case, so there's nothing to be unsure about (owner's test call 2026-12-16:
+  // "Who does not want repeat customers?" shown as "If Yes" / "If No" with the same line was asked again, 4/6 in replays).
+  const same = ahead.cases.length > 1 && ahead.cases.every((c) => c.then.kind !== "end" && JSON.stringify(c.then) === JSON.stringify(ahead.cases[0].then));
+  const cases = same ? [{ ...ahead.cases[0], when: "any answer" }] : ahead.cases;
   // Busy isn't a no (the CEO's test call 2026-12-15: "No, thank you. I'm busy at the moment." was noted Not interested
   // and got the goodbye, 6/6 in replays; the call-back rule in "On the phone" alone: 4/6). Shown where an answer ends the call.
   const busy = ahead.cases.some((c) => c.then.kind === "end")
     ? [`- If they're busy right now, even with a "no thanks" ("No, thank you, I'm busy at the moment"): that's none of these, so no note: ask when's a better time for a couple of minutes (a call back, see On the phone). "Not interested", busy or not, is still a no.`]
     : [];
-  return [`Once you've asked it and they answer it, reply in one turn (a reply to anything else, like the welcome, is not an answer: then just ask it, with no note): first say the words out loud: start with ${REACTION}; then the line below in your own words, dropping any part they've already heard, like who you are. Then call note with their answer to "${ahead.field}". Words first, then the note. But if your instructions say to read this answer back, this turn is only the read-back: no note, no next line until they confirm.`, ...ahead.cases.map(line), ...busy].join("\n");
+  return [`Once you've asked it and they answer it, reply in one turn (a reply to anything else, like the welcome, is not an answer: then just ask it, with no note): first say the words out loud (a word to acknowledge, then the line below in your own words, dropping any part they've already heard, like who you are), then call note with their answer to "${ahead.field}". Words first, then the note. But if your instructions say to read this answer back, this turn is only the read-back: no note, no next line until they confirm.`, ...cases.map(line), ...busy, ...(picks ? [`- ${MEANING}`] : [])].join("\n");
 }
 
 /**
@@ -404,8 +415,8 @@ You are speaking on a live phone call as ${values.agent}, the AI assistant for $
     historySection(setup.history),
     `# The workflow
 The call follows a workflow that the system runs. You never pick the next step yourself.
-- When they answer the current question, save it with note. If "Right now" shows what comes after their answer, give it in that same reply: a few words reacting to what they said, the next line, and the note. Otherwise call note first and wait: its result tells you what to say. If you're not sure what they meant, ask again rather than noting a guess.
-- Only note words they actually said in answer to that question. A reply to the welcome message (like "yes, now's fine") doesn't answer the current question: just ask it, with no note. Until they've answered, there's nothing to note: never note a placeholder like "waiting for answer" or "unknown".
+- When they answer the current question, save it with note. If "Right now" shows what comes after their answer, give it in that same reply: a few words to acknowledge, the next line, and the note. Otherwise call note first and wait: its result tells you what to say.
+- Only note what they told you in answer to that question. A reply to the welcome message (like "yes, now's fine") doesn't answer the current question: just ask it, with no note. Until they've answered, there's nothing to note: never note a placeholder like "waiting for answer" or "unknown".
 - When your instructions say to read an answer back or spell it out, do it, then stop and wait for their reply. Call note, and say the next line, once they've confirmed it.
 - Never ask a follow-up question of your own. Say each line in your own natural words, keeping its meaning, but leave out anything they've already heard on this call (if you've introduced yourself, don't do it again).
 - An answer that points at something you know is still an answer: for a phone number, "this number" or "the one you're calling" means the phone number of this call (note that number if it's listed under This call, otherwise note their words); for their name, "you know my name" or "it's on there" means the name listed under This call (note that name; if none is listed, ask for it).
@@ -437,7 +448,7 @@ You can book into ${setup.calendar.name}. check_times gives the free times; book
   Work out any day they name ("next Monday", "this Friday") from this list, never in your head.
 - ${timeNow(setup.theirZone || setup.zone || setup.flow.timezone || "UTC", now)}${transferLine}
 ${facts}${setup.test ? "\n- This is a test call by the business owner. Act exactly as on a real call." : ""}`,
-    `Right now: ${rightNow(setup, position)}${known}${ahead ? `\n${describeAhead(ahead, knownChecks(values))}` : ""}${newVoice(setup.flow, values)}${askedBefore(setup.history, position, ahead)}`,
+    `Right now: ${rightNow(setup, position)}${known}${ahead ? `\n${describeAhead(ahead, knownChecks(values), position.next.kind === "ask" && (position.next.step.answerType === "yesno" || position.next.step.answerType === "choice"))}` : ""}${newVoice(setup.flow, values)}${askedBefore(setup.history, position, ahead)}`,
   ]
     .filter(Boolean)
     .join("\n\n");

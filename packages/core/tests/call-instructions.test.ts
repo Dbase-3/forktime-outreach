@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CALL_BACK_RULE, END_CALL_TOOL, goodbyeWords, callBackRule, callInstructions, callOutcomes, historySection, noteValue, splitForCache, CHANGES_FROM, type CallSetup } from "../src/call-instructions";
+import { CALL_BACK_RULE, END_CALL_TOOL, goodbyeWords, callBackRule, callInstructions, callOutcomes, historySection, noteValue, splitForCache, CHANGES_FROM, MEANING, type CallSetup } from "../src/call-instructions";
 import { dataSchema } from "../src/agent-data";
 import { nextStep } from "../src/workflow-run";
 import type { Flow, Step } from "../src/types";
@@ -68,7 +68,7 @@ describe("callInstructions", () => {
       ],
     };
     const text = callInstructions(setup(), nextStep(steps, { first_name: "Sam" }), ahead);
-    expect(text).toMatch(/Once you've asked it and they answer it, reply in one turn \(a reply to anything else, like the welcome, is not an answer: then just ask it, with no note\): first say the words out loud: start with a few words of your own that react to what they actually said.*in the language you're speaking with them.*Then call note with their answer to "keen"\. Words first, then the note\./);
+    expect(text).toMatch(/Once you've asked it and they answer it, reply in one turn \(a reply to anything else, like the welcome, is not an answer: then just ask it, with no note\): first say the words out loud .*then call note with their answer to "keen"\. Words first, then the note\./);
     expect(text).toMatch(/- If Yes: say "Love it\. Which day suits\?" \(ending with the question\), then call note\./);
     expect(text).toMatch(/- If No: call note only, with no words \(the call is ending and the system says goodbye\)\./);
     expect(text).toMatch(/- If Maybe: call note and wait; its result says what's next\./);
@@ -79,6 +79,21 @@ describe("callInstructions", () => {
     const noEnd = { ...ahead, cases: ahead.cases.filter((c) => c.then.kind !== "end") };
     expect(callInstructions(setup(), nextStep(steps, { first_name: "Sam" }), noEnd)).not.toMatch(/If they're busy right now/);
     expect(callInstructions(setup(), nextStep(steps, {}))).toMatch(/Busy right now is this, not a no, even said with "no thanks"/);
+  });
+
+  it("an answer is what they mean: one line when every answer leads to it, and the meaning rule only where it must become Yes/No or a choice (owner 2026-12-16)", () => {
+    const same = { kind: "ask" as const, say: ["We help restaurants."], question: "Can I speak to the owner?" };
+    const ahead = { field: "keen", cases: [{ when: "Yes", then: same }, { when: "No", then: same }] };
+    const yesno: Step[] = [{ id: "k", kind: "ask", question: "Looking for more repeat customers?", field: "keen", answerType: "yesno" }];
+    const text = callInstructions(setup(), nextStep(yesno, {}), ahead);
+    expect(text).toMatch(/- Whatever they answer: say "We help restaurants\. Can I speak to the owner\?"/);
+    expect(text).not.toMatch(/- If Yes:/);
+    expect(text).toContain(`- ${MEANING}`);
+    // A text answer takes whatever they say: no meaning rule (it made the model note first and speak a round later).
+    const free: Step[] = [{ id: "k", kind: "ask", question: "Still holding?", field: "keen", answerType: "text" }];
+    expect(callInstructions(setup(), nextStep(free, {}), ahead)).not.toContain(MEANING);
+    // Nothing in it is a phrase to copy.
+    expect(MEANING).not.toMatch(/"/);
   });
 
   it("points to search when the knowledge is too big to include", () => {

@@ -8,11 +8,13 @@
 
 import clsx from "clsx";
 import { FileUp } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { IMPORT_PROBLEM_TEXT, analyzeCsv, planImport, type ImportColumn, type Target } from "@outreach/core/contacts-table";
 import { toFieldKey } from "@outreach/core/flow-tree";
 import { countryOfZone } from "@outreach/core/phone";
 import { ws } from "@/lib/api";
+import { importedWords, isCsvFile, phoneCountryHint } from "@/lib/contact-words";
 import { downloadImportReport, importStatus, startImport, type ImportStatus } from "@/lib/contacts-api";
 import { patchState, useApp } from "@/lib/store";
 import type { DataSource, FieldDef, FieldType } from "@outreach/core/types";
@@ -40,6 +42,7 @@ export function ImportWizard({ open, onClose, onDone }: { open: boolean; onClose
   const [list, setList] = useState("Imported");
   const [job, setJob] = useState<ImportStatus | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false); // a file is being held over the box
 
   const reset = () => {
     setStep(1);
@@ -57,6 +60,8 @@ export function ImportWizard({ open, onClose, onDone }: { open: boolean; onClose
   };
   const read = async (file: File | undefined) => {
     if (!file) return;
+    // Only CSV is read: a spreadsheet file used to be taken and shown as one column of nonsense.
+    if (!isCsvFile(file.name, file.type)) return setProblem("That isn't a CSV file. In Excel or Google Sheets choose File → Download or Save as → CSV, then pick that file.");
     if (file.size > MAX_CSV_BYTES) return setProblem("CSV files can be up to 15 MB. Split it into smaller files.");
     const text = await file.text();
     const parsed = analyzeCsv(text, app.fieldDefs);
@@ -128,8 +133,10 @@ export function ImportWizard({ open, onClose, onDone }: { open: boolean; onClose
       }
       footer={
         step === 1 ? null : step === 4 ? (
-          <div className="flex">
-            <button type="button" className="btn-primary ml-auto" onClick={close}>{running ? "Hide (it keeps going)" : "Done"}</button>
+          <div className="flex justify-end gap-2">
+            {/* Done with people in: the next thing is usually calling them. */}
+            {job?.status === "done" && job.created > 0 && <Link href={`/campaigns?new=1&list=${encodeURIComponent(list.trim())}`} className="btn-secondary">Call this list</Link>}
+            <button type="button" className="btn-primary" onClick={close}>{running ? "Hide (it keeps going)" : job?.status === "done" ? "View contacts" : "Done"}</button>
           </div>
         ) : (
           <div className="flex items-center gap-2">
@@ -143,14 +150,23 @@ export function ImportWizard({ open, onClose, onDone }: { open: boolean; onClose
         )
       }
     >
-      {step === 1 && problem && <p className="mb-3 text-sm text-rose-700 dark:text-rose-400">{problem}</p>}
+      {step === 1 && problem && <p className="mb-3 text-sm text-rose-700 dark:text-rose-400" role="alert">{problem}</p>}
       {step === 1 && (
-        <label className="flex cursor-pointer flex-col items-center rounded-xl border-2 border-dashed border-line-strong px-6 py-12 text-center transition-colors hover:bg-subtle">
-          <FileUp size={24} className="text-fg-3" />
-          <span className="mt-3 text-sm font-medium">Choose a CSV file</span>
-          <span className="mt-1 max-w-sm text-xs text-fg-3">Any columns. You pick which to bring in and what each one is. Exports from Excel, Google Sheets and most CRMs work.</span>
-          <input type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => void read(e.target.files?.[0])} />
-        </label>
+        <>
+          <label
+            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+            onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
+            onDrop={(e) => { e.preventDefault(); setDragging(false); void read(e.dataTransfer.files?.[0]); }}
+            className={clsx("flex cursor-pointer flex-col items-center rounded-xl border-2 border-dashed px-6 py-12 text-center transition-colors hover:bg-subtle", dragging ? "border-accent bg-subtle" : "border-line-strong")}
+          >
+            <FileUp size={24} className="text-fg-3" />
+            <span className="mt-3 text-sm font-medium">Choose a CSV file, or drop it here</span>
+            <span className="mt-1 max-w-sm text-xs text-fg-3">Any columns. You pick which to bring in and what each one is. Exports from Excel, Google Sheets and most CRMs work.</span>
+            {/* Emptied after each pick, so the same file can be picked again after fixing it. */}
+            <input type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => { void read(e.target.files?.[0]); e.target.value = ""; }} />
+          </label>
+          <p className="mt-3 text-center text-sm text-fg-3">The only column it needs is a phone number.</p>
+        </>
       )}
 
       {step === 2 && (
@@ -174,6 +190,7 @@ export function ImportWizard({ open, onClose, onDone }: { open: boolean; onClose
               </tbody>
             </table>
           </div>
+          <p className="mt-3 text-xs text-fg-3">{phoneCountryHint(app.settings.timezone)}</p>
         </div>
       )}
 
@@ -224,6 +241,7 @@ export function ImportWizard({ open, onClose, onDone }: { open: boolean; onClose
               <div className="h-full rounded-full bg-fg transition-[width]" style={{ width: `${Math.round((job.done / Math.max(1, job.total || rows.length)) * 100)}%` }} />
             </div>
             {job.error && <p className="mt-2 text-sm text-rose-700 dark:text-rose-400">{job.error}</p>}
+            {job.status === "done" && <p className="mt-3 text-sm text-fg-2" role="status">{importedWords(job.created, list)}</p>}
           </div>
           {!running && job.problems > 0 && (
             <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line px-3 py-2.5 text-sm">
@@ -298,7 +316,7 @@ function Figure({ label, value, hint }: { label: string; value: number; hint?: s
     <div className="rounded-lg border border-line p-3">
       <dt className="text-xs text-fg-3">{label}</dt>
       <dd className="font-mono text-lg font-medium tabular-nums">{value.toLocaleString()}</dd>
-      {hint && <div className="text-2xs text-fg-4">{hint}</div>}
+      {hint && <div className="text-xs text-fg-3">{hint}</div>}
     </div>
   );
 }

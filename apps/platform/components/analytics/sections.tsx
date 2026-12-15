@@ -26,8 +26,22 @@ import {
   type transfers,
 } from "@outreach/core/analytics";
 import { duration, humanize } from "@outreach/core/format";
+import { pointsLabel, ratedLabel } from "@/lib/analytics-view";
 import { Sparkline } from "../charts";
 import { Segmented } from "../ui";
+
+/** Under the figures that only count calls the agents make: a business that only answers calls sees them empty for good, and should know why. */
+export const OUTBOUND_ONLY = "Only for calls your agents make.";
+
+/** The empty state of a made-calls-only card: what's missing, then who it's for. */
+function NoneMade({ className }: { className: string }) {
+  return (
+    <div className={clsx("text-center", className)}>
+      <p className="text-sm text-fg-3">No calls made in this range.</p>
+      <p className="mt-1 text-xs text-fg-3">{OUTBOUND_ONLY}</p>
+    </div>
+  );
+}
 
 export function Panel({ title, action, children, className, flush }: { title: string; action?: ReactNode; children: ReactNode; className?: string; flush?: boolean }) {
   return (
@@ -63,7 +77,8 @@ export function Kpis({ items, compareTo }: { items: Kpi[]; compareTo: string }) 
               <span className="text-2xl font-semibold tabular-nums tracking-[-0.03em]">{k.value}</span>
               <Delta value={k.delta} kind={k.kind} good={k.good} />
             </div>
-            {k.sub && <div className="mt-0.5 truncate text-xs text-fg-3">{k.sub}</div>}
+            {/* Wraps, never cut off: on a phone's half-width tile the line under a figure is how you know what it counts. */}
+            {k.sub && <div className="mt-0.5 text-xs text-fg-3">{k.sub}</div>}
           </div>
         ))}
       </div>
@@ -83,8 +98,7 @@ function Delta({ value, kind, good }: { value: number | null; kind: "count" | "r
     <span className={clsx("flex items-center gap-0.5 text-xs font-medium tabular-nums", tone)}>
       <Icon size={12} aria-hidden />
       <span className="sr-only">{up ? "up" : "down"}</span>
-      {Math.abs(shown)}
-      {kind === "rate" ? " pts" : "%"}
+      {kind === "rate" ? pointsLabel(shown) : `${Math.abs(shown)}%`}
     </span>
   );
 }
@@ -103,7 +117,7 @@ export function PickupCard({ data }: { data: { counts: Record<Pickup, number>; t
   return (
     <Panel title="Pickup">
       {data.total === 0 ? (
-        <p className="py-10 text-center text-sm text-fg-3">No calls made in this range.</p>
+        <NoneMade className="py-10" />
       ) : (
         <>
           <div className="flex items-baseline gap-2">
@@ -207,7 +221,7 @@ const ORD = ["rgb(var(--ord-1))", "rgb(var(--ord-2))", "rgb(var(--ord-3))"];
 
 export function TierCard({ title, tiers, data }: { title: string; tiers: readonly { id: string; label: string; hint: string }[]; data: { rows: Tally; total: number } }) {
   return (
-    <Panel title={title} action={<span className="font-mono text-xs text-fg-3">{data.total} judged</span>}>
+    <Panel title={title} action={<span className="font-mono text-xs text-fg-3">{ratedLabel(data.total)}</span>}>
       {data.total === 0 ? (
         <p className="py-6 text-center text-sm text-fg-3">No answered calls in this range.</p>
       ) : (
@@ -247,7 +261,7 @@ export function BestTime({ regions, metric, onMetric }: { regions: RegionTimes[]
     >
       <p className="-mt-1 mb-3 text-xs text-fg-3">Two-hour windows in the contact&apos;s own local time, ranked by how often calls {metric === "pickup" ? "were picked up" : "did their job"}. A window needs 3 calls to count.</p>
       {regions.length === 0 ? (
-        <p className="py-8 text-center text-sm text-fg-3">No calls made in this range.</p>
+        <NoneMade className="py-8" />
       ) : (
         <>
           {regions.length > 1 && (
@@ -346,12 +360,12 @@ function Heatmap({ cells }: { cells: Cell[] }) {
   );
 }
 
-// ---- Inbound vs outbound, transfers ----
+// ---- Called in and we called, transfers ----
 
 export function Directions({ data }: { data: ReturnType<typeof directions> }) {
   const total = data.inbound.calls + data.outbound.calls;
   return (
-    <Panel title="Inbound vs outbound">
+    <Panel title="Called in and we called">
       <SplitBar parts={[{ key: "in", label: "Called in", value: data.inbound.calls, color: "rgb(var(--series-1))" }, { key: "out", label: "We called", value: data.outbound.calls, color: "rgb(var(--series-2))" }]} />
       <div className="mt-3 grid grid-cols-2 gap-3">
         <SideTile icon={<ArrowDownLeft size={15} />} color="rgb(var(--series-1))" label="Called in" calls={data.inbound.calls} share={total ? data.inbound.calls / total : 0} rows={[["Avg call", data.inbound.avgSec === null ? "—" : duration(data.inbound.avgSec)], ["Handled without a person", data.inbound.handledRate === null ? "—" : `${Math.round(data.inbound.handledRate * 100)}%`]]} />

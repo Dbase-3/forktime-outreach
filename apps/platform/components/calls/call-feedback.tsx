@@ -1,6 +1,6 @@
 "use client";
 
-// "How did the AI handle this call?" The thumb saves at once; on a thumbs
+// "How did the agent handle this call?" The thumb saves at once; on a thumbs
 // down, reasons and a note are an optional second step. Tapping your thumb
 // again takes it back. Same reasons as the Forktime dashboard.
 
@@ -71,7 +71,7 @@ export function CallFeedbackBar({ call }: { call: Call }) {
   return (
     <div className="mt-3 rounded-lg border border-line bg-surface px-3 py-2.5">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-medium">How did the AI handle this call?</p>
+        <p className="text-sm font-medium">How did the agent handle this call?</p>
         <div className="flex items-center gap-1">
           <Thumb label="This went well" on={mine?.rating === "up"} tone="up" onClick={() => pick("up")}>
             <ThumbsUp size={15} className={clsx(mine?.rating === "up" && "fill-current")} />
@@ -87,7 +87,7 @@ export function CallFeedbackBar({ call }: { call: Call }) {
           {mine.rating === "down" && (
             <>
               <p className="text-xs font-medium text-fg-2">
-                What went wrong? <span className="font-normal text-fg-3">(optional)</span>
+                What went wrong?
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {FEEDBACK_REASONS.map((r) => {
@@ -113,7 +113,8 @@ export function CallFeedbackBar({ call }: { call: Call }) {
             value={note}
             maxLength={NOTE_MAX}
             onChange={(e) => setNote(e.target.value)}
-            placeholder={mine.rating === "down" ? "What should it have done? (optional)" : "Anything it did really well? (optional)"}
+            placeholder={mine.rating === "down" ? "What should it have done?" : "Anything it did really well?"}
+            aria-label="Your note on this call"
           />
           <div className="flex items-center gap-3">
             <button type="button" className="btn-primary h-8" onClick={send}>Send</button>
@@ -125,7 +126,7 @@ export function CallFeedbackBar({ call }: { call: Call }) {
       {problem && <p className="mt-1.5 text-xs text-rose-700 dark:text-rose-400">{problem}</p>}
       {mine && !open && (
         <div className="mt-1.5 text-xs text-fg-3">
-          {mine.rating === "up" ? "Thanks, glad it went well." : "Thanks. We'll use this to improve the agent."}{" "}
+          {mine.rating === "up" ? "Thanks, glad it went well." : "Thanks. Saved with this call."}{" "}
           {mine.reasons.length > 0 && <span className="text-fg-2">{mine.reasons.map((k) => FEEDBACK_REASONS.find((r) => r.key === k)?.label).join(" · ")}. </span>}
           {mine.note && <span className="italic text-fg-2">&ldquo;{mine.note}&rdquo; </span>}
           <button type="button" className="font-medium text-fg-2 underline-offset-2 hover:underline" onClick={() => setOpen(true)}>

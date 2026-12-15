@@ -1,6 +1,6 @@
 "use client";
 
-// Where contacts come from: CSV imports and CRMs / sheets kept in sync.
+// Where contacts come from: CSV imports and CRMs kept in sync.
 
 import clsx from "clsx";
 import { FileSpreadsheet, Plug, RefreshCw, Trash2, Upload } from "lucide-react";
@@ -11,8 +11,10 @@ import { toFieldKey } from "@outreach/core/flow-tree";
 import { integrationInfo } from "@outreach/core/integrations";
 import { relativeTime } from "@outreach/core/format";
 import { ws } from "@/lib/api";
+import { syncNames } from "@/lib/contact-words";
 import { patchState, useApp } from "@/lib/store";
 import type { DataSource, FieldDef, FieldType } from "@outreach/core/types";
+import { Confirm } from "../confirm";
 import { IntegrationLogo } from "../integrations";
 import { Badge, Field, Sheet } from "../ui";
 
@@ -118,8 +120,9 @@ export function SourcesTab({ onImport, onSynced }: { onImport: () => void; onSyn
         <button type="button" onClick={() => setSyncing(true)} className="flex items-center gap-3 rounded-xl border border-line bg-surface p-3 text-left transition-colors hover:border-line-strong hover:bg-subtle">
           <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-subtle text-fg-2"><Plug size={16} /></span>
           <span>
-            <span className="block text-sm font-medium">Sync from a CRM or sheet</span>
-            <span className="block text-xs text-fg-3">HubSpot, Salesforce, GoHighLevel, Twenty, Google Sheets…</span>
+            <span className="block text-sm font-medium">Sync from your CRM</span>
+            {/* Only the ones that really bring people in are named (it listed tools that can't be connected). */}
+            <span className="block text-xs text-fg-3">{syncNames()}</span>
           </span>
         </button>
         <button type="button" onClick={onImport} className="flex items-center gap-3 rounded-xl border border-line bg-surface p-3 text-left transition-colors hover:border-line-strong hover:bg-subtle">
@@ -167,7 +170,15 @@ export function SourcesTab({ onImport, onSynced }: { onImport: () => void; onSyn
                     {src.kind === "sync" && (
                       <button type="button" className="btn-icon h-8 w-8" onClick={() => syncNow(src)} aria-label="Sync now" title="Sync now"><RefreshCw size={14} /></button>
                     )}
-                    <button type="button" className="btn-icon h-8 w-8 hover:text-rose-600" onClick={() => remove(src)} aria-label="Remove source" title="Remove source (contacts stay)"><Trash2 size={14} /></button>
+                    {/* Asked first: it was one tap on a small bin, with what happens to the contacts only in a tooltip. */}
+                    <Confirm
+                      title={src.kind === "sync" ? `Stop syncing ${src.name}?` : `Remove ${src.name}?`}
+                      body="The contacts already brought in stay."
+                      action="Remove"
+                      danger
+                      onConfirm={() => remove(src)}
+                      trigger={<button type="button" className="btn-icon h-8 w-8 hover:text-rose-600" aria-label={`Remove ${src.name}`}><Trash2 size={14} /></button>}
+                    />
                   </td>
                 </tr>
               );
@@ -224,7 +235,7 @@ function SyncSheet({ open, onClose, onCreated }: { open: boolean; onClose: () =>
       }>
       {candidates.length === 0 ? (
         <div className="space-y-3 text-sm">
-          <p className="text-fg-2">Connect a CRM or a sheet first.</p>
+          <p className="text-fg-2">Connect {syncNames()} first, then come back here to bring its contacts in.</p>
           <Link href="/integrations" className="btn-secondary">Open Integrations</Link>
         </div>
       ) : (

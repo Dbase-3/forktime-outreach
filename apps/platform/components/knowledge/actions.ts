@@ -29,10 +29,19 @@ export async function refreshUrl(id: string): Promise<void> {
 
 const UPLOADABLE = /\.(pdf|docx|txt|md|markdown|csv|json|html?|xml)$/i;
 
-/** Each file is sent to the server, which reads it. Returns a line per file that couldn't be added. */
-export async function addFiles(files: File[], opts: AddOptions): Promise<string[]> {
+/** What the form hears while files go up, so it can count them and drop each one from its list as it lands. */
+export interface UploadProgress {
+  /** Before each file: it is number `n` of `of`. */
+  uploading?: (n: number, of: number) => void;
+  /** After a file is on the server. A retry then sends only the ones that weren't. */
+  added?: (file: File) => void;
+}
+
+/** Each file is sent to the server, which reads it. Returns a line per file that couldn't be added: its name and why. */
+export async function addFiles(files: File[], opts: AddOptions, progress: UploadProgress = {}): Promise<string[]> {
   const problems: string[] = [];
-  for (const file of files) {
+  for (const [i, file] of files.entries()) {
+    progress.uploading?.(i + 1, files.length);
     if (file.size > MAX_FILE_BYTES) {
       problems.push(`${file.name}: files can be up to 15 MB.`);
       continue;
@@ -47,6 +56,7 @@ export async function addFiles(files: File[], opts: AddOptions): Promise<string[
     }
     try {
       await uploadKnowledge(file, opts);
+      progress.added?.(file);
     } catch (err) {
       problems.push(`${file.name}: ${err instanceof Error ? err.message : "couldn't be added."}`);
     }

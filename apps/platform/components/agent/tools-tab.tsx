@@ -13,7 +13,7 @@ import { allSteps, newId } from "@outreach/core/flow-tree";
 import { INTEGRATIONS, integrationInfo, type IntegrationCategory } from "@outreach/core/integrations";
 import type { ActionKind, AgentTool, AppState, Flow } from "@outreach/core/types";
 import { IntegrationLogo } from "../integrations";
-import { Badge, Field, Sheet } from "../ui";
+import { Badge, Disclosure, Field, Sheet } from "../ui";
 import { CallLinkSection } from "./call-link";
 import { TransfersSection } from "./transfers";
 import { CallerMessagesSection } from "./caller-messages";
@@ -68,10 +68,13 @@ export function ToolsTab({ flow, app, onEdit }: { flow: Flow; app: AppState; onE
 
       <section>
         <div className="mb-2 flex items-center gap-2">
-          <h3 className="eyebrow">MCP servers and APIs</h3>
+          <h3 className="eyebrow">Your own systems</h3>
           <Badge tone="brand">Coming soon</Badge>
         </div>
-        <p className="mb-3 text-sm text-fg-3">Let the agent look things up or take actions in your own systems mid-call: stock, prices, order status, your booking engine. Add them now; they connect at launch.</p>
+        <p className="mb-1 text-sm text-fg-3">Soon the agent will look things up in your own systems mid-call: stock, prices, order status, your booking engine.</p>
+        {/* Not working yet, so folded away (review 2026-12-16: two developer tiles sat in the middle of a tab every
+            owner reads). Anyone setting one up ahead of launch opens it. */}
+        <Disclosure title="Add one ahead of launch" summary="For whoever looks after your systems" defaultOpen={false}>
         <div className="grid grid-cols-2 gap-2">
           <button type="button" onClick={() => setAdding("mcp")} className="flex flex-col items-start gap-1 rounded-xl border border-line p-3 text-left transition-colors hover:border-line-strong hover:bg-subtle">
             <Server size={16} className="text-fg-2" />
@@ -84,6 +87,7 @@ export function ToolsTab({ flow, app, onEdit }: { flow: Flow; app: AppState; onE
             <span className="text-xs text-fg-3">Call one endpoint</span>
           </button>
         </div>
+        </Disclosure>
         {flow.tools.length > 0 && (
           <ul className="mt-3 divide-y divide-line rounded-xl border border-line">
             {flow.tools.map((tool) => (

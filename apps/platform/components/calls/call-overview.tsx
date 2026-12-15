@@ -12,6 +12,7 @@ import { CALL_ACTIONS, END_REASONS, callerMoodLines, flowPath, moodLevel, moodSt
 import { duration, humanize } from "@outreach/core/format";
 import type { AppState, Call, Contact } from "@outreach/core/types";
 import { fill } from "@outreach/core/practice";
+import { tryLabel } from "@/lib/calls-view";
 import { metaOf, summarize } from "../flow/meta";
 import { Badge, type Tone } from "../ui";
 
@@ -23,9 +24,14 @@ export function outcomeTone(outcome: string): Tone {
   return "gray";
 }
 
+/** A moment, the way this tab writes every time: "Tue 1 Dec, 3:15 pm" in the viewer's own format. */
+const whenText = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
 export function CallOverview({ call, app, contact }: { call: Call; app: AppState; contact?: Contact }) {
   const flow = app.flows.find((f) => f.id === call.flowId);
   const DirIcon = call.direction === "inbound" ? ArrowDownLeft : ArrowUpRight;
+  // Shown only when the call has them: which try of a campaign it was, a call back they asked for, required answers it didn't get.
+  const attempt = tryLabel(call.attempt);
   return (
     <div className="space-y-7">
       <div className="rounded-lg border border-line bg-subtle p-3.5 text-sm leading-relaxed">{call.summary}</div>
@@ -37,7 +43,7 @@ export function CallOverview({ call, app, contact }: { call: Call; app: AppState
             <DirIcon size={14} className="text-fg-3" /> {call.direction === "inbound" ? "Called in" : "We called"}
           </span>
         </Fact>
-        <Fact label="Did">
+        <Fact label="Actions taken">
           {call.actions && call.actions.length > 0 ? (
             <span className="flex flex-wrap gap-1">
               {call.actions.map((a) => (
@@ -45,14 +51,17 @@ export function CallOverview({ call, app, contact }: { call: Call; app: AppState
               ))}
             </span>
           ) : (
-            <span className="text-fg-3">Nothing extra</span>
+            <span className="text-fg-3">None</span>
           )}
         </Fact>
         <Fact label="Length">{call.live ? "In progress" : duration(call.durationSec)}</Fact>
         <Fact label="How it ended">{call.live ? "Still on the call" : call.endReason ? END_REASONS[call.endReason] : "—"}</Fact>
         <Fact label="Number"><span className="font-mono">{contact?.phone ?? "Unknown"}</span></Fact>
-        <Fact label="When">{new Date(call.startedAt).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</Fact>
+        <Fact label="When">{whenText(call.startedAt)}</Fact>
         <Fact label="Agent">{flow ? <Link href={`/agents/${flow.id}`} className="text-accent hover:underline">{flow.name}</Link> : "Deleted agent"}</Fact>
+        {attempt && <Fact label="Try">{attempt}</Fact>}
+        {call.callBackAt && <Fact label="Call back">{whenText(call.callBackAt)}</Fact>}
+        {call.missing && call.missing.length > 0 && <Fact label="Didn't get" wide>{call.missing.map(humanize).join(", ")}</Fact>}
       </dl>
 
       {Object.keys(call.saved).length > 0 && (
@@ -74,11 +83,12 @@ export function CallOverview({ call, app, contact }: { call: Call; app: AppState
   );
 }
 
-function Fact({ label, children }: { label: string; children: ReactNode }) {
+/** `wide` = a list that may run long: it takes the whole row and wraps instead of being cut off. */
+function Fact({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
   return (
-    <div className="min-w-0">
+    <div className={clsx("min-w-0", wide && "col-span-2")}>
       <dt className="metric-label mb-1">{label}</dt>
-      <dd className="truncate text-sm">{children}</dd>
+      <dd className={clsx("text-sm", !wide && "truncate")}>{children}</dd>
     </div>
   );
 }
@@ -148,6 +158,8 @@ function MoodSection({ call }: { call: Call }) {
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   return (
     <Section title="Caller mood" aside={<Badge tone={MOOD[stats.level].tone} dot>{MOOD[stats.level].label}</Badge>}>
+      {/* The key to the figures below (the levels are moodLevel's: 40% and 70%; the badge is the peak's level). */}
+      <p className="mb-2 text-xs text-fg-3">How upset the caller sounded each time they spoke (a turn). Higher is more upset: 40% and up reads as uneasy, 70% and up as upset. The label goes by the peak.</p>
       <div className="rounded-lg border border-line p-3.5">
         <div className="mb-3 grid grid-cols-3 gap-3">
           <MoodFigure label="Peak" value={pct(stats.peak)} />

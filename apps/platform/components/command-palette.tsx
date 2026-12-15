@@ -20,6 +20,8 @@ interface Item {
   href: string;
   icon: LucideIcon;
   group: string;
+  /** Other words people type for it ("billing" for Plan and usage): searched, never shown. */
+  words?: string;
 }
 
 export function useCommandPalette(): [boolean, (open: boolean) => void] {
@@ -36,7 +38,7 @@ export function useCommandPalette(): [boolean, (open: boolean) => void] {
   return [open, setOpen];
 }
 
-export function CommandPalette({ open, onClose, pages }: { open: boolean; onClose: () => void; pages: { href: string; label: string; icon: LucideIcon }[] }) {
+export function CommandPalette({ open, onClose, pages }: { open: boolean; onClose: () => void; pages: { href: string; label: string; icon: LucideIcon; hint?: string; words?: string }[] }) {
   const app = useApp();
   const held = useLiveHeld();
   const router = useRouter();
@@ -47,7 +49,7 @@ export function CommandPalette({ open, onClose, pages }: { open: boolean; onClos
 
   const items = useMemo<Item[]>(
     () => [
-      ...pages.map((p) => ({ id: `page-${p.href}`, label: p.label, hint: "Page", href: p.href, icon: p.icon, group: "Go to" })),
+      ...pages.map((p) => ({ id: `page-${p.href}`, label: p.label, hint: p.hint ?? "Page", href: p.href, icon: p.icon, group: "Go to", words: p.words })),
       ...app.flows.map((f) => ({ id: f.id, label: f.name, hint: `${f.agent.name} · ${f.status === "live" ? (held ? "Paused" : "Live") : "Draft"}`, href: `/agents/${f.id}`, icon: Workflow, group: "Agents" })),
       ...app.campaigns.map((c) => ({ id: c.id, label: c.name, hint: c.status === "running" ? "Running" : c.status === "paused" ? "Paused" : "Draft", href: `/campaigns/${c.id}`, icon: CalendarClock, group: "Campaigns" })),
     ],
@@ -66,7 +68,7 @@ export function CommandPalette({ open, onClose, pages }: { open: boolean; onClos
     enabled: open && search.length >= 2,
   });
   const contactItems: Item[] = search.length >= 2 && search === q ? (people.data?.rows ?? []).map((c) => ({ id: c.id, label: c.name, hint: c.phone, href: `/contacts?open=${c.id}`, icon: User, group: "Contacts" })) : [];
-  const shown = [...(q ? items.filter((i) => `${i.label} ${i.hint}`.toLowerCase().includes(q)) : items).slice(0, 12 - contactItems.length), ...contactItems];
+  const shown = [...(q ? items.filter((i) => `${i.label} ${i.hint} ${i.words ?? ""}`.toLowerCase().includes(q)) : items).slice(0, 12 - contactItems.length), ...contactItems];
 
   useEffect(() => {
     if (!open) return;

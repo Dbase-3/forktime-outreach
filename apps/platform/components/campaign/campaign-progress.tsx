@@ -13,6 +13,7 @@ import type { Campaign } from "@outreach/core/types";
 import { ws } from "@/lib/api";
 import { syncCampaign } from "@/lib/actions";
 import { livePoll, useLiveConnected } from "@/lib/live";
+import { Confirm } from "../confirm";
 
 export interface Progress {
   status: Campaign["status"];
@@ -157,9 +158,14 @@ export function CampaignProgress({ p, campaignId, held = false }: { p: Progress;
                     <span className="flex items-center justify-between gap-2">
                       <span className="truncate">{u.name || "Unknown"}</span>
                       {!due && p.status === "running" && u.id && (
-                        <button type="button" className="btn-ghost h-7 shrink-0 px-2 text-xs" disabled={calling === u.id} onClick={() => void callNow(u.id)} title="Ring them at the next chance, past this campaign's hours and the weekly limit.">
-                          {calling === u.id ? "Calling…" : "Call now"}
-                        </button>
+                        // It rings a real person outside the campaign's hours: asked first, and said on screen (it was one tap with a tooltip).
+                        <Confirm
+                          title={`Call ${u.name || "them"} now?`}
+                          body="They're rung at the next chance, even outside this campaign's days and hours and the weekly limit."
+                          action="Call now"
+                          onConfirm={() => void callNow(u.id)}
+                          trigger={<button type="button" className="btn-ghost h-7 shrink-0 px-2 text-xs" disabled={calling === u.id}>{calling === u.id ? "Calling…" : "Call now"}</button>}
+                        />
                       )}
                     </span>
                     <span className="text-xs text-fg-3">

@@ -78,6 +78,8 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [building, setBuilding] = useState(false);
+  /** Asked to close with answers in it: the footer asks first (review 2026-12-16: a click outside lost six steps of work). */
+  const [leaving, setLeaving] = useState(false);
   /** Which way the last step change went, so the next step slides in from that side. */
   const way = useRef("wizard-fwd");
 
@@ -104,6 +106,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     setError(null);
     setBusy(false);
     setBuilding(false);
+    setLeaving(false);
     setCalendar(calendars[0] ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a fresh start each time it opens
   }, [open, attach]);
@@ -291,6 +294,9 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   }
 
   const editScratch = (fn: (f: Flow) => Flow) => setScratch(fn);
+  // ✕ and Esc ask before throwing answers away; a click outside does nothing (Modal `guard`).
+  const started = Boolean(picked || own || goal || brief.trim() || file);
+  const askToClose = () => (started && !building ? setLeaving(true) : onClose());
   const reviewRows = [
     {
       step: "calls",
@@ -335,10 +341,20 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={askToClose}
       title="Create a new agent"
       wider
+      guard
       footer={
+        leaving ? (
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2" role="alertdialog" aria-label="Leave without building?">
+            <p className="min-w-0 flex-1 text-sm text-fg-2">Leave without building? Your answers here aren&apos;t kept.</p>
+            <div className="flex items-center gap-2">
+              <button type="button" className="btn-ghost" onClick={onClose}>Leave</button>
+              <button type="button" className="btn-primary" onClick={() => setLeaving(false)} autoFocus>Keep going</button>
+            </div>
+          </div>
+        ) : (
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
@@ -361,6 +377,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
             )}
           </button>
         </div>
+        )
       }
     >
       <StepBar steps={steps} at={at} reached={furthest} onGo={go} />

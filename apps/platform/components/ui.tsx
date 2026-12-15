@@ -4,9 +4,9 @@
 // so everything here works in light and dark.
 
 import clsx from "clsx";
-import { X } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { useRef, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
   return (
@@ -51,16 +51,18 @@ export function Badge({ tone = "gray", children, dot }: { tone?: Tone; children:
   );
 }
 
-export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (next: boolean) => void; label: string }) {
+export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (next: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
       className={clsx(
-        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-accent/30",
+        // The switch stays small; the tap area around it is about 44 px (the ::after).
+        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors after:absolute after:-inset-x-1 after:-inset-y-3 after:content-[''] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50",
         checked ? "bg-fg" : "bg-line-strong",
       )}
     >
@@ -76,9 +78,10 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
         <button
           key={option.value}
           type="button"
+          aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
           className={clsx(
-            "h-7 flex-1 rounded-md px-3 text-sm font-medium transition sm:flex-none",
+            "h-7 flex-1 rounded-md px-3 text-sm font-medium outline-none transition focus-visible:ring-[3px] focus-visible:ring-accent/30 sm:flex-none",
             value === option.value ? "bg-surface text-fg shadow-[0_1px_2px_rgb(0_0_0/0.06),0_0_0_1px_rgb(var(--line))]" : "text-fg-3 hover:text-fg",
           )}
         >
@@ -218,7 +221,7 @@ export function Avatar({ name, className }: { name: string; className?: string }
  * number). Bottom-aligned on phones so thumbs reach the buttons. Use Sheet for
  * anything longer or for editing.
  */
-export function Modal({ open, onClose, title, description, children, footer, wide, wider }: { open: boolean; onClose: () => void; title: string; description?: string; children: ReactNode; footer?: ReactNode; wide?: boolean; /** Wide, and wider again on big screens (the New agent picker: three templates a row). */ wider?: boolean }) {
+export function Modal({ open, onClose, title, description, children, footer, wide, wider, guard }: { open: boolean; onClose: () => void; title: string; description?: string; children: ReactNode; footer?: ReactNode; wide?: boolean; /** Wide, and wider again on big screens (the New agent picker: three templates a row). */ wider?: boolean; /** A click outside doesn't close it (work in progress inside); ✕ and Esc still ask `onClose`. */ guard?: boolean }) {
   const focus = useFocusReturn(open);
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
@@ -226,8 +229,9 @@ export function Modal({ open, onClose, title, description, children, footer, wid
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30 data-[state=closed]:animate-overlay-out data-[state=open]:animate-overlay-in dark:bg-black/60" />
         <Dialog.Content
           onCloseAutoFocus={focus.onClose}
+          onInteractOutside={guard ? (event) => event.preventDefault() : undefined}
           className={clsx(
-            "fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col rounded-t-2xl border border-line bg-surface shadow-lift outline-none transition-[max-width] duration-200 ease-out data-[state=open]:animate-sheet-up sm:top-0 sm:m-auto sm:h-fit sm:w-[calc(100%-2rem)] sm:rounded-xl sm:data-[state=open]:animate-pop-in motion-reduce:transition-none",
+            "fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col rounded-t-2xl border border-line bg-surface shadow-lift outline-none transition-[max-width] duration-200 ease-out data-[state=open]:animate-sheet-up sm:top-0 sm:m-auto sm:h-fit sm:w-[calc(100%-2rem)] sm:rounded-xl sm:data-[state=open]:animate-pop-in motion-reduce:!animate-none motion-reduce:transition-none",
             // wide: room for cards side by side with their controls (the line picker, 2026-12-05)
             wider ? "sm:max-h-[86vh] sm:max-w-2xl lg:max-w-4xl" : wide ? "sm:max-h-[86vh] sm:max-w-2xl" : "sm:max-h-[80vh] sm:max-w-lg",
           )}
@@ -237,12 +241,40 @@ export function Modal({ open, onClose, title, description, children, footer, wid
               <Dialog.Title className="text-base font-semibold tracking-[-0.01em]">{title}</Dialog.Title>
               {description ? <Dialog.Description className="mt-1 text-sm text-fg-3">{description}</Dialog.Description> : <Dialog.Description className="sr-only">{title}</Dialog.Description>}
             </div>
-            <Dialog.Close className="btn-icon -mr-2 -mt-1 h-8 w-8 focus-visible:ring-0" aria-label="Close"><X size={16} /></Dialog.Close>
+            <Dialog.Close className="btn-icon -mr-2 -mt-1 h-8 w-8" aria-label="Close"><X size={16} /></Dialog.Close>
           </div>
           <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 pb-4">{children}</div>
           {footer && <div className="border-t border-line px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:pb-4">{footer}</div>}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+/**
+ * A part of a page that most people never need, folded away under one row (review 2026-12-16: campaign and agent
+ * settings shown all at once). `summary` says what's inside or what's set, so nothing is hidden that matters.
+ * Open by default when it already holds something (`defaultOpen`).
+ */
+export function Disclosure({ title, summary, defaultOpen = false, children, className }: { title: string; summary?: ReactNode; defaultOpen?: boolean; children: ReactNode; className?: string }) {
+  const [open, setOpen] = useState(defaultOpen);
+  const id = useId();
+  return (
+    <div className={className}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((o) => !o)}
+        className="flex min-h-10 w-full items-center gap-2 rounded-lg px-1 text-left outline-none transition-colors hover:bg-subtle focus-visible:ring-[3px] focus-visible:ring-accent/30"
+      >
+        <ChevronDown size={15} className={clsx("shrink-0 text-fg-3 transition-transform motion-reduce:transition-none", !open && "-rotate-90")} aria-hidden />
+        <span className="text-sm font-medium text-fg">{title}</span>
+        {summary && !open && <span className="min-w-0 flex-1 truncate text-sm text-fg-3">{summary}</span>}
+      </button>
+      <div id={id} hidden={!open} className="pt-3">
+        {children}
+      </div>
+    </div>
   );
 }

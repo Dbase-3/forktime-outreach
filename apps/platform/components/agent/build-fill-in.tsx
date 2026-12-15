@@ -47,7 +47,7 @@ export function FillInSection({ items, flow, locked, title = "Fill in your detai
     <section id="report-details" className="scroll-mt-20">
       <Heading
         title={title}
-        sub="Your document left these blank. The agent says them on calls; they're kept under Config → Business facts."
+        sub="Your document left these blank. The agent says them on calls; they're kept under Setup → Business facts."
         aside={left ? <Badge tone="amber">{left} left</Badge> : <Badge tone="green"><Check size={11} aria-hidden /> All filled in</Badge>}
       />
       {!flow || !ready ? (
@@ -58,7 +58,7 @@ export function FillInSection({ items, flow, locked, title = "Fill in your detai
       ) : listed.length === 0 ? (
         <p className="flex items-start gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5 text-sm text-fg">
           <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden />
-          Nothing left to fill in. You can change any of them in the agent, under Config → Business facts.
+          Nothing left to fill in. You can change any of them in the agent, under Setup → Business facts.
         </p>
       ) : (
         <>
@@ -126,7 +126,7 @@ function FillInRow({ item, flow, locked }: { item: FillIn; flow: Flow; locked?: 
       const facts = await saveFacts(flow.id, { [key]: sending });
       n.sent = sending;
       const kept = facts.find((f) => f.key === key)?.value === sending;
-      setSaved(kept ? { state: "saved" } : { state: "error", message: "That wasn't kept. Fill it in under Config → Business facts." });
+      setSaved(kept ? { state: "saved" } : { state: "error", message: "That wasn't kept. Fill it in under Setup → Business facts." });
     } catch (err) {
       setSaved({ state: "error", message: err instanceof Error ? err.message : "Couldn't save. Try again." });
     } finally {

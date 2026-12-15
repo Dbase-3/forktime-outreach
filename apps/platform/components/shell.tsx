@@ -5,12 +5,12 @@
 
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { BarChart3, BookOpen, Home, LogOut, Megaphone, Monitor, Moon, MoreHorizontal, Phone, PhoneCall, Plug, Plus, Search, Settings, Sun, Users, Workflow, type LucideIcon } from "lucide-react";
+import { BarChart3, BookOpen, Check, CircleHelp, Home, Loader2, LogOut, Megaphone, Monitor, Moon, MoreHorizontal, Phone, PhoneCall, Plug, Plus, Search, Settings, Sun, Users, Workflow, type LucideIcon } from "lucide-react";
 import { MintiLogo } from "./brand";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
-import { BillingGate, MinutesLeft } from "./billing";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { BillingGate, MinutesLeft, useLiveHeld } from "./billing";
 import { boot, dismissSaveProblem, flush, loadWorkspace, me, useApp, useSaveProblem, useSaving, useStatus } from "@/lib/store";
 import { request, ws } from "@/lib/api";
 import { useRouter } from "next/navigation";
@@ -19,6 +19,8 @@ import { useTheme, type ThemeChoice } from "@/lib/theme";
 import type { AppState } from "@outreach/core/types";
 import { CommandPalette, useCommandPalette } from "./command-palette";
 import { SkeletonFor } from "./skeleton";
+import { HelpSheet } from "./help";
+import { SETTINGS_PAGES } from "./settings/settings-ui";
 import { Sheet } from "./ui";
 import { livePoll, useLiveConnected, useLiveUpdates } from "@/lib/live";
 
@@ -58,6 +60,9 @@ const NAV_GROUPS: { title: string | null; items: NavItem[] }[] = [
 ];
 
 const NAV = NAV_GROUPS.flatMap((group) => group.items);
+const SEARCH_WORDS: Record<string, string> = { "/settings/billing": "billing subscription payment card invoice minutes upgrade", "/settings/calling": "calling hours do not call dnc", "/settings/team": "invite people members roles", "/settings/notifications": "emails alerts", "/settings/webhooks": "zapier make api" };
+// ⌘K also finds each settings page ("billing", "team"): they aren't in the sidebar, so search was the only miss.
+const SEARCH_PAGES = [...NAV, ...SETTINGS_PAGES.flatMap((g) => g.pages).filter((p) => p.href !== "/settings").map((p) => ({ href: p.href, label: p.label, icon: p.icon, hint: "Settings", words: SEARCH_WORDS[p.href] }))];
 const TABS = ["/", "/agents", "/campaigns", "/calls"].map((href) => NAV.find((item) => item.href === href) as NavItem);
 
 function isActive(pathname: string, href: string): boolean {
@@ -70,6 +75,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [searchOpen, setSearchOpen] = useCommandPalette();
+  const [helpOpen, setHelpOpen] = useState(false);
   // The agent editor is a full-screen workspace (split screen), not a page.
   const fullBleed = /^\/agents\/[^/]+/.test(pathname) && !pathname.startsWith("/agents/build/");
   // Redirect only on what this visit's own load found: the status left over from an
@@ -87,16 +93,18 @@ export function Shell({ children }: { children: ReactNode }) {
   const ready = status.phase === "ready";
   return (
     <div className="min-h-dvh lg:pl-60">
-      <Sidebar onSearch={() => setSearchOpen(true)} />
+      <Sidebar onSearch={() => setSearchOpen(true)} onHelp={() => setHelpOpen(true)} />
       <MobileTopBar onSearch={() => setSearchOpen(true)} />
       {ready && <Breadcrumbs />}
+      {ready && <TabTitle />}
       {ready && <LiveUpdates />}
       <SaveProblem />
       <main className={fullBleed ? "w-full" : "mx-auto w-full max-w-[1180px] px-4 pb-28 pt-5 sm:px-6 lg:px-10 lg:pb-14 lg:pt-8"}>
         {ready ? <Suspense fallback={null}><BillingGate>{children}</BillingGate></Suspense> : status.phase === "error" ? <LoadProblem message={status.message} /> : <SkeletonFor pathname={pathname} />}
       </main>
-      <BottomTabs />
-      {ready && <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} pages={NAV} />}
+      <BottomTabs onHelp={() => setHelpOpen(true)} />
+      {ready && <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} pages={SEARCH_PAGES} />}
+      {ready && <HelpSheet open={helpOpen} onClose={() => setHelpOpen(false)} />}
     </div>
   );
 }
@@ -121,8 +129,11 @@ function Brand() {
 
 // ---- Desktop sidebar ----
 
-function Sidebar({ onSearch }: { onSearch: () => void }) {
+function Sidebar({ onSearch, onHelp }: { onSearch: () => void; onHelp: () => void }) {
   const pathname = usePathname();
+  // The shortcut as this keyboard has it (it read ⌘K on Windows too). Set after mount: the server can't know.
+  const [mac, setMac] = useState(true);
+  useEffect(() => setMac(/Mac|iPhone|iPad/.test(navigator.platform)), []);
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-line bg-background lg:flex">
       <div className="flex h-12 items-center border-b border-line px-4">
@@ -132,7 +143,7 @@ function Sidebar({ onSearch }: { onSearch: () => void }) {
         <button type="button" onClick={onSearch} className="flex h-8 w-full items-center gap-2 rounded-md border border-line bg-surface px-2.5 text-sm text-fg-4 transition-colors hover:border-line-strong hover:text-fg-3">
           <Search size={14} />
           <span className="flex-1 text-left">Search</span>
-          <kbd className="kbd">⌘K</kbd>
+          <kbd className="kbd">{mac ? "⌘K" : "Ctrl K"}</kbd>
         </button>
       </div>
       <nav className="flex-1 space-y-5 overflow-y-auto px-3 pt-4">
@@ -150,6 +161,10 @@ function Sidebar({ onSearch }: { onSearch: () => void }) {
         ))}
       </nav>
       <div className="space-y-2 border-t border-line p-3">
+        <button type="button" onClick={onHelp} className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-fg-3 outline-none transition-colors hover:bg-subtle hover:text-fg focus-visible:ring-[3px] focus-visible:ring-accent/30">
+          <CircleHelp size={16} strokeWidth={1.8} className="text-fg-4" aria-hidden />
+          Help
+        </button>
         <ThemeSwitch />
         <WorkspaceCard />
       </div>
@@ -299,6 +314,7 @@ function Breadcrumbs() {
   const crumbs = crumbsFor(pathname, app);
   const liveQuery = useQuery({ queryKey: ["live-calls", app.workspace.id], queryFn: () => ws<{ live: number }>("/calls/live"), enabled: Boolean(app.workspace.id), refetchInterval: livePoll(15000, live) });
   const liveNow = liveQuery.data?.live ?? 0;
+  const held = useLiveHeld(); // the plan ended: nothing takes calls, so it never reads "Ready"
   return (
     <div className="sticky top-0 z-20 hidden h-12 items-center justify-between border-b border-line bg-background/80 px-10 backdrop-blur-md lg:flex">
       <nav className="flex min-w-0 items-center gap-1.5 text-sm">
@@ -314,11 +330,12 @@ function Breadcrumbs() {
         ))}
       </nav>
       <div className="flex items-center gap-4">
+        <SaveStatus />
         <MinutesLeft />
         <span className="metric-label">Current status</span>
-        <span className="flex items-center gap-1.5 font-mono text-2xs font-medium uppercase tracking-[0.08em] text-emerald-700 dark:text-emerald-400">
-          <span className="h-1.5 w-1.5 rounded-[1px] bg-emerald-500" />
-          {liveNow > 0 ? `${liveNow} on a call` : "Ready"}
+        <span className={clsx("flex items-center gap-1.5 font-mono text-2xs font-medium uppercase tracking-[0.08em]", held ? "text-amber-700 dark:text-amber-400" : "text-emerald-700 dark:text-emerald-400")}>
+          <span className={clsx("h-1.5 w-1.5 rounded-[1px]", held ? "bg-amber-500" : "bg-emerald-500")} />
+          {held ? "Paused · plan ended" : liveNow > 0 ? `${liveNow} on a call` : "Ready"}
         </span>
       </div>
     </div>
@@ -335,6 +352,7 @@ function MobileTopBar({ onSearch }: { onSearch: () => void }) {
     <header className="sticky top-0 z-30 flex h-12 items-center justify-between border-b border-line bg-background/80 px-4 backdrop-blur-md lg:hidden">
       <Brand />
       <div className="flex items-center">
+        <SaveStatus />
         <MinutesLeft compact />
         <button type="button" className="btn-icon" onClick={onSearch} aria-label="Search">
           <Search size={16} />
@@ -347,7 +365,7 @@ function MobileTopBar({ onSearch }: { onSearch: () => void }) {
   );
 }
 
-function BottomTabs() {
+function BottomTabs({ onHelp }: { onHelp: () => void }) {
   const pathname = usePathname();
   const [moreOpen, setMoreOpen] = useState(false);
   const extras = NAV.filter((item) => !item.tab);
@@ -385,6 +403,17 @@ function BottomTabs() {
                 {label}
               </Link>
             ))}
+            <button
+              type="button"
+              className="flex h-12 w-full items-center gap-3 px-4 text-left text-base"
+              onClick={() => {
+                setMoreOpen(false);
+                onHelp();
+              }}
+            >
+              <CircleHelp size={17} className="text-fg-3" />
+              Help
+            </button>
           </div>
           <MoreWorkspace onDone={() => setMoreOpen(false)} />
         </div>
@@ -445,6 +474,57 @@ function MoreWorkspace({ onDone }: { onDone: () => void }) {
       </div>
     </div>
   );
+}
+
+/**
+ * "Saving…" then "Saved" (review 2026-12-16: pages save by themselves and nothing said so; the only sign was a 6 px
+ * dot in the desktop sidebar, and phones had none). In the top bar on every size. Quiet: it shows for a moment after
+ * a change and goes away. A save that failed says so in the banner below instead, never "Saved".
+ */
+function SaveStatus() {
+  const saving = useSaving();
+  const problem = useSaveProblem();
+  const [shown, setShown] = useState<"saving" | "saved" | null>(null);
+  const wasSaving = useRef(false);
+  useEffect(() => {
+    if (saving) {
+      wasSaving.current = true;
+      setShown("saving");
+      return;
+    }
+    if (!wasSaving.current) return;
+    wasSaving.current = false;
+    if (problem) return setShown(null);
+    setShown("saved");
+    const timer = setTimeout(() => setShown(null), 2500);
+    return () => clearTimeout(timer);
+  }, [saving, problem]);
+  return (
+    <span role="status" aria-live="polite" className="flex items-center gap-1.5 whitespace-nowrap text-xs text-fg-3 max-lg:pr-1">
+      {shown === "saving" && (
+        <>
+          <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden /> Saving…
+        </>
+      )}
+      {shown === "saved" && (
+        <>
+          <Check size={13} className="text-emerald-700 dark:text-emerald-400" aria-hidden /> Saved
+        </>
+      )}
+    </span>
+  );
+}
+
+/** The browser tab says where you are ("Campaigns · Minti"): every tab used to read just "Minti". */
+function TabTitle() {
+  const app = useApp();
+  const pathname = usePathname();
+  const crumbs = crumbsFor(pathname, app);
+  const page = crumbs[crumbs.length - 1]?.label;
+  useEffect(() => {
+    document.title = page && page !== "Overview" ? `${page} · Minti` : "Minti";
+  }, [page]);
+  return null;
 }
 
 /** Shown when a save fails or someone else's change was loaded: nothing is lost silently. */

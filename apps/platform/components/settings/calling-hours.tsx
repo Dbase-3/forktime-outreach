@@ -1,12 +1,14 @@
 "use client";
 
 // Calling hours as a week you can see: one bar per day with the calling window shaded, the day names toggle a day
-// on or off, and From / Until set the window for every day (the workspace has one window).
+// on or off, and From / Until set the window for every day (the workspace has one window). Until only offers hours
+// after From, and moving From past Until moves Until with it, so the day can't end before it starts.
 
 import clsx from "clsx";
 import { WEEKDAYS, hourLabel } from "@outreach/core/format";
 import type { WorkspaceSettings } from "@outreach/core/types";
 import { callingHoursLabel, endLabel, windowHours } from "@/lib/settings-text";
+import { endAfterStart, untilHours } from "@/lib/settings-words";
 import { update, useApp } from "@/lib/store";
 import { SettingRow, SettingsCard } from "./settings-ui";
 
@@ -23,7 +25,7 @@ export function CallingHoursCard({ locked }: { locked: boolean }) {
   return (
     <SettingsCard
       title="Calling hours"
-      description="The outer limit for campaigns with set days and hours. Each person is called in their own time zone; campaigns set to call any time aren't held to these."
+      description="When your agents may ring people. Each person is called inside these hours in their own time zone. Answering calls isn't affected, and a campaign set to call any time ignores them."
       footer={<span className={ok ? "text-fg-2" : "text-amber-800 dark:text-amber-400"} role="status">{callingHoursLabel(days, start, end)}</span>}
     >
       <fieldset disabled={locked} className="min-w-0">
@@ -67,13 +69,13 @@ export function CallingHoursCard({ locked }: { locked: boolean }) {
         </div>
         <div className="border-t border-line">
           <SettingRow label="From" htmlFor="calling-start" description="The first call of the day starts after this.">
-            <select id="calling-start" className="field" value={start} onChange={(e) => set({ callingStart: Number(e.target.value) })}>
+            <select id="calling-start" className="field" value={start} onChange={(e) => set({ callingStart: Number(e.target.value), callingEnd: endAfterStart(Number(e.target.value), end) })}>
               {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
             </select>
           </SettingRow>
           <SettingRow label="Until" htmlFor="calling-end" description="No new calls start after this.">
             <select id="calling-end" className="field" value={end} onChange={(e) => set({ callingEnd: Number(e.target.value) })}>
-              {Array.from({ length: 24 }, (_, i) => i + 1).map((h) => <option key={h} value={h}>{endLabel(h)}</option>)}
+              {untilHours(start, end).map((h) => <option key={h} value={h}>{endLabel(h)}</option>)}
             </select>
           </SettingRow>
         </div>

@@ -33,6 +33,8 @@ export const AudioPlayer = forwardRef<PlayerHandle, Props>(function AudioPlayer(
   const [duration, setDuration] = useState(durationSec);
   const [speed, setSpeed] = useState(1);
   const [menu, setMenu] = useState(false);
+  const menuBox = useRef<HTMLDivElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState(false);
   const simulated = !url;
   const [barCount, setBarCount] = useState(0);
@@ -45,6 +47,29 @@ export const AudioPlayer = forwardRef<PlayerHandle, Props>(function AudioPlayer(
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+
+  // The "More" menu also closes on a click or tap anywhere else and on Escape (it used to close only when the
+  // mouse left it, which never happens on a touch screen or a keyboard). Escape is caught on the window, before
+  // the drawer this player sits in hears it: one press closes the menu, not the whole call.
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (event: globalThis.PointerEvent) => {
+      if (!menuBox.current?.contains(event.target as Node)) setMenu(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      event.preventDefault();
+      setMenu(false);
+      menuButton.current?.focus();
+    };
+    document.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [menu]);
 
   const timeRef = useRef(0);
   const report = useCallback(
@@ -175,13 +200,14 @@ export const AudioPlayer = forwardRef<PlayerHandle, Props>(function AudioPlayer(
           type="button"
           onClick={() => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length])}
           title="Playback speed"
+          aria-label={`Playback speed, ${speed}×`}
           className="h-7 rounded-md px-2 font-mono text-xs font-medium tabular-nums text-fg-2 transition-colors hover:bg-muted"
         >
           {speed}×
         </button>
         {simulated && <span className="ml-1 truncate text-xs text-fg-3">Sample call · no audio, the timeline is simulated</span>}
-        <div className="relative ml-auto">
-          <button type="button" className="btn-icon h-7 w-7" onClick={() => setMenu((m) => !m)} aria-label="More" aria-expanded={menu}>
+        <div ref={menuBox} className="relative ml-auto">
+          <button ref={menuButton} type="button" className="btn-icon h-7 w-7" onClick={() => setMenu((m) => !m)} aria-label="More" aria-expanded={menu}>
             <MoreHorizontal size={15} />
           </button>
           {menu && (

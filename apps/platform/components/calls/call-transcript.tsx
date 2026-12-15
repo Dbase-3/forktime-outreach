@@ -14,6 +14,8 @@ import type { TranscriptLine } from "@outreach/core/types";
 interface Props {
   lines: TranscriptLine[];
   agentName: string;
+  /** The name over the other side's lines: "Caller" on a call to us; on a call we placed, their first name or "They" (nobody called us). */
+  otherName?: string;
   activeIndex: number;
   following: boolean;
   onFollowingChange: (next: boolean) => void;
@@ -22,7 +24,7 @@ interface Props {
   live?: boolean;
 }
 
-export function CallTranscript({ lines, agentName, activeIndex, following, onFollowingChange, canSeek, onSeek, live }: Props) {
+export function CallTranscript({ lines, agentName, otherName = "Caller", activeIndex, following, onFollowingChange, canSeek, onSeek, live }: Props) {
   const rows = useRef<(HTMLDivElement | null)[]>([]);
 
   // Scroll only when the lit line is out of sight, and then to the middle, so
@@ -82,7 +84,7 @@ export function CallTranscript({ lines, agentName, activeIndex, following, onFol
                   }
                 : {})}
             >
-              <Line line={line} agentName={agentName} />
+              <Line line={line} agentName={agentName} otherName={otherName} />
             </div>
           );
         })}
@@ -100,7 +102,7 @@ export function CallTranscript({ lines, agentName, activeIndex, following, onFol
   );
 }
 
-function Line({ line, agentName }: { line: TranscriptLine; agentName: string }) {
+function Line({ line, agentName, otherName }: { line: TranscriptLine; agentName: string; otherName: string }) {
   if (line.who === "action") {
     return (
       <div className="flex justify-center">
@@ -117,7 +119,7 @@ function Line({ line, agentName }: { line: TranscriptLine; agentName: string }) 
       <div className="max-w-[82%]">
         <div className={clsx("mb-1 flex items-center gap-1.5 text-xs text-fg-3", caller && "justify-end")}>
           {caller ? <User size={12} /> : <Bot size={12} />}
-          {caller ? "Caller" : agentName}
+          {caller ? otherName : agentName}
           {line.at !== undefined && <span className="font-mono text-fg-4">{clock(line.at)}</span>}
         </div>
         <div className={clsx("rounded-2xl px-3.5 py-2 text-sm leading-snug", caller ? "rounded-tr-md bg-fg text-background" : "rounded-tl-md bg-muted text-fg")}>{line.text}</div>

@@ -183,7 +183,7 @@ export class NumberBuying {
       const handBack = id ? telnyx.release(id) : Promise.reject(new Error("not found on the account"));
       await handBack.catch((err) => this.log.error(`${e164}: card refused, but Telnyx didn't take it back; release it by hand: ${err instanceof Error ? err.message : err}`));
       await this.inbound.sync().catch(() => undefined);
-      throw cardRefused("Your card didn't go through for the extra number, so it wasn't added. Update your card in Settings → Billing and try again.");
+      throw cardRefused("Your card didn't go through for the extra number, so it wasn't added. Update your card in Settings → Plan and usage and try again.");
     }
     return doc.toObject();
   }

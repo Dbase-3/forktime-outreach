@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { humanize, relativeTime } from "@outreach/core/format";
 import { ApiError, ws } from "@/lib/api";
+import { listsFromText, phoneCountryHint } from "@/lib/contact-words";
 import { createContact, deleteContacts, getContact, saveContact, type ServerContact } from "@/lib/contacts-api";
 import { useApp } from "@/lib/store";
 import type { Call, Contact, FieldDef, FieldType } from "@outreach/core/types";
@@ -44,6 +45,14 @@ export function ContactSheet({ contactId, onClose, onChanged }: { contactId: str
   const pending = useRef<Partial<Editable>>({});
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const version = useRef(0);
+  // The Lists box holds what was typed and is read into lists on leaving it (or Enter). Showing the parsed lists
+  // re-joined on every key ate each comma and space as it was typed, so a second list could never be added.
+  const [listsText, setListsText] = useState("");
+  const savedLists = useRef(""); // the lists last handed to save, so leaving the box twice saves once
+  const seedLists = (groups: string[]) => {
+    setListsText(groups.join(", "));
+    savedLists.current = groups.join("\n");
+  };
 
   // A newly opened contact replaces the draft; refetches of the same one don't overwrite typing.
   useEffect(() => {
@@ -51,6 +60,7 @@ export function ContactSheet({ contactId, onClose, onChanged }: { contactId: str
     if (c && draft?.id !== c.id) {
       version.current = c.version;
       setDraft({ id: c.id, version: c.version, name: c.name, phone: c.phone, email: c.email, timezone: c.timezone ?? null, groups: c.groups, fields: c.fields });
+      seedLists(c.groups);
       setProblem(null);
       setConfirming(false);
     }
@@ -71,6 +81,7 @@ export function ContactSheet({ contactId, onClose, onChanged }: { contactId: str
         if (current) {
           version.current = current.version;
           setDraft({ id: current.id, version: current.version, name: current.name, phone: current.phone, email: current.email, timezone: current.timezone ?? null, groups: current.groups, fields: current.fields });
+          seedLists(current.groups);
         }
         setProblem("Someone else changed this contact just now, so it's been reloaded with their version.");
       } else setProblem(err instanceof Error ? err.message : "Couldn't save.");
@@ -84,9 +95,26 @@ export function ContactSheet({ contactId, onClose, onChanged }: { contactId: str
     const id = draft.id;
     timer.current = setTimeout(() => void send(id), 600);
   };
+  /** The typed lists, if they differ from what was last saved. */
+  const typedLists = (): string[] | null => {
+    const groups = listsFromText(listsText);
+    if (groups.join("\n") === savedLists.current) return null;
+    savedLists.current = groups.join("\n");
+    return groups;
+  };
+  const saveLists = () => {
+    const groups = typedLists();
+    if (groups) edit({ groups });
+    setListsText(listsFromText(listsText).join(", "));
+  };
   const close = () => {
     clearTimeout(timer.current);
-    if (draft) void send(draft.id).then(() => queries.invalidateQueries({ queryKey: ["contact", app.workspace.id, draft.id] }));
+    if (draft) {
+      // Esc closes the panel without leaving the Lists box first: what was typed there still saves.
+      const groups = typedLists();
+      if (groups) pending.current = { ...pending.current, groups };
+      void send(draft.id).then(() => queries.invalidateQueries({ queryKey: ["contact", app.workspace.id, draft.id] }));
+    }
     onClose();
   };
   const remove = async () => {
@@ -153,7 +181,7 @@ export function ContactSheet({ contactId, onClose, onChanged }: { contactId: str
               <TimezoneSelect value={contact.timezone ?? ""} onChange={(timezone) => edit({ timezone: timezone || null })} extra={[{ value: "", label: "Not set" }]} />
             </Field>
             <Field label="Lists" hint="Separate with commas.">
-              <input className="field" value={contact.groups.join(", ")} onChange={(e) => edit({ groups: e.target.value.split(",").map((g) => g.trim()).filter(Boolean) })} />
+              <input className="field" value={listsText} onChange={(e) => setListsText(e.target.value)} onBlur={saveLists} onKeyDown={(e) => { if (e.key === "Enter") saveLists(); }} />
             </Field>
           </div>
           <div>
@@ -183,7 +211,7 @@ export function ContactSheet({ contactId, onClose, onChanged }: { contactId: str
 }
 
 export function AddContactSheet({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded?: (id: string) => void }) {
-  const { fieldDefs } = useApp();
+  const { fieldDefs, settings } = useApp();
   const [draft, setDraft] = useState({ name: "", phone: "", email: "", group: "", fields: {} as Record<string, string> });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{ message: string; contactId?: string } | null>(null);
@@ -219,9 +247,10 @@ export function AddContactSheet({ open, onClose, onAdded }: { open: boolean; onC
         )}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Name"><input className="field" autoFocus value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></Field>
-          <Field label="Phone"><input className="field" type="tel" value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} placeholder="+61 4…" /></Field>
-          <Field label="Email · optional"><input className="field" type="email" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} /></Field>
-          <Field label="Group · optional"><input className="field" value={draft.group} onChange={(e) => setDraft({ ...draft, group: e.target.value })} /></Field>
+          {/* Which country a number without a code is read in was never said, and the example was always Australian. */}
+          <Field label="Phone" hint={phoneCountryHint(settings.timezone)}><input className="field" type="tel" value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} /></Field>
+          <Field label="Email"><input className="field" type="email" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} /></Field>
+          <Field label="List"><input className="field" value={draft.group} onChange={(e) => setDraft({ ...draft, group: e.target.value })} /></Field>
         </div>
         <FieldInputs defs={fieldDefs.filter((d) => d.key !== "first_name")} values={draft.fields} onChange={(key, value) => setDraft({ ...draft, fields: { ...draft.fields, [key]: value } })} />
       </div>

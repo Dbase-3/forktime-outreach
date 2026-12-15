@@ -6,6 +6,7 @@
 
 import clsx from "clsx";
 import { Search } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AVAILABLE_INTEGRATIONS, CATEGORIES, type IntegrationCategory } from "@outreach/core/integrations";
@@ -44,6 +45,8 @@ export default function IntegrationsPage() {
   const shown = catalog.filter(inFilter(filter)).filter((i) => !q || `${i.name} ${i.blurb}`.toLowerCase().includes(q));
   // Only categories that have something in them.
   const chips: { id: Filter; label: string }[] = [{ id: "all", label: "All" }, { id: "connected", label: "Connected" }, ...CATEGORIES.filter((c) => catalog.some((i) => i.category === c.id))];
+  // A handful of cards needs no search box or filters: they only show once there's more than a screenful.
+  const findable = catalog.length > 6;
 
   return (
     <div>
@@ -53,25 +56,27 @@ export default function IntegrationsPage() {
           {notice.text}
         </div>
       )}
-      <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 sm:pb-0">
-          {chips.map((chip) => (
-            <button
-              key={chip.id}
-              type="button"
-              onClick={() => setFilter(chip.id)}
-              className={clsx("flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors", filter === chip.id ? "border-fg bg-fg text-background" : "border-line bg-surface text-fg-2 hover:border-line-strong")}
-            >
-              {chip.label}
-              <span className={clsx("font-mono text-xs", filter === chip.id ? "text-background/70" : "text-fg-4")}>{catalog.filter(inFilter(chip.id)).length}</span>
-            </button>
-          ))}
+      {findable && (
+        <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 sm:pb-0">
+            {chips.map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setFilter(chip.id)}
+                className={clsx("flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors", filter === chip.id ? "border-fg bg-fg text-background" : "border-line bg-surface text-fg-2 hover:border-line-strong")}
+              >
+                {chip.label}
+                <span className={clsx("font-mono text-xs", filter === chip.id ? "text-background/70" : "text-fg-4")}>{catalog.filter(inFilter(chip.id)).length}</span>
+              </button>
+            ))}
+          </div>
+          <div className="relative lg:w-64">
+            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-4" />
+            <input className="field pl-9" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search integrations" aria-label="Search integrations" />
+          </div>
         </div>
-        <div className="relative lg:w-64">
-          <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-4" />
-          <input className="field pl-9" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search integrations" />
-        </div>
-      </div>
+      )}
 
       {shown.length === 0 ? (
         <p className="rounded-xl border border-dashed border-line-strong p-8 text-center text-sm text-fg-3">
@@ -96,14 +101,24 @@ export default function IntegrationsPage() {
                   </span>
                   <span className="mt-0.5 line-clamp-2 block text-xs leading-snug text-fg-3">{conn?.account ?? info.blurb}</span>
                 </span>
-                <span className={clsx("shrink-0 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors", conn ? "border-emerald-500/30 text-emerald-700 dark:text-emerald-400" : "border-line text-fg-2 group-hover:border-line-strong group-hover:text-fg")}>
-                  {conn ? "Connected" : canManage ? "Connect" : "Not connected"}
-                </span>
+                {/* Members can't connect, so "Not connected" is plain text: dressed like the Connect button it looked pressable. */}
+                {!conn && !canManage ? (
+                  <span className="shrink-0 text-xs text-fg-3">Not connected</span>
+                ) : (
+                  <span className={clsx("shrink-0 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors", conn ? "border-emerald-500/30 text-emerald-700 dark:text-emerald-400" : "border-line text-fg-2 group-hover:border-line-strong group-hover:text-fg")}>
+                    {conn ? "Connected" : "Connect"}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
       )}
+      {/* The way out for a tool that isn't listed. */}
+      <p className="mt-5 text-sm text-fg-3">
+        Using something else? Send each finished call to Zapier, Make or your own system from{" "}
+        <Link href="/settings/webhooks" className="text-fg underline decoration-line-strong underline-offset-2 hover:decoration-fg">Settings → Webhooks</Link>.
+      </p>
       <ConnectSheet id={openId} onClose={() => setOpenId(null)} />
     </div>
   );

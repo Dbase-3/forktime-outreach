@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { Check, Loader2, Minus, UserPlus, X } from "lucide-react";
 import { useState } from "react";
+import { Confirm } from "@/components/confirm";
 import { SettingsCard, SettingsTitle } from "@/components/settings/settings-ui";
 import { Avatar, Badge } from "@/components/ui";
 import { ApiError, ws } from "@/lib/api";
@@ -93,7 +94,14 @@ export default function TeamSettings() {
                 <Badge tone={m.role === "member" ? "gray" : "brand"}>{ROLE_LABEL[m.role] ?? m.role}</Badge>
               )}
               {canManage && m.userId !== myId && (
-                <button type="button" className="btn-icon h-7 w-7 hover:text-rose-600" aria-label={`Remove ${m.email}`} onClick={() => void run(() => ws<Members>(`/members/${m.userId}`, { method: "DELETE" }))}><X size={14} /></button>
+                <Confirm
+                  trigger={<button type="button" className="btn-icon h-7 w-7 hover:text-rose-600" aria-label={`Remove ${m.email}`} disabled={busy}><X size={14} /></button>}
+                  title={`Remove ${m.email}?`}
+                  body="They lose access to this workspace straight away."
+                  action="Remove"
+                  danger
+                  onConfirm={() => void run(() => ws<Members>(`/members/${m.userId}`, { method: "DELETE" }))}
+                />
               )}
             </li>
           ))}
@@ -105,7 +113,17 @@ export default function TeamSettings() {
                 <span className="block text-xs text-fg-3">Invited · joins when they sign in</span>
               </span>
               <Badge>{ROLE_LABEL[i.role] ?? i.role}</Badge>
-              {canManage && <button type="button" className="btn-icon h-7 w-7 hover:text-rose-600" aria-label={`Cancel invite for ${i.email}`} onClick={() => void run(() => ws<Members>(`/invites/${i.id}`, { method: "DELETE" }))}><X size={14} /></button>}
+              {canManage && (
+                // "Remove", not "Cancel": the popover's own way out is a Cancel button, and two of them side by side read as the same thing.
+                <Confirm
+                  trigger={<button type="button" className="btn-icon h-7 w-7 hover:text-rose-600" aria-label={`Remove the invite for ${i.email}`} disabled={busy}><X size={14} /></button>}
+                  title={`Remove the invite for ${i.email}?`}
+                  body="The link in their email stops working."
+                  action="Remove invite"
+                  danger
+                  onConfirm={() => void run(() => ws<Members>(`/invites/${i.id}`, { method: "DELETE" }))}
+                />
+              )}
             </li>
           ))}
           {!data && <li className="px-4 py-3 sm:px-5"><span className="skeleton block h-4 w-40 rounded" /></li>}

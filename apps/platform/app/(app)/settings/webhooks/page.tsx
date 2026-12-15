@@ -8,6 +8,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, Copy, Eye, Loader2, Plus, Send, Trash2, Webhook } from "lucide-react";
 import { useState } from "react";
 import { WEBHOOKS_MAX, type WebhookEndpoint } from "@outreach/core/notifications";
+import { Confirm } from "@/components/confirm";
 import { SettingsCard, SettingsTitle } from "@/components/settings/settings-ui";
 import { Badge, Field, Sheet, Toggle } from "@/components/ui";
 import { ApiError, ws } from "@/lib/api";
@@ -34,6 +35,7 @@ export default function WebhookSettings() {
   const [error, setError] = useState<string | null>(null);
   const [tested, setTested] = useState<Record<string, string>>({});
   const [secret, setSecret] = useState<string | null>(null);
+  const [secretFailed, setSecretFailed] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const agents = app.flows;
   const nameOf = (id: string) => agents.find((a) => a.id === id)?.name ?? "A removed agent";
@@ -121,9 +123,14 @@ export default function WebhookSettings() {
                     <button type="button" className="btn-secondary" disabled={busy === h.id} onClick={() => void test(h)}>
                       {busy === h.id ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} Send a test
                     </button>
-                    <button type="button" className="btn-ghost h-9 w-9 p-0" aria-label={`Remove ${h.url}`} onClick={() => window.confirm("Remove this webhook? It stops getting calls at once.") && void run(h.id, () => ws(`/webhooks/${h.id}`, { method: "DELETE" }))}>
-                      <Trash2 size={14} />
-                    </button>
+                    <Confirm
+                      trigger={<button type="button" className="btn-ghost h-9 w-9 p-0" aria-label={`Remove ${h.url}`} disabled={busy === h.id}><Trash2 size={14} /></button>}
+                      title="Remove this address?"
+                      body="It stops receiving calls straight away."
+                      action="Remove"
+                      danger
+                      onConfirm={() => void run(h.id, () => ws(`/webhooks/${h.id}`, { method: "DELETE" }))}
+                    />
                   </div>
                 </div>
               </li>
@@ -140,10 +147,18 @@ export default function WebhookSettings() {
               {copied === "secret" ? <Check size={14} /> : <Copy size={14} />} {copied === "secret" ? "Copied" : "Copy"}
             </button>
           ) : (
-            <button type="button" className="btn-secondary" onClick={() => void ws<{ secret: string }>("/webhooks/secret").then((r) => setSecret(r.secret))}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                setSecretFailed(false);
+                void ws<{ secret: string }>("/webhooks/secret").then((r) => setSecret(r.secret)).catch(() => setSecretFailed(true));
+              }}
+            >
               <Eye size={14} /> Show
             </button>
           )}
+          {secretFailed && !secret && <p className="w-full text-sm text-rose-700 dark:text-rose-400" role="alert">Couldn&apos;t load the secret. Try again.</p>}
         </div>
         <details className="group border-t border-line">
           <summary className="flex cursor-pointer list-none items-center gap-1.5 px-4 py-3 text-sm font-medium sm:px-5">

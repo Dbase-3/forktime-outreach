@@ -29,9 +29,9 @@ export function Confirm({
   const [open, setOpen] = useState(false);
   if (skip && !blocked) return <span onClickCapture={(e) => { if ((e.target as HTMLElement).closest("button:not([disabled])")) onConfirm(); }}>{trigger}</span>;
   return (
-    <Popover open={open} onOpenChange={setOpen} className="w-72" align="end" trigger={trigger}>
+    <Popover open={open} onOpenChange={setOpen} className="w-80 max-w-[calc(100vw-2rem)]" align="end" trigger={trigger}>
       <div className="text-sm font-medium">{blocked ? "Not possible right now" : title}</div>
-      <div className="mt-1 text-xs leading-relaxed text-fg-3">{blocked ?? body}</div>
+      <div className="mt-1 text-sm leading-relaxed text-fg-2">{blocked ?? body}</div>
       <div className="mt-3 flex justify-end gap-2">
         <button type="button" className="btn-ghost h-8 px-3 text-sm" onClick={() => setOpen(false)}>{blocked ? "OK" : "Cancel"}</button>
         {!blocked && (

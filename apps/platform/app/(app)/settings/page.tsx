@@ -3,12 +3,15 @@
 import { Check, Copy, Phone, Plus } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { currencyOf } from "@outreach/core/billing";
+import { currencyOf, onFreePlan } from "@outreach/core/billing";
 import { countryOfZone } from "@outreach/core/phone";
 import { allTimezones, offsetLabel, zoneName } from "@outreach/core/timezones";
 import type { WorkspaceSettings } from "@outreach/core/types";
+import { useBilling } from "@/components/billing";
 import { ManagersOnly, SettingRow, SettingsCard, SettingsTitle } from "@/components/settings/settings-ui";
 import { Badge } from "@/components/ui";
+import { helpMailto } from "@/lib/help";
+import { countryName, currencyName } from "@/lib/settings-words";
 import { update, useApp, useCanManage } from "@/lib/store";
 
 const ROLE_LABEL: Record<string, string> = { owner: "Owner", admin: "Admin", member: "Member" };
@@ -26,7 +29,7 @@ export default function GeneralSettings() {
 
   return (
     <div className="space-y-5">
-      <SettingsTitle />
+      <SettingsTitle note={locked ? undefined : "Changes save as you type."} />
       {locked && <ManagersOnly />}
 
       <SettingsCard title="Business" description="How your agents introduce the business, and the clock everything runs on.">
@@ -34,7 +37,7 @@ export default function GeneralSettings() {
           <SettingRow
             label="Business name"
             htmlFor="business-name"
-            description={<>Agents say it on calls as <code className="rounded bg-muted px-1 font-mono text-xs">{"{business}"}</code>, unless an agent speaks for another business.</>}
+            description="Agents say this name on calls, unless an agent speaks for another business."
           >
             <input id="business-name" className="field" value={settings.businessName} onChange={(e) => set({ businessName: e.target.value })} />
           </SettingRow>
@@ -44,10 +47,8 @@ export default function GeneralSettings() {
             </select>
           </SettingRow>
           <SettingRow label="Country and currency" description="From the time zone: phone numbers written without a country code are read as this country's, and the plan is charged in this currency.">
-            <div className="flex items-center gap-2 text-sm">
-              <span className="rounded-md border border-line bg-subtle px-2 py-1 font-mono text-xs">{country}</span>
-              <span className="text-fg-2">{currencyOf(country).toUpperCase()}</span>
-            </div>
+            {/* Names, not codes ("AU", "AUD" meant nothing to someone who has never seen them). */}
+            <div className="text-sm text-fg-2">{countryName(country)} · {currencyName(currencyOf(country))}</div>
           </SettingRow>
         </fieldset>
       </SettingsCard>
@@ -58,7 +59,7 @@ export default function GeneralSettings() {
         <SettingRow label="Your role" description={<>What you can change here. <Link href="/settings/team" className="text-fg underline decoration-line-strong underline-offset-2 hover:decoration-fg">See the roles</Link></>}>
           <Badge tone={app.workspace.role === "member" ? "gray" : "brand"}>{ROLE_LABEL[app.workspace.role] ?? app.workspace.role}</Badge>
         </SettingRow>
-        <SettingRow label="Workspace ID" description="Our team may ask for it when you need help.">
+        <SettingRow label="Workspace ID" description={<>Our team may ask for it when you need help. <a href={helpMailto(app.workspace.id)} className="text-fg underline decoration-line-strong underline-offset-2 hover:decoration-fg">Email us</a></>}>
           <CopyText text={app.workspace.id} />
         </SettingRow>
       </SettingsCard>
@@ -70,6 +71,8 @@ export default function GeneralSettings() {
 function NumbersCard() {
   const app = useApp();
   const numbers = app.numbers.filter((n) => !n.sample);
+  // The free plan has no number (the button below opens the upgrade), so it mustn't say "your plan comes with one".
+  const { data: billing } = useBilling();
   return (
     <SettingsCard
       title="Phone numbers"
@@ -78,7 +81,7 @@ function NumbersCard() {
     >
       {numbers.length === 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5">
-          <p className="text-sm text-fg-3">No phone numbers yet. Your plan comes with one.</p>
+          <p className="text-sm text-fg-3">{!billing ? "No phone numbers yet." : onFreePlan(billing) ? "No phone numbers yet. They come with the Minti plan; the first one is included." : "No phone numbers yet. Your plan comes with one."}</p>
           <Link href="/numbers" className="btn-secondary h-8 px-3 text-sm"><Plus size={14} /> Get a number</Link>
         </div>
       ) : (
@@ -90,7 +93,7 @@ function NumbersCard() {
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line bg-subtle text-fg-3"><Phone size={13} aria-hidden /></span>
                 <span className="min-w-0 flex-1">
                   <span className="block font-mono text-sm">{n.display}</span>
-                  <span className="block text-xs text-fg-3">{n.shared ? "Shared demo line · calls out only" : n.kind === "tollfree" ? "Toll-free" : n.kind === "mobile" ? "Mobile" : "Local"}</span>
+                  <span className="block text-xs text-fg-3">{n.shared ? "Shared Minti line · it can ring people, but calls to it aren't answered" : n.kind === "tollfree" ? "Toll-free" : n.kind === "mobile" ? "Mobile" : "Local"}</span>
                 </span>
                 {owner ? (
                   <Link href={`/agents/${owner.id}`} className="truncate text-sm text-fg-2 hover:text-fg">{owner.name}</Link>

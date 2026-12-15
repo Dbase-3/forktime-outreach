@@ -173,7 +173,7 @@ export const onFreePlan = (b: Pick<BillingInfo, "required" | "active"> & { stage
 export function goLiveBlock(b: Pick<BillingInfo, "required" | "active" | "status"> & { stage?: BillingStage }): string | null {
   const s = stageOf(b);
   if (s === "unlimited" || s === "active") return null;
-  if (b.status === "unpaid" || b.status === "past_due") return "Your last payment didn't go through. Update your card in Settings → Billing to go live again.";
+  if (b.status === "unpaid" || b.status === "past_due") return "Your last payment didn't go through. Update your card in Settings → Plan and usage to go live again.";
   return s === "ended" ? "Your plan has ended. Renew it to go live again." : "Going live needs the Minti plan: it comes with your phone number and call minutes.";
 }
 
@@ -242,8 +242,8 @@ const day = (iso: string) => new Intl.DateTimeFormat("en-AU", { day: "numeric", 
 export function subscribeBlock(b: BillingInfo): string | null {
   if (!b.required || b.active) return null;
   return b.status === "past_due" || b.status === "unpaid"
-    ? "Your last payment didn't go through. Update your card in Settings → Billing to keep using Minti."
-    : "You need a Minti subscription for this. Subscribe in Settings → Billing.";
+    ? "Your last payment didn't go through. Update your card in Settings → Plan and usage to keep using Minti."
+    : "You need a Minti subscription for this. Subscribe in Settings → Plan and usage.";
 }
 
 /** Why a phone call can't be made right now (not subscribed, or this month's minutes and bought ones are used up), or null. */

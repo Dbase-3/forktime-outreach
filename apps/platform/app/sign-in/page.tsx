@@ -59,7 +59,6 @@ export default function SignInPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [wait, setWait] = useState(0);
-  const [soon, setSoon] = useState<string | null>(null); // a sign-in option that isn't built yet
   const [last, setLast] = useState<Last | null>(null);
   const [returning, setReturning] = useState(false); // "Welcome back": one button for how they signed in last
   useEffect(() => {
@@ -101,6 +100,7 @@ export default function SignInPage() {
       router.replace(safeNext(new URLSearchParams(window.location.search).get("next"), window.location.origin));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't sign in.");
+      setCode(""); // the boxes were left full: nothing could be typed until they were cleared by hand
       setBusy(false);
     }
   };
@@ -128,7 +128,7 @@ export default function SignInPage() {
         </button>
         {errorLine}
         <button type="button" className="mt-6 w-full text-center text-sm text-fg-3 hover:text-fg" onClick={() => setReturning(false)}>
-          Sign in with a different method
+          Use a different email
         </button>
       </AuthCard>
     );
@@ -137,32 +137,15 @@ export default function SignInPage() {
   if (step === "email") {
     return (
       <AuthCard
-        title="Sign in"
+        title="Sign in to Minti"
+        subtitle="New here? Enter your email and your account is made as you sign in."
         footer={
           // Plain text until Minti's own terms and privacy pages exist (minti.ai has none yet).
           <>By continuing you agree to our terms of service and privacy policy.</>
         }
       >
-        <div className="space-y-2.5">
-          {PROVIDERS.map((p) => (
-            <button key={p.id} type="button" className="btn-secondary relative h-11 w-full text-sm" onClick={() => setSoon(p.name)}>
-              <span className="absolute left-4 flex items-center">{p.icon}</span>
-              Continue with {p.name}
-            </button>
-          ))}
-          {soon && (
-            <p className="pt-1 text-center text-sm text-fg-3" role="status">
-              {soon} sign-in is coming soon. Use your email for now.
-            </p>
-          )}
-        </div>
-
-        <div className="my-6 flex items-center gap-3" aria-hidden>
-          <span className="h-px flex-1 bg-gradient-to-r from-transparent to-line-strong" />
-          <span className="text-xs font-medium text-fg-3">OR</span>
-          <span className="h-px flex-1 bg-gradient-to-l from-transparent to-line-strong" />
-        </div>
-
+        {/* Email first: it's the one way in that works (review 2026-12-16: three "coming soon" buttons sat above it,
+            and most people press Google first). */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -170,8 +153,8 @@ export default function SignInPage() {
           }}
         >
           <label className="block">
-            <span className="sr-only">Work email</span>
-            <input className="field h-11" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" required />
+            <span className="label">Email</span>
+            <input className="field h-11" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@yourbusiness.com" required autoFocus />
           </label>
           <div className="relative mt-2.5">
             <button type="submit" className="btn-primary h-11 w-full" disabled={busy || !email.includes("@")}>
@@ -179,8 +162,23 @@ export default function SignInPage() {
             </button>
             {last && <span className="absolute -top-2.5 right-3 rounded-full border border-accent/30 bg-surface px-2 py-0.5 text-2xs font-medium text-accent">Last used</span>}
           </div>
+          <p className="mt-2.5 text-center text-sm text-fg-3">We&apos;ll email you a 6-digit code. No password to remember.</p>
           {errorLine}
         </form>
+
+        <div className="my-6 flex items-center gap-3" aria-hidden>
+          <span className="h-px flex-1 bg-gradient-to-r from-transparent to-line-strong" />
+          <span className="text-xs font-medium text-fg-3">COMING SOON</span>
+          <span className="h-px flex-1 bg-gradient-to-l from-transparent to-line-strong" />
+        </div>
+        <ul className="flex items-center justify-center gap-2" aria-label="Sign-in options coming soon">
+          {PROVIDERS.map((p) => (
+            <li key={p.id} className="flex h-9 items-center gap-2 rounded-lg border border-line px-3 text-sm text-fg-3">
+              <span className="flex items-center opacity-70" aria-hidden>{p.icon}</span>
+              {p.name}
+            </li>
+          ))}
+        </ul>
       </AuthCard>
     );
   }

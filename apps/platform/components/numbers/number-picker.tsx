@@ -9,7 +9,7 @@
 import clsx from "clsx";
 import { AlertTriangle, Check, Loader2, Phone, Search } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { KIND_LABEL, allCountries, nextNumberIs, numberOwner, type NumberKind, type Offer } from "@outreach/core/numbers";
 import { PLAN, money } from "@outreach/core/billing";
@@ -34,6 +34,16 @@ export function describeNumber(n: PhoneNumber): string {
   if (n.shared) return "Minti line · makes calls, doesn't take them";
   if (n.sample) return "Sample number · can't call";
   return `${KIND_LABEL[n.kind]} · ${countryName(n.country)}${n.real ? " · makes and answers calls" : ""}`;
+}
+
+/**
+ * The two kinds of number that aren't your own, each with a short name and one sentence saying what it can do
+ * (review 2026-12-16: "Minti line" and "Sample number" were never explained). Null for an ordinary number.
+ */
+export function numberNote(n: PhoneNumber): { label: string; text: string } | null {
+  if (n.shared) return { label: "Minti line", text: "A shared number for trying calls out. It can ring people, but calls to it aren't answered." };
+  if (n.sample) return { label: "Sample number", text: "A placeholder from before real numbers. It can't make or take calls." };
+  return null;
 }
 
 /** Your own numbers first, then the Minti line, samples last. */
@@ -65,6 +75,8 @@ export function NumberPicker({
   const free = real.filter((n) => !numberOwner(flows, n.id, exceptFlowId));
   const taken = real.filter((n) => numberOwner(flows, n.id, exceptFlowId));
   const current = numbers.find((n) => n.id === value);
+  // "Numbers" was plain text: the page it names is one click away.
+  const numbersLink = <Link href="/numbers" className="font-medium text-accent hover:underline">Numbers</Link>;
 
   return (
     <div className="space-y-2">
@@ -78,7 +90,7 @@ export function NumberPicker({
       >
         <option value="">Decide later</option>
         {free.length > 0 && (
-          <optgroup label="Free">
+          <optgroup label="Not in use">
             {free.map((n) => <option key={n.id} value={n.id}>{n.display} · {describeNumber(n)}</option>)}
           </optgroup>
         )}
@@ -99,7 +111,7 @@ export function NumberPicker({
           <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-700 dark:text-amber-400" />
           <div className="min-w-0 flex-1 text-sm">
             <p className="font-medium">This number belongs to {blockedBy.name}</p>
-            <p className="mt-0.5 text-fg-2">One agent at a time uses a number. To use it here, first set {blockedBy.name}&apos;s number to Decide later in its Config.</p>
+            <p className="mt-0.5 text-fg-2">One agent at a time uses a number. To use it here, first set {blockedBy.name}&apos;s number to Decide later on its Setup tab.</p>
             <Link href={`/agents/${blockedBy.id}`} className="btn-secondary mt-2.5 h-8">Open {blockedBy.name}</Link>
           </div>
         </div>
@@ -108,10 +120,10 @@ export function NumberPicker({
           {current?.real
             ? "It calls from this number, and answers calls to it."
             : current?.shared
-              ? "It calls from the Minti line. Calls to the Minti line aren't answered: get your own number on Numbers for that."
+              ? <>It calls from the Minti line. Calls to the Minti line aren&apos;t answered: get your own number on {numbersLink} for that.</>
               : current?.sample
                 ? `A sample number can't call. Pick your own number${hasLine ? " or the Minti line" : ""}.`
-                : `It needs a number before it goes live. Get your own on Numbers${hasLine ? ", or use the Minti line to make calls" : ""}.`}
+                : <>It needs a number before it goes live. Get your own on {numbersLink}{hasLine ? ", or use the Minti line to make calls" : ""}.</>}
         </p>
       )}
     </div>
@@ -129,6 +141,7 @@ export function GetNumber({ onAdded, forAgent }: { onAdded: (n: PhoneNumber) => 
   const queries = useQueryClient();
   const { data: billing } = useBilling();
   const countries = useMemo(() => allCountries(), []);
+  const countryHint = useId();
   const [country, setCountry] = useState<string>(countryOfZone(app.settings.timezone));
   const [kind, setKind] = useState<NumberKind>("local");
   const [area, setArea] = useState("");
@@ -139,6 +152,13 @@ export function GetNumber({ onAdded, forAgent }: { onAdded: (n: PhoneNumber) => 
   const [confirm, setConfirm] = useState<Offer | null>(null);
   const [buying, setBuying] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // The list answers one question (country, type, area code). When any of them changes it's put away, with any
+  // open "Get it": numbers from the last search stayed on screen with live buttons under the new choice.
+  const putAway = () => {
+    setAsked(null);
+    setConfirm(null);
+    setProblem(null);
+  };
   const extraPrice = billing ? `${money(PLAN.extraNumberMonthly, billing.currency)} a month` : "an extra charge";
   // Included or extra from the numbers you have NOW, not from when the list was loaded (a list saved from
   // before the first purchase still said "included", owner 2026-12-02). The server checks it again on buying.
@@ -175,21 +195,51 @@ export function GetNumber({ onAdded, forAgent }: { onAdded: (n: PhoneNumber) => 
           setAsked({ country, kind, area: kind === "local" ? area : "" });
         }}
       >
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-x-3 sm:grid-cols-2">
           <label className="block">
             <span className="label">Country</span>
-            <select className="field" value={country} onChange={(e) => setCountry(e.target.value)}>
+            <select
+              className="field"
+              value={country}
+              aria-describedby={countryHint}
+              onChange={(e) => {
+                setCountry(e.target.value);
+                putAway();
+              }}
+            >
               {countries.map((x) => <option key={x.code} value={x.code}>{x.label}</option>)}
             </select>
           </label>
-          <label className={clsx("block", kind !== "local" && "opacity-50")}>
+          {/* Said before the search, not after it: which countries ask for documents used to show only once you'd searched one. On phones it sits right under Country; from sm up, under the row. */}
+          <p id={countryHint} className="hint order-2 sm:order-3 sm:col-span-2">United States and Canada numbers are ready straight away. Many other countries ask for proof of address first; we set those up with you.</p>
+          <label className={clsx("order-3 mt-3 block sm:order-2 sm:mt-0", kind !== "local" && "opacity-50")}>
             <span className="label">Area code (if you want one)</span>
-            <input className="field font-mono" inputMode="numeric" value={area} disabled={kind !== "local"} onChange={(e) => setArea(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="e.g. 2, 415" />
+            <input
+              className="field font-mono"
+              inputMode="numeric"
+              value={area}
+              disabled={kind !== "local"}
+              onChange={(e) => {
+                const next = e.target.value.replace(/\D/g, "").slice(0, 6);
+                if (next === area) return;
+                setArea(next);
+                putAway();
+              }}
+              placeholder="e.g. 2, 415"
+            />
           </label>
         </div>
-        <div>
+        <div role="group" aria-label="Number type">
           <span className="label">Type</span>
-          <Segmented<NumberKind> value={kind} onChange={setKind} options={(["local", "mobile", "tollfree"] as NumberKind[]).map((k) => ({ value: k, label: KIND_LABEL[k] }))} />
+          <Segmented<NumberKind>
+            value={kind}
+            onChange={(k) => {
+              if (k === kind) return;
+              setKind(k);
+              putAway();
+            }}
+            options={(["local", "mobile", "tollfree"] as NumberKind[]).map((k) => ({ value: k, label: KIND_LABEL[k] }))}
+          />
           <p className="mt-1.5 text-xs text-fg-3">{kind === "local" ? "Looks local to the people you call. Best for most businesses." : kind === "mobile" ? "A mobile number, where the country sells them." : "Free for callers to ring. Good for answering lines."}</p>
         </div>
         <button type="submit" className="btn-secondary" disabled={offersQuery.isFetching}>

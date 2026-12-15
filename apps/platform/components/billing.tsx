@@ -15,6 +15,7 @@ import { Check, Loader2, Sparkles } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FREE_PLAN, PLAN, callBlock, minutesLeft, minutesOf, minutesState, money, onFreePlan, stageOf, type BillingInfo, type MinutesState } from "@outreach/core/billing";
+import { REHEARSAL_AI_USES } from "@outreach/core/agent-build";
 import { closeUpgrade, openUpgrade, useUpgradeAsk } from "@/lib/upgrade";
 import { ApiError, ws } from "@/lib/api";
 import { askToPickNumber, resumeGoLiveFrom } from "@/lib/pick-number";
@@ -181,7 +182,7 @@ function CallsHeldBanner({ info }: { info: BillingInfo }) {
   return (
     <div role="status" className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-900 dark:text-amber-300">
       <span className="flex-1">{why}</span>
-      <Link href="/settings/billing" className="font-medium underline underline-offset-2">Billing</Link>
+      <Link href="/settings/billing" className="font-medium underline underline-offset-2">Plan and usage</Link>
     </div>
   );
 }
@@ -340,7 +341,7 @@ export function UpgradeSheet({ info }: { info: BillingInfo }) {
         Everything you&apos;ve built stays as it is.{" "}
         {ask?.next?.includes("golive") ? "After paying you'll pick your phone number and the agent goes live." : stage === "free" ? "After paying you'll pick the phone number that comes with it." : ""}
       </p>
-      <p className="mt-2 text-xs text-fg-3">Payments are handled by Stripe. Cancel any time from Settings → Billing.</p>
+      <p className="mt-2 text-xs text-fg-3">Payments are handled by Stripe. Cancel any time from Settings → Plan and usage.</p>
     </Sheet>
   );
 }
@@ -354,7 +355,7 @@ export function FreePlanCard() {
       <div className="min-w-0">
         <div className="metric-label">Free plan</div>
         <h2 className="mt-1.5 text-base font-semibold">Build your agent and try it here</h2>
-        <p className="mt-1 text-sm text-fg-2">Write it with AI, give it your knowledge and talk to it in the browser. When it&apos;s ready, press Go live: the plan comes with its phone number and {PLAN.minutes} call minutes a month.</p>
+        <p className="mt-1 text-sm text-fg-2">Write it with AI, give it your knowledge and talk to it in the browser, all free. When it&apos;s ready, press Go live: the Minti plan is {money(PLAN.monthly, data.currency)} a month and comes with its phone number and {PLAN.minutes} call minutes.</p>
         <button type="button" className="btn-secondary mt-4" onClick={() => openUpgrade({})}>
           <Sparkles size={14} /> See the plan
         </button>
@@ -389,6 +390,8 @@ export function FreePlanUsage({ info }: { info: BillingInfo }) {
           </div>
         </li>
       ))}
+      {/* The one meter whose name doesn't explain itself (review 2026-12-16: read as "agents built"). */}
+      <li className="text-xs leading-relaxed text-fg-3">An AI build is each time Minti writes or changes an agent for you. A rehearsal uses {REHEARSAL_AI_USES}.</li>
     </ul>
   );
 }
@@ -403,7 +406,7 @@ function statusOf(info: BillingInfo): { label: string; tone: Tone } {
   return { label: "Ended", tone: "amber" };
 }
 
-/** Settings → Billing. */
+/** Settings → Plan and usage. */
 export function BillingPanel() {
   const { data: info, error: loadError } = useBilling();
   const finishing = useCheckoutReturn();
@@ -480,9 +483,9 @@ export function BillingPanel() {
       <section className="rounded-xl border border-line bg-surface p-5">
         <div className="metric-label">Phone numbers</div>
         <div className="mt-1 text-base font-medium">
-          {info.numbers.included} included{info.numbers.extra ? ` · ${info.numbers.extra} extra` : ""}
+          {onFreePlan(info) ? "Come with the Minti plan" : `${info.numbers.included} included${info.numbers.extra ? ` · ${info.numbers.extra} extra` : ""}`}
         </div>
-        <p className="mt-1 text-sm text-fg-3">{info.required ? `Each extra number is ${money(PLAN.extraNumberMonthly, info.currency)} a month.` : "Numbers are at no charge for this workspace."}</p>
+        <p className="mt-1 text-sm text-fg-3">{onFreePlan(info) ? `The first number is included with the plan. Each extra one is ${money(PLAN.extraNumberMonthly, info.currency)} a month.` : info.required ? `Each extra number is ${money(PLAN.extraNumberMonthly, info.currency)} a month.` : "Numbers are at no charge for this workspace."}</p>
       </section>
     </div>
   );

@@ -53,10 +53,10 @@ export default function ContactsPage() {
     <div>
       <PageHeader
         title="Contacts"
-        subtitle="Everyone your agents can call, from your CRM, sheets and imports."
+        subtitle="Everyone your agents can call: imported, synced from your CRM, or added by hand."
         actions={
           <>
-            <button type="button" className="btn-secondary" onClick={() => setImporting(true)}>
+            <button type="button" className="btn-secondary" onClick={() => setImporting(true)} aria-label="Import contacts">
               <FileUp size={15} /> <span className="hidden sm:inline">Import</span>
             </button>
             <button type="button" className="btn-primary" onClick={() => setAdding(true)}>
@@ -75,7 +75,17 @@ export default function ContactsPage() {
 
       {tab === "contacts" &&
         (app.counts.contacts === 0 ? (
-          <EmptyState icon={<Users size={20} />} title="No contacts yet" body="Sync your CRM or import a CSV. Any columns work." action={<button type="button" className="btn-primary" onClick={() => setImporting(true)}>Import a CSV</button>} />
+          <EmptyState
+            icon={<Users size={20} />}
+            title="No contacts yet"
+            body="Import a CSV, sync your CRM, or add people one at a time. The only thing each person needs is a phone number."
+            action={
+              <div className="flex flex-wrap justify-center gap-2">
+                <button type="button" className="btn-primary" onClick={() => setImporting(true)}>Import a CSV</button>
+                <button type="button" className="btn-secondary" onClick={() => setAdding(true)}>Add one by hand</button>
+              </div>
+            }
+          />
         ) : (
           <ContactsTable onOpen={setOpenId} />
         ))}

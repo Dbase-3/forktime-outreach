@@ -4,9 +4,9 @@
 // trend, the recent calls and who's due next. Live calls refresh it.
 
 import clsx from "clsx";
-import { ArrowRight, ArrowUpRight, Bot, CalendarCheck, CalendarClock, Phone, Plus, Users, type LucideIcon } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Bot, CalendarCheck, CalendarClock, Check, Phone, Plus, Users, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { dayLabel, duration, humanize, relativeTime } from "@outreach/core/format";
 import { isWin } from "@outreach/core/stats";
 import { useHome, type HomeData } from "@/lib/home";
@@ -16,7 +16,9 @@ import type { Flow } from "@outreach/core/types";
 import { AreaChart, Legend, Sparkline, type Series } from "@/components/charts";
 import { CallSheet, outcomeTone } from "@/components/call-sheet";
 import { IncludedNumberCard } from "@/components/numbers/included-number";
-import { FreePlanCard, useLiveHeld } from "@/components/billing";
+import { FreePlanCard, useBilling, useLiveHeld } from "@/components/billing";
+import { onFreePlan } from "@outreach/core/billing";
+import { setupSteps } from "@/lib/setup-steps";
 import { Avatar, Badge, EmptyState, Segmented } from "@/components/ui";
 
 const SERIES: Series[] = [
@@ -30,16 +32,113 @@ export default function HomePage() {
   const now = useMemo(() => new Date(), []);
   const home = useHome();
   const data = home.data;
+  const setup = useSetup(app, data);
+  // Until the first real call there is nothing to chart: the setup steps take that room instead of empty graphs
+  // and a row of shortcuts that say the same thing.
+  const quiet = setup.showing && setup.realCalls === 0;
   return (
     <div className="space-y-10">
       <IncludedNumberCard />
+      {setup.showing && <SetupCard setup={setup} />}
       <FreePlanCard />
       <StatusStrip app={app} data={data} />
-      <QuickActions />
-      <Agents app={app} data={data} now={now} onOpen={setOpen} />
-      {home.isError ? <p className="text-sm text-fg-2">Couldn&apos;t load the figures. <button type="button" className="text-accent hover:underline" onClick={() => void home.refetch()}>Try again</button></p> : <Insights data={data} now={now} onOpen={setOpen} />}
+      {!setup.showing && <QuickActions />}
+      {/* With no agent yet the setup card already says "create one": no second empty box saying it again. */}
+      {!(setup.showing && app.flows.length === 0) && <Agents app={app} data={data} now={now} onOpen={setOpen} />}
+      {home.isError ? <p className="text-sm text-fg-2">Couldn&apos;t load the figures. <button type="button" className="text-accent hover:underline" onClick={() => void home.refetch()}>Try again</button></p> : quiet ? null : <Insights data={data} now={now} onOpen={setOpen} />}
       <CallSheet callId={open} onClose={() => setOpen(null)} />
     </div>
+  );
+}
+
+// ---- Get set up: the order of things, until the workspace is really running (lib/setup-steps.ts) ----
+
+const SETUP_HIDDEN = "minti.setup.hidden";
+
+function useSetup(app: Loaded, data?: HomeData) {
+  const { data: billing } = useBilling();
+  // "Hide" is remembered per workspace in this browser; the steps themselves are read from the workspace.
+  const [hidden, setHidden] = useState(true); // true until read, so it never flashes for someone who hid it
+  useEffect(() => {
+    try {
+      setHidden(window.localStorage.getItem(`${SETUP_HIDDEN}.${app.workspace.id}`) === "1");
+    } catch {
+      setHidden(false);
+    }
+  }, [app.workspace.id]);
+  const hide = () => {
+    setHidden(true);
+    try {
+      window.localStorage.setItem(`${SETUP_HIDDEN}.${app.workspace.id}`, "1");
+    } catch {
+      // Private window: it's back on the next visit.
+    }
+  };
+  const realCalls = (data?.windows["14"].calls ?? 0) + (data?.recent.length ?? 0);
+  const result = setupSteps({
+    agents: app.flows.map((f) => ({ id: f.id, status: f.status === "live" ? "live" : "draft", direction: f.direction })),
+    anyCall: app.counts.calls > 0,
+    realCalls,
+    contacts: app.counts.contacts,
+    campaigns: app.campaigns.map((c) => ({ status: c.status })),
+    free: billing ? onFreePlan(billing) : false,
+  });
+  // Shown once the figures are in (so "done" is never wrong for a moment), until every step is done or it's hidden.
+  return { ...result, realCalls, showing: Boolean(data) && !hidden && !result.allDone, hide };
+}
+
+function SetupCard({ setup }: { setup: ReturnType<typeof useSetup> }) {
+  const { steps, next } = setup;
+  const doneCount = steps.filter((s) => s.done).length;
+  return (
+    <section className="card overflow-hidden" aria-label="Get set up">
+      <div className="flex items-start gap-3 px-4 pt-4 sm:px-5 sm:pt-5">
+        <div className="min-w-0 flex-1">
+          <div className="metric-label">Get set up</div>
+          <h2 className="mt-1.5 text-base font-semibold tracking-[-0.01em]">{doneCount === 0 ? "Your first agent is a few minutes away" : `${doneCount} of ${steps.length} done`}</h2>
+        </div>
+        <button type="button" className="btn-icon -mr-1.5 -mt-1.5 shrink-0" onClick={setup.hide} aria-label="Hide these steps">
+          <X size={15} />
+        </button>
+      </div>
+      <div className="mx-4 mt-3 h-1.5 overflow-hidden rounded-full bg-muted sm:mx-5" role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={doneCount}>
+        <div className="h-full rounded-full bg-accent transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${(doneCount / steps.length) * 100}%` }} />
+      </div>
+      <ol className="mt-3 divide-y divide-line border-t border-line">
+        {steps.map((step, i) => {
+          const isNext = step.id === next?.id;
+          return (
+            <li key={step.id} className={clsx("flex items-start gap-3 px-4 py-3 sm:px-5", isNext && "bg-subtle/60")}>
+              <span
+                className={clsx(
+                  "mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-xs",
+                  step.done ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : isNext ? "bg-accent text-background" : "border border-line-strong bg-surface text-fg-3",
+                )}
+              >
+                {step.done ? <Check size={13} strokeWidth={3} aria-label="Done" /> : i + 1}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className={clsx("text-sm font-medium", step.done ? "text-fg-3" : "text-fg")}>{step.title}</div>
+                {/* Only the next step explains itself: one thing to read, one button to press. */}
+                {isNext && <p className="mt-0.5 text-sm leading-relaxed text-fg-3">{step.detail}</p>}
+              </div>
+              {isNext && (
+                <Link href={step.href} className="btn-primary shrink-0 max-sm:hidden">
+                  {step.action}
+                </Link>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {next && (
+        <div className="border-t border-line p-3 sm:hidden">
+          <Link href={next.href} className="btn-primary h-10 w-full">
+            {next.action}
+          </Link>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -48,15 +147,25 @@ export default function HomePage() {
 function StatusStrip({ app, data }: { app: Loaded; data?: HomeData }) {
   const live = data?.liveNow ?? 0;
   const held = useLiveHeld();
+  const liveAgents = app.flows.filter((f) => f.status === "live").length;
   const items: { label: string; value: ReactNode }[] = [
-    { label: "Agents live", value: held ? <span className="text-fg-3">0 · paused, plan ended</span> : app.flows.filter((f) => f.status === "live").length },
+    { label: "Agents live", value: held ? <span className="text-fg-3">0 · paused, plan ended</span> : liveAgents },
     { label: "On a call now", value: data ? <span className={clsx(live > 0 && "text-emerald-700 dark:text-emerald-400")}>{live}</span> : "…" },
     { label: "Calls today", value: data ? data.today : "…" },
     {
+      // What's true for this workspace, not a fixed "all systems normal" (review 2026-12-16).
       label: "Status",
-      value: (
+      value: held ? (
+        <span className="flex items-center gap-1.5 font-mono text-2xs font-medium uppercase tracking-[0.08em] text-amber-700 dark:text-amber-400">
+          <span className="h-1.5 w-1.5 rounded-[1px] bg-amber-500" /> Paused · plan ended
+        </span>
+      ) : liveAgents > 0 ? (
         <span className="flex items-center gap-1.5 font-mono text-2xs font-medium uppercase tracking-[0.08em] text-emerald-700 dark:text-emerald-400">
-          <span className="h-1.5 w-1.5 rounded-[1px] bg-emerald-500" /> All systems normal
+          <span className="h-1.5 w-1.5 rounded-[1px] bg-emerald-500" /> Taking calls
+        </span>
+      ) : (
+        <span className="flex items-center gap-1.5 font-mono text-2xs font-medium uppercase tracking-[0.08em] text-fg-3">
+          <span className="h-1.5 w-1.5 rounded-[1px] bg-fg-4" /> No agent live yet
         </span>
       ),
     },
@@ -220,7 +329,7 @@ function Insights({ data, now, onOpen }: { data?: HomeData; now: Date; onOpen: (
       </div>
       <div className="grid grid-cols-3 gap-2 sm:gap-3">
         <Figure label="Average call" value={!w ? "…" : w.answered ? duration(Math.round(w.talkSec / w.answered)) : "—"} />
-        <Figure label="Minutes used" value={w ? Math.round(w.talkSec / 60) : "…"} sub="of 500 this month" />
+        <Figure label="Minutes on calls" value={w ? Math.round(w.talkSec / 60) : "…"} sub={`in the last ${range} days`} />
         <Figure label="Answered" value={!w ? "…" : w.calls ? `${Math.round((w.answered / w.calls) * 100)}%` : "—"} sub={w ? `${w.calls - w.answered} not picked up` : undefined} />
       </div>
       <div className="grid gap-3 lg:grid-cols-3">

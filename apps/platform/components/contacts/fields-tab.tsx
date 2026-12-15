@@ -53,8 +53,9 @@ export function FieldsTab() {
 
   return (
     <div className="space-y-4">
+      <p className="max-w-2xl text-sm text-fg-2">Fields are the details you keep about each person, like their city or last visit. Agents can say them on calls and campaigns can filter on them.</p>
       <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-        <input className="field sm:w-72" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="New field, e.g. Next service date" />
+        <input className="field sm:w-72" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="New field, e.g. Next service date" aria-label="New field name" />
         <select className="field sm:w-36" value={type} onChange={(e) => setType(e.target.value as FieldType)} aria-label="Type">
           {TYPES.map((t) => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}
         </select>

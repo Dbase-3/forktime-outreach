@@ -126,6 +126,28 @@ body {
   }
 }
 
+/* Fingers: small buttons keep their size on screen but take a tap from a wider area (about 44 px), so rows stay
+   compact and nothing is hard to hit (review 2026-12-16). Mouse and trackpad are unchanged. */
+@media (pointer: coarse) {
+  .btn-icon,
+  .btn-primary,
+  .btn-secondary,
+  .btn-ghost {
+    position: relative;
+  }
+  .btn-icon::after,
+  .btn-primary::after,
+  .btn-secondary::after,
+  .btn-ghost::after {
+    content: "";
+    position: absolute;
+    inset: -6px -2px;
+  }
+  .btn-icon::after {
+    inset: -6px;
+  }
+}
+
 /* Loading placeholder: a soft sweep across a muted bar. */
 .skeleton {
   background: linear-gradient(90deg, rgb(var(--muted)) 0%, rgb(var(--subtle)) 50%, rgb(var(--muted)) 100%);

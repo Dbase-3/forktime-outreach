@@ -5,14 +5,16 @@
 // went, how agents do, how conversations went, and when to call.
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Download } from "lucide-react";
+import { BarChart3, Download } from "lucide-react";
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { RANGES, change, type AgentRow, type RangeId, type TimeMetric, type conversation, type directions, type pickupBreakdown, type summarize, type timeline, type topOutcomes, type transfers, type bestTimes } from "@outreach/core/analytics";
 import { currentWorkspace, ws } from "@/lib/api";
+import { WIDEST_RANGE, noRealCalls, unfiltered } from "@/lib/analytics-view";
 import { useApp } from "@/lib/store";
 import { AreaChart, Legend, type Series } from "@/components/charts";
-import { PageHeader, Segmented } from "@/components/ui";
-import { AgentTable, BestTime, Directions, Kpis, Outcomes, Panel, PickupCard, TierCard, TransferCard } from "@/components/analytics/sections";
+import { EmptyState, PageHeader, Segmented } from "@/components/ui";
+import { AgentTable, BestTime, Directions, Kpis, OUTBOUND_ONLY, Outcomes, Panel, PickupCard, TierCard, TransferCard } from "@/components/analytics/sections";
 import { ENGAGEMENT_TIERS, LEAD_TIERS, MOOD_TIERS } from "@outreach/core/analytics";
 
 type Dir = "all" | "outbound" | "inbound";
@@ -50,8 +52,18 @@ export default function AnalyticsPage() {
   const body = { range, agentId: flowId, direction: dir, language, metric };
   const figures = useQuery({ queryKey: ["analytics", app.workspace.id, body], queryFn: () => ws<Figures>("/analytics", { body }), placeholderData: keepPreviousData });
   const [exporting, setExporting] = useState(false);
+  const [exportProblem, setExportProblem] = useState(false);
   const f = figures.data;
-  if (!f) {
+  // A new workspace saw eight tiles of 0 and "try a longer range", and nothing said test calls don't count.
+  // "No real calls yet" has to be true whatever range is picked, so when the view is empty with nothing but the
+  // dates narrowing it, one more look goes as far back as the page can ask (lib/analytics-view.ts). The same
+  // request as the page's own when that range is already picked, so it's then answered from what's loaded.
+  const maybeNone = Boolean(f) && unfiltered(body) && f!.now.summary.calls === 0;
+  const widestBody = { range: WIDEST_RANGE, agentId: "", direction: "all" as Dir, language: "", metric };
+  const widest = useQuery({ queryKey: ["analytics", app.workspace.id, widestBody], queryFn: () => ws<Figures>("/analytics", { body: widestBody }), enabled: maybeNone });
+  const none = maybeNone && noRealCalls(widest.data);
+  // Until that look is back the page keeps its skeleton: zeros first and the explanation a moment later would flash.
+  if (!f || (maybeNone && widest.isLoading)) {
     return (
       <div className="space-y-4">
         <PageHeader title="Analytics" subtitle="How your agents are doing, and when people pick up." />
@@ -79,10 +91,12 @@ export default function AnalyticsPage() {
   const upset = conv.mood.total ? (conv.mood.rows.find((r) => r.id === "upset")?.count ?? 0) / conv.mood.total : null;
   const upsetBefore = convBefore.mood.total ? (convBefore.mood.rows.find((r) => r.id === "upset")?.count ?? 0) / convBefore.mood.total : null;
   const rangeLabel = RANGES.find((r) => r.id === range)?.label ?? "";
-  const dates = `${new Date(bounds.from).toLocaleDateString("en-AU", { day: "numeric", month: "short" })} – ${now.toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" })}`;
+  // In the viewer's own date format (it was fixed to Australia's); only shown, never read back.
+  const dates = `${new Date(bounds.from).toLocaleDateString(undefined, { day: "numeric", month: "short" })} – ${now.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`;
 
   const exportCsv = async () => {
     setExporting(true);
+    setExportProblem(false);
     try {
       const res = await fetch(`/api/v1/w/${currentWorkspace()}/analytics/export`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), credentials: "same-origin" });
       if (!res.ok) throw new Error("Couldn't export.");
@@ -92,6 +106,9 @@ export default function AnalyticsPage() {
       a.download = `calls-${range}-${now.toISOString().slice(0, 10)}.csv`;
       a.click();
       URL.revokeObjectURL(url);
+    } catch {
+      // It used to fail without a word: the button just went back to "Export CSV".
+      setExportProblem(true);
     } finally {
       setExporting(false);
     }
@@ -102,68 +119,84 @@ export default function AnalyticsPage() {
       <PageHeader
         title="Analytics"
         subtitle="How your agents are doing, and when people pick up."
-        actions={<button type="button" className="btn-secondary" onClick={() => void exportCsv()} disabled={now$.calls === 0 || exporting}><Download size={15} /> {exporting ? "Exporting…" : "Export CSV"}</button>}
+        actions={
+          <>
+            {exportProblem && <span className="text-sm text-rose-700 dark:text-rose-400" role="alert">The export didn&apos;t work. Try again.</span>}
+            <button type="button" className="btn-secondary" onClick={() => void exportCsv()} disabled={now$.calls === 0 || exporting}><Download size={15} /> {exporting ? "Exporting…" : "Export CSV"}</button>
+          </>
+        }
       />
 
-      {/* Filters: one row, applied to everything below */}
-      <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center">
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:flex">
-          <select className="field lg:w-44" value={range} onChange={(e) => setRange(e.target.value as RangeId)} aria-label="Date range">
-            {RANGES.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
-          </select>
-          <select className="field lg:w-48" value={flowId} onChange={(e) => setFlowId(e.target.value)} aria-label="Agent">
-            <option value="">All agents</option>
-            {app.flows.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-          </select>
-          <select className="field lg:w-40" value={language} onChange={(e) => setLanguage(e.target.value)} aria-label="Language">
-            <option value="">All languages</option>
-            {languages.map((l) => <option key={l}>{l}</option>)}
-          </select>
-        </div>
-        <Segmented<Dir> value={dir} onChange={setDir} options={[{ value: "all", label: "All calls" }, { value: "outbound", label: "We called" }, { value: "inbound", label: "Called in" }]} />
-        <span className="font-mono text-xs text-fg-3 lg:ml-auto">{figures.isFetching && <span className="mr-2 text-fg-4">Updating…</span>}{dates}</span>
-      </div>
+      {none ? (
+        <EmptyState
+          icon={<BarChart3 size={20} />}
+          title="No real calls yet"
+          body="Analytics count real phone calls: the ones your live agents make and answer. Test calls don't count; you'll find those under Calls."
+          action={<Link href="/calls" className="btn-secondary">Open Calls</Link>}
+        />
+      ) : (
+        <>
+          {/* Filters: one row, applied to everything below */}
+          <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:flex">
+              <select className="field lg:w-44" value={range} onChange={(e) => setRange(e.target.value as RangeId)} aria-label="Date range">
+                {RANGES.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+              </select>
+              <select className="field lg:w-48" value={flowId} onChange={(e) => setFlowId(e.target.value)} aria-label="Agent">
+                <option value="">All agents</option>
+                {app.flows.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+              </select>
+              <select className="field lg:w-40" value={language} onChange={(e) => setLanguage(e.target.value)} aria-label="Language">
+                <option value="">All languages</option>
+                {languages.map((l) => <option key={l}>{l}</option>)}
+              </select>
+            </div>
+            <Segmented<Dir> value={dir} onChange={setDir} options={[{ value: "all", label: "All calls" }, { value: "outbound", label: "We called" }, { value: "inbound", label: "Called in" }]} />
+            <span className="font-mono text-xs text-fg-3 lg:ml-auto">{figures.isFetching && <span className="mr-2 text-fg-4">Updating…</span>}{dates}</span>
+          </div>
 
-      <Kpis
-        compareTo={range === "today" ? "yesterday" : range === "ytd" ? "the same span before" : `the ${rangeLabel.replace("Last ", "previous ")}`}
-        items={[
-          { label: "Calls", value: String(now$.calls), delta: change(now$.calls, was.calls, "count"), kind: "count", good: "up" },
-          { label: "Picked up", value: pct(now$.answerRate), delta: change(now$.answerRate, was.answerRate, "rate"), kind: "rate", good: "up", sub: "of calls we made" },
-          { label: "Did its job", value: pct(now$.winRate), delta: change(now$.winRate, was.winRate, "rate"), kind: "rate", good: "up", sub: "booked, sorted or passed on" },
-          { label: "Average call", value: now$.avgSec === null ? "—" : clock(now$.avgSec), delta: change(now$.avgSec, was.avgSec, "count"), kind: "count", good: "neutral" },
-          { label: "Staff time saved", value: hours(now$.talkSec), delta: change(now$.talkSec, was.talkSec, "count"), kind: "count", good: "up", sub: "time on the phone, handled" },
-          { label: "Qualified leads", value: String(qualified), delta: change(qualified, qualifiedBefore, "count"), kind: "count", good: "up" },
-          { label: "Transferred", value: pct(now$.transferRate), delta: change(now$.transferRate, was.transferRate, "rate"), kind: "rate", good: "neutral", sub: `${now$.transfers} calls` },
-          { label: "Upset callers", value: pct(upset), delta: change(upset, upsetBefore, "rate"), kind: "rate", good: "down" },
-        ]}
-      />
+          <Kpis
+            compareTo={range === "today" ? "yesterday" : range === "ytd" ? "the same span before" : `the ${rangeLabel.replace("Last ", "previous ")}`}
+            items={[
+              { label: "Calls", value: String(now$.calls), delta: change(now$.calls, was.calls, "count"), kind: "count", good: "up" },
+              { label: "Picked up", value: pct(now$.answerRate), delta: change(now$.answerRate, was.answerRate, "rate"), kind: "rate", good: "up", sub: now$.answerRate === null ? OUTBOUND_ONLY : "of calls we made" },
+              { label: "Did its job", value: pct(now$.winRate), delta: change(now$.winRate, was.winRate, "rate"), kind: "rate", good: "up", sub: "booked, sorted or passed on" },
+              { label: "Average call", value: now$.avgSec === null ? "—" : clock(now$.avgSec), delta: change(now$.avgSec, was.avgSec, "count"), kind: "count", good: "neutral" },
+              { label: "Staff time saved", value: hours(now$.talkSec), delta: change(now$.talkSec, was.talkSec, "count"), kind: "count", good: "up", sub: "time on the phone, handled" },
+              { label: "Qualified leads", value: String(qualified), delta: change(qualified, qualifiedBefore, "count"), kind: "count", good: "up" },
+              { label: "Transferred", value: pct(now$.transferRate), delta: change(now$.transferRate, was.transferRate, "rate"), kind: "rate", good: "neutral", sub: `${now$.transfers} calls` },
+              { label: "Upset callers", value: pct(upset), delta: change(upset, upsetBefore, "rate"), kind: "rate", good: "down" },
+            ]}
+          />
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Panel title="Calls over time" className="lg:col-span-2" action={<Legend series={SERIES} totals={{ calls: now$.calls, wins: now$.wins }} />}>
-          {now$.calls === 0 ? <Empty /> : <AreaChart points={points} series={SERIES} height={240} />}
-        </Panel>
-        <PickupCard data={f.pickup} />
-      </div>
+          <div className="grid gap-4 lg:grid-cols-3">
+            <Panel title="Calls over time" className="lg:col-span-2" action={<Legend series={SERIES} totals={{ calls: now$.calls, wins: now$.wins }} />}>
+              {now$.calls === 0 ? <Empty /> : <AreaChart points={points} series={SERIES} height={240} />}
+            </Panel>
+            <PickupCard data={f.pickup} />
+          </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Panel title="By agent" className="lg:col-span-2" flush>
-          <AgentTable rows={agentRows} />
-        </Panel>
-        <Outcomes rows={f.outcomes} />
-      </div>
+          <div className="grid gap-4 lg:grid-cols-3">
+            <Panel title="By agent" className="lg:col-span-2" flush>
+              <AgentTable rows={agentRows} />
+            </Panel>
+            <Outcomes rows={f.outcomes} />
+          </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <TierCard title="Lead quality" tiers={LEAD_TIERS} data={conv.leads} />
-        <TierCard title="Engagement" tiers={ENGAGEMENT_TIERS} data={conv.engagement} />
-        <TierCard title="Caller mood" tiers={MOOD_TIERS} data={conv.mood} />
-      </div>
+          <div className="grid gap-4 md:grid-cols-3">
+            <TierCard title="Lead quality" tiers={LEAD_TIERS} data={conv.leads} />
+            <TierCard title="Engagement" tiers={ENGAGEMENT_TIERS} data={conv.engagement} />
+            <TierCard title="Caller mood" tiers={MOOD_TIERS} data={conv.mood} />
+          </div>
 
-      <BestTime regions={f.bestTimes} metric={metric} onMetric={setMetric} />
+          <BestTime regions={f.bestTimes} metric={metric} onMetric={setMetric} />
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Directions data={f.directions} />
-        <TransferCard data={f.transfers} />
-      </div>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Directions data={f.directions} />
+            <TransferCard data={f.transfers} />
+          </div>
+        </>
+      )}
     </div>
   );
 }

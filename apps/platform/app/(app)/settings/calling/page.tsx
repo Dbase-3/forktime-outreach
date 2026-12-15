@@ -9,7 +9,7 @@ export default function CallingSettings() {
   const locked = !useCanManage();
   return (
     <div className="space-y-5">
-      <SettingsTitle />
+      <SettingsTitle note={locked ? undefined : "Changes save as you type."} />
       {locked && <ManagersOnly />}
       <CallingHoursCard locked={locked} />
       <DoNotCallCard locked={locked} />

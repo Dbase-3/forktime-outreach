@@ -11,6 +11,7 @@ import { KIND_LABEL, attachedTo, deleteBlockedReason, formatBytes } from "@outre
 import { relativeTime } from "@outreach/core/format";
 import { useApp } from "@/lib/store";
 import type { KnowledgeDoc } from "@outreach/core/types";
+import { Confirm } from "../confirm";
 import { Sheet, Toggle, useLastPresent } from "../ui";
 import { refreshUrl, removeDoc, setDoc, toggleAttached } from "./actions";
 import { DocStatus } from "./doc-status";
@@ -27,6 +28,11 @@ export function DocSheet({ docId, onClose }: { docId: string | null; onClose: ()
   const queries = useQueryClient();
   const [text, setText] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // A text document saves by itself a moment after typing stops; this is the sign that it did.
+  const [saving, setSaving] = useState<"idle" | "saving" | "saved">("idle");
+  const openDoc = useRef(docId);
+  openDoc.current = docId;
+  const edits = useRef(0);
   const version = useRef<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => {
@@ -38,6 +44,7 @@ export function DocSheet({ docId, onClose }: { docId: string | null; onClose: ()
   useEffect(() => {
     setText(null);
     setProblem(null);
+    setSaving("idle");
   }, [docId]);
   // While it's being read on the server, check back every few seconds.
   useEffect(() => {
@@ -47,16 +54,27 @@ export function DocSheet({ docId, onClose }: { docId: string | null; onClose: ()
   }, [doc?.status]);
   const editText = (value: string) => {
     setText(value);
+    setSaving("saving");
+    const edit = ++edits.current;
     clearTimeout(timer.current);
     timer.current = setTimeout(async () => {
-      if (!docId || version.current === null) return;
+      if (!docId || version.current === null) return setSaving("idle");
+      // Another document may be open by the time this one's save comes back: its sign isn't shown there.
+      const stillOpen = () => openDoc.current === docId;
       try {
         const saved = await saveKnowledgeText(docId, version.current, value);
         version.current = saved.version;
         queries.setQueryData(["knowledge", docId, saved.updatedAt], saved);
-        setProblem(null);
+        if (stillOpen()) {
+          setProblem(null);
+          // "Saved" only when nothing was typed since: more typing means another save is on its way.
+          if (edits.current === edit) setSaving("saved");
+        }
       } catch (err) {
-        setProblem(err instanceof Error ? err.message : "Couldn't save the text.");
+        if (stillOpen()) {
+          setProblem(err instanceof Error ? err.message : "Couldn't save the text.");
+          setSaving("idle");
+        }
       }
     }, 700);
   };
@@ -71,12 +89,18 @@ export function DocSheet({ docId, onClose }: { docId: string | null; onClose: ()
       footer={
         doc && (
           <div className="flex items-center gap-3">
-            <button
-              type="button"
-              className="btn-ghost text-rose-600 hover:bg-rose-500/10 disabled:opacity-40"
-              disabled={Boolean(blocked)}
-              title={blocked ?? undefined}
-              onClick={async () => {
+            {/* Asks first: one press used to delete it for good. While an agent uses it the button is off and the line beside it says why. */}
+            <Confirm
+              trigger={
+                <button type="button" className="btn-ghost text-rose-700 hover:bg-rose-500/10 disabled:opacity-40 dark:text-rose-400" disabled={Boolean(blocked)}>
+                  <Trash2 size={15} /> Delete
+                </button>
+              }
+              title={`Delete “${doc.name}”?`}
+              body="Agents stop using it straight away. This can't be undone."
+              action="Delete"
+              danger
+              onConfirm={async () => {
                 try {
                   await removeDoc(doc.id);
                   onClose();
@@ -84,9 +108,7 @@ export function DocSheet({ docId, onClose }: { docId: string | null; onClose: ()
                   setProblem(err instanceof Error ? err.message : "Couldn't delete it.");
                 }
               }}
-            >
-              <Trash2 size={15} /> Delete
-            </button>
+            />
             {blocked && <span className="min-w-0 flex-1 text-xs text-fg-3">{blocked}</span>}
           </div>
         )
@@ -143,7 +165,11 @@ export function DocSheet({ docId, onClose }: { docId: string | null; onClose: ()
             {full.isLoading && text === null ? (
               <div className="space-y-2"><span className="skeleton block h-3 w-full rounded" /><span className="skeleton block h-3 w-5/6 rounded" /><span className="skeleton block h-3 w-2/3 rounded" /></div>
             ) : doc.kind === "text" ? (
-              <textarea className="field min-h-64 font-mono text-xs leading-relaxed" value={content} onChange={(e) => editText(e.target.value)} />
+              <>
+                {/* Notes, not code: the normal font, and 16 px on phones so iPhones don't zoom in on it. */}
+                <textarea className="field min-h-64 leading-relaxed" value={content} onChange={(e) => editText(e.target.value)} aria-label="Text" />
+                <p className="mt-1.5 min-h-4 text-xs text-fg-3" role="status">{saving === "saving" ? "Saving…" : saving === "saved" ? "Saved" : ""}</p>
+              </>
             ) : content ? (
               <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-subtle p-3 font-mono text-xs leading-relaxed text-fg-2">{content}</pre>
             ) : (

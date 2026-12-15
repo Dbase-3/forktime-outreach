@@ -96,6 +96,14 @@ export function ContactsTable({ onOpen }: { onOpen: (id: string) => void }) {
     setAllMatching(false);
     setSelected((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set([...s, id])));
   };
+  // Anything narrowing the table: when it leaves nothing, one button puts it all back.
+  const narrowed = Boolean(typed.trim() || search.trim() || list || activeRules.length);
+  const clearAll = () => {
+    setTyped("");
+    setSearch("");
+    setList(null);
+    setFilter({ match: "all", rules: [] });
+  };
   const from = result.total === 0 ? 0 : (Math.min(page, result.pages) - 1) * pageSize + 1;
   const to = Math.min(result.total, from + result.rows.length - 1);
 
@@ -104,7 +112,7 @@ export function ContactsTable({ onOpen }: { onOpen: (id: string) => void }) {
       <div className="mb-3 flex flex-col gap-2 lg:flex-row lg:items-center">
         <div className="relative lg:w-72">
           <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-4" />
-          <input className="field pl-9" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search name, phone or email" />
+          <input className="field pl-9" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search name, phone or email" aria-label="Search contacts" />
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <select className="field h-9 w-auto py-0" value={list ?? ""} onChange={(e) => setList(e.target.value || null)} aria-label="List">
@@ -210,7 +218,14 @@ export function ContactsTable({ onOpen }: { onOpen: (id: string) => void }) {
                     </td>
                     {shown.map((col, i) => (
                       <td key={col.key} className={clsx("max-w-56 truncate whitespace-nowrap border-b border-line px-3 py-2.5", on ? "bg-[color-mix(in_srgb,rgb(var(--accent))_7%,rgb(var(--surface)))]" : "bg-surface group-hover:bg-subtle", i === 0 && "sticky left-10 font-medium")}>
-                        <Cell col={col} value={values[col.key] ?? ""} />
+                        {col.key === "name" ? (
+                          // A real button, so the keyboard can open a contact too (the row only took mouse clicks).
+                          <button type="button" className="max-w-full truncate rounded text-left align-bottom font-medium outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-accent/30" onClick={(e) => { e.stopPropagation(); onOpen(contact.id); }} aria-label={`Open ${contact.name || "this contact"}`}>
+                            <Cell col={col} value={values[col.key] ?? ""} />
+                          </button>
+                        ) : (
+                          <Cell col={col} value={values[col.key] ?? ""} />
+                        )}
                       </td>
                     ))}
                   </tr>
@@ -218,7 +233,10 @@ export function ContactsTable({ onOpen }: { onOpen: (id: string) => void }) {
               })}
               {!contactsQuery.isLoading && result.rows.length === 0 && (
                 <tr>
-                  <td colSpan={shown.length + 1} className="px-4 py-12 text-center text-sm text-fg-3">No contacts match.</td>
+                  <td colSpan={shown.length + 1} className="px-4 py-12 text-center text-sm text-fg-3">
+                    <p>No contacts match.</p>
+                    {narrowed && <button type="button" className="btn-secondary mt-3" onClick={clearAll}>Clear filters</button>}
+                  </td>
                 </tr>
               )}
             </tbody>
@@ -289,7 +307,7 @@ function BulkBar({ count, total, target, lists, onClear, onSelectAll, onDone }: 
       <span className="mx-1 hidden h-4 w-px bg-line sm:block" />
       <Popover trigger={<button type="button" className="btn-secondary h-8" disabled={busy}>Add to list</button>} className="w-64">
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); addToList(listName); }}>
-          <input className="field h-8 py-0" value={listName} onChange={(e) => setListName(e.target.value)} placeholder="New list" />
+          <input className="field h-8 py-0" value={listName} onChange={(e) => setListName(e.target.value)} placeholder="New list" aria-label="New list name" />
           <button type="submit" className="btn-primary h-8">Add</button>
         </form>
         {lists.length > 0 && <div className="mt-2 space-y-0.5">{lists.map((l) => <button key={l} type="button" onClick={() => addToList(l)} className="flex h-8 w-full items-center rounded-md px-2 text-left text-sm hover:bg-muted">{l}</button>)}</div>}

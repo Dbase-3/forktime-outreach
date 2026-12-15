@@ -26,7 +26,7 @@ export const SETTINGS_PAGES: { group: string; pages: SettingsPage[] }[] = [
       { href: "/settings/calling", label: "Calling", icon: PhoneCall, blurb: "When calls go out, and who is never called." },
       { href: "/settings/team", label: "Team", icon: Users, blurb: "Who works in this workspace and what they can change." },
       { href: "/settings/notifications", label: "Notifications", icon: Bell, blurb: "The emails you get after calls, and who gets them." },
-      { href: "/settings/webhooks", label: "Webhooks", icon: Webhook, blurb: "Send every finished call to Zapier, Make, n8n or your own server." },
+      { href: "/settings/webhooks", label: "Webhooks", icon: Webhook, blurb: "Send every finished call to another app, like Zapier or Make. For whoever set that up for you." },
     ],
   },
   {
@@ -49,8 +49,8 @@ export function SettingsNav() {
   const current = settingsPageOf(pathname);
   return (
     <nav aria-label="Settings">
-      {/* Phones and tablets: one scrolling row of tabs. */}
-      <div className="-mx-4 flex gap-1 overflow-x-auto border-b border-line px-4 pb-2 md:hidden">
+      {/* Phones and tablets: a row of tabs that wraps onto a second line (as one scrolling row, "Plan and usage" sat off screen). */}
+      <div className="flex flex-wrap gap-1 border-b border-line pb-2 md:hidden">
         {ALL.map((p) => (
           <Link
             key={p.href}
@@ -89,14 +89,15 @@ export function SettingsNav() {
   );
 }
 
-/** The page's own title and one line, from the menu. */
-export function SettingsTitle({ actions }: { actions?: ReactNode }) {
+/** The page's own title and one line, from the menu. `note` is a quiet second line (e.g. that the page saves by itself). */
+export function SettingsTitle({ actions, note }: { actions?: ReactNode; note?: ReactNode }) {
   const page = settingsPageOf(usePathname());
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
         <h2 className="text-lg font-semibold tracking-[-0.02em]">{page.label}</h2>
         <p className="mt-0.5 text-sm text-fg-3">{page.blurb}</p>
+        {note && <p className="mt-1 text-xs text-fg-3">{note}</p>}
       </div>
       {actions}
     </div>

@@ -12,6 +12,7 @@ import { activeLineAt, hasTimeline, shareableTranscript } from "@outreach/core/c
 import { Check, Copy } from "lucide-react";
 import type { Call, Contact } from "@outreach/core/types";
 import { ws } from "@/lib/api";
+import { otherSideLabel } from "@/lib/calls-view";
 import { useApp } from "@/lib/store";
 import { AudioPlayer, type PlayerHandle } from "./calls/audio-player";
 import { CallFeedbackBar } from "./calls/call-feedback";
@@ -108,6 +109,7 @@ export function CallSheet({ callId, onClose }: { callId: string | null; onClose:
         <CallTranscript
           lines={call.transcript}
           agentName={flow?.agent.name ?? "Agent"}
+          otherName={otherSideLabel(call.direction, contact?.name)}
           activeIndex={recorded ? active : -1}
           following={following}
           onFollowingChange={setFollowing}

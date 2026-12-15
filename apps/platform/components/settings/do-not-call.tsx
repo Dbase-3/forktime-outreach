@@ -7,6 +7,7 @@ import { useMemo, useState } from "react";
 import { countryOfZone } from "@outreach/core/phone";
 import { addNumbers, dncEntries, removeNumber, searchEntries } from "@/lib/do-not-call";
 import { update, useApp } from "@/lib/store";
+import { Confirm } from "../confirm";
 import { Badge, Sheet } from "../ui";
 import { SettingsCard } from "./settings-ui";
 
@@ -86,9 +87,14 @@ export function DoNotCallCard({ locked }: { locked: boolean }) {
                 </span>
               )}
               {!locked && (
-                <button type="button" className="btn-icon h-7 w-7 hover:text-rose-600" aria-label={`Remove ${e.label}`} onClick={() => save(removeNumber(list, e.raw))}>
-                  <X size={14} />
-                </button>
+                <Confirm
+                  trigger={<button type="button" className="btn-icon h-7 w-7 hover:text-rose-600" aria-label={`Remove ${e.label}`}><X size={14} /></button>}
+                  title={`Remove ${e.label}?`}
+                  body="Campaigns will be able to call this number again."
+                  action="Remove"
+                  danger
+                  onConfirm={() => save(removeNumber(list, e.raw))}
+                />
               )}
             </li>
           ))}

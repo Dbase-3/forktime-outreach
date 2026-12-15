@@ -267,7 +267,7 @@ export function AgentEditor({ id }: { id: string }) {
   };
 
   const setupTabs: { id: SetupTab; label: string; count?: number }[] = [
-    { id: "config", label: "Config" },
+    { id: "config", label: "Setup" },
     { id: "knowledge", label: "Knowledge", count: docsForAgent(app, flow).length },
     { id: "data", label: "Data", count: dataSchema(flow).length },
     { id: "tools", label: "Tools", count: flow.tools.length + (flow.transfers?.length ?? 0) + (flow.messages?.length ?? 0) || undefined },
@@ -294,7 +294,7 @@ export function AgentEditor({ id }: { id: string }) {
             trigger={
               issues.length > 0 ? (
                 <button type="button" className={clsx("h-8 px-2", flow.status === "live" ? "btn-secondary border-amber-500/50 text-amber-800 dark:text-amber-300" : "btn-ghost text-amber-700 dark:text-amber-400")}>
-                  <AlertTriangle size={15} /> {flow.status === "live" ? `Live with ${issues.length} ${issues.length === 1 ? "problem" : "problems"}` : issues.length}
+                  <AlertTriangle size={15} /> {flow.status === "live" ? `Live with ${issues.length} ${issues.length === 1 ? "problem" : "problems"}` : `${issues.length} to fix`}
                 </button>
               ) : (
                 <button type="button" className="btn-ghost h-8 px-2" aria-label={`${suggestions.length} ${suggestions.length === 1 ? "suggestion" : "suggestions"}`}>
@@ -375,6 +375,15 @@ export function AgentEditor({ id }: { id: string }) {
       </div>
 
       <BuildStrip builds={build.builds} agent={{ id: flow.id, name: flow.name, hasSteps: flow.steps.length > 0 }} onRehearsal={() => showMain("rehearsal")} onBuilt={() => setBuiltOpen(true)} />
+
+      {/* Calls use the version that went live; edits since wait for Publish. It was explained only in the button's hover
+          title, which phones never show (review 2026-12-16; owner 2026-12-01: a new voice wasn't heard on calls). */}
+      {flow.status === "live" && flow.unpublishedChanges && !locked && (
+        <p role="status" className="shrink-0 border-b border-line bg-subtle px-3 py-2 text-sm text-fg-2 sm:px-4">
+          <span className="font-medium text-fg">You&apos;ve changed {flow.name.trim() || "this agent"} since it went live.</span> Calls still use the earlier version until you press Publish changes.
+          {issues.length > 0 && <span className="text-amber-700 dark:text-amber-400"> Fix {issues.length === 1 ? "the problem" : `the ${issues.length} problems`} first.</span>}
+        </p>
+      )}
 
       {goProblem && (
         <div role="alert" className="flex items-center gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-800 dark:text-amber-300">

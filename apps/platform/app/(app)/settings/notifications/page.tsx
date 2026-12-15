@@ -9,18 +9,22 @@ import { Loader2, Mail, Plus, X } from "lucide-react";
 import { useState } from "react";
 import { CALL_EMAIL_CHOICES, RECIPIENTS_MAX, type NotificationPrefs } from "@outreach/core/notifications";
 import { ManagersOnly, SettingRow, SettingsCard, SettingsTitle } from "@/components/settings/settings-ui";
+import { SettingsCardsSkeleton } from "@/components/skeleton";
 import { Toggle } from "@/components/ui";
 import { ApiError, ws } from "@/lib/api";
 import { useApp, useCanManage } from "@/lib/store";
 
 type Out = { prefs: NotificationPrefs; admins: string[] };
 
+// "Try again in a minute" never worked for the usual cause: a workspace with no finished call has nothing to sum up.
+const NO_SAMPLE = "It couldn't be sent. A sample is made from your latest call, so if there hasn't been one yet, talk to an agent in its Preview first.";
+
 export default function NotificationSettings() {
   const app = useApp();
   const locked = !useCanManage();
   const queries = useQueryClient();
   const key = ["notifications", app.workspace.id];
-  const { data } = useQuery({ queryKey: key, queryFn: () => ws<Out>("/notifications") });
+  const { data, isError, isFetching, refetch } = useQuery({ queryKey: key, queryFn: () => ws<Out>("/notifications") });
   const [error, setError] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
   const [sample, setSample] = useState<{ busy: boolean; note: string | null }>({ busy: false, note: null });
@@ -39,7 +43,21 @@ export default function NotificationSettings() {
     }
   };
 
-  if (!data) return <SettingsTitle />;
+  // Loading looks like the page (the route's own skeleton); a failed load says so and offers another go, instead of a title over nothing.
+  if (!data && isError) {
+    return (
+      <div className="space-y-5">
+        <SettingsTitle />
+        <div className="flex flex-wrap items-center gap-3" role="alert">
+          <p className="text-sm text-fg-2">Couldn&apos;t load these settings.</p>
+          <button type="button" className="btn-secondary" onClick={() => void refetch()} disabled={isFetching}>
+            {isFetching && <Loader2 size={14} className="animate-spin" />} Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (!data) return <SettingsCardsSkeleton />;
   const prefs = data.prefs;
   const everyone = prefs.recipients.length === 0;
 
@@ -55,9 +73,9 @@ export default function NotificationSettings() {
     setSample({ busy: true, note: null });
     try {
       const out = await ws<{ sent: boolean; to: string }>("/notifications/sample", { method: "POST" });
-      setSample({ busy: false, note: out.sent ? `Sent to ${out.to}. It sums up your latest call.` : "It couldn't be sent. Try again in a minute." });
+      setSample({ busy: false, note: out.sent ? `Sent to ${out.to}. It sums up your latest call.` : NO_SAMPLE });
     } catch (err) {
-      setSample({ busy: false, note: err instanceof ApiError ? err.message : "It couldn't be sent. Try again in a minute." });
+      setSample({ busy: false, note: err instanceof ApiError ? err.message : NO_SAMPLE });
     }
   };
 
@@ -72,7 +90,7 @@ export default function NotificationSettings() {
         description="Who called, what they wanted, the answers your agent collected, and a link to the recording and transcript."
         footer={
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>{sample.note ?? "Test calls from Preview don't send one."}</span>
+            <span className="min-w-0 flex-[1_1_16rem]" role="status">{sample.note ?? "Test calls from Preview don't send one."}</span>
             {!locked && (
               <button type="button" className="btn-secondary" onClick={() => void sendSample()} disabled={sample.busy}>
                 {sample.busy ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />} Send me a sample
@@ -97,7 +115,7 @@ export default function NotificationSettings() {
       <SettingsCard title="Call-back requests" description="When a caller asks to be called back, so somebody does.">
         <SettingRow label="Email me when a caller asks to be called back" description="Campaign calls book the call-back themselves. When the email after each call is on for that call, the request is at the top of it instead.">
           <div className="flex justify-end">
-            <Toggle checked={prefs.callBacks} onChange={(v) => !locked && void save({ ...prefs, callBacks: v })} label="Call-back emails" />
+            <Toggle checked={prefs.callBacks} onChange={(v) => !locked && void save({ ...prefs, callBacks: v })} label="Call-back emails" disabled={locked} />
           </div>
         </SettingRow>
       </SettingsCard>

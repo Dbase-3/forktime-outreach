@@ -4,10 +4,11 @@
 // anywhere else a tool is offered (Contacts → Sources, an agent's steps).
 
 import clsx from "clsx";
-import { Check, Loader2, Webhook } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Check, Eye, EyeOff, Loader2, Webhook } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useId, useRef, useState } from "react";
 import { CATEGORIES, integrationInfo, logoUrl, type IntegrationInfo } from "@outreach/core/integrations";
-import { BOOKING_CALENDARS, isPlainCalendar } from "@outreach/core/calendar";
+import { BOOKING_CALENDARS, CRMS, isBookingCalendar, isPlainCalendar } from "@outreach/core/calendar";
 import { BOOKING_LENGTHS, cleanBookingHours, type BookingHours } from "@outreach/core/booking-hours";
 import { DAY_NAMES } from "@outreach/core/transfer";
 import { connectIntegration, connectWithKey, disconnectIntegration, eventTypesOf, setBookingHours, setEventType, signInProviders, startSignIn, type EventTypeOption } from "@/lib/actions";
@@ -65,10 +66,15 @@ export function ConnectSheet({ id, onClose }: { id: string | null; onClose: () =
   const conn = info ? integrations.find((i) => i.id === info.id && i.connected) : undefined;
   const [account, setAccount] = useState("");
   const [apiKey, setApiKey] = useState("");
+  // The pasted key is hidden like a password; the eye lets them check what they pasted.
+  const [showKey, setShowKey] = useState(false);
+  const keyId = useId();
   const [accountId, setAccountId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => (setApiKey(""), setAccountId(""), setError("")), [id]);
+  useEffect(() => (setApiKey(""), setShowKey(false), setAccountId(""), setError("")), [id]);
+  // A tool from the wider catalog that can't be connected yet (an older agent's step can still name one).
+  const unavailable = Boolean(info) && !info?.apiKey && !info?.oauth && info?.id !== "webhook";
   const ready = Boolean(info?.apiKey) && apiKey.trim().length >= 8 && (!info?.apiKey?.account || info.apiKey.account.optional || accountId.trim().length > 0);
   const connect = async () => {
     if (!info) return;
@@ -123,7 +129,7 @@ export function ConnectSheet({ id, onClose }: { id: string | null; onClose: () =
             danger
             onConfirm={() => void disconnect()}
           />
-        ) : (
+        ) : unavailable ? null : (
           <button type="button" className="btn-primary w-full" onClick={() => void connect()} disabled={busy || (Boolean(info.apiKey) && !ready)}>
             {busy ? (
               <>
@@ -160,24 +166,32 @@ export function ConnectSheet({ id, onClose }: { id: string | null; onClose: () =
               ))}
             </ul>
           </div>
+          {conn && <WhatNext info={info} onGo={onClose} />}
           {conn && (info.apiKey || info.oauth) && (BOOKING_CALENDARS as readonly string[]).includes(info.id) && <EventTypePicker provider={info.id} current={conn.eventType ?? null} readOnly={!canManage} plain={isPlainCalendar(info.id)} />}
           {conn && isPlainCalendar(info.id) && <BookingHoursEditor provider={info.id} current={conn.booking ?? null} readOnly={!canManage} />}
           {canManage && !conn && info.oauth && <p className="text-sm text-fg-3">{info.oauth.help}</p>}
           {canManage && !conn && info.apiKey && (
-            <label className="block">
-              <span className="label">{info.apiKey.label}</span>
-              <input
-                className="field font-mono"
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && ready && !busy && void connect()}
-                placeholder={info.apiKey.placeholder}
-              />
+            // Not a <label> around it: a button inside a label gets its click twice.
+            <div>
+              <label className="label" htmlFor={keyId}>{info.apiKey.label}</label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  id={keyId}
+                  className="field min-w-0 flex-1 font-mono"
+                  type={showKey ? "text" : "password"}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && ready && !busy && void connect()}
+                  placeholder={info.apiKey.placeholder}
+                />
+                <button type="button" className="btn-icon h-9 w-9 shrink-0" aria-label={showKey ? "Hide key" : "Show key"} onClick={() => setShowKey((v) => !v)}>
+                  {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
               <span className="hint block">{info.apiKey.help} It&rsquo;s checked with {info.name} and stored encrypted.</span>
-            </label>
+            </div>
           )}
           {canManage && !conn && info.apiKey?.account && (
             <label className="block">
@@ -195,11 +209,12 @@ export function ConnectSheet({ id, onClose }: { id: string | null; onClose: () =
             </label>
           )}
           {error && <p className="text-sm text-rose-700 dark:text-rose-300" role="alert">{error}</p>}
-          {canManage && !conn && !info.apiKey && !info.oauth && (
+          {/* Nothing to fill in for a tool that can't connect yet (it used to ask for an account name the server then refused). */}
+          {unavailable && !conn && <p className="text-sm text-fg-2">{info.name} isn&rsquo;t available yet.</p>}
+          {canManage && !conn && info.id === "webhook" && (
             <label className="block">
-              <span className="label">{info.id === "webhook" ? "Send each call to" : "Account"}</span>
-              <input className={clsx("field", info.id === "webhook" && "font-mono")} value={account} onChange={(e) => setAccount(e.target.value)} placeholder={info.id === "webhook" ? "https://your-server.com/calls" : `Your ${info.name} account`} />
-              {info.id !== "webhook" && <span className="hint block">This preview doesn&rsquo;t sign in to {info.name} yet; it only remembers the name.</span>}
+              <span className="label">Send each call to</span>
+              <input className="field font-mono" value={account} onChange={(e) => setAccount(e.target.value)} placeholder="https://your-server.com/calls" />
             </label>
           )}
         </div>
@@ -208,29 +223,63 @@ export function ConnectSheet({ id, onClose }: { id: string | null; onClose: () =
   );
 }
 
-/** Which event type calls book into (a connected calendar). */
+/** What to do once a tool is connected: connecting alone changes nothing on calls until an agent uses it. */
+function WhatNext({ info, onGo }: { info: IntegrationInfo; onGo: () => void }) {
+  const calendar = isBookingCalendar(info.id);
+  const crm = (CRMS as readonly string[]).includes(info.id);
+  if (!calendar && !crm) return null;
+  return (
+    <div className="rounded-lg border border-line bg-subtle px-3 py-3">
+      <h3 className="metric-label mb-1.5">What next</h3>
+      <div className="space-y-1.5 text-sm text-fg-2">
+        {calendar && <p>Open an agent and add a Book step, or ask Change with AI to &ldquo;book appointments in {info.name}&rdquo;.</p>}
+        {crm && <p>Ask an agent&rsquo;s Change with AI to &ldquo;save callers to {info.name} at the end&rdquo;, or sync your contacts from it on Contacts → Sources.</p>}
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Link href="/agents" className="btn-secondary" onClick={onGo}>Open agents</Link>
+        {crm && <Link href="/contacts" className="btn-secondary" onClick={onGo}>Sync contacts</Link>}
+      </div>
+    </div>
+  );
+}
+
+/** Which calendar (on Cal.com: which booking type, their "event type") calls book into. */
 function EventTypePicker({ provider, current, readOnly, plain }: { provider: string; current: { id: string | number; name: string; minutes: number } | null; readOnly: boolean; plain?: boolean }) {
   const [types, setTypes] = useState<EventTypeOption[] | null>(null);
   const [error, setError] = useState("");
+  // The pick saves at once; "Saved" shows for a couple of seconds so that's visible.
+  const [saved, setSaved] = useState(false);
+  const savedTimer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(savedTimer.current), []);
+  // "Event type" is Cal.com's own word; ours is "booking type". The others book into calendars.
+  const name = integrationInfo(provider)?.name ?? "that account";
+  const things = provider === "calcom" ? "booking types" : "calendars";
   useEffect(() => {
     let live = true;
     eventTypesOf(provider)
       .then((t) => live && setTypes(t))
-      .catch((err) => live && setError(err instanceof ApiError ? err.message : plain ? "Couldn't load your calendars." : "Couldn't load your event types."));
+      .catch((err) => live && setError(err instanceof ApiError ? err.message : `Couldn't load your ${things}.`));
     return () => {
       live = false;
     };
-  }, [provider, plain]);
+  }, [provider, things]);
   const pick = (id: string | number) => {
     setError("");
-    setEventType(provider, id).catch((err) => setError(err instanceof ApiError ? err.message : "Couldn't save that."));
+    setSaved(false);
+    clearTimeout(savedTimer.current);
+    setEventType(provider, id)
+      .then(() => {
+        setSaved(true);
+        savedTimer.current = setTimeout(() => setSaved(false), 2500);
+      })
+      .catch((err) => setError(err instanceof ApiError ? err.message : "Couldn't save that."));
   };
   return (
     <label className="block">
       <span className="label">Calls book into</span>
       {types === null && !error ? (
         <div className="field flex items-center gap-2 text-fg-3">
-          <Loader2 size={14} className="animate-spin" /> {current ? current.name : plain ? "Loading your calendars…" : "Loading your event types…"}
+          <Loader2 size={14} className="animate-spin" /> {current ? current.name : `Loading your ${things}…`}
         </div>
       ) : (
         <select className="field" value={String(current?.id ?? "")} onChange={(e) => pick((types ?? []).find((t) => String(t.id) === e.target.value)?.id ?? e.target.value)} disabled={readOnly || !types?.length}>
@@ -242,7 +291,8 @@ function EventTypePicker({ provider, current, readOnly, plain }: { provider: str
           ))}
         </select>
       )}
-      <span className="hint block">{types && !types.length ? "This account has nothing to book into yet. Add a calendar or event type there, then reopen this." : plain ? "Agents offer free times in the hours below, around what's already in this calendar, and book the one the caller picks." : "Agents offer free times from this calendar and book the one the caller picks."}</span>
+      <span className="hint block">{types && !types.length ? (provider === "calcom" ? `Add a booking type in ${name} first (Cal.com calls it an event type), then reopen this.` : `Add a calendar in ${name} first, then reopen this.`) : plain ? "Agents offer free times in the hours below, around what's already in this calendar, and book the one the caller picks." : "Agents offer free times from this calendar and book the one the caller picks."}</span>
+      <span className="mt-1 block min-h-4 text-xs text-fg-3" role="status">{saved && !error ? "Saved" : ""}</span>
       {error && <span className="mt-2 block text-sm text-rose-700 dark:text-rose-300">{error}</span>}
     </label>
   );
@@ -333,10 +383,14 @@ function BookingHoursEditor({ provider, current, readOnly }: { provider: string;
       {!startOk && <p className="text-sm text-rose-700 dark:text-rose-400">{h.days.length ? "Bookings end after they start: pick a later end time." : "Pick at least one day."}</p>}
       {error && <p className="text-sm text-rose-700 dark:text-rose-300" role="alert">{error}</p>}
       {!readOnly && (
-        <button type="button" className="btn-secondary h-9" disabled={!changed || !startOk || state === "saving"} onClick={() => void save()}>
-          {state === "saving" ? <Loader2 size={14} className="animate-spin" /> : state === "saved" && !changed ? <Check size={14} /> : null}
-          {state === "saved" && !changed ? "Saved" : "Save hours"}
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" className="btn-secondary h-9" disabled={!changed || !startOk || state === "saving"} onClick={() => void save()}>
+            {state === "saving" ? <Loader2 size={14} className="animate-spin" /> : state === "saved" && !changed ? <Check size={14} /> : null}
+            {state === "saved" && !changed ? "Saved" : "Save hours"}
+          </button>
+          {/* Unlike the calendar above, hours wait for Save; closing the panel would drop them without a word. */}
+          <span className="text-xs text-amber-700 dark:text-amber-400" role="status">{changed && state !== "saving" ? "Not saved yet" : ""}</span>
+        </div>
       )}
     </div>
   );

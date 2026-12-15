@@ -781,11 +781,21 @@ export class VoiceService {
     return { call, timeZone, theirs: timeZone !== agentZone, cal };
   }
 
+  /** Who a booking is for: their answers, then the call's contact, then the number they're on (same rule as CRM saves). */
+  private async bookingPerson(call: { contactId?: Types.ObjectId | null; workspaceId: Types.ObjectId; saved?: unknown }, theirs: string | null | undefined) {
+    const contact = call.contactId ? await this.contacts.findOne({ _id: call.contactId, workspaceId: call.workspaceId }, { name: 1, phoneE164: 1, email: 1 }).lean() : null;
+    return personOf({ contact, saved: (call.saved ?? {}) as Record<string, string>, fromNumber: theirs ?? undefined });
+  }
+
   /** Free times from a day on (default today), in words with the exact values to book. Never throws for a provider problem: the model gets a sentence. */
   async freeTimes(callId: Types.ObjectId, body: unknown): Promise<{ text: string }> {
     const { from, days } = parse(z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), days: z.number().int().min(1).max(14).default(7) }), body ?? {});
-    const { timeZone, theirs, cal } = await this.bookingContext(callId);
+    const { call, timeZone, theirs, cal } = await this.bookingContext(callId);
     if (!cal) return { text: "The calendar isn't connected. Say the team will confirm a time with them." };
+    // A call with no number and no email for them (a browser test call; owner's test 2026-12-16: the booking was refused
+    // with "Attendee must have at least one contact method", and only then was the email asked for).
+    const person = await this.bookingPerson(call, theirNumber(call));
+    const askEmail = person.phone || person.email ? "" : "\nThere's no phone number or email for them on this call, and a booking needs one: once they pick a time, ask for their email (have them spell it) and pass it to book_time.";
     const today = dateIn(timeZone);
     const start = from && from > today ? from : today;
     try {
@@ -797,8 +807,9 @@ export class VoiceService {
         ? `Free times in their own time zone (${zoneName(timeZone)}), so they're their local times: say them as "your time"`
         : `Free times in ${zoneName(timeZone)} time`;
       // Said plainly (owner's test call 2026-12-15: "I've got some times in Karachi time" to someone in Karachi).
-      const zoneNote = theirs ? "" : `\nSay them as plain times. Name the time zone (${zoneName(timeZone)} time) only if they ask, or they've said they're somewhere else.`;
-      return { text: text ? `${where} (${cal.eventType.minutes} minutes each), with the value to book each one in brackets:\n${text}${zoneNote}` : `No free times from ${start} for a few weeks. Ask which other day suits them, or say the team will be in touch.` };
+      // A phone call whose person's zone isn't known still names it (they may be elsewhere); a browser test call is the owner.
+      const zoneNote = theirs ? "" : theirNumber(call) ? `\nIf they might be in another time zone, say the times are ${zoneName(timeZone)} time.` : `\nSay them as plain times. Name the time zone (${zoneName(timeZone)} time) only if they ask, or they've said they're somewhere else.`;
+      return { text: text ? `${where} (${cal.eventType.minutes} minutes each), with the value to book each one in brackets:\n${text}${zoneNote}${askEmail}` : `No free times from ${start} for a few weeks. Ask which other day suits them, or say the team will be in touch.` };
     } catch (err) {
       this.log.warn(`free times failed for call ${String(callId)}: ${err instanceof Error ? err.message : err}`);
       return { text: "The calendar can't be checked right now. Say the team will confirm a time with them." };
@@ -811,9 +822,9 @@ export class VoiceService {
     if (Number.isNaN(Date.parse(start))) return { ok: false, text: "That isn't one of the times. Use the exact value in brackets from check_times." };
     const { call, timeZone, cal } = await this.bookingContext(callId);
     if (!cal) return { ok: false, text: "The calendar isn't connected. Say the team will confirm a time with them." };
-    // The caller's own answers first, then the call's contact, then the calling number (same rule as CRM saves).
-    const contact = call.contactId ? await this.contacts.findOne({ _id: call.contactId, workspaceId: call.workspaceId }, { name: 1, phoneE164: 1, email: 1 }).lean() : null;
-    const person = personOf({ contact, saved: (call.saved ?? {}) as Record<string, string>, fromNumber: theirNumber(call) });
+    const person = await this.bookingPerson(call, theirNumber(call));
+    // Nothing to reach them on: ask, rather than send a booking the calendar refuses.
+    if (!email && !person.email && !person.phone) return { ok: false, text: "There's no phone number or email for them on this call, and the calendar needs one to book. Ask for their email (have them spell it), then call book_time again with it. Nothing is booked yet." };
     try {
       const booked = await cal.client.book({ calendarId: cal.eventType.id, minutes: cal.eventType.minutes, start, name, timeZone, email: email || person.email || undefined, phone: person.phone, metadata: { mintiCallId: String(callId), ...(call.test ? { test: "yes" } : {}) } });
       const when = whenLabel(booked.start || start, timeZone);

@@ -112,7 +112,7 @@ export const PLAYBOOKS: Record<Industry, Playbook> = {
     },
     people: {
       outbound: [
-        { kind: "gatekeeper", name: "Staff", recognise: "Whoever picks up, until they say they're the owner or the manager.", goal: "Ask for the owner or manager. Don't explain the offer to staff beyond one sentence. If it's a busy service, ask when's a quieter time and end." },
+        { kind: "gatekeeper", name: "Staff", recognise: "Whoever picks up, until they say they're the owner or the manager.", goal: "Ask for the owner or manager. Don't pitch to staff, but if they ask what it's about, tell them plainly in a sentence. If it's a busy service, ask when's a quieter time and end." },
         { kind: "decision_maker", name: "Owner or manager", recognise: "They say they're the owner, the manager, or the person who decides.", goal: "Say why you're calling in a sentence, then follow the workflow." },
       ],
       inbound: [
@@ -447,8 +447,11 @@ export function setupBrief(s: BuildSetup): string {
   // Two layers (CEO's gatekeeper framework, owner 2026-12-15): "as written; never add" left the agent two moves when
   // asked "what's this about?" or "what do you do?": say the hook again word for word, or dodge (bench: 89 and 75 of
   // 266 calls). The hook is for the person who decides; anything else about it is a sentence of the agent's own.
+  // A hook typed like a headline ("Free gift cards for your restaurant, plus automatic follow-ups…") was built into a
+  // line said word for word, straight after "Have you got thirty seconds?": "a random sentence, I didn't get what she's
+  // saying" (owner's test call 2026-12-16). The words stay the owner's; the line around them is speech.
   if (s.hook?.trim())
-    out.push("", `The hook (the reason for the call, for the person who decides: say it to them once, close to these words; never add a number, price, result or promise it doesn't have. Asked again, or asked what you do, answer in one short sentence of your own from this setup and the text above, in different words from the hook (never its own words again; the answer is always there, so never "I don't know what we do"). Anything they don't say (${s.price?.trim() ? "" : "a price, "}how long it takes, what it covers) gets one plain sentence saying you don't have that, and if a meeting is on offer, that they can ask it there; never a guess. Pressed again on it, don't repeat yourself: say it's a fair thing to want and let them choose): ${s.hook.trim()}`);
+    out.push("", `The hook (the reason for the call, for the person who decides: say it to them once, close to these words, as one spoken sentence with a short lead-in ("So here's the idea: …") and a subject and verb ("we give you…", "you get…"): a hook written like a headline ("Free X, plus Y") becomes that sentence, its words kept and nothing added; never add a number, price, result or promise it doesn't have. Asked again, or asked what you do, answer in one short sentence of your own from this setup and the text above, in different words from the hook (never its own words again; the answer is always there, so never "I don't know what we do"). Anything they don't say (${s.price?.trim() ? "" : "a price, "}how long it takes, what it covers) gets one plain sentence saying you don't have that, and if a meeting is on offer, that they can ask it there; never a guess. Pressed again on it, don't repeat yourself: say it's a fair thing to want and let them choose): ${s.hook.trim()}`);
   // The result is what the welcome's question to staff is about; price and proof are the owner's own answers, so they
   // replace "I don't have that" for those two questions (owners who wanted a price wouldn't book: bench round 3).
   if (s.result?.trim()) out.push("", `The result the people called want (what the call is about for them; the welcome's question to whoever picks up asks about it in their words): ${s.result.trim()}`);

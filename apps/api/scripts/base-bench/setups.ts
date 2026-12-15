@@ -54,6 +54,10 @@ function make(o: {
   people: "simplest" | "starting";
   /** The owner's own hook; default = the builder's first idea. null = no hook. */
   hook?: string | null;
+  /** The Offer step's other boxes (the CEO's campaign sheet): result they want, pricing, proof to name. */
+  result?: string;
+  price?: string;
+  proof?: string;
   calendar?: boolean;
   transfers?: TransferTarget[];
   messages?: CallerMessage[];
@@ -71,6 +75,9 @@ function make(o: {
     ...(o.ownBusiness ? { business: o.ownBusiness } : {}),
     goal: o.goal,
     ...(hook ? { hook } : {}),
+    ...(o.result ? { result: o.result } : {}),
+    ...(o.price ? { price: o.price } : {}),
+    ...(o.proof ? { proof: o.proof } : {}),
     modes,
     hooks: [],
     gatekeeper: [],
@@ -92,6 +99,25 @@ export const BENCH_AGENTS: BenchAgent[] = [
     industry: "restaurant",
     goal: "meeting",
     people: "starting",
+    calendar: true,
+    world: { place: "Luigi's Trattoria", kind: "an Italian restaurant", city: "Sydney", person: "Marco Rossi", other: "Jess", nameOnFile: false, domain: "luigis.com.au" },
+  }),
+  // The owner's own test agent (2026-12-16): the primary offer typed as a headline, which the build said word for word
+  // ("Free gift cards for your restaurant, plus automatic follow-ups…": "a random sentence, I didn't get what she's saying").
+  make({
+    id: "rest-headline-cal",
+    label: "Restaurants · meeting · staff then owner · headline offer · Cal.com",
+    business: "Fork Time",
+    timezone: "Asia/Karachi",
+    audience: "b2b",
+    direction: "outbound",
+    industry: "restaurant",
+    goal: "meeting",
+    people: "starting",
+    hook: "Free gift cards for your restaurant, plus automatic follow-ups that bring buyers back",
+    result: "more repeat customers",
+    price: "There's no separate charge for gift cards, and no lock-in.",
+    proof: "CHOW in Darwin uses it for their regulars.",
     calendar: true,
     world: { place: "Luigi's Trattoria", kind: "an Italian restaurant", city: "Sydney", person: "Marco Rossi", other: "Jess", nameOnFile: false, domain: "luigis.com.au" },
   }),

@@ -100,7 +100,7 @@ async function outboundBookingCall(contactZone: string | null) {
   return made;
 }
 
-async function bookingCall(connect: boolean) {
+async function bookingCall(connect: boolean, fromNumber: string | null = "+61400111222") {
   const { agent, ws, id } = await withWorkspace(app, `cal${Math.random()}@example.com`, { sample: true, name: "Bright Smile" });
   if (connect) await agent.put(`${ws}/integrations/calcom`).send({ apiKey: "cal_live_good" }).expect(200);
   const agents: Model<{ draft: { steps: unknown[]; timezone: string } }> = app.get(getModelToken("Agent"));
@@ -108,7 +108,7 @@ async function bookingCall(connect: boolean) {
   const a = (await agents.findById(flowId).lean())!;
   const draft = { ...a.draft, timezone: "Australia/Sydney", steps: [{ id: "bk", kind: "action", action: "book", detail: "Intro call", integration: "calcom" }, { id: "e1", kind: "end", outcome: "booked", text: "See you then." }] };
   const calls: Model<unknown> = app.get(getModelToken("Call"));
-  const call = (await calls.create({ workspaceId: new Types.ObjectId(id), agentId: new Types.ObjectId(flowId), direction: "inbound", startedAt: new Date(), live: true, test: true, fromNumber: "+61400111222", config: draft })) as unknown as { _id: Types.ObjectId };
+  const call = (await calls.create({ workspaceId: new Types.ObjectId(id), agentId: new Types.ObjectId(flowId), direction: "inbound", startedAt: new Date(), live: true, test: true, ...(fromNumber ? { fromNumber } : {}), config: draft })) as unknown as { _id: Types.ObjectId };
   return { agent, ws, callId: String(call._id) };
 }
 
@@ -173,6 +173,21 @@ describe("booking during a call", () => {
     expect(res.body).toMatchObject({ ok: true });
     expect(res.body.when).toMatch(/ at 9 am$/);
     expect(seen.bookings.at(-1)).toMatchObject({ eventTypeId: 11, start: new Date(start).toISOString(), attendee: { name: "Ann Lee", timeZone: "Australia/Sydney", phoneNumber: "+61400111222" }, metadata: { mintiCallId: callId, test: "yes" } });
+  });
+
+  it("a call with no number and no email (a browser test call) asks for an email first, and never sends a booking Cal.com would refuse", async () => {
+    const { callId } = await bookingCall(true, null);
+    const times = await signedPost(`/runtime/calls/${callId}/calendar/times`, {}).expect(200);
+    expect(times.body.text).toMatch(/no phone number or email for them on this call.*ask for their email/);
+    const before = seen.bookings.length;
+    const start = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10) + "T09:00:00.000+11:00";
+    const res = await signedPost(`/runtime/calls/${callId}/calendar/book`, { start, name: "Ann Lee" }).expect(200);
+    expect(res.body).toMatchObject({ ok: false, text: expect.stringMatching(/Ask for their email/) });
+    expect(seen.bookings.length).toBe(before);
+    expect((await signedPost(`/runtime/calls/${callId}/calendar/book`, { start, name: "Ann Lee", email: "ann@example.com" }).expect(200)).body.ok).toBe(true);
+    // With the number on the call, nothing is asked.
+    const withNumber = await bookingCall(true);
+    expect((await signedPost(`/runtime/calls/${withNumber.callId}/calendar/times`, {}).expect(200)).body.text).not.toMatch(/no phone number or email/);
   });
 
   it("answers the event type's required title and notes questions (a required title refused every booking from a call)", async () => {

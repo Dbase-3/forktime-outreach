@@ -21,7 +21,7 @@ import { CommandPalette, useCommandPalette } from "./command-palette";
 import { SkeletonFor } from "./skeleton";
 import { HelpSheet } from "./help";
 import { SETTINGS_PAGES } from "./settings/settings-ui";
-import { Sheet } from "./ui";
+import { Notice, NOTICE_BUTTON, Sheet } from "./ui";
 import { livePoll, useLiveConnected, useLiveUpdates } from "@/lib/live";
 
 interface NavItem {
@@ -532,9 +532,8 @@ function SaveProblem() {
   const problem = useSaveProblem();
   if (!problem) return null;
   return (
-    <div role="alert" className="flex items-center gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-800 dark:text-amber-300 sm:px-6 lg:px-10">
-      <span className="flex-1">{problem}</span>
-      <button type="button" className="text-xs font-medium underline" onClick={dismissSaveProblem}>Dismiss</button>
-    </div>
+    <Notice bar role="alert" className="sm:px-6 lg:px-10" action={<button type="button" className={NOTICE_BUTTON} onClick={dismissSaveProblem}>Dismiss</button>}>
+      {problem}
+    </Notice>
   );
 }

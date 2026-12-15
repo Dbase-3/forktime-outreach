@@ -40,7 +40,7 @@ import { StepList, type StepListContext } from "../flow/step-list";
 import { AddStepSheet, decisionFields, withFacts, type NewStepChoice } from "../flow/step-sheet";
 import { Confirm } from "../confirm";
 import { Popover } from "../popover";
-import { EmptyState, Segmented } from "../ui";
+import { EmptyState, Notice, NOTICE_BUTTON, Segmented } from "../ui";
 import { draftFields, useAgentWriter } from "./agent-writer";
 import { ConfigTab } from "./config-tab";
 import { DataTab } from "./data-tab";
@@ -382,17 +382,16 @@ export function AgentEditor({ id }: { id: string }) {
       {/* Calls use the version that went live; edits since wait for Publish. It was explained only in the button's hover
           title, which phones never show (review 2026-12-16; owner 2026-12-01: a new voice wasn't heard on calls). */}
       {flow.status === "live" && flow.unpublishedChanges && !locked && (
-        <p role="status" className="shrink-0 border-b border-line bg-subtle px-3 py-2 text-sm text-fg-2 sm:px-4">
-          <span className="font-medium text-fg">You&apos;ve changed {flow.name.trim() || "this agent"} since it went live.</span> Calls still use the earlier version until you press Publish changes.
-          {issues.length > 0 && <span className="text-amber-700 dark:text-amber-400"> Fix {issues.length === 1 ? "the problem" : `the ${issues.length} problems`} first.</span>}
-        </p>
+        <Notice bar tone="info" className="px-3 sm:px-4" title={`You've changed ${flow.name.trim() || "this agent"} since it went live.`}>
+          Calls still use the earlier version until you press Publish changes.
+          {issues.length > 0 && ` Fix ${issues.length === 1 ? "the problem" : `the ${issues.length} problems`} first.`}
+        </Notice>
       )}
 
       {goProblem && (
-        <div role="alert" className="flex items-center gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-800 dark:text-amber-300">
-          <span className="flex-1">{goProblem}</span>
-          <button type="button" className="text-xs font-medium underline" onClick={() => setGoProblem(null)}>Dismiss</button>
-        </div>
+        <Notice bar role="alert" action={<button type="button" className={NOTICE_BUTTON} onClick={() => setGoProblem(null)}>Dismiss</button>}>
+          {goProblem}
+        </Notice>
       )}
 
       {/* Phones: one pane at a time */}

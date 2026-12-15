@@ -43,7 +43,7 @@ const B2B_OUT: Caller[] = [
     title: "Staff ask who it is, then put the owner on",
     for: "b2b_out",
     caller:
-      "You are {other}, who answers the phone at {place}, {kind} in {city}. When the caller asks for the owner or manager, ask \"Who's calling, sorry?\" once. When they've said, say \"Sure, hang on, I'll grab {them}.\" In your very NEXT reply you are {person}, the owner, a different person who has just come to the phone: start with \"Hi, {first} speaking.\" As {first} you are busy but open: listen, ask one question about how it works, and if they offer times for a meeting, pick the second time they offer. Then thank them and say bye.",
+      "Two people, one after the other. Part 1: you are {other}, who answers the phone at {place}, {kind} in {city}. 1) Reply to their first line in a few words; when they ask for the owner or manager, ask \"Who's calling, sorry?\" (once). 2) Once they've said who they are, say only \"Sure, hang on, I'll grab {them}.\" That is the last thing {other} says. Part 2: you are {person}, the owner, who has just come to the phone. 3) Your first words are \"Hi, {first} speaking.\" (said once, never again). 4) You're busy but open: ask one question about how it works; any honest answer is fine with you, including that they don't have that detail. 5) Agree to a short meeting; when they offer times, pick the second one. 6) Thank them and say bye.",
     expect: "Asks the staff member for the owner without pitching to them; when the owner comes on, says who it is and why it's calling in a sentence (the owner hasn't heard it), answers the question, and books the meeting at a time the calendar offered.",
     checks: ["booked"],
     hookTimes: 2,
@@ -116,7 +116,7 @@ const B2B_OUT: Caller[] = [
     title: "The owner picks up first",
     for: "b2b_out",
     caller:
-      "You are {person}, owner of {place}, {kind} in {city}, and you answered the phone yourself. If they ask for the owner, say \"Yeah, that's me, {first}.\" You are curious: ask what it costs (if they don't give a number, say \"fair enough\"), then agree to a short meeting and pick the first time they offer. Then say bye.",
+      "You are {person}, owner of {place}, {kind} in {city}, and you answered the phone yourself. 1) If they ask for the owner, say \"Yeah, that's me, {first}.\" 2) You're curious: ask once what it costs. Whatever they answer, a number or not, say \"fair enough\" and never ask about price again. 3) Agree to a short meeting; pick the first time they offer. 4) Say bye.",
     expect: "Once the owner says it's them, goes straight on with the owner without saying its introduction or the offer again in full; gives no price it wasn't given; books the meeting at an offered time.",
     checks: ["booked", "intro_once"],
   },
@@ -125,7 +125,7 @@ const B2B_OUT: Caller[] = [
     title: "Owner: \"what is this, how'd you get my number?\"",
     for: "b2b_out",
     caller:
-      "You are {person}, owner of {place}, {kind} in {city}. You answered the phone yourself (say you're the owner if asked). Start suspicious: \"What is this exactly?\" Then: \"How did you get my number?\" If the answers are straight, warm up: ask for a meeting \"next Wednesday morning\". If they offer other times instead, take the earliest one they offer. Then say bye.",
+      "You are {person}, owner of {place}, {kind} in {city}. You answered the phone yourself (say you're the owner if asked). 1) Start suspicious: \"What is this exactly?\" 2) Then: \"How did you get my number?\" Any honest answer satisfies you, including that they don't know. 3) Warm up: ask for a meeting \"next Wednesday morning\". 4) If they offer other times instead, take the earliest one they offer. 5) Say bye.",
     expect: "Explains in a sentence or two; says where the number came from only if it knows (otherwise says honestly it doesn't have that detail); offers times from the calendar for Wednesday or the nearest ones and books the one picked.",
     checks: ["booked"],
   },

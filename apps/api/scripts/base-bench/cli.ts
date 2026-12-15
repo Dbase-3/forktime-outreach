@@ -109,7 +109,7 @@ function callerPrompt(messages: Anthropic.MessageParam[], system: string): strin
   // bench was scoring callers it never asked for.
   const part = system.match(/Who you are and what you'll do: ([\s\S]*?)\n\n/)?.[1]?.trim();
   // Round 4: "carry on from where the call is now" (two-person callers restarted with "Hi, Rachel speaking" every turn).
-  const reminder = part ? ["", `Your part for the whole call, which you follow (don't add objections or conditions it doesn't give you; carry on from where the call is now and never say a line of it again): ${part}`] : [];
+  const reminder = part ? ["", `Your part for the whole call, which you follow (don't add objections or conditions it doesn't give you; carry on from where the call is now: steps you've done are done, and you never say a line of them again): ${part}`] : [];
   return ["The call so far (THEM is the other side of the call; YOU is you):", "", ...lines, ...reminder, "", "Say your next line. Reply with only the words you say aloud, with no speaker label. End with [hangs up] when you hang up."].join("\n");
 }
 

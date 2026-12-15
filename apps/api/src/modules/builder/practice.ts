@@ -24,7 +24,7 @@ import type { PracticeLine, PracticeResult } from "@outreach/core/agent-build";
 import { specBrief, type AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { choiceLists, dataSchema, type SchemaField } from "@outreach/core/agent-data";
-import { ANSWER_AFTER_BOOKING, BOOK_NOW, END_CALL_TOOL, goodbyeWords, OFFER_TIMES, callInstructions, callOutcomes, knownDetailsCheck, noteValue, type CallSetup } from "@outreach/core/call-instructions";
+import { ANSWER_AFTER_BOOKING, BOOK_NOW, END_CALL_TOOL, goodbyeWords, OFFER_TIMES, REACT_FIRST, callInstructions, callOutcomes, knownDetailsCheck, noteValue, type CallSetup } from "@outreach/core/call-instructions";
 import { answerFormat, askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
 import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
@@ -667,6 +667,8 @@ class AgentSide {
       return undefined; // the ending is spoken by the call, not the model
     }
     this.current = this.instructions();
+    // React to what they said before the workflow's lines (REACT_FIRST: without it the model read them word for word).
+    if (say.length || next.kind === "ask") parts.push(REACT_FIRST);
     if (say.length) parts.push(`Say: "${say.join(" ")}"`);
     const target = next.kind === "action" ? transferOfStep(next.step, this.setup.flow.transfers) : null;
     const message = next.kind === "action" ? messageOfStep(next.step, this.setup.flow.messages) : null;

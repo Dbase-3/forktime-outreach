@@ -101,7 +101,7 @@ describe("practice calls: the call loop", () => {
     expect(seen.agent[0].messages[1]).toEqual({ role: "assistant", content: "Hi Sam, this is Riley, an AI assistant with BrightRoof Solar. Got a minute?" });
     expect(systemText(seen.agent[0])).toContain('Right now: Ask: "Are you the homeowner?"');
     // Second round: the note's result carries the next question.
-    expect(JSON.parse(String(toolResults(seen.agent[1])[0].content))).toMatch(/^Saved homeowner = Yes\. Then ask: "Roughly what's your monthly power bill\?"/);
+    expect(JSON.parse(String(toolResults(seen.agent[1])[0].content))).toMatch(/^Saved homeowner = Yes\. Start your reply with .* Then ask: "Roughly what's your monthly power bill\?"/);
     // The caller's next turn sees the moved-on instructions.
     expect(systemText(seen.agent[2])).toContain(`Right now: Ask: "Roughly what's your monthly power bill?"`);
     expect(seen.agent).toHaveLength(3);

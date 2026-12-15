@@ -32,7 +32,7 @@ describe("the workflow on a call", () => {
 
   it("notes an answer, follows the branch and says what to ask next", () => {
     const { call, reports } = makeCall();
-    expect(call.note("all_good", "nah not really")).toBe('Saved all_good = No. Then ask: "What\'s wrong?" Save the answer with note, field "problem" (their answer in a few words).');
+    expect(call.note("all_good", "nah not really")).toBe(`Saved all_good = No. ${require("@outreach/core/call-instructions").REACT_FIRST} Then ask: "What\'s wrong?" Save the answer with note, field "problem" (their answer in a few words).`);
     expect(reports).toContainEqual({ type: "saved", field: "all_good", value: "No" });
     expect(call.done.has("hi")).toBe(true); // what it was told to say has been said
   });
@@ -77,7 +77,7 @@ describe("the workflow on a call", () => {
     const quiet = makeCall().call;
     quiet.replyText = "Got it.";
     expect(quiet.note("mood", "Pretty happy")).toBe("Saved mood. Carry on where you were.");
-    expect(quiet.note("all_good", "no")).toMatch(/^Saved all_good = No\. Then ask: "What's wrong\?"/);
+    expect(quiet.note("all_good", "no")).toMatch(/^Saved all_good = No\. Start your reply with .* Then ask: "What's wrong\?"/);
   });
 });
 
@@ -735,6 +735,22 @@ describe("someone else on the line (owner's test calls 2026-12-15)", () => {
     expect(result).toContain('Then ask: "Have you got thirty seconds?"');
     expect(result.endsWith(SWITCH_NOTE)).toBe(true);
     expect(SWITCH_NOTE).toMatch(/"speaking", "that's me"\), they heard your welcome: say those lines without a hello or who you are/);
+  });
+});
+
+describe("it reacts to what they said before the workflow's next line (owner 2026-12-16: \"it read the next line like a robot\")", () => {
+  const { REACT_FIRST } = require("@outreach/core/call-instructions");
+  it("note's result asks for a reaction first, ahead of the lines it gives", () => {
+    const f = { ...flow, steps: [{ id: "a1", kind: "ask", question: "Busy at the moment?", field: "busy", answerType: "text" }, { id: "s1", kind: "say", text: "Here's the idea." }, { id: "a2", kind: "ask", question: "Want a demo?", field: "demo", answerType: "yesno" }] };
+    const cfg = { flow: f, business: "Northside", direction: "outbound", values: { agent: "Mia", business: "Northside" }, schema: dataSchema(f), choices: {}, knowledge: { inline: [], searchable: false }, test: true, outcomes: ["other"], voice: f.agent, greeting: f.greeting, maxCallMinutes: 10 };
+    const call = new PlatformCall({ ctx: { room: {} }, api: { report() {} }, cfg, vad: null, log: { warn() {} } });
+    call.agent = { updateInstructions() {} };
+    const result = call.note("busy", "Not really");
+    expect(result.indexOf(REACT_FIRST)).toBeGreaterThan(-1);
+    expect(result.indexOf(REACT_FIRST)).toBeLessThan(result.indexOf('Say: "Here\'s the idea."'));
+    // A principle, not phrases to copy, in the call's language.
+    expect(REACT_FIRST).toMatch(/in the language you're speaking with them/);
+    expect(REACT_FIRST).not.toMatch(/"/);
   });
 });
 

@@ -9,7 +9,7 @@ const fishaudio = require("@livekit/agents-plugin-fishaudio");
 const soniox = require("@livekit/agents-plugin-soniox");
 const { z } = require("zod");
 const { nextStep, answerFormat, lookahead, askedInReply } = require("@outreach/core/workflow-run");
-const { callInstructions, noteValue, BOOK_NOW, ANSWER_AFTER_BOOKING, OFFER_TIMES, knownDetailsCheck, END_CALL_TOOL, goodbyeWords } = require("@outreach/core/call-instructions");
+const { callInstructions, noteValue, BOOK_NOW, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, goodbyeWords } = require("@outreach/core/call-instructions");
 const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
@@ -1122,6 +1122,8 @@ class PlatformCall {
       return undefined; // the ending is spoken by the call, not the model
     }
     Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);
+    // React to what they said before the workflow's lines (REACT_FIRST: without it the model read them word for word).
+    if (say.length || next.kind === "ask") parts.push(REACT_FIRST);
     if (say.length) parts.push(`Say: "${say.join(" ")}"`);
     const target = next.kind === "action" ? transferOfStep(next.step, this.cfg.flow.transfers) : null;
     const message = next.kind === "action" ? messageOfStep(next.step, this.cfg.flow.messages) : null;

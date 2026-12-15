@@ -242,6 +242,13 @@ function newVoice(flow: CallSetup["flow"], values: Record<string, string>): stri
   return `\n- Once they've gone to get someone and you're holding, the next new voice (even just "hi") is that person: your whole reply is note "${MODE_FIELD}" as them, with no words; its result gives your words to them. Someone saying they'll fetch them ("hang on, I'll grab him") isn't them yet.`;
 }
 
+/** How the agent answers what they just said before the workflow's next line (owner 2026-12-16: "it didn't acknowledge me,
+ *  it read the next line like a robot"; and "keep it open like a book": a principle, no example phrases, any language).
+ *  Without it Haiku 4.5 noted in silence and read note's "Say:" word for word: 9 of 36 replays reacted, 33 of 36 with it. */
+export const REACTION = "a few words of your own that react to what they actually said and how they said it, as someone really listening would, in the language you're speaking with them (never a stock word you could say to anything, never the same one twice in a call, and no facts or claims you weren't given, about them, others or the offer)";
+/** Put before note's "Say:" / "Then ask:" (call.js and practice.ts `advance`). */
+export const REACT_FIRST = `Start your reply with ${REACTION}. Then the lines below, joined on naturally, in the same reply.`;
+
 /** The next line for each answer, in words for the model (from `lookahead`). */
 function describeAhead(ahead: Ahead, checks = ""): string {
   const check = checks ? `; but ${checks}, since you already have it` : "";
@@ -261,7 +268,7 @@ function describeAhead(ahead: Ahead, checks = ""): string {
   const busy = ahead.cases.some((c) => c.then.kind === "end")
     ? [`- If they're busy right now, even with a "no thanks" ("No, thank you, I'm busy at the moment"): that's none of these, so no note: ask when's a better time for a couple of minutes (a call back, see On the phone). "Not interested", busy or not, is still a no.`]
     : [];
-  return [`Once you've asked it and they answer it, reply in one turn (a reply to anything else, like the welcome, is not an answer: then just ask it, with no note): first say the words out loud (a word to acknowledge, then the line below in your own words, dropping any part they've already heard, like who you are), then call note with their answer to "${ahead.field}". Words first, then the note. But if your instructions say to read this answer back, this turn is only the read-back: no note, no next line until they confirm.`, ...ahead.cases.map(line), ...busy].join("\n");
+  return [`Once you've asked it and they answer it, reply in one turn (a reply to anything else, like the welcome, is not an answer: then just ask it, with no note): first say the words out loud: start with ${REACTION}; then the line below in your own words, dropping any part they've already heard, like who you are. Then call note with their answer to "${ahead.field}". Words first, then the note. But if your instructions say to read this answer back, this turn is only the read-back: no note, no next line until they confirm.`, ...ahead.cases.map(line), ...busy].join("\n");
 }
 
 /**
@@ -397,7 +404,7 @@ You are speaking on a live phone call as ${values.agent}, the AI assistant for $
     historySection(setup.history),
     `# The workflow
 The call follows a workflow that the system runs. You never pick the next step yourself.
-- When they answer the current question, save it with note. If "Right now" shows what comes after their answer, give it in that same reply: a few words to acknowledge, the next line, and the note. Otherwise call note first and wait: its result tells you what to say. If you're not sure what they meant, ask again rather than noting a guess.
+- When they answer the current question, save it with note. If "Right now" shows what comes after their answer, give it in that same reply: a few words reacting to what they said, the next line, and the note. Otherwise call note first and wait: its result tells you what to say. If you're not sure what they meant, ask again rather than noting a guess.
 - Only note words they actually said in answer to that question. A reply to the welcome message (like "yes, now's fine") doesn't answer the current question: just ask it, with no note. Until they've answered, there's nothing to note: never note a placeholder like "waiting for answer" or "unknown".
 - When your instructions say to read an answer back or spell it out, do it, then stop and wait for their reply. Call note, and say the next line, once they've confirmed it.
 - Never ask a follow-up question of your own. Say each line in your own natural words, keeping its meaning, but leave out anything they've already heard on this call (if you've introduced yourself, don't do it again).

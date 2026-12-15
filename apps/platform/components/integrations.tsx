@@ -15,7 +15,7 @@ import { connectIntegration, connectWithKey, disconnectIntegration, eventTypesOf
 import { ApiError } from "@/lib/api";
 import { useApp, useCanManage } from "@/lib/store";
 import { Confirm } from "./confirm";
-import { Sheet } from "./ui";
+import { Notice, Sheet } from "./ui";
 
 /** Logos shipped with the app (`public/integration-logos`), so they show at once: the ones a workspace can connect
  *  today (owner 2026-12-12: fetched from Google's favicon service they "loaded really late"). Others still come from there. */
@@ -152,9 +152,9 @@ export function ConnectSheet({ id, onClose }: { id: string | null; onClose: () =
             </div>
           </div>
           {conn && (
-            <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-300">
-              <Check size={15} /> Connected to <span className="font-medium">{conn.account}</span>
-            </div>
+            <Notice tone="ok">
+              Connected to <span className="font-medium text-fg">{conn.account}</span>
+            </Notice>
           )}
           <div>
             <h3 className="metric-label mb-2">What agents can do with it</h3>

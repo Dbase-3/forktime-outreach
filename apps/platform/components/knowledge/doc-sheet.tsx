@@ -12,7 +12,7 @@ import { relativeTime } from "@outreach/core/format";
 import { useApp } from "@/lib/store";
 import type { KnowledgeDoc } from "@outreach/core/types";
 import { Confirm } from "../confirm";
-import { Sheet, Toggle, useLastPresent } from "../ui";
+import { Notice, Sheet, Toggle, useLastPresent } from "../ui";
 import { refreshUrl, removeDoc, setDoc, toggleAttached } from "./actions";
 import { DocStatus } from "./doc-status";
 
@@ -128,7 +128,7 @@ export function DocSheet({ docId, onClose }: { docId: string | null; onClose: ()
               </div>
             )}
           </dl>
-          {doc.status === "failed" && doc.error && <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-800 dark:text-rose-300">{doc.error}</p>}
+          {doc.status === "failed" && doc.error && <Notice tone="danger" role="alert">{doc.error}</Notice>}
           {doc.status === "waiting" && <p className="rounded-lg border border-line bg-subtle px-3 py-2 text-sm text-fg-2">This file was added before files could be read. Remove it and add it again so agents can use it.</p>}
 
           {web && (

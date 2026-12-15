@@ -10,7 +10,7 @@ import { useState } from "react";
 import { CALL_EMAIL_CHOICES, RECIPIENTS_MAX, type NotificationPrefs } from "@outreach/core/notifications";
 import { ManagersOnly, SettingRow, SettingsCard, SettingsTitle } from "@/components/settings/settings-ui";
 import { SettingsCardsSkeleton } from "@/components/skeleton";
-import { Toggle } from "@/components/ui";
+import { Notice, Toggle } from "@/components/ui";
 import { ApiError, ws } from "@/lib/api";
 import { useApp, useCanManage } from "@/lib/store";
 
@@ -83,7 +83,7 @@ export default function NotificationSettings() {
     <div className="space-y-5">
       <SettingsTitle />
       {locked && <ManagersOnly />}
-      {error && <p className="rounded-lg bg-rose-50 px-3.5 py-2.5 text-sm text-rose-800 dark:bg-rose-500/10 dark:text-rose-300">{error}</p>}
+      {error && <Notice tone="danger" role="alert">{error}</Notice>}
 
       <SettingsCard
         title="Email after each call"

@@ -13,6 +13,7 @@ import { addField, removeField, retypeField } from "@/lib/actions";
 import { update, useApp } from "@/lib/store";
 import type { FieldType } from "@outreach/core/types";
 import { Confirm } from "../confirm";
+import { Notice } from "../ui";
 
 const TYPES: FieldType[] = ["text", "number", "date", "yesno", "choice", "phone", "email"];
 const TYPE_LABEL: Record<FieldType, string> = { text: "Text", number: "Number", date: "Date", yesno: "Yes / No", choice: "Choice", phone: "Phone", email: "Email" };
@@ -148,13 +149,17 @@ function TypePicker({ def, uses }: { def: { key: string; label: string; type: Fi
       </select>
       {problem && <p className="mt-1 text-xs text-rose-700 dark:text-rose-400">{problem}</p>}
       {pending && (
-        <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/[0.07] p-2 text-xs">
-          <p className="text-fg-2">Rules on this field may stop matching: {uses.join("; ")}.</p>
-          <div className="mt-2 flex gap-2">
-            <button type="button" className="btn-primary h-7 px-2.5 text-xs" disabled={busy} onClick={() => void apply(pending, true)}>Change to {TYPE_LABEL[pending]}</button>
-            <button type="button" className="btn-ghost h-7 px-2.5 text-xs" onClick={() => setPending(null)}>Keep {TYPE_LABEL[def.type]}</button>
-          </div>
-        </div>
+        <Notice
+          className="mt-2"
+          action={
+            <>
+              <button type="button" className="btn-primary h-7 px-2.5 text-xs" disabled={busy} onClick={() => void apply(pending, true)}>Change to {TYPE_LABEL[pending]}</button>
+              <button type="button" className="btn-ghost h-7 px-2.5 text-xs" onClick={() => setPending(null)}>Keep {TYPE_LABEL[def.type]}</button>
+            </>
+          }
+        >
+          Rules on this field may stop matching: {uses.join("; ")}.
+        </Notice>
       )}
     </div>
   );

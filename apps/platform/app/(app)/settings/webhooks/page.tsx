@@ -10,7 +10,7 @@ import { useState } from "react";
 import { WEBHOOKS_MAX, type WebhookEndpoint } from "@outreach/core/notifications";
 import { Confirm } from "@/components/confirm";
 import { SettingsCard, SettingsTitle } from "@/components/settings/settings-ui";
-import { Badge, Field, Sheet, Toggle } from "@/components/ui";
+import { Badge, Field, Notice, Sheet, Toggle } from "@/components/ui";
 import { ApiError, ws } from "@/lib/api";
 import { useApp, useCanManage } from "@/lib/store";
 
@@ -93,7 +93,7 @@ export default function WebhookSettings() {
           )
         }
       />
-      {error && !draft && <p className="rounded-lg bg-rose-50 px-3.5 py-2.5 text-sm text-rose-800 dark:bg-rose-500/10 dark:text-rose-300">{error}</p>}
+      {error && !draft && <Notice tone="danger" role="alert">{error}</Notice>}
 
       <SettingsCard title="After every call" description="Each address gets every finished call as JSON: who, the outcome, the summary, the answers collected and the recording link. Test calls are sent too, marked test.">
         {!data ? (

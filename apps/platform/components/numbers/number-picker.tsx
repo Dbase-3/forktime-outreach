@@ -7,7 +7,7 @@
 // numbers are listed apart, as samples that can't call.
 
 import clsx from "clsx";
-import { AlertTriangle, Check, Loader2, Phone, Search } from "lucide-react";
+import { Check, Loader2, Phone, Search } from "lucide-react";
 import Link from "next/link";
 import { useId, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,7 +19,7 @@ import { useBilling } from "../billing";
 import { ApiError, ws } from "@/lib/api";
 import { addNumber, searchNumbers } from "@/lib/actions";
 import type { Flow, PhoneNumber } from "@outreach/core/types";
-import { Segmented } from "../ui";
+import { Notice, NOTICE_BUTTON, Segmented } from "../ui";
 import { waitingKey } from "./number-requests";
 
 const countryName = (code: string) => {
@@ -107,14 +107,9 @@ export function NumberPicker({
       </select>
 
       {blockedBy ? (
-        <div className="flex gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/[0.07] p-3" role="alert">
-          <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-700 dark:text-amber-400" />
-          <div className="min-w-0 flex-1 text-sm">
-            <p className="font-medium">This number belongs to {blockedBy.name}</p>
-            <p className="mt-0.5 text-fg-2">One agent at a time uses a number. To use it here, first set {blockedBy.name}&apos;s number to Decide later on its Setup tab.</p>
-            <Link href={`/agents/${blockedBy.id}`} className="btn-secondary mt-2.5 h-8">Open {blockedBy.name}</Link>
-          </div>
-        </div>
+        <Notice role="alert" title={`This number belongs to ${blockedBy.name}.`} action={<Link href={`/agents/${blockedBy.id}`} className={NOTICE_BUTTON}>Open {blockedBy.name}</Link>}>
+          One agent at a time uses a number. To use it here, first set {blockedBy.name}&apos;s number to Decide later on its Setup tab.
+        </Notice>
       ) : (
         <p className="text-xs text-fg-3">
           {current?.real

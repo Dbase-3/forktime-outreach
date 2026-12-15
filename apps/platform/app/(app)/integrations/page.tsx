@@ -12,7 +12,7 @@ import { useRouter } from "next/navigation";
 import { AVAILABLE_INTEGRATIONS, CATEGORIES, type IntegrationCategory } from "@outreach/core/integrations";
 import { useApp, useCanManage } from "@/lib/store";
 import { ConnectSheet, IntegrationLogo, useSignInReady } from "@/components/integrations";
-import { PageHeader } from "@/components/ui";
+import { Notice, PageHeader } from "@/components/ui";
 
 type Filter = "all" | "connected" | IntegrationCategory;
 
@@ -52,9 +52,9 @@ export default function IntegrationsPage() {
     <div>
       <PageHeader title="Integrations" subtitle="Connect the tools you already use. Agents read from them during calls and write results back." />
       {notice && (
-        <div role="status" className={clsx("mb-4 rounded-lg border px-3 py-2 text-sm", notice.ok ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300" : "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-300")}>
+        <Notice className="mb-4" tone={notice.ok ? "ok" : "danger"}>
           {notice.text}
-        </div>
+        </Notice>
       )}
       {findable && (
         <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">

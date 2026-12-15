@@ -3,7 +3,7 @@
 // it's right on every device and for every teammate. The Help panel shows the same steps as a plain list.
 
 export interface SetupInput {
-  agents: { id: string; status: "draft" | "live"; direction: "inbound" | "outbound" | "both" }[];
+  agents: { id: string; name?: string; status: "draft" | "live"; direction: "inbound" | "outbound" | "both" }[];
   /** Any call at all, test calls included (the workspace's call count). */
   anyCall: boolean;
   /** Calls that weren't tests (Home's figures). */
@@ -25,6 +25,8 @@ export interface SetupStep {
   /** The button's words. */
   action: string;
   done: boolean;
+  /** A done step's own fact ("Gift Card Demos", "148 people"): only ever something true, else nothing. */
+  summary?: string;
 }
 
 export function setupSteps(input: SetupInput): { steps: SetupStep[]; next: SetupStep | null; allDone: boolean } {
@@ -91,6 +93,19 @@ export function setupSteps(input: SetupInput): { steps: SetupStep[]; next: Setup
       done: input.realCalls > 0,
     });
   }
+
+  // What each finished step can truthfully say about itself (the idea is Forktime's onboarding rail: the list is
+  // feedback, not a row of ticks).
+  const live = agents.filter((a) => a.status === "live").length;
+  const started = input.campaigns.filter((c) => c.status !== "draft").length;
+  const said: Partial<Record<SetupStepId, string | undefined>> = {
+    agent: agents.length === 1 ? agents[0]?.name?.trim() || undefined : `${agents.length} agents`,
+    live: `${live} live`,
+    contacts: `${input.contacts.toLocaleString("en")} ${input.contacts === 1 ? "person" : "people"}`,
+    campaign: `${started} started`,
+    first_call: `${input.realCalls.toLocaleString("en")} ${input.realCalls === 1 ? "call" : "calls"}`,
+  };
+  for (const step of steps) if (step.done && said[step.id]) step.summary = said[step.id];
 
   const next = steps.find((s) => !s.done) ?? null;
   return { steps, next, allDone: next === null };

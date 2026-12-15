@@ -12,7 +12,7 @@ import { livePoll, useLiveConnected } from "@/lib/live";
 import { update, useApp } from "@/lib/store";
 import type { Campaign } from "@outreach/core/types";
 import { STATUS } from "@/components/campaign/campaign-editor";
-import { Badge, EmptyState, PageHeader } from "@/components/ui";
+import { Badge, EmptyState, Notice, PageHeader } from "@/components/ui";
 
 export default function CampaignsPage() {
   const app = useApp();
@@ -73,7 +73,7 @@ export default function CampaignsPage() {
   return (
     <div>
       <PageHeader title="Campaigns" subtitle="Pick an agent, who to call and when. Calls can go out once, or keep going as people qualify." actions={newButton} />
-      {problem && <p className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300" role="alert">{problem}</p>}
+      {problem && <Notice className="mb-4" tone="danger" role="alert">{problem}</Notice>}
       {noAgents && app.campaigns.length === 0 ? (
         <EmptyState icon={<Megaphone size={20} />} title="Create an agent first" body="A campaign is an agent calling a list of people. Build the agent, then come back." action={<Link href="/agents?new=1" className="btn-primary">Create an agent</Link>} />
       ) : app.campaigns.length === 0 ? (

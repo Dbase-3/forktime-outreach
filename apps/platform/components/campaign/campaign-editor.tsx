@@ -36,7 +36,7 @@ import type { AppState, Campaign, Flow, FollowUp, Trigger, WriteBack } from "@ou
 import { useBilling } from "../billing";
 import { IntegrationLogo } from "../integrations";
 import { RulesEditor } from "../rules-editor";
-import { Avatar, Badge, Disclosure, EmptyState, Segmented, Toggle } from "../ui";
+import { Avatar, Badge, Disclosure, EmptyState, Notice, Segmented, Toggle } from "../ui";
 
 function save(id: string, fn: (c: Campaign) => Campaign): void {
   update((s) => ({ ...s, campaigns: s.campaigns.map((c) => (c.id === id ? fn(c) : c)) }));
@@ -131,25 +131,23 @@ export function CampaignEditor({ id }: { id: string }) {
         )}
       </div>
 
+      {/* Why it can't start, what went wrong, why it's paused: one quiet line each (Notice), never a tinted box. */}
       {blockers.length > 0 && (
-        <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300" role="status">
-          {blockers.length === 1 ? (
-            <p><span className="font-medium">Before it can {c.status === "paused" ? "resume" : "start"}:</span> {blockers[0]}</p>
-          ) : (
-            <>
-              <p className="font-medium">Before it can {c.status === "paused" ? "resume" : "start"}:</p>
-              <ul className="mt-1 list-disc space-y-0.5 pl-5">{blockers.map((i) => <li key={i}>{i}</li>)}</ul>
-            </>
-          )}
-          {/* A problem with the agent itself is fixed on the agent's page: one tap from here. */}
-          {agent && blockers.some(concernsAgent) && <Link href={`/agents/${agent.id}`} className="btn-secondary mb-1 mt-2">Open {agent.name.trim() || "the agent"}</Link>}
-        </div>
+        <Notice
+          className="mb-4"
+          title={c.status === "paused" ? "Can't resume yet." : "Can't start yet."}
+          // A problem with the agent itself is fixed on the agent's page. When the agent isn't live the header's own
+          // "Put … live" button already goes there, so it isn't offered twice.
+          action={agent && agent.status === "live" && blockers.some(concernsAgent) ? <Link href={`/agents/${agent.id}`} className="btn-secondary h-7 px-2.5 text-xs">Open {agent.name.trim() || "the agent"}</Link> : undefined}
+        >
+          {blockers.length === 1 ? blockers[0] : <ul className="mt-0.5 space-y-0.5">{blockers.map((i) => <li key={i}>{i}</li>)}</ul>}
+        </Notice>
       )}
 
-      {actionProblem && <p className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300" role="alert">{actionProblem}</p>}
-      {c.status === "paused" && c.pausedReason && <p className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300" role="status">Paused: {c.pausedReason}</p>}
+      {actionProblem && <Notice className="mb-4" tone="danger" role="alert">{actionProblem}</Notice>}
+      {c.status === "paused" && c.pausedReason && <Notice className="mb-4" title="Paused.">{c.pausedReason}</Notice>}
       {held ? (
-        <p className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300" role="status">Nobody is being called right now. {held}</p>
+        <Notice className="mb-4" title="Nobody is being called right now.">{held}</Notice>
       ) : c.status === "running" && <p className="mb-4 text-sm text-fg-3">It&apos;s calling: pause it to change who it calls, when, or with which agent.</p>}
       {c.status === "done" && <p className="mb-4 text-sm text-fg-3">Finished: everyone it was going to call has been called. Make a new campaign to call them again.</p>}
 

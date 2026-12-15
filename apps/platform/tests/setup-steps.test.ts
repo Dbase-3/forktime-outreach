@@ -55,4 +55,27 @@ describe("Home's setup steps: the order a new workspace gets going in", () => {
     expect(setupSteps({ ...base, agents, anyCall: true }).allDone).toBe(false);
     expect(setupSteps({ ...base, agents, anyCall: true, realCalls: 1 }).allDone).toBe(true);
   });
+
+  it("a done step says what's true about it: the agent's name, how many people, how many live", () => {
+    const input: SetupInput = {
+      ...base,
+      agents: [{ id: "a1", name: " Gift Card Demos ", status: "live", direction: "outbound" }],
+      anyCall: true,
+      contacts: 1480,
+      campaigns: [{ status: "running" }, { status: "draft" }],
+    };
+    const by = Object.fromEntries(setupSteps(input).steps.map((s) => [s.id, s.summary]));
+    expect(by.agent).toBe("Gift Card Demos");
+    expect(by.live).toBe("1 live");
+    expect(by.contacts).toBe("1,480 people");
+    expect(by.campaign).toBe("1 started");
+  });
+
+  it("several agents are counted, and a step that isn't done says nothing", () => {
+    const input: SetupInput = { ...base, agents: [{ id: "a1", name: "A", status: "draft", direction: "inbound" }, { id: "a2", name: "", status: "draft", direction: "inbound" }] };
+    const by = Object.fromEntries(setupSteps(input).steps.map((s) => [s.id, s.summary]));
+    expect(by.agent).toBe("2 agents");
+    expect(by.try).toBeUndefined();
+    expect(by.live).toBeUndefined();
+  });
 });

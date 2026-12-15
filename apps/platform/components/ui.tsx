@@ -51,6 +51,29 @@ export function Badge({ tone = "gray", children, dot }: { tone?: Tone; children:
   );
 }
 
+const NOTICE_DOT = { warn: "bg-amber-500", danger: "bg-rose-500", ok: "bg-emerald-500", info: "bg-fg-4" } as const;
+
+/**
+ * One quiet line that says why something is held, or what just went wrong (owner 2026-12-16: the tinted amber
+ * boxes "look so bad… aren't there compact clean modern ways"). The page's own surface and hairline border, a small
+ * coloured dot for the tone, the words, and at most one small button: the same build as the agent editor's strip.
+ * Colour is only ever the dot. Use this instead of a tinted box.
+ */
+export function Notice({ tone = "warn", title, children, action, role = "status", className }: { tone?: keyof typeof NOTICE_DOT; title?: ReactNode; children?: ReactNode; action?: ReactNode; role?: "status" | "alert"; className?: string }) {
+  return (
+    <div role={role} className={clsx("flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-line bg-surface px-3 py-2 text-sm", className)}>
+      <div className="flex min-w-0 flex-1 basis-56 items-start gap-2.5">
+        <span className={clsx("mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full", NOTICE_DOT[tone])} aria-hidden />
+        <div className="min-w-0 flex-1 leading-relaxed text-fg-2">
+          {title && <span className="font-medium text-fg">{title} </span>}
+          {children}
+        </div>
+      </div>
+      {action && <div className="flex shrink-0 items-center gap-2 pl-4 sm:pl-0">{action}</div>}
+    </div>
+  );
+}
+
 export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (next: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <button

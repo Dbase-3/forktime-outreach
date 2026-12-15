@@ -20,7 +20,7 @@ import { closeUpgrade, openUpgrade, useUpgradeAsk } from "@/lib/upgrade";
 import { ApiError, ws } from "@/lib/api";
 import { askToPickNumber, resumeGoLiveFrom } from "@/lib/pick-number";
 import { getState, useApp } from "@/lib/store";
-import { Badge, Sheet, type Tone } from "./ui";
+import { Badge, Notice, NOTICE_BUTTON, Sheet, type Tone } from "./ui";
 import Link from "next/link";
 import { MinutePacks } from "./minute-packs";
 
@@ -140,15 +140,14 @@ function PlanEndedBanner({ info }: { info: BillingInfo }) {
   if (stageOf(info) !== "ended" || info.status === "past_due" || pathname === "/settings/billing" || /^\/agents\/[^/]+$/.test(pathname)) return null;
   const failed = info.status === "unpaid";
   return (
-    <div role="status" className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-900 dark:text-amber-300">
-      <span className="flex-1">
-        {failed ? "Your last payment didn't go through, so your plan has stopped." : "Your plan has ended."} Your agents aren&apos;t taking calls and campaigns are paused; everything you built is still here.
-        {info.numbersKeptUntil ? ` Your numbers are kept until ${day(info.numbersKeptUntil)}.` : ""}
-      </span>
-      <button type="button" className="font-medium underline underline-offset-2" onClick={() => openUpgrade({ title: failed ? "Update your card" : "Renew Minti" })}>
-        {failed ? "Update card" : "Renew"}
-      </button>
-    </div>
+    <Notice
+      className="mb-5"
+      title={failed ? "Your last payment didn't go through, so your plan has stopped." : "Your plan has ended."}
+      action={<button type="button" className={NOTICE_BUTTON} onClick={() => openUpgrade({ title: failed ? "Update your card" : "Renew Minti" })}>{failed ? "Update card" : "Renew"}</button>}
+    >
+      Your agents aren&apos;t taking calls and campaigns are paused; everything you built is still here.
+      {info.numbersKeptUntil ? ` Your numbers are kept until ${day(info.numbersKeptUntil)}.` : ""}
+    </Notice>
   );
 }
 
@@ -161,16 +160,14 @@ function PaymentFailingBanner({ info }: { info: BillingInfo }) {
   const { go, busy } = useGoToStripe();
   if (!info.required || info.status !== "past_due") return null;
   return (
-    <div role="alert" className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-900 dark:text-amber-300">
-      <span className="flex-1">Your last payment didn&apos;t go through. Stripe will try your card again; update it to keep {app.workspace.name} calling.</span>
-      {info.canManage ? (
-        <button type="button" className="font-medium underline underline-offset-2" disabled={busy !== null} onClick={() => void go("portal")}>
-          {busy ? "Opening…" : "Update card"}
-        </button>
-      ) : (
-        <span>Ask an owner or admin to update it.</span>
-      )}
-    </div>
+    <Notice
+      className="mb-5"
+      role="alert"
+      title="Your last payment didn't go through."
+      action={info.canManage ? <button type="button" className={NOTICE_BUTTON} disabled={busy !== null} onClick={() => void go("portal")}>{busy ? "Opening…" : "Update card"}</button> : undefined}
+    >
+      Stripe will try your card again; update it to keep {app.workspace.name} calling.{info.canManage ? "" : " Ask an owner or admin to update it."}
+    </Notice>
   );
 }
 
@@ -180,10 +177,9 @@ function CallsHeldBanner({ info }: { info: BillingInfo }) {
   const pathname = usePathname();
   if (!why || pathname === "/settings/billing") return null;
   return (
-    <div role="status" className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-900 dark:text-amber-300">
-      <span className="flex-1">{why}</span>
-      <Link href="/settings/billing" className="font-medium underline underline-offset-2">Plan and usage</Link>
-    </div>
+    <Notice className="mb-5" action={<Link href="/settings/billing" className={NOTICE_BUTTON}>Plan and usage</Link>}>
+      {why}
+    </Notice>
   );
 }
 
@@ -333,9 +329,9 @@ export function UpgradeSheet({ info }: { info: BillingInfo }) {
         {error && <p className="mt-3 text-sm text-rose-700 dark:text-rose-400">{error}</p>}
       </div>
       {info.numbersKeptUntil && (
-        <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-900 dark:text-amber-300">
-          Your phone numbers are kept until {day(info.numbersKeptUntil)}. Renew before then to keep them; after that they go back to the phone company.
-        </p>
+        <Notice className="mt-3" title={`Your phone numbers are kept until ${day(info.numbersKeptUntil)}.`}>
+          Renew before then to keep them; after that they go back to the phone company.
+        </Notice>
       )}
       <p className="mt-4 text-sm text-fg-2">
         Everything you&apos;ve built stays as it is.{" "}

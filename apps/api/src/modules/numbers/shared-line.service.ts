@@ -62,6 +62,9 @@ export class SharedLine implements OnModuleInit {
   async ensure(ws: Types.ObjectId): Promise<void> {
     const e164 = this.env.MINTI_LINE;
     if (!e164) return;
+    // A local API on the live database (owner 2026-12-16: local calls through the Minti line) has no Stripe key, so every
+    // workspace would read as unpaid and be given the line: it leaves the live numbers exactly as the server set them.
+    if (this.env.LIVE_DATA === "on") return;
     if (!(await this.keeps(ws))) {
       const copy = await this.numbers.findOne({ workspaceId: ws, e164, shared: true }, { _id: 1 }).lean();
       if (copy && !(await this.agents.exists({ workspaceId: ws, numberId: copy._id, deletedAt: null }))) await this.numbers.deleteOne({ _id: copy._id });

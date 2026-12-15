@@ -42,8 +42,26 @@ function cachingClient({ apiKey, maxRetries = 0 }) {
   const Anthropic = sdk();
   const client = new Anthropic({ apiKey, maxRetries });
   const create = client.messages.create.bind(client.messages);
-  client.messages.create = (params, options) => create(withCache(params), options);
+  client.messages.create = (params, options) => {
+    const sent = withCache(params);
+    capture(sent);
+    return create(sent, options);
+  };
   return client;
+}
+
+/** Local debugging only: with PLATFORM_CAPTURE_DIR set, every request the call model gets is saved there as JSON, so a
+ *  live call's turn can be replayed exactly (2026-12-16: a fix passed every replay and still failed on the owner's call). */
+function capture(params) {
+  const dir = process.env.PLATFORM_CAPTURE_DIR;
+  if (!dir) return;
+  try {
+    const fs = require("fs");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${Date.now()}-${process.pid}.json`), JSON.stringify(params));
+  } catch {
+    // Never let debugging break a call.
+  }
 }
 
 module.exports = { withCache, cachingClient };

@@ -185,8 +185,11 @@ export function hybridClient(o: { api: Anthropic; agentModel: string; callerMode
   const client = {
     messages: {
       create: async (params: Anthropic.MessageCreateParamsNonStreaming, opts?: Anthropic.RequestOptions) => {
-        if (params.model === agentModel) {
-          const res = await api.messages.create(params, opts);
+        // The agent's requests always carry tools; the caller's never do (so the agent can be the callers' model too).
+        if (params.model === agentModel && (agentModel !== callerModel || params.tools)) {
+          // A Claude 5 agent thinks by default and spent the 300-token reply on it (silent turns): off unless BENCH_AGENT_THINKING=on.
+          const claude5 = /-[5-9]-\d/.test(agentModel) && process.env.BENCH_AGENT_THINKING !== "on";
+          const res = await api.messages.create(claude5 ? { ...params, thinking: { type: "disabled" } } : params, opts);
           track(res.usage);
           return res;
         }

@@ -46,7 +46,7 @@ export const ALL_STEPS = [
   { id: "calls", label: "Calls" },
   { id: "job", label: "What it does" },
   { id: "people", label: "Who it talks to" },
-  { id: "approach", label: "Hook & welcome" },
+  { id: "approach", label: "Primary offer & welcome" },
   { id: "tools", label: "Tools" },
   { id: "ending", label: "Ending" },
   { id: "review", label: "Review" },
@@ -146,7 +146,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
         : b2c && ownInfo?.id === "other" && ownText.trim().length < 2 ? "Say what your business is."
         : !industry ? "Pick the kind of business."
         : industry === "other" && industryText.trim().length < 2 ? "Say what kind of business."
-        : !goal ? "Pick the goal of the calls."
+        : !goal ? "Pick the primary outcome."
         : null
     : id === "job" ? (fileBad ?? tooLong ?? (file || brief.trim().length >= BUILD_MIN_CHARS ? null : "Say what it should do."))
     : id === "people" ? peopleProblem
@@ -298,19 +298,19 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
       value: [
         `${AUDIENCES.find((a) => a.id === audience)?.title ?? ""} · ${DIRECTIONS.find((d) => d.id === direction)?.label}`,
         b2c ? `Your business: ${ownInfo?.id === "other" ? ownWords : ownInfo?.label ?? ""}` : industry ? (industry === "other" ? industryText.trim() : PLAYBOOKS[industry].label) : "",
-        goal ? `Goal: ${GOALS[goal].label}` : "",
+        goal ? `Primary outcome: ${GOALS[goal].label}` : "",
       ].filter(Boolean).join("\n"),
     },
     { step: "job", label: "What it does", value: [file?.name, brief.trim().slice(0, 220) + (brief.trim().length > 220 ? "…" : "")].filter(Boolean).join("\n") },
     { step: "people", label: "Talks to", value: peopleOf(scratch).map((m) => m.name).join(", ") || "Everyone the same way" },
     {
       step: "approach",
-      label: hooked ? "Hook & welcome" : "Welcome",
+      label: hooked ? "Primary offer & welcome" : "Welcome",
       value: [
         hooked && opening.result.trim() ? `Result they want: ${opening.result.trim()}` : "",
-        hooked ? `Hook: ${opening.hook.trim() || "none"}` : "",
-        hooked && opening.price.trim() ? `Price: ${opening.price.trim()}` : "",
-        hooked && opening.proof.trim() ? `Proof: ${opening.proof.trim()}` : "",
+        hooked ? `Primary offer: ${opening.hook.trim() || "none"}` : "",
+        hooked && opening.price.trim() ? `Pricing: ${opening.price.trim()}` : "",
+        hooked && opening.proof.trim() ? `Proof to name: ${opening.proof.trim()}` : "",
         opening.greeting ? `Welcome: “${opening.greeting}”` : ""].filter(Boolean).join("\n") || "Not picked yet",
     },
     {

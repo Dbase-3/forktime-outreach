@@ -147,7 +147,7 @@ export function StepOpening({ o, inputs }: { o: Opening; inputs: OpeningInputs }
     <div className="space-y-7">
       {hooked && (
         <section>
-          <Lead title="What result do they want?" hint="In their words, like “more repeat customers”. The welcome asks about it, and your hook answers it." />
+          <Lead title="What result do they want?" hint="In their words, like “more repeat customers”. The welcome asks about it, and your primary offer answers it." />
           <input
             className="field text-[16px] sm:text-sm"
             value={o.result}
@@ -161,14 +161,14 @@ export function StepOpening({ o, inputs }: { o: Opening; inputs: OpeningInputs }
 
       {hooked && (
         <section>
-          <Lead title="What's your hook?" hint="The one thing that makes them want to listen: an offer, a free trial, what you do for them. The agent says it close to your words, so make it true." />
+          <Lead title="Primary offer" hint="The one thing that makes them want to listen: an offer, a free trial, what you do for them. The agent says it close to your words, so make it true." />
           <textarea
             className="field min-h-[4rem] text-[16px] leading-relaxed sm:text-sm"
             value={o.hook}
             maxLength={400}
             onChange={(e) => o.setHook(e.target.value)}
             placeholder={ideas[0] ? `e.g. ${ideas[0].text}` : "e.g. Your first month is free, no contract."}
-            aria-label="Your hook"
+            aria-label="Primary offer"
           />
           {ideas.length > 0 && (
             <ul className="stagger-in mt-3 grid gap-2 sm:grid-cols-2">
@@ -202,18 +202,18 @@ export function StepOpening({ o, inputs }: { o: Opening; inputs: OpeningInputs }
           {o.ideasProblem && <p className="mt-2 text-sm text-rose-700 dark:text-rose-400" role="alert">{o.ideasProblem}</p>}
           <div className="mt-4 space-y-2">
             <AddRow
-              label="Add what to say about price"
-              title="When they ask about price"
-              hint="Your own answer. The agent says it close to your words and never adds a number to it."
+              label="Add pricing"
+              title="Pricing"
+              hint="What to say when they ask about price. The agent says it close to your words and never adds a number to it."
               value={o.price}
               onChange={o.setPrice}
               max={300}
               placeholder="e.g. No separate charge for gift cards, and no lock-in."
             />
             <AddRow
-              label="Add proof (a client you can name)"
-              title="Proof you can name"
-              hint="Said once, to the person who decides, when they hesitate or ask who uses it."
+              label="Add proof to name"
+              title="Proof to name"
+              hint="A client you can name. Said once, to the person who decides, when they hesitate or ask who uses it."
               value={o.proof}
               onChange={o.setProof}
               max={300}
@@ -226,10 +226,10 @@ export function StepOpening({ o, inputs }: { o: Opening; inputs: OpeningInputs }
       <section>
         <Lead
           title="The welcome"
-          hint={inputs.direction === "inbound" ? "The first thing callers hear when it answers." : hooked ? "The first thing they hear. Written from your hook, your goal and who picks up." : "The first thing they hear. Written from your goal and who picks up."}
+          hint={inputs.direction === "inbound" ? "The first thing callers hear when it answers." : hooked ? "The first thing they hear. Written from your primary offer, your goal and who picks up." : "The first thing they hear. Written from your goal and who picks up."}
         />
         {o.writing ? (
-          <LinesWaiting label={`Writing three welcomes${hooked && o.hook.trim() ? " from your hook" : ""}…`} />
+          <LinesWaiting label={`Writing three welcomes${hooked && o.hook.trim() ? " from your primary offer" : ""}…`} />
         ) : !w ? (
           <div className="space-y-3">
             {o.writeProblem ? (
@@ -238,7 +238,7 @@ export function StepOpening({ o, inputs }: { o: Opening; inputs: OpeningInputs }
                 <textarea className="field min-h-[4.5rem] text-[16px] leading-relaxed sm:text-sm" value={o.own} maxLength={400} onChange={(e) => o.setOwn(e.target.value)} placeholder="Hi, this is {agent} from {business}…" aria-label="Your welcome" />
               </>
             ) : (
-              hooked && !o.hook.trim() && <p className="text-sm text-fg-3">Pick or write your hook first, and Minti writes the welcome around it.</p>
+              hooked && !o.hook.trim() && <p className="text-sm text-fg-3">Pick or write your primary offer first, and Minti writes the welcome around it.</p>
             )}
             <button type="button" className="btn-secondary" onClick={() => void o.write(inputs)}>
               <Sparkles size={15} aria-hidden /> {o.writeProblem ? "Try again" : "Write the welcome"}

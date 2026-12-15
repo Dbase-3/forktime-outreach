@@ -119,7 +119,7 @@ export function StepCalls(p: {
         <aud.Icon size={13} className="text-accent" aria-hidden /> {aud.title} · {aud.tag} <span className="text-fg-3">· Change</span>
       </button>
       <section>
-        <Lead title="What does it do on the phone?" />
+        <Lead title="Call type" />
         <div className="grid gap-2 sm:grid-cols-3">
           {DIRECTIONS.map(({ id, label, hint, Icon }) => (
             <Choice key={id} picked={p.direction === id} onPick={() => p.onDirection(id)}>
@@ -145,7 +145,7 @@ export function StepCalls(p: {
         </section>
       ) : (
         <section>
-          <Lead title={p.direction === "inbound" ? "What kind of business is it for?" : "Who does it call?"} hint="Minti starts you off with what works for them." />
+          <Lead title={p.direction === "inbound" ? "What kind of business is it for?" : "Target industry"} hint={p.direction === "inbound" ? "Minti starts you off with what works for them." : "Who it calls. Minti starts you off with what works for them."} />
           <div className="flex flex-wrap gap-1.5">
             {industriesFor(p.direction).map((id) => (
               <button key={id} type="button" aria-pressed={p.industry === id} onClick={() => p.onIndustry(id)} className={chip(p.industry === id)}>
@@ -161,8 +161,8 @@ export function StepCalls(p: {
       {/* The goal (owner 2026-12-12, CEO notes: "every call has a purpose"): it shapes the examples, the hook and the welcome. */}
       {p.ready && (
         <section className="mode-node">
-          <Lead title={p.direction === "inbound" ? "What should it do for callers?" : "What's the goal of the calls?"} />
-          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="The goal of the calls">
+          <Lead title="Primary outcome" hint={p.direction === "inbound" ? "What it should do for callers." : "What a good call ends with."} />
+          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Primary outcome">
             {p.goals.map((id) => (
               <Choice key={id} picked={p.goal === id} onPick={() => p.onGoal(id)}>
                 <span className="block text-sm font-medium">{GOALS[id].label}</span>

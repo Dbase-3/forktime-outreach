@@ -73,7 +73,7 @@ describe("suggested lines before a build (owner 2026-12-05)", () => {
     expect(o.body.openings).toHaveLength(3);
     expect(o.body.success).toEqual([]);
     expect(seen.filter((x) => /Write only/.test(x.user))).toHaveLength(1);
-    expect(seen[0].user).toMatch(/every opening carries it/);
+    expect(seen[0].user).toMatch(/every opening carries the hook/);
     seen.length = 0;
     const c = await agent.post(`${ws}/agent-lines`).send({ brief: "Call our customers to thank them.", only: "closings" }).expect(200);
     expect(c.body.openings).toEqual([]);

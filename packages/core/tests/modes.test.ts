@@ -69,6 +69,30 @@ describe("modes", () => {
     expect(text).not.toMatch(/Also listen for these[\s\S]*talking_to/);
   });
 
+  // Owner's test call 2026-12-15: staff fetched the owner, the owner said "hi", and the model greeted them with the
+  // staff side's pitch while noting the switch in the same reply. On the staff side, Right now says the new voice is
+  // noted alone; once with the owner it's gone. A loose name inside one person's name is that person.
+  it("while with staff, someone new coming on is noted alone, right under Right now", () => {
+    const setup = (values: Record<string, string>) =>
+      ({
+        flow: { name: "Prospector", agent: { name: "Ava", voiceId: "el_eryn", personality: "friendly", speed: 1, language: "English" }, prompt: "", greeting: "Hi", steps, timezone: "Australia/Sydney", modes: [staff, owner] },
+        values: startingValues(flow, { agent: "Ava", business: "Fork Time", ...values }),
+        schema: dataSchema(flow),
+        business: "Fork Time",
+        knowledge: { inline: [], searchable: false },
+        direction: "outbound",
+      }) as unknown as CallSetup;
+    const withStaff = setup({});
+    const staffText = callInstructions(withStaff, nextStep(steps, withStaff.values));
+    expect(staffText.slice(staffText.indexOf("Right now:"))).toMatch(/next new voice \(even just "hi"\) is that person: your whole reply is note "talking_to" as them, with no words/);
+    const withOwner = setup({ [MODE_FIELD]: "Owner" });
+    const ownerText = callInstructions(withOwner, nextStep(steps, withOwner.values));
+    expect(ownerText.slice(ownerText.indexOf("Right now:"))).not.toMatch(/next new voice/);
+    const field = { type: "choice" as const, label: "Talking to", choices: ["Staff", "Owner or manager"] };
+    expect(noteValue(field, "manager")).toEqual({ ok: true, value: "Owner or manager" });
+    expect(noteValue(field, "or")).toMatchObject({ ok: false });
+  });
+
   it("are checked before going live", () => {
     expect(modeIssues({ modes: [owner] })).toEqual([]); // one person is fine
     expect(modeIssues({ modes: [staff, { ...owner, name: "staff" }] })).toContain('Two kinds of person are called "staff": give each its own name.');

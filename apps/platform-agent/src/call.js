@@ -19,7 +19,7 @@ const { classifyLine, whoAfterScreening } = require("./line-check");
 const { VOICE, TIMING, env, voiceSetup } = require("./config");
 const { listenFor } = require("@outreach/core/languages");
 const { flowIn, languagesOf } = require("@outreach/core/translate");
-const { startingValues } = require("@outreach/core/modes");
+const { MODE_FIELD, startingValues } = require("@outreach/core/modes");
 const { readsSpeechTags, speechTagStripper, stripSpeechTags } = require("@outreach/core/speech-tags");
 const { voiceById } = require("@outreach/core/voices");
 const { switchDescription } = require("./switch-language");
@@ -464,7 +464,17 @@ class PlatformCall {
       if (pickup !== "answered") return this.finalize("no_answer");
     }
     const room = this.ctx.room;
+    // Why the line went (owner's test calls 2026-12-15 dropped mid-call with the voice going sluggish first; the
+    // carrier showed LiveKit's side hanging up): LiveKit's disconnect reason (13 SIP trunk failure, 14 connection
+    // timeout, 15 media failure…), the SIP attributes, and every change in the line's quality, in the agent's logs.
+    room.on("connectionQualityChanged", (quality, p) => {
+      if (p && p.identity === participant.identity) this.log.log(`[Call] line quality ${quality} at ${this.secondsIn().toFixed(1)}s`);
+    });
     room.on("participantDisconnected", (p) => {
+      if (p.identity === participant.identity) {
+        const sip = Object.fromEntries(Object.entries(p.attributes || {}).filter(([k]) => k.startsWith("sip.") && !/phoneNumber|number/i.test(k)));
+        this.log.log(`[Call] they left at ${this.secondsIn().toFixed(1)}s: reason ${p.disconnectReason ?? "?"} ${JSON.stringify(sip)}`);
+      }
       if (p.identity === participant.identity) this.finalize(this.transferred ? "transferred" : "caller_hung_up");
       // Put through, and the person they were put through to hung up: the call is over for the caller too.
       else if (p.identity === TRANSFER_IDENTITY && this.transferred) this.finalize("transferred");
@@ -1060,7 +1070,10 @@ class PlatformCall {
     this.saved[field] = checked.value;
     this.values[field] = checked.value;
     this.api.report({ type: "saved", field, value: checked.value });
-    const isWorkflowField = def.from === "step";
+    // Who they're talking to changes which side of the workflow runs, so it moves the workflow like an answer
+    // (owner's test call 2026-12-15: "Carry on where you were" after the owner came on left the staff side's
+    // lines in the instructions, and the owner heard the staff line again instead of the offer).
+    const isWorkflowField = def.from === "step" || field === MODE_FIELD;
     // One question, then wait (owner's test call 2026-12-03: "the agent asks something and then continues speaking").
     // A tool result makes the model speak again. If this reply has already asked the caller something, a second
     // round would talk over their chance to answer ("…Have you got thirty seconds?" then at once "Let me ask that

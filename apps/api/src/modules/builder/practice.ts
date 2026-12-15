@@ -634,7 +634,8 @@ class AgentSide {
     // As on a real call (call.js `note`): one question, then wait. A reply that has already asked the caller
     // something gets no second round.
     const asked = /[?？؟]/.test(this.replyText);
-    if (def.from !== "step") return asked ? undefined : `Saved ${field}. Carry on where you were.`;
+    // Who they're talking to moves the workflow like an answer (call.js `note`, owner's test call 2026-12-15).
+    if (def.from !== "step" && field !== MODE_FIELD) return asked ? undefined : `Saved ${field}. Carry on where you were.`;
     const ahead = this.ahead;
     const result = this.advance(`Saved ${field} = ${checked.value}.`);
     const known = ahead && ahead.field === field ? ahead.cases.find((c) => c.when === checked.value || c.when === "any answer") : undefined;

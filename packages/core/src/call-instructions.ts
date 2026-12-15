@@ -3,7 +3,7 @@
 // call, the workflow protocol and where the call is now, and the knowledge it
 // answers from. Pure, so the API, the agent and tests build the same text.
 
-import { MODE_FIELD, modeNow, modesSection } from "./modes";
+import { MODE_FIELD, currentMode, modeNow, modesOf, modesSection } from "./modes";
 import { voiceById } from "./voices";
 import { readsSpeechTags } from "./speech-tags";
 import { LANGUAGE_INFO } from "./languages";
@@ -230,6 +230,18 @@ const PERSONALITY: Record<Flow["agent"]["personality"], string> = {
   calm: "slow, patient and reassuring",
 };
 
+/**
+ * While the call is with the first person (staff), right under "Right now": someone new coming on is noted alone.
+ * In "# Who you may be talking to" only, the model greeted the owner who came on after a hold with the staff side's
+ * pitch and an improvised question, noting the switch in the same reply (replays of the owner's test call
+ * 2026-12-15: 0/6 twice).
+ */
+function newVoice(flow: CallSetup["flow"], values: Record<string, string>): string {
+  const modes = modesOf(flow);
+  if (modes.length < 2 || currentMode(flow, values)?.id !== modes[0].id) return "";
+  return `\n- Once they've gone to get someone and you're holding, the next new voice (even just "hi") is that person: your whole reply is note "${MODE_FIELD}" as them, with no words; its result gives your words to them. Someone saying they'll fetch them ("hang on, I'll grab him") isn't them yet.`;
+}
+
 /** The next line for each answer, in words for the model (from `lookahead`). */
 function describeAhead(ahead: Ahead, checks = ""): string {
   const check = checks ? `; but ${checks}, since you already have it` : "";
@@ -237,7 +249,12 @@ function describeAhead(ahead: Ahead, checks = ""): string {
     const lead = c.when === "any answer" ? "- Whatever they answer:" : `- If ${c.when}:`;
     if (c.then.kind === "end") return `${lead} call note only, with no words (the call is ending and the system says goodbye).`;
     if (c.then.kind === "wait") return `${lead} call note and wait; its result says what's next.`;
-    return `${lead} say "${[...c.then.say, c.then.question].join(" ")}" (ending with the question${check}), then call note.`;
+    const words = [...c.then.say, c.then.question].join(" ");
+    // A line that isn't a question ("Sure, thanks, I'll hold.", while staff fetch the owner): said with "ending with
+    // the question", the model said it and never noted (owner's test call 2026-12-15, replayed 0/6), so the
+    // workflow stayed on the staff side and the owner never heard the offer.
+    if (!/[?？؟]/.test(c.then.question)) return `${lead} say "${words}"${check ? ` (${check.slice(6)})` : ""}, then call note in that same reply. That line isn't a question, so the note is what ends your reply: never leave it out.`;
+    return `${lead} say "${words}" (ending with the question${check}), then call note.`;
   };
   return [`Once you've asked it and they answer it, reply in one turn (a reply to anything else, like the welcome, is not an answer: then just ask it, with no note): first say the words out loud (a word to acknowledge, then the line below in your own words, dropping any part they've already heard, like who you are), then call note with their answer to "${ahead.field}". Words first, then the note. But if your instructions say to read this answer back, this turn is only the read-back: no note, no next line until they confirm.`, ...ahead.cases.map(line)].join("\n");
 }
@@ -408,7 +425,7 @@ You can book into ${setup.calendar.name}. check_times gives the free times; book
   Work out any day they name ("next Monday", "this Friday") from this list, never in your head.
 - ${timeNow(setup.theirZone || setup.zone || setup.flow.timezone || "UTC", now)}${transferLine}
 ${facts}${setup.test ? "\n- This is a test call by the business owner. Act exactly as on a real call." : ""}`,
-    `Right now: ${rightNow(setup, position)}${known}${ahead ? `\n${describeAhead(ahead, knownChecks(values))}` : ""}${askedBefore(setup.history, position, ahead)}`,
+    `Right now: ${rightNow(setup, position)}${known}${ahead ? `\n${describeAhead(ahead, knownChecks(values))}` : ""}${newVoice(setup.flow, values)}${askedBefore(setup.history, position, ahead)}`,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -424,7 +441,11 @@ export function noteValue(field: Pick<SchemaField, "type" | "label"> & { choices
   }
   if (field.type === "choice" && field.choices?.length) {
     const v = readAnswer({ answerType: "choice", choices: field.choices }, raw);
-    return field.choices.includes(v) ? { ok: true, value: v } : { ok: false, reason: `"${field.label}" must be one of: ${field.choices.join(", ")}. Ask which one.` };
+    if (field.choices.includes(v)) return { ok: true, value: v };
+    // Words inside exactly one choice ("manager" for "Owner or manager"): that one, not "ask which one" on the call.
+    const plain = (t: string) => ` ${t.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\s+/g, " ").trim()} `;
+    const inside = plain(raw).trim().length >= 5 ? field.choices.filter((c) => plain(c).includes(plain(raw))) : [];
+    return inside.length === 1 ? { ok: true, value: inside[0] } : { ok: false, reason: `"${field.label}" must be one of: ${field.choices.join(", ")}. Ask which one.` };
   }
   if (field.type === "number") {
     const v = readAnswer({ answerType: "number" }, raw.replace(/,/g, ""));

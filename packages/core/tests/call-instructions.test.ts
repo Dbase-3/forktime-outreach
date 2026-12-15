@@ -63,6 +63,8 @@ describe("callInstructions", () => {
         { when: "Yes", then: { kind: "ask" as const, say: ["Love it."], question: "Which day suits?" } },
         { when: "No", then: { kind: "end" as const } },
         { when: "Maybe", then: { kind: "wait" as const } },
+        // A line that isn't a question (staff fetching the owner): the note must still come (2026-12-15, replayed 0/6).
+        { when: "Getting them", then: { kind: "ask" as const, say: [], question: "Sure, thanks, I'll hold." } },
       ],
     };
     const text = callInstructions(setup(), nextStep(steps, { first_name: "Sam" }), ahead);
@@ -70,6 +72,7 @@ describe("callInstructions", () => {
     expect(text).toMatch(/- If Yes: say "Love it\. Which day suits\?" \(ending with the question\), then call note\./);
     expect(text).toMatch(/- If No: call note only, with no words \(the call is ending and the system says goodbye\)\./);
     expect(text).toMatch(/- If Maybe: call note and wait; its result says what's next\./);
+    expect(text).toMatch(/- If Getting them: say "Sure, thanks, I'll hold\.", then call note in that same reply\. That line isn't a question, so the note is what ends your reply: never leave it out\./);
     expect(callInstructions(setup(), nextStep(steps, {}))).not.toMatch(/they answer it, reply in one turn/);
   });
 

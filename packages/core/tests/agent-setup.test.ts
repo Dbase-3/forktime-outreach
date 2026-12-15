@@ -77,6 +77,22 @@ describe("the step-by-step setup (owner 2026-12-12)", () => {
     expect(setupBrief(setup({ modes: simplestPeople("restaurant", "outbound") }))).not.toContain("picks up first");
   });
 
+  // The CEO's campaign sheet (owner 2026-12-15): primary outcome, pricing, proof to name.
+  it("tells the build the result they want, the owner's price answer and the proof to name", () => {
+    const s = setup({ goal: "meeting", hook: "Free gift cards and automated follow-ups.", result: "more repeat customers", price: "No separate charge for gift cards, no lock-in.", proof: "CHOW in Darwin uses it." });
+    const brief = setupBrief(s);
+    expect(brief).toContain("The result the people called want");
+    expect(brief).toContain("one short question about the result they want (more repeat customers)");
+    expect(brief).toContain("What to say about price, when they ask");
+    expect(brief).toContain("No separate charge for gift cards, no lock-in.");
+    expect(brief).toContain("Proof the owner approved");
+    expect(brief).toContain("CHOW in Darwin uses it.");
+    // With an answer for price, the hook no longer tells it to say it doesn't have one.
+    expect(brief).not.toContain("(a price, how long");
+    expect(setupBrief(setup({ goal: "meeting", hook: "Free gift cards." }))).toContain("(a price, how long");
+    expect(setupOf(JSON.stringify(s))?.proof).toBe("CHOW in Darwin uses it.");
+  });
+
   it("asks AI for new hook ideas with everything set up so far", () => {
     const msg = hooksMessage({ who: "restaurants", direction: "outbound", goal: "sell", brief: "Sell our booking system.", people: ["Staff", "Owner"], business: "Tovo", have: ["Free gift cards"] });
     expect(msg).toContain("The goal of the calls: sell on the call.");

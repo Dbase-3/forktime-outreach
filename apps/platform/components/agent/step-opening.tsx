@@ -9,7 +9,7 @@
 // in the window (`useOpening`), so going back and forth keeps it.
 
 import clsx from "clsx";
-import { Check, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { Check, Loader2, Plus, RefreshCw, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { hookIdeas, wantsHook, type Goal, type Industry, type Suggestion } from "@outreach/core/agent-setup";
 import type { Flow } from "@outreach/core/types";
@@ -42,6 +42,10 @@ export interface OpeningInputs {
 /** The step's state, kept by the window across steps. */
 export function useOpening() {
   const [hook, setHook] = useState("");
+  // The CEO's campaign sheet (owner 2026-12-15): the primary outcome, what to say about price, the proof to name.
+  const [result, setResult] = useState("");
+  const [price, setPrice] = useState("");
+  const [proof, setProof] = useState("");
   const [extra, setExtra] = useState<Suggestion[]>([]);
   const [round, setRound] = useState(0);
   const [thinking, setThinking] = useState(false);
@@ -54,6 +58,9 @@ export function useOpening() {
 
   const reset = () => {
     setHook("");
+    setResult("");
+    setPrice("");
+    setProof("");
     setExtra([]);
     setRound(0);
     setIdeasProblem(null);
@@ -99,7 +106,7 @@ export function useOpening() {
 
   /** The welcome that goes to the build ("" = none yet). */
   const greeting = welcomes ? pickedLine(welcomes.list) : own.trim();
-  return { hook, setHook, extra, thinking, ideasProblem, moreIdeas, welcomes, setWelcomes, writing, writeProblem, write, own, setOwn, greeting, reset, forget };
+  return { hook, setHook, result, setResult, price, setPrice, proof, setProof, extra, thinking, ideasProblem, moreIdeas, welcomes, setWelcomes, writing, writeProblem, write, own, setOwn, greeting, reset, forget };
 }
 export type Opening = ReturnType<typeof useOpening>;
 
@@ -112,6 +119,24 @@ function Lead({ title, hint }: { title: string; hint?: string }) {
   );
 }
 
+/** An opt-in field: a "+ Add …" row until it's opened or has words. */
+function AddRow({ label, title, hint, value, onChange, max, placeholder }: { label: string; title: string; hint: string; value: string; onChange: (v: string) => void; max: number; placeholder: string }) {
+  const [open, setOpen] = useState(false);
+  if (!open && !value.trim()) {
+    return (
+      <button type="button" className="btn-ghost -ml-2 h-8 px-2" onClick={() => setOpen(true)}>
+        <Plus size={14} aria-hidden /> {label}
+      </button>
+    );
+  }
+  return (
+    <div>
+      <Lead title={title} hint={hint} />
+      <textarea className="field min-h-[3rem] text-[16px] leading-relaxed sm:text-sm" value={value} maxLength={max} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={title} autoFocus={open && !value} />
+    </div>
+  );
+}
+
 export function StepOpening({ o, inputs }: { o: Opening; inputs: OpeningInputs }) {
   const hooked = wantsHook(inputs.direction, inputs.goal);
   const ideas = [...hookIdeas(inputs.industry, inputs.direction, inputs.goal), ...o.extra];
@@ -120,6 +145,20 @@ export function StepOpening({ o, inputs }: { o: Opening; inputs: OpeningInputs }
 
   return (
     <div className="space-y-7">
+      {hooked && (
+        <section>
+          <Lead title="What result do they want?" hint="In their words, like “more repeat customers”. The welcome asks about it, and your hook answers it." />
+          <input
+            className="field text-[16px] sm:text-sm"
+            value={o.result}
+            maxLength={200}
+            onChange={(e) => o.setResult(e.target.value)}
+            placeholder="e.g. more repeat customers"
+            aria-label="The result they want"
+          />
+        </section>
+      )}
+
       {hooked && (
         <section>
           <Lead title="What's your hook?" hint="The one thing that makes them want to listen: an offer, a free trial, what you do for them. The agent says it close to your words, so make it true." />
@@ -161,6 +200,26 @@ export function StepOpening({ o, inputs }: { o: Opening; inputs: OpeningInputs }
             <span className="text-xs text-fg-3">From your goal and what you told us.</span>
           </div>
           {o.ideasProblem && <p className="mt-2 text-sm text-rose-700 dark:text-rose-400" role="alert">{o.ideasProblem}</p>}
+          <div className="mt-4 space-y-2">
+            <AddRow
+              label="Add what to say about price"
+              title="When they ask about price"
+              hint="Your own answer. The agent says it close to your words and never adds a number to it."
+              value={o.price}
+              onChange={o.setPrice}
+              max={300}
+              placeholder="e.g. No separate charge for gift cards, and no lock-in."
+            />
+            <AddRow
+              label="Add proof (a client you can name)"
+              title="Proof you can name"
+              hint="Said once, to the person who decides, when they hesitate or ask who uses it."
+              value={o.proof}
+              onChange={o.setProof}
+              max={300}
+              placeholder="e.g. CHOW in Darwin uses it for their regulars."
+            />
+          </div>
         </section>
       )}
 

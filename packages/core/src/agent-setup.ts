@@ -323,6 +323,13 @@ export const BuildSetupSchema = z.object({
   goal: z.enum(GOAL_IDS).optional(),
   /** The offer that makes them listen (calls out), in the owner's words: said as written. */
   hook: line(400).optional(),
+  /**
+   * Three more from the CEO's campaign sheet (owner 2026-12-15): the result the people called want ("Primary
+   * outcome": more repeat customers), what to say about price, and a client to name as proof. Calls out only.
+   */
+  result: line(200).optional(),
+  price: line(300).optional(),
+  proof: line(300).optional(),
   modes: z.array(AgentModeSchema).max(6).default([]),
   /** Older builders' openers and gatekeeper moves (the builder sends neither since 2026-12-12; still read). */
   hooks: z.array(SuggestionSchema).max(6).default([]),
@@ -441,7 +448,12 @@ export function setupBrief(s: BuildSetup): string {
   // asked "what's this about?" or "what do you do?": say the hook again word for word, or dodge (bench: 89 and 75 of
   // 266 calls). The hook is for the person who decides; anything else about it is a sentence of the agent's own.
   if (s.hook?.trim())
-    out.push("", `The hook (the reason for the call, for the person who decides: say it to them once, close to these words; never add a number, price, result or promise it doesn't have. Asked again, or asked what you do, answer in one short sentence of your own from this setup and the text above, in different words from the hook (never its own words again; the answer is always there, so never "I don't know what we do"). Anything they don't say (a price, how long it takes, what it covers) gets one plain sentence saying you don't have that, and if a meeting is on offer, that they can ask it there; never a guess. Pressed again on it, don't repeat yourself: say it's a fair thing to want and let them choose): ${s.hook.trim()}`);
+    out.push("", `The hook (the reason for the call, for the person who decides: say it to them once, close to these words; never add a number, price, result or promise it doesn't have. Asked again, or asked what you do, answer in one short sentence of your own from this setup and the text above, in different words from the hook (never its own words again; the answer is always there, so never "I don't know what we do"). Anything they don't say (${s.price?.trim() ? "" : "a price, "}how long it takes, what it covers) gets one plain sentence saying you don't have that, and if a meeting is on offer, that they can ask it there; never a guess. Pressed again on it, don't repeat yourself: say it's a fair thing to want and let them choose): ${s.hook.trim()}`);
+  // The result is what the welcome's question to staff is about; price and proof are the owner's own answers, so they
+  // replace "I don't have that" for those two questions (owners who wanted a price wouldn't book: bench round 3).
+  if (s.result?.trim()) out.push("", `The result the people called want (what the call is about for them; the welcome's question to whoever picks up asks about it in their words): ${s.result.trim()}`);
+  if (s.price?.trim()) out.push("", `What to say about price, when they ask (the owner's own answer: say it close to these words; it's the whole answer, so never add a number, plan or discount to it): ${s.price.trim()}`);
+  if (s.proof?.trim()) out.push("", `Proof the owner approved (say it once, to the person who decides, when they hesitate or ask who uses it; never more than this): ${s.proof.trim()}`);
   const people = peopleOf(s);
   const modes = modesOf(s);
   if (people.length === 1) out.push("", `Every call is with: ${people[0].name}. What to do: ${people[0].goal} (no one else to switch to: no decision on who they are).`);
@@ -453,7 +465,7 @@ export function setupBrief(s: BuildSetup): string {
     if (s.direction !== "inbound" && target && first.kind !== target.kind)
       out.push(
         s.hook?.trim()
-          ? `The welcome is heard by whoever picks up first (usually ${first.name}): it says who's calling, then asks one short question about the result the hook offers, in their world ("Just wondering, are you guys looking to get more repeat customers?"), with no offer details. A yes, or "what's it about?", gets the reason in a sentence and "Can I speak to ${target.name} about that?". When ${target.name} comes on, they haven't heard any of it: introduce yourself again in a sentence, ask "Have you got thirty seconds?", then say the hook.`
+          ? `The welcome is heard by whoever picks up first (usually ${first.name}): it says who's calling, then asks one short question about ${s.result?.trim() ? `the result they want (${s.result.trim()})` : "the result the hook offers"}, in their world ("Just wondering, are you guys looking to get more repeat customers?"), with no offer details. A yes, or "what's it about?", gets the reason in a sentence and "Can I speak to ${target.name} about that?". When ${target.name} comes on, they haven't heard any of it: introduce yourself again in a sentence, ask "Have you got thirty seconds?", then say the hook.`
           : `The welcome is heard by whoever picks up first (usually ${first.name}): it says who's calling in a line, then asks for ${target.name}, not for their time.`,
       );
   }

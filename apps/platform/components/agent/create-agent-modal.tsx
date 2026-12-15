@@ -202,6 +202,9 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
       ...(b2c && ownWords ? { business: ownWords } : {}),
       ...(goal ? { goal } : {}),
       ...(hooked && opening.hook.trim() ? { hook: opening.hook.trim() } : {}),
+      ...(hooked && opening.result.trim() ? { result: opening.result.trim() } : {}),
+      ...(hooked && opening.price.trim() ? { price: opening.price.trim() } : {}),
+      ...(hooked && opening.proof.trim() ? { proof: opening.proof.trim() } : {}),
       modes: peopleOf(scratch),
       hooks: [],
       gatekeeper: [],
@@ -224,7 +227,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     brief: brief.trim() || file?.name || "",
     people,
     source: sourceNow,
-    key: JSON.stringify([audience, ownWords, direction, industry, industryText.trim(), goal, hooked ? opening.hook.trim() : "", brief.trim(), file?.name ?? "", people]),
+    key: JSON.stringify([audience, ownWords, direction, industry, industryText.trim(), goal, hooked ? [opening.hook.trim(), opening.result.trim()] : "", brief.trim(), file?.name ?? "", people]),
   };
 
   /** What the endings depend on: everything before them, Tools included. */
@@ -303,7 +306,12 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     {
       step: "approach",
       label: hooked ? "Hook & welcome" : "Welcome",
-      value: [hooked ? `Hook: ${opening.hook.trim() || "none"}` : "", opening.greeting ? `Welcome: “${opening.greeting}”` : ""].filter(Boolean).join("\n") || "Not picked yet",
+      value: [
+        hooked && opening.result.trim() ? `Result they want: ${opening.result.trim()}` : "",
+        hooked ? `Hook: ${opening.hook.trim() || "none"}` : "",
+        hooked && opening.price.trim() ? `Price: ${opening.price.trim()}` : "",
+        hooked && opening.proof.trim() ? `Proof: ${opening.proof.trim()}` : "",
+        opening.greeting ? `Welcome: “${opening.greeting}”` : ""].filter(Boolean).join("\n") || "Not picked yet",
     },
     {
       step: "tools",

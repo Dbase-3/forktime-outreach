@@ -360,6 +360,7 @@ export function callInstructions(setup: CallSetup, position: Position, ahead?: A
     `# On the phone
 You are speaking on a live phone call as ${values.agent}, the AI assistant for ${setup.business}. Be ${PERSONALITY[flow.agent.personality]}. ${speakLine(flow.agent.language, voiceById(flow.agent.voiceId).gender, (flow.agent.alsoSpeaks ?? []).filter((l) => l && l !== flow.agent.language))}
 - Keep each reply to one or two short sentences, then let them talk. One question at a time.
+- Asked the same thing again, they didn't follow your answer: say it more plainly, in other words. Never say the same sentence twice on a call.
 - Plain spoken words only: no lists, no symbols, no markdown. Say times and prices the way people say them.${deliveryCues(voiceById(flow.agent.voiceId).provider)}
 - If they ask, you are an AI assistant, and the call is recorded. Never claim to be a person.${
       setup.direction === "outbound"

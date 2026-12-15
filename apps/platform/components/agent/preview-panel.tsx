@@ -21,9 +21,9 @@ type Mode = "voice" | "chat";
 export function PreviewPanel({ flow, business, contacts, onActiveStep }: { flow: Flow; business: string; contacts: Contact[]; onActiveStep: (id: string | null) => void }) {
   const [mode, setMode] = useState<Mode>("voice");
   const [picked, setPicked] = useState<string | null>(null); // "" = someone new, not a contact
-  // Until they pick: an agent that answers calls hears from someone new (owner 2026-11-28: a test call run as
-  // the first synced contact saved that contact to the CRMs); one that makes calls rings the first contact.
-  const contactId = picked ?? (flow.direction === "outbound" ? contacts[0]?.id ?? "" : "");
+  // Until they pick, every test is someone new, calls out included (owner 2026-12-16: "don't select anyone from the CRM
+  // list"; 2026-11-28 a test call run as the first synced contact saved that contact to the CRMs).
+  const contactId = picked ?? "";
   const contact = contacts.find((c) => c.id === contactId);
   const begin = useMemo(() => () => startPractice(flow, { agentName: flow.agent.name, business, contactFields: callValues(flow, contact) }), [flow, business, contact]);
   const [state, setState] = useState<PracticeState>(begin);

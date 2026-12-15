@@ -99,7 +99,10 @@ export function describeSlots(starts: string[], timeZone: string, o: { days?: nu
     byDay.set(d, [...(byDay.get(d) ?? []), s]);
   }
   if (!byDay.size) return "";
-  const lines = [...byDay.entries()].slice(0, days).map(([day, list]) => {
+  const lines = [...byDay.entries()].slice(0, days).map(([day, all]) => {
+    // Round times first (owner's test call 2026-12-15: a 10-minute event, spread evenly, offered "8:40" and "10:50").
+    const round = all.filter((s) => Number(localIso(s, timeZone).slice(14, 16)) % 30 === 0);
+    const list = round.length >= Math.min(perDay, all.length, 3) ? round : all;
     const pick = list.length <= perDay ? list : Array.from({ length: perDay }, (_, i) => list[Math.round((i * (list.length - 1)) / (perDay - 1))]);
     return `${day}: ${[...new Set(pick)].map((s) => `${timeLabel(s, timeZone)} [${localIso(s, timeZone)}]`).join(", ")}`;
   });

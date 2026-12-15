@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agentAdvice } from "../src/agent-advice";
-import { cantDoLine, CANT_DO_YET } from "../src/agent-document";
+import { cantDoLine, CANT_DO_YET, DOCUMENT_BUILD_RULES } from "../src/agent-document";
 import { GOALS, HOOKS_SYSTEM, OWN_BUSINESSES, industriesFor, PLAYBOOKS, applySetup, goalsFor, hookIdeas, hookIdeasOut, hooksMessage, cantDoWith, setupBrief, setupOf, setupRules, startingPeople, type BuildSetup, exampleBriefs, INDUSTRIES, simplestPeople } from "../src/agent-setup";
 import { MODE_FIELD } from "../src/modes";
 import type { Flow, Step } from "../src/types";
@@ -108,6 +108,11 @@ describe("the step-by-step setup (owner 2026-12-12)", () => {
     expect(setupBrief(s)).toContain("Best times to call");
     expect(setupRules(s)).toContain(`decision on ${MODE_FIELD} (op any_of, value "Staff")`);
     expect(setupRules(setup({ modes: [] }))).toBe("");
+    // The hold step (owner's test call 2026-12-15: a Yes/No "came_back" was noted No and the call hung up mid-question).
+    expect(setupRules(s)).toMatch(/"Sure, thanks, I'll hold\." \(a Text field e\.g\. while_holding, never Yes\/No/);
+    expect(setupRules(s)).toMatch(/No decision on it: .*then an End with outcome call_back_later/);
+    // Only call_back_later books the call back ("owner_callback" was built and "in 3 hours" was never rung).
+    expect(DOCUMENT_BUILD_RULES).toMatch(/after asking when to ring back .* always has outcome call_back_later, never a new name for it/);
   });
 
   it("puts the owner's people and messages on the agent and links the steps that name them", () => {

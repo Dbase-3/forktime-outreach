@@ -721,6 +721,30 @@ describe("a tool call still in flight is left out of the next model request", ()
   });
 });
 
+describe("someone else on the line (owner's test calls 2026-12-15)", () => {
+  const { SWITCH_NOTE } = require("@outreach/core/modes");
+  const modes = [{ id: "m1", kind: "gatekeeper", name: "Staff", recognise: "", goal: "" }, { id: "m2", kind: "decision_maker", name: "Owner", recognise: "", goal: "" }];
+  const steps2 = [{ id: "b0", kind: "branch", condition: { field: "talking_to", op: "any_of", value: "Staff" }, yes: [{ id: "s1", kind: "ask", question: "Can I speak to the owner?", field: "reply", answerType: "text" }], no: [{ id: "hi2", kind: "say", text: "Hi, it's {agent} from {business}." }, { id: "t1", kind: "ask", question: "Have you got thirty seconds?", field: "thirty", answerType: "yesno" }] }];
+  it("the switch gives the owner's lines and says who has already heard the welcome", () => {
+    const f = { ...flow, modes, steps: steps2 };
+    const cfg = { flow: f, business: "Northside", direction: "outbound", values: { agent: "Mia", business: "Northside", talking_to: "Staff" }, schema: dataSchema(f), choices: {}, knowledge: { inline: [], searchable: false }, test: true, outcomes: ["other"], voice: f.agent, greeting: f.greeting, maxCallMinutes: 10 };
+    const call = new PlatformCall({ ctx: { room: {} }, api: { report() {} }, cfg, vad: null, log: { warn() {} } });
+    call.agent = { updateInstructions() {} };
+    const result = call.note("talking_to", "Owner");
+    expect(result).toContain('Say: "Hi, it\'s Mia from Northside."');
+    expect(result).toContain('Then ask: "Have you got thirty seconds?"');
+    expect(result.endsWith(SWITCH_NOTE)).toBe(true);
+    expect(SWITCH_NOTE).toMatch(/"speaking", "that's me"\), they heard your welcome: say those lines without a hello or who you are/);
+  });
+});
+
+describe("the wrap-up reads when to ring back (2026-12-15: staff said \"maybe in 3 hours\" and no call back was booked)", () => {
+  const cfg = { voice: { name: "Ava" }, business: "Fork Time", direction: "outbound", outcomes: ["call_back_later", "other"], theirZone: "Asia/Karachi" };
+  it("a time given for when the person they need will be there counts, not only one asked for", () => {
+    expect(wrapUpPrompt([{ who: "caller", text: "Maybe they'll come in 3 hours." }], cfg, [])).toMatch(/when the person you need will be there: "she's in after 3", "maybe in 3 hours"\), "call_back" is/);
+  });
+});
+
 describe("the wrap-up knows whether a booking went through (2026-12-04: a refused booking was filed as meeting_booked)", () => {
   const cfg = { voice: { name: "Hannah" }, business: "Walletly", direction: "outbound", outcomes: ["meeting_booked", "other"], theirZone: "Australia/Sydney" };
   const lines = [{ who: "agent", text: "Let me book that in for you now." }, { who: "caller", text: "Great." }];

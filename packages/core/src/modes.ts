@@ -12,6 +12,15 @@ import type { AgentMode, DataField, Flow, ModeKind } from "./types";
 
 export const MODE_FIELD = "talking_to";
 
+/**
+ * Added to note's result when MODE_FIELD changes (call.js and practice `note`). The other side's lines often open with
+ * "Hi, it's {agent} from {business}." for someone just put on the line; the owner who picked up and said "speaking"
+ * heard that twice (owner's test calls 2026-12-15). In the cached section this barely moved it (replays 1/12 → 9/18,
+ * and "Uh, speaking" was then noted as staff fetching someone); next to the lines themselves, 36/36, the intro kept
+ * after a hold 12/12.
+ */
+export const SWITCH_NOTE = `If this is the person who picked up, telling you it's them ("speaking", "that's me"), they heard your welcome: say those lines without a hello or who you are. Someone who has just come on the line gets them all.`;
+
 export const MODE_KINDS: Record<ModeKind, { label: string; name: string; recognise: string; goal: string }> = {
   gatekeeper: {
     label: "Staff who answer",

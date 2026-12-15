@@ -796,7 +796,8 @@ export class VoiceService {
       const where = theirs
         ? `Free times in their own time zone (${zoneName(timeZone)}), so they're their local times: say them as "your time"`
         : `Free times in ${zoneName(timeZone)} time`;
-      const zoneNote = theirs ? "" : `\nIf they might be in another time zone, say the times are ${zoneName(timeZone)} time.`;
+      // Said plainly (owner's test call 2026-12-15: "I've got some times in Karachi time" to someone in Karachi).
+      const zoneNote = theirs ? "" : `\nSay them as plain times. Name the time zone (${zoneName(timeZone)} time) only if they ask, or they've said they're somewhere else.`;
       return { text: text ? `${where} (${cal.eventType.minutes} minutes each), with the value to book each one in brackets:\n${text}${zoneNote}` : `No free times from ${start} for a few weeks. Ask which other day suits them, or say the team will be in touch.` };
     } catch (err) {
       this.log.warn(`free times failed for call ${String(callId)}: ${err instanceof Error ? err.message : err}`);

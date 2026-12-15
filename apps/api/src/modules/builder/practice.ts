@@ -14,7 +14,7 @@
 //  - Say lines with the End line and end_call's goodbye are spoken by the code, and the call hangs up.
 // Not ported (audio only): screening, voicemail, phone-number fragments, silence nudges, language switching, wrap-up.
 
-import { MODE_FIELD, startingValues } from "@outreach/core/modes";
+import { MODE_FIELD, SWITCH_NOTE, startingValues } from "@outreach/core/modes";
 import { readsSpeechTags, stripSpeechTags, withoutSpeechTags } from "@outreach/core/speech-tags";
 import { voiceById } from "@outreach/core/voices";
 import Anthropic from "@anthropic-ai/sdk";
@@ -599,7 +599,7 @@ class AgentSide {
     }
     for (const s of starts) this.offered.add(s);
     this.lastOffered = starts;
-    return `Free times in ${zoneName(zone)} time (30 minutes each), with the value to book each one in brackets:\n${describeSlots(starts, zone)}\nIf they might be in another time zone, say the times are ${zoneName(zone)} time.`;
+    return `Free times in ${zoneName(zone)} time (30 minutes each), with the value to book each one in brackets:\n${describeSlots(starts, zone)}\nSay them as plain times. Name the time zone (${zoneName(zone)} time) only if they ask, or they've said they're somewhere else.`;
   }
 
   private isBookingStep(step: Step): boolean {
@@ -637,7 +637,8 @@ class AgentSide {
     // Who they're talking to moves the workflow like an answer (call.js `note`, owner's test call 2026-12-15).
     if (def.from !== "step" && field !== MODE_FIELD) return asked ? undefined : `Saved ${field}. Carry on where you were.`;
     const ahead = this.ahead;
-    const result = this.advance(`Saved ${field} = ${checked.value}.`);
+    const moved = this.advance(`Saved ${field} = ${checked.value}.`);
+    const result = moved !== undefined && field === MODE_FIELD ? `${moved} ${SWITCH_NOTE}` : moved;
     const known = ahead && ahead.field === field ? ahead.cases.find((c) => c.when === checked.value || c.when === "any answer") : undefined;
     const oneRound = result !== undefined && known && known.then.kind === "ask" && askedInReply(this.replyText, known.then.question);
     return oneRound || asked ? undefined : result;

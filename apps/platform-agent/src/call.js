@@ -19,7 +19,7 @@ const { classifyLine, whoAfterScreening } = require("./line-check");
 const { VOICE, TIMING, env, voiceSetup } = require("./config");
 const { listenFor } = require("@outreach/core/languages");
 const { flowIn, languagesOf } = require("@outreach/core/translate");
-const { MODE_FIELD, startingValues } = require("@outreach/core/modes");
+const { MODE_FIELD, SWITCH_NOTE, startingValues } = require("@outreach/core/modes");
 const { readsSpeechTags, speechTagStripper, stripSpeechTags } = require("@outreach/core/speech-tags");
 const { voiceById } = require("@outreach/core/voices");
 const { switchDescription } = require("./switch-language");
@@ -1081,7 +1081,9 @@ class PlatformCall {
     const asked = alreadyAsked(this.replyText);
     if (!isWorkflowField) return asked ? undefined : `Saved ${field}. Carry on where you were.`;
     const ahead = this.ahead;
-    const result = this.advance(`Saved ${field} = ${checked.value}.`);
+    const moved = this.advance(`Saved ${field} = ${checked.value}.`);
+    // The owner who picked up and said "speaking" has heard the welcome: no second "Hi, it's Ava from …" (2026-12-15).
+    const result = moved !== undefined && field === MODE_FIELD ? `${moved} ${SWITCH_NOTE}` : moved;
     // The model already asked the next question in this reply (it was shown ahead): nothing more to say,
     // so no second model round. If it only noted, the result tells it what to say, as before.
     const known = ahead && ahead.field === field && ahead.cases.find((c) => c.when === checked.value || c.when === "any answer");

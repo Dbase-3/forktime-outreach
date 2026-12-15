@@ -51,6 +51,16 @@ describe("times in words", () => {
     expect(describeSlots([], tz)).toBe("");
   });
 
+  it("offers round times (on the hour or half past) when a short event has them, odd ones only when it has to", () => {
+    // A 10-minute event from 8 to 11 (owner's test call 2026-12-15: evenly spread, it offered 8:40 and 10:50).
+    const every10 = Array.from({ length: 18 }, (_, i) => `2026-12-02T${String(8 + Math.floor(i / 6)).padStart(2, "0")}:${String((i % 6) * 10).padStart(2, "0")}:00.000+11:00`);
+    const line = describeSlots(every10, tz, { perDay: 4 });
+    expect(line).toMatch(/^Wednesday 2 December: 8 am .*, 9 am .*, 9:30 am .*, 10:30 am /);
+    expect(line).not.toMatch(/:(10|20|40|50) /);
+    // Only odd times free: those are offered.
+    expect(describeSlots(["2026-12-02T09:40:00.000+11:00", "2026-12-02T10:50:00.000+11:00"], tz)).toMatch(/9:40 am .*10:50 am/);
+  });
+
   it("the value to book reads like the words beside it, whatever the calendar sent (a UTC value made the model book the wrong day)", () => {
     // 9 am Friday in Brisbane is 23:00 Thursday in UTC: the value must still say the 4th at 09:00.
     expect(localIso("2026-12-03T23:00:00.000Z", "Australia/Brisbane")).toBe("2026-12-04T09:00:00+10:00");

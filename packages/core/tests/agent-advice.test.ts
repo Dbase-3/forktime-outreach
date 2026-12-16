@@ -13,7 +13,7 @@ const base = { greeting: "Hi {first_name}, this is {agent}, an AI assistant. Thi
 describe("agent advice (owner 2026-12-03: block only what breaks a call; the rest is advice)", () => {
   it("blocks only a business fact the agent says that nobody filled in", () => {
     const advice = agentAdvice(base, { connected: [], contactFields: [] });
-    expect(advice.filter((a) => a.level === "block").map((a) => a.message)).toEqual(["Fill in Licence number: the agent says it on calls (Config → Business facts)."]);
+    expect(advice.filter((a) => a.level === "block").map((a) => a.message)).toEqual(["Fill in Licence number: the agent says it on calls (Setup → Business facts)."]);
     const filled = agentAdvice({ ...base, facts: [{ key: "licence", label: "Licence number", value: "ROC 123" }] }, { connected: [], contactFields: [] });
     expect(filled.some((a) => a.level === "block")).toBe(false);
     // A fact nothing says isn't a blocker.
@@ -90,7 +90,7 @@ describe("a Book step leaves booked (owner 2026-12-03: a skipped booking reached
     ];
     expect(flowIssues({ greeting: "Hi", steps: after }).map((i) => i.message)).toEqual([]);
     const before: Step[] = [after[1], after[0]];
-    expect(flowIssues({ greeting: "Hi", steps: before }).some((i) => /"booked" is never asked or known/.test(i.message))).toBe(true);
+    expect(flowIssues({ greeting: "Hi", steps: before }).some((i) => /"Booked" is never asked or known/.test(i.message))).toBe(true);
   });
 });
 

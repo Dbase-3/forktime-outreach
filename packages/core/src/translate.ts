@@ -85,10 +85,10 @@ export function switchingIssues(flow: Pick<Flow, "greeting" | "steps" | "agent" 
   const voice = voiceById(flow.agent.voiceId);
   const now = linesHash(flow);
   for (const lang of languagesOf(flow).slice(1)) {
-    if (!speaks(voice, lang)) issues.push(`${voice.name} doesn't speak ${lang}, one of its other languages. Pick a voice that speaks them all (ElevenLabs voices do): Config → Voice.`);
+    if (!speaks(voice, lang)) issues.push(`${voice.name} doesn't speak ${lang}, one of its other languages. Pick a voice that speaks them all (ElevenLabs voices do): Setup → Voice.`);
     const t = flow.translations?.[lang];
-    if (!t) issues.push(`Its lines aren't ready in ${lang} yet. Prepare them: Config → Also speaks.`);
-    else if (t.from !== now) issues.push(`Its lines changed since they were prepared in ${lang}. Prepare them again: Config → Also speaks.`);
+    if (!t) issues.push(`Its lines aren't ready in ${lang} yet. Prepare them: Setup → Also speaks.`);
+    else if (t.from !== now) issues.push(`Its lines changed since they were prepared in ${lang}. Prepare them again: Setup → Also speaks.`);
   }
   return issues;
 }

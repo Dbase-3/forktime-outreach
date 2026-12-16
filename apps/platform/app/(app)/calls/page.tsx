@@ -7,7 +7,8 @@ import { useEffect, useState } from "react";
 import { CALL_ACTIONS } from "@outreach/core/call-review";
 import { duration, humanize, relativeTime } from "@outreach/core/format";
 import { ws } from "@/lib/api";
-import { exactWhen } from "@/lib/calls-view";
+import { exactWhen, whoOnCall } from "@/lib/calls-view";
+import { displayNumber } from "@outreach/core/phone";
 import { useApp } from "@/lib/store";
 import { livePoll, useLiveConnected } from "@/lib/live";
 import type { Call, Flow } from "@outreach/core/types";
@@ -151,7 +152,8 @@ function CallRow({ call, person: contact, flows, onOpen }: { call: Call; person?
       <Avatar name={contact?.name ?? "?"} />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5 font-medium">
-          <span className="truncate">{contact?.name ?? "Unknown caller"}</span>
+          {/* Someone who isn't a contact is their number (the API sends the other side's own). */}
+          <span className="truncate">{whoOnCall(call, contact?.name, displayNumber)}</span>
           <DirIcon size={14} className="shrink-0 text-fg-4" role="img" aria-label={call.direction === "inbound" ? "Called in" : "We called"} />
           {call.feedback?.rating === "up" && <ThumbsUp size={13} className="shrink-0 text-emerald-600" aria-label="Rated good" />}
           {call.feedback?.rating === "down" && <ThumbsDown size={13} className="shrink-0 text-rose-600" aria-label="Rated poor" />}

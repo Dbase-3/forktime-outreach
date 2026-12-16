@@ -3,18 +3,23 @@
 // that can't be dialled and to match the do-not-call list whatever way a number
 // was written. Pure.
 
-import { parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/min";
+import { isSupportedCountry, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/min";
+import { ZONE_COUNTRY } from "./zone-countries";
 
-/** The workspace's country, from its time zone (AU and US first; owner 2026-11-26). */
+/**
+ * The workspace's country, from its time zone. Any place's zone is read (tzdata's table, `zone-countries.ts`);
+ * only zones that aren't a place ("UTC", "Etc/GMT+5") fall back to Australia (AU and US first; owner 2026-11-26).
+ * It used to know eight zones and read every other one as Australia: a Dubai or Berlin workspace parsed locally
+ * typed numbers as Australian and was shown prices in AUD.
+ */
 export function countryOfZone(timezone: string): CountryCode {
   if (timezone.startsWith("Australia/")) return "AU";
-  if (timezone === "Pacific/Auckland" || timezone === "Pacific/Chatham") return "NZ";
-  if (timezone === "Europe/London") return "GB";
-  if (/^America\/(Toronto|Vancouver|Edmonton|Winnipeg|Halifax|St_Johns|Regina)$/.test(timezone)) return "CA";
-  if (timezone.startsWith("America/") || timezone.startsWith("US/")) return "US";
-  if (timezone === "Asia/Kolkata") return "IN";
-  if (timezone === "Asia/Karachi") return "PK";
-  return "AU";
+  if (timezone.startsWith("US/")) return "US";
+  if (timezone.startsWith("Canada/")) return "CA";
+  if (timezone === "NZ" || timezone === "NZ-CHAT") return "NZ";
+  if (timezone === "GB" || timezone === "GB-Eire") return "GB";
+  const country = ZONE_COUNTRY.get(timezone);
+  return country && isSupportedCountry(country) ? (country as CountryCode) : "AU";
 }
 
 /** "+61412555019", or null when it can't be a real number. */

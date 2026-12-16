@@ -96,10 +96,10 @@ export function audienceOf(campaign: Pick<Campaign, "audience">, contacts: Conta
 }
 
 export function describeTrigger(trigger: Trigger, defs: FieldDef[]): string {
-  if (trigger.kind === "added") return "Everyone in the audience when it starts, then each person as they join";
-  if (trigger.kind === "webhook") return "Each person another app sends to its link (a GHL workflow step)";
+  if (trigger.kind === "added") return "Everyone it can call when it starts, then each new person";
+  if (trigger.kind === "webhook") return "Each person another app sends to its link (a GoHighLevel workflow, for example)";
   if (trigger.kind === "field_change") return `When ${fieldLabel(trigger.field, defs).toLowerCase()} changes to "${trigger.becomes || "…"}"`;
-  if (trigger.kind === "schedule") return `Everyone in the audience every ${trigger.every}${trigger.every === "week" ? " (from Monday)" : trigger.every === "month" ? " (from the 1st)" : ""} at ${trigger.time}`;
+  if (trigger.kind === "schedule") return `Everyone, every ${trigger.every}${trigger.every === "week" ? " (from Monday)" : trigger.every === "month" ? " (from the 1st)" : ""} at ${trigger.time}`;
   const field = fieldLabel(trigger.field, defs).toLowerCase() || "a date";
   if (trigger.when === "on") return `On their ${field}`;
   return `${daysLabel(trigger.offsetDays)} ${trigger.when} their ${field}`;
@@ -203,7 +203,7 @@ export function campaignIssues(c: Campaign, ctx: CampaignContext): string[] {
   if (ws && !c.anyTime && (c.startHour < ws.callingStart || c.endHour > ws.callingEnd || c.days.some((d) => !ws.callingDays.includes(d)))) {
     issues.push(`These hours go outside your workspace's calling hours (${daysWords(ws.callingDays)}, ${hourLabel(ws.callingStart)} to ${hourLabel(ws.callingEnd)}). Change one or the other in Settings.`);
   }
-  if (c.mode === "once" && ctx.audienceCount === 0) issues.push("Nobody in the audience can be called yet.");
+  if (c.mode === "once" && ctx.audienceCount === 0) issues.push("Nobody under Who to call can be called yet. Check the list and conditions.");
   if (c.mode === "once" && c.startAt && new Date(c.startAt).getTime() < now.getTime() - 60_000 && c.status !== "running") issues.push("The start time has passed. Pick a new one, or start when you start it.");
   if (c.mode === "always" && c.trigger.kind === "date_field" && !c.trigger.field) issues.push("Pick the date field that starts the calls.");
   if (c.mode === "always" && c.trigger.kind === "field_change" && !c.trigger.field) issues.push("Pick the field to watch.");

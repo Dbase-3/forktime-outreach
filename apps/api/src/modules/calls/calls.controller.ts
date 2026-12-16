@@ -45,7 +45,16 @@ export class CallsController {
     if (q.search.trim()) {
       const re = new RegExp(esc(q.search.trim()), "i");
       const people = await this.contacts.find({ workspaceId: ws, $or: [{ name: re }, { phone: re }] }, { _id: 1 }).limit(2000).lean();
-      and.push({ $or: [{ summary: re }, { contactId: { $in: people.map((p) => p._id) } }] });
+      // The call's own number too (a caller who isn't a contact), typed any way: "0412 555 019" finds +61412555019.
+      const digits = q.search.replace(/\D/g, "").replace(/^0+/, "");
+      const byNumber: FilterQuery<Row<"Call">>[] =
+        digits.length >= 6
+          ? [
+              { direction: "inbound", fromNumber: { $regex: digits } },
+              { direction: { $ne: "inbound" }, toNumber: { $regex: digits } },
+            ]
+          : [];
+      and.push({ $or: [{ summary: re }, { contactId: { $in: people.map((p) => p._id) } }, ...byNumber] });
     }
     const filter = { $and: and };
     const [total, rows] = await Promise.all([this.calls.countDocuments(filter), this.calls.find(filter, LIGHT).sort({ live: -1, startedAt: -1 }).skip((q.page - 1) * q.pageSize).limit(q.pageSize).lean()]);

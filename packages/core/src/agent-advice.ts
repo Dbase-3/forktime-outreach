@@ -136,7 +136,7 @@ export function agentAdvice(flow: Lines, ctx: { connected: string[]; contactFiel
 
   // A fact the agent says, left blank: it would say nothing there. The one blocker.
   const used = factKeysUsed(flow);
-  for (const f of flow.facts ?? []) if (used.has(f.key) && !f.value.trim()) out.push({ level: "block", message: `Fill in ${f.label}: the agent says it on calls (Config → Business facts).` });
+  for (const f of flow.facts ?? []) if (used.has(f.key) && !f.value.trim()) out.push({ level: "block", message: `Fill in ${f.label}: the agent says it on calls (Setup → Business facts).` });
 
   // A contact's detail with no fallback: "Hi, is that {first_name}?" reads "Hi, is that ?" for a contact without one.
   const contact = new Set(["first_name", "last_name", "name", "email", ...ctx.contactFields.map((k) => k.toLowerCase())]);

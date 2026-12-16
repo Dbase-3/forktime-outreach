@@ -44,17 +44,27 @@ export function settingsPageOf(pathname: string): SettingsPage {
   return [...ALL].sort((a, b) => b.href.length - a.href.length).find((p) => pathname === p.href || pathname.startsWith(`${p.href}/`)) ?? ALL[0];
 }
 
+/** Brings the current tab into the scrolling row's view (only sideways: the page itself doesn't move). */
+function showCurrent(el: HTMLAnchorElement | null) {
+  const row = el?.parentElement;
+  if (!el || !row || row.scrollWidth <= row.clientWidth) return;
+  const left = el.getBoundingClientRect().left - row.getBoundingClientRect().left + row.scrollLeft;
+  row.scrollLeft = left - (row.clientWidth - el.offsetWidth) / 2;
+}
+
 export function SettingsNav() {
   const pathname = usePathname();
   const current = settingsPageOf(pathname);
   return (
     <nav aria-label="Settings">
-      {/* Phones and tablets: a row of tabs that wraps onto a second line (as one scrolling row, "Plan and usage" sat off screen). */}
-      <div className="flex flex-wrap gap-1 border-b border-line pb-2 md:hidden">
+      {/* Phones and tablets: one row that scrolls sideways, edge to edge like Home's quick actions (wrapped, it took
+          three rows). The page you're on is scrolled into view, so "Plan and usage" is never left off screen. */}
+      <div className="-mx-4 flex gap-1 overflow-x-auto border-b border-line px-4 pb-2 md:hidden">
         {ALL.map((p) => (
           <Link
             key={p.href}
             href={p.href}
+            ref={p === current ? showCurrent : undefined}
             aria-current={p === current ? "page" : undefined}
             className={clsx("flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm transition", p === current ? "bg-muted font-medium text-fg" : "text-fg-3 hover:text-fg")}
           >

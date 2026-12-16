@@ -119,6 +119,23 @@ describe("calls, analytics and home", () => {
     expect(fb.feedback.rating).toBe("down");
   });
 
+  it("sends the other side's number and finds a call by it, however it's typed", async () => {
+    const { agent, ws, id } = await withWorkspace(app, "k6b@example.com", { name: "Number Test" });
+    const calls: Model<unknown> = app.get(getModelToken("Call"));
+    const agentId = new Types.ObjectId();
+    const base = { workspaceId: new Types.ObjectId(id), agentId, startedAt: new Date(), durationSec: 30, outcome: "other", summary: "x", transcript: [] };
+    await calls.create([
+      { ...base, direction: "inbound", fromNumber: "+61412555019", toNumber: "+61299990000" },
+      { ...base, direction: "outbound", fromNumber: "+61299990000", toNumber: "+14375550100" },
+    ]);
+    const rows = (await agent.post(`${ws}/calls/query`).send({ pageSize: 20 }).expect(201)).body.rows as { direction: string; theirNumber?: string }[];
+    expect(rows.find((r) => r.direction === "inbound")?.theirNumber).toBe("+61412555019");
+    expect(rows.find((r) => r.direction === "outbound")?.theirNumber).toBe("+14375550100"); // never our own line
+    expect((await agent.post(`${ws}/calls/query`).send({ search: "0412 555 019" })).body.total).toBe(1);
+    expect((await agent.post(`${ws}/calls/query`).send({ search: "437 555 0100" })).body.total).toBe(1);
+    expect((await agent.post(`${ws}/calls/query`).send({ search: "9999 0000" })).body.total).toBe(0); // our line finds nothing
+  });
+
   it("works out analytics and home figures on the server", async () => {
     const { agent, ws } = await withWorkspace(app, "k7@example.com", { sample: true });
     const a = (await agent.post(`${ws}/analytics`).send({ range: "30d" }).expect(201)).body;

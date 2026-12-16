@@ -34,7 +34,7 @@ describe("triggers and timing", () => {
   it("says the trigger in plain words", () => {
     expect(describeTrigger(dateTrigger, defs)).toBe("1 month after their purchase date");
     expect(describeTrigger({ ...dateTrigger, when: "before", offsetDays: 3 }, defs)).toBe("3 days before their purchase date");
-    expect(describeTrigger({ kind: "added" }, defs)).toBe("Everyone in the audience when it starts, then each person as they join");
+    expect(describeTrigger({ kind: "added" }, defs)).toBe("Everyone it can call when it starts, then each new person");
     expect(describeTrigger({ kind: "field_change", field: "tier", becomes: "Gold" }, defs)).toBe('When tier changes to "Gold"');
   });
 
@@ -126,7 +126,7 @@ describe("start checks (audit)", () => {
   });
 
   it("needs someone to call, a start time ahead, and hours inside the workspace's", () => {
-    expect(campaignIssues(campaign(), ctx({ audienceCount: 0 }))).toContain("Nobody in the audience can be called yet.");
+    expect(campaignIssues(campaign(), ctx({ audienceCount: 0 }))).toContain("Nobody under Who to call can be called yet. Check the list and conditions.");
     expect(campaignIssues(campaign({ startAt: "2026-11-01T09:00" }), ctx()).some((i) => /start time has passed/.test(i))).toBe(true);
     const ws = { callingDays: [1, 2, 3, 4, 5], callingStart: 10, callingEnd: 17 };
     expect(campaignIssues(campaign(), ctx({ workspace: ws })).some((i) => /outside your workspace/.test(i))).toBe(true);

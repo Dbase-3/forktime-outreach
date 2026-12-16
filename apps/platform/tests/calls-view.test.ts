@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { exactWhen, ordinal, otherSideLabel, tryLabel } from "../lib/calls-view";
+import { exactWhen, ordinal, otherSideLabel, tryLabel, whoOnCall } from "../lib/calls-view";
 
 describe("which try a call was", () => {
   it("counts in words people use", () => {
@@ -54,5 +54,21 @@ describe("the exact time after a relative one", () => {
 
   it("says nothing for a date it can't read", () => {
     expect(exactWhen("not a date", now)).toBeNull();
+  });
+});
+
+describe("whoOnCall", () => {
+  const show = (n: string) => `shown ${n}`;
+  it("uses the contact's name first", () => {
+    expect(whoOnCall({ direction: "inbound", theirNumber: "+61412555019" }, "Mia Chen", show)).toBe("Mia Chen");
+  });
+  it("shows their number when they aren't a contact", () => {
+    expect(whoOnCall({ direction: "inbound", theirNumber: "+61412555019" }, null, show)).toBe("shown +61412555019");
+    expect(whoOnCall({ direction: "outbound", theirNumber: "+14375550100" }, "  ", show)).toBe("shown +14375550100");
+  });
+  it("says why there's no number", () => {
+    expect(whoOnCall({ direction: "outbound", test: true }, null, show)).toBe("Test in the browser");
+    expect(whoOnCall({ direction: "inbound" }, undefined, show)).toBe("Hidden number");
+    expect(whoOnCall({ direction: "outbound" }, undefined, show)).toBe("Unknown number");
   });
 });

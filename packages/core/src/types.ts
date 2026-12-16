@@ -358,6 +358,8 @@ export interface Call {
   contactId: string;
   flowId: string;
   direction: "inbound" | "outbound";
+  /** The other side's number (E.164): who called in, or who we rang. Absent for browser test calls and hidden numbers. */
+  theirNumber?: string;
   startedAt: string;
   durationSec: number;
   outcome: string;

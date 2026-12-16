@@ -111,6 +111,8 @@ export function callOut(c: Row<"Call">): Call {
     contactId: s(c.contactId) ?? "",
     flowId: String(c.agentId),
     direction: c.direction as Call["direction"],
+    // Only the other side: on a call we place, `fromNumber` is our own line.
+    theirNumber: s(c.direction === "inbound" ? c.fromNumber : c.toNumber) || undefined,
     startedAt: iso(c.startedAt),
     durationSec: c.durationSec,
     outcome: c.outcome,

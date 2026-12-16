@@ -10,6 +10,7 @@ import { missingIntegrations } from "./connections";
 import { transferIssues } from "./transfer";
 import { messageIssues } from "./caller-messages";
 import type { ActionKind, AnswerType, FieldType, Flow, Step, StepKind } from "./types";
+import { humanize } from "./format";
 
 /** Where a list of steps lives: the flow's top level, or one side of a branch. */
 export interface Container {
@@ -153,9 +154,9 @@ export function flowIssues(flow: Pick<Flow, "steps" | "greeting"> & Partial<Pick
   if (flow.agent) {
     const language = flow.agent.language || "English";
     const written = textsLanguage(flow);
-    if (written !== language) issues.push({ stepId: null, message: `What the agent says is written in ${written}, but it speaks ${language}. Translate it: Config → Language.` });
+    if (written !== language) issues.push({ stepId: null, message: `What the agent says is written in ${written}, but it speaks ${language}. Translate it: Setup → Language.` });
     const voice = voiceById(flow.agent.voiceId);
-    if (!speaks(voice, language)) issues.push({ stepId: null, message: `${voice.name} doesn't speak ${language}. Pick a voice that does: Config → Voice.` });
+    if (!speaks(voice, language)) issues.push({ stepId: null, message: `${voice.name} doesn't speak ${language}. Pick a voice that does: Setup → Voice.` });
     for (const message of switchingIssues({ ...flow, agent: flow.agent })) issues.push({ stepId: null, message });
   }
   // Something uses an integration that isn't connected: it can't go live like that (owner, 2026-11-27).
@@ -186,9 +187,9 @@ export function flowIssues(flow: Pick<Flow, "steps" | "greeting"> & Partial<Pick
         const field = step.condition.field;
         const type = here.get(field) ?? (known.has(field) ? known.get(field) ?? null : undefined);
         if (type === undefined) {
-          issues.push({ stepId: step.id, message: askedAnywhere.has(field) ? `This decides on "${field}" before the call asks for it.` : `"${field}" is never asked or known.` });
+          issues.push({ stepId: step.id, message: askedAnywhere.has(field) ? `This decides on "${humanize(field)}" before the call asks for it.` : `"${humanize(field)}" is never asked or known.` });
         } else if (type && !OPS_FOR[type].includes(step.condition.op)) {
-          issues.push({ stepId: step.id, message: `"${field}" is ${type === "yesno" ? "a yes/no" : `a ${type}`} answer; pick a check that fits it.` });
+          issues.push({ stepId: step.id, message: `"${humanize(field)}" is ${type === "yesno" ? "a yes/no" : `a ${type}`} answer; pick a check that fits it.` });
         }
         const yes = walk(step.yes, here);
         const no = walk(step.no, here);

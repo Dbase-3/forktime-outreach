@@ -867,3 +867,35 @@ describe("Jev reads who is on the line (owner 2026-12-16: \"use Jev to smooth th
     expect(saidAlready("", "Bye.")).toBe(false);
   });
 });
+
+describe("instructions changed while their turn is handled reach that same reply (owner's call 2026-12-16 22:00Z)", () => {
+  const { syncInstructions } = require("../src/call");
+  const { llm } = require("@livekit/agents");
+  const withInstructions = (text) => {
+    const ctx = llm.ChatContext.empty();
+    ctx.items.push(llm.ChatMessage.create({ id: "lk.agent_task.instructions", role: "system", content: [text] }));
+    ctx.items.push(llm.ChatMessage.create({ role: "user", content: ["Yeah, go ahead. Speak."] }));
+    return ctx;
+  };
+  it("the reply's copy gets the instructions as they are now", () => {
+    const ctx = withInstructions("Right now: Ask: Can I speak to the owner?");
+    expect(syncInstructions(ctx, "Right now: …\n\nThey said to go ahead but not who they are")).toBe(true);
+    expect(ctx.items[0].id).toBe("lk.agent_task.instructions");
+    expect(ctx.items[0].role).toBe("system");
+    expect(ctx.items[0].content).toEqual(["Right now: …\n\nThey said to go ahead but not who they are"]);
+    expect(ctx.items[1].content).toEqual(["Yeah, go ahead. Speak."]);
+  });
+  it("unchanged, or no instructions in the copy: left alone", () => {
+    const ctx = withInstructions("Same");
+    expect(syncInstructions(ctx, "Same")).toBe(false);
+    expect(syncInstructions(llm.ChatContext.empty(), "New")).toBe(false);
+  });
+  it("PlatformAgent syncs after its checks", async () => {
+    const { PlatformAgent } = require("../src/call");
+    const call = { hangingUp: false, screenFirstTurn: async () => true, whileScreening: async () => true, acceptCallerTurn: () => true, watch: { onCallerTurn: async () => undefined }, readWho: async () => true };
+    const agent = new PlatformAgent(call, { instructions: "NEW instructions" });
+    const ctx = withInstructions("OLD instructions");
+    await agent.onUserTurnCompleted(ctx, { textContent: "Yeah, go ahead." });
+    expect(ctx.items[0].content).toEqual(["NEW instructions"]);
+  });
+});

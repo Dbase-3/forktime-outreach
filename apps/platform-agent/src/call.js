@@ -59,6 +59,25 @@ function alreadyAsked(reply) {
   return /[?？؟]/.test(reply || "");
 }
 
+/**
+ * The SDK copies the conversation, instructions included, BEFORE onUserTurnCompleted and replies from that copy
+ * (agent_activity: `const chatCtx = this.agent.chatCtx.copy()` → hook → `generateReply({ chatCtx })`), so instructions
+ * changed in the hook (Jev's switch and handover, the frustration alert) reached the model one turn late: the owner's
+ * call 2026-12-16 22:00Z, Jev read "Yeah, go ahead. Speak." as go ahead (0.91) and the reply still said "I'll hold".
+ * This puts the current instructions into the copy the reply uses. Mutates `chatCtx`; a no-op when they're the same.
+ */
+const INSTRUCTIONS_ID = "lk.agent_task.instructions";
+function syncInstructions(chatCtx, instructions) {
+  if (!chatCtx || !Array.isArray(chatCtx.items) || typeof instructions !== "string" || !instructions) return false;
+  const idx = chatCtx.items.findIndex((i) => i && i.id === INSTRUCTIONS_ID && i.type === "message");
+  if (idx < 0) return false;
+  const item = chatCtx.items[idx];
+  const now = Array.isArray(item.content) ? item.content.join("") : "";
+  if (now === instructions) return false;
+  chatCtx.items[idx] = llm.ChatMessage.create({ id: INSTRUCTIONS_ID, role: "system", content: [instructions], createdAt: item.createdAt });
+  return true;
+}
+
 /** Whether a reply already said these words (the goodbye end_call carries), ignoring cues, case and punctuation. Pure. */
 function saidAlready(reply, words) {
   const plain = (t) => stripSpeechTags(String(t || "")).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -93,6 +112,7 @@ class PlatformAgent extends voice.Agent {
     await this.call.watch.onCallerTurn(newMessage && newMessage.textContent);
     // Who is on the line now (Jev, calls we place with staff first): the code switches, the reply is told who heard what.
     if (!(await this.call.readWho(newMessage && newMessage.textContent))) throw new voice.StopResponse();
+    syncInstructions(_chatCtx, this.instructions);
   }
   /**
    * The voice gets delivery cues only if it reads them (Fish Audio S3 Pro); any other voice gets the words alone, so
@@ -1305,4 +1325,4 @@ class PlatformCall {
   }
 }
 
-module.exports = { PlatformCall, PlatformAgent, runAction, settledItems, withoutCues, saidAlready };
+module.exports = { PlatformCall, PlatformAgent, runAction, settledItems, withoutCues, saidAlready, syncInstructions };

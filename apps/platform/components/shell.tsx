@@ -23,6 +23,7 @@ import { HelpSheet } from "./help";
 import { SETTINGS_PAGES } from "./settings/settings-ui";
 import { Notice, NOTICE_BUTTON, Sheet } from "./ui";
 import { livePoll, useLiveConnected, useLiveUpdates } from "@/lib/live";
+import { SetupPill } from "./setup-pill";
 
 interface NavItem {
   href: string;
@@ -94,7 +95,7 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-dvh lg:pl-60">
       <Sidebar onSearch={() => setSearchOpen(true)} onHelp={() => setHelpOpen(true)} />
-      <MobileTopBar onSearch={() => setSearchOpen(true)} />
+      <MobileTopBar onSearch={() => setSearchOpen(true)} ready={ready} />
       {ready && <Breadcrumbs />}
       {ready && <TabTitle />}
       {ready && <LiveUpdates />}
@@ -330,6 +331,7 @@ function Breadcrumbs() {
         ))}
       </nav>
       <div className="flex items-center gap-4">
+        <SetupPill />
         <SaveStatus />
         <MinutesLeft />
         <span className="metric-label">Current status</span>
@@ -344,13 +346,16 @@ function Breadcrumbs() {
 
 // ---- Phones ----
 
-function MobileTopBar({ onSearch }: { onSearch: () => void }) {
+function MobileTopBar({ onSearch, ready }: { onSearch: () => void; ready: boolean }) {
   const [theme, setTheme] = useTheme();
   const next: Record<ThemeChoice, ThemeChoice> = { system: "dark", dark: "light", light: "system" };
   const Icon = THEMES.find((t) => t.value === theme)?.icon ?? Monitor;
   return (
     <header className="sticky top-0 z-30 flex h-12 items-center justify-between border-b border-line bg-background/80 px-4 backdrop-blur-md lg:hidden">
-      <Brand />
+      <div className="flex min-w-0 items-center gap-2.5">
+        <Brand />
+        {ready && <SetupPill compact />}
+      </div>
       <div className="flex items-center">
         <SaveStatus />
         <MinutesLeft compact />

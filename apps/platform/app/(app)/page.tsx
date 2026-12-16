@@ -6,20 +6,18 @@
 import clsx from "clsx";
 import { ArrowRight, ArrowUpRight, Bot, CalendarCheck, CalendarClock, Phone, Plus, Users, type LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { dayLabel, duration, humanize, relativeTime } from "@outreach/core/format";
 import { isWin } from "@outreach/core/stats";
 import { useHome, type HomeData } from "@/lib/home";
 import { useApp, type Loaded } from "@/lib/store";
+import { useSetup } from "@/lib/use-setup";
 import { PROVIDER_LABEL, voiceById } from "@outreach/core/voices";
 import type { Flow } from "@outreach/core/types";
 import { AreaChart, Legend, Sparkline, type Series } from "@/components/charts";
 import { CallSheet, outcomeTone } from "@/components/call-sheet";
 import { IncludedNumberCard } from "@/components/numbers/included-number";
-import { FreePlanCard, useBilling, useLiveHeld } from "@/components/billing";
-import { onFreePlan } from "@outreach/core/billing";
-import { setupSteps } from "@/lib/setup-steps";
-import { SetupGuide } from "@/components/setup-guide";
+import { FreePlanCard, useLiveHeld } from "@/components/billing";
 import { Avatar, Badge, EmptyState, Segmented } from "@/components/ui";
 
 const SERIES: Series[] = [
@@ -33,59 +31,21 @@ export default function HomePage() {
   const now = useMemo(() => new Date(), []);
   const home = useHome();
   const data = home.data;
-  const setup = useSetup(app, data);
-  // Until the first real call there is nothing to chart: the setup steps take that room instead of empty graphs
-  // and a row of shortcuts that say the same thing.
+  // "Finish setup" is the top bar's pill on every page (components/setup-pill.tsx). Until the first real call there
+  // is nothing to chart, so Home leaves the empty graphs out while setup is still going.
+  const setup = useSetup();
   const quiet = setup.showing && setup.realCalls === 0;
   return (
     <div className="space-y-10">
       <IncludedNumberCard />
-      {setup.showing && <SetupGuide steps={setup.steps} next={setup.next} onHide={setup.hide} />}
       <FreePlanCard />
       <StatusStrip app={app} data={data} />
-      {!setup.showing && <QuickActions />}
-      {/* With no agent yet the setup card already says "create one": no second empty box saying it again. */}
-      {!(setup.showing && app.flows.length === 0) && <Agents app={app} data={data} now={now} onOpen={setOpen} />}
+      <QuickActions />
+      <Agents app={app} data={data} now={now} onOpen={setOpen} />
       {home.isError ? <p className="text-sm text-fg-2">Couldn&apos;t load the figures. <button type="button" className="text-accent hover:underline" onClick={() => void home.refetch()}>Try again</button></p> : quiet ? null : <Insights data={data} now={now} onOpen={setOpen} />}
       <CallSheet callId={open} onClose={() => setOpen(null)} />
     </div>
   );
-}
-
-// ---- Get set up: the order of things, until the workspace is really running (lib/setup-steps.ts) ----
-
-const SETUP_HIDDEN = "minti.setup.hidden";
-
-function useSetup(app: Loaded, data?: HomeData) {
-  const { data: billing } = useBilling();
-  // "Hide" is remembered per workspace in this browser; the steps themselves are read from the workspace.
-  const [hidden, setHidden] = useState(true); // true until read, so it never flashes for someone who hid it
-  useEffect(() => {
-    try {
-      setHidden(window.localStorage.getItem(`${SETUP_HIDDEN}.${app.workspace.id}`) === "1");
-    } catch {
-      setHidden(false);
-    }
-  }, [app.workspace.id]);
-  const hide = () => {
-    setHidden(true);
-    try {
-      window.localStorage.setItem(`${SETUP_HIDDEN}.${app.workspace.id}`, "1");
-    } catch {
-      // Private window: it's back on the next visit.
-    }
-  };
-  const realCalls = (data?.windows["14"].calls ?? 0) + (data?.recent.length ?? 0);
-  const result = setupSteps({
-    agents: app.flows.map((f) => ({ id: f.id, name: f.name, status: f.status === "live" ? "live" : "draft", direction: f.direction })),
-    anyCall: app.counts.calls > 0,
-    realCalls,
-    contacts: app.counts.contacts,
-    campaigns: app.campaigns.map((c) => ({ status: c.status })),
-    free: billing ? onFreePlan(billing) : false,
-  });
-  // Shown once the figures are in (so "done" is never wrong for a moment), until every step is done or it's hidden.
-  return { ...result, realCalls, showing: Boolean(data) && !hidden && !result.allDone, hide };
 }
 
 // ---- Top strip: the few things you check first ----

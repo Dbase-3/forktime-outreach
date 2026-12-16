@@ -4,7 +4,8 @@
 
 import type { INestApplication } from "@nestjs/common";
 import { lineFingerprint, saidAsLines, withSaidAs } from "@outreach/core/said-as";
-import { SaidAsService } from "../src/modules/builder/said-as";
+import { getModelToken } from "@nestjs/mongoose";
+import { SaidAsService, SaidAsSweep } from "../src/modules/builder/said-as";
 import { startApp, withWorkspace } from "./helpers";
 
 async function numberFor(agent: Awaited<ReturnType<typeof withWorkspace>>["agent"], ws: string) {
@@ -73,5 +74,38 @@ describe("said as", () => {
     const live: Out = (await agent.post(`${ws}/agents/${a.id}/publish`).send({ version: withNumber.version }).expect(201)).body;
     expect(live.saidAs).toEqual({});
     expect((await agent.post(`${ws}/agents/${a.id}/said-as`).expect(502)).body.error.code).toBe("ai_failed");
+  });
+
+  // 2026-12-16: an agent nobody opened in the editor had no spoken versions for a day ("Free gift cards for your
+  // restaurant, plus…" read as typed), and 15 of 20 agents had none. The server's sweep checks drafts and live versions.
+  it("the sweep gives every draft and live version its spoken lines, without the editor, and never retries the same lines", async () => {
+    const { agent, ws } = await withWorkspace(app, "saidas3@example.com");
+    const a: Out = (await agent.post(`${ws}/agents`).send({ templateId: "appointment_booking", name: "Desk" }).expect(201)).body;
+    const service = app.get(SaidAsService);
+    let calls = 0;
+    service.ask = async () => {
+      calls++;
+      throw new Error("model down");
+    };
+    const n = await numberFor(agent, ws);
+    const withNumber: Out = (await agent.put(`${ws}/agents/${a.id}/number`).send({ version: a.version, numberId: n.id }).expect(200)).body;
+    await agent.post(`${ws}/agents/${a.id}/publish`).send({ version: withNumber.version }).expect(201);
+    const sweep = app.get(SaidAsSweep);
+    calls = 0;
+    await sweep.sweep();
+    const failedOnce = calls;
+    await sweep.sweep();
+    expect(calls).toBe(failedOnce); // the same lines aren't asked about again
+
+    // A restart (a new sweep) with the model back: the live version and the draft both get their spoken lines.
+    const fresh = new SaidAsSweep(service, { isWorker: true } as never, app.get(getModelToken("Agent")), app.get(getModelToken("AgentVersion")), { CAMPAIGNS: "off", NODE_ENV: "test" } as never);
+    service.ask = async (_system, user) => JSON.parse(user.slice(user.lastIndexOf("Check these lines:\n") + 19)).map((l: { key: string; text: string }) => ({ key: l.key, text: `Said: ${l.text}` }));
+    expect(await fresh.sweep()).toBeGreaterThanOrEqual(2);
+    const row = await app.get(getModelToken("Agent")).findById(a.id).lean();
+    const version = await app.get(getModelToken("AgentVersion")).findById(row.publishedVersionId).lean();
+    const lines = saidAsLines(row.draft);
+    expect(Object.keys(row.draft.saidAs ?? {})).toHaveLength(lines.length);
+    expect(version.config.saidAs[lines[0].key]).toEqual({ from: lineFingerprint(lines[0].text), text: `Said: ${lines[0].text}` });
+    expect(await fresh.sweep()).toBe(0); // nothing left out of date
   });
 });

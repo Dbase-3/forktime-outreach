@@ -21,10 +21,18 @@ export interface SaidAs {
 
 type WithLines = Pick<Flow, "greeting" | "steps"> & { saidAs?: Record<string, SaidAs> };
 
-/** A fingerprint of one line's text. */
+/**
+ * The version of the rules spoken versions are made by (the API's SAID_AS_SYSTEM). It's part of every fingerprint, so
+ * changing the rules makes every version out of date: calls say the lines as typed until the server has checked them
+ * again (the API's SaidAsSweep), and every agent gets the new rules without anyone opening it.
+ * 2: a spoken version never opens with a stock reaction of its own (the call reacts live since 2026-12-16).
+ */
+export const SAID_AS_RULES = 2;
+
+/** A fingerprint of one line's text, under the current rules. */
 export function lineFingerprint(text: string): string {
   let h = 5381;
-  for (const ch of text.trim()) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;
+  for (const ch of `${SAID_AS_RULES}|${text.trim()}`) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;
   return h.toString(36);
 }
 

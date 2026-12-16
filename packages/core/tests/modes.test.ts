@@ -6,7 +6,7 @@ import { flowIssues } from "../src/flow-tree";
 import { MODE_FIELD, MODE_KINDS, currentMode, modeIssues, modesSection, newMode, startingValues } from "../src/modes";
 import { EditError, setModes, type EditableAgent } from "../src/agent-edits";
 import { AgentModeSchema } from "../src/schemas";
-import { nextStep } from "../src/workflow-run";
+import { lookahead, nextStep } from "../src/workflow-run";
 import type { AgentMode, Flow, Step } from "../src/types";
 
 // One agent with modes (owner 2026-12-12): staff pick up, the owner may come on; the workflow branches on who.
@@ -91,6 +91,30 @@ describe("modes", () => {
     const field = { type: "choice" as const, label: "Talking to", choices: ["Staff", "Owner or manager"] };
     expect(noteValue(field, "manager")).toEqual({ ok: true, value: "Owner or manager" });
     expect(noteValue(field, "or")).toMatchObject({ ok: false });
+  });
+
+  // The owner's call 2026-12-16: "Can I speak to the owner?" as a Yes/No, "Sure. Go ahead. I'm on." noted Yes and got
+  // "I'll hold" (replays: "Yeah, I'm the owner." 1/4). While with staff, their being the owner is one of the answers
+  // under Right now, next to the question; once with the owner it isn't.
+  it("while with staff, every question's answers include their being the owner themselves", () => {
+    const setup = (values: Record<string, string>) =>
+      ({
+        flow: { name: "Prospector", agent: { name: "Ava", voiceId: "el_eryn", personality: "friendly", speed: 1, language: "English" }, prompt: "", greeting: "Hi", steps, timezone: "Australia/Sydney", modes: [staff, owner] },
+        values: startingValues(flow, { agent: "Ava", business: "Fork Time", ...values }),
+        schema: dataSchema(flow),
+        business: "Fork Time",
+        knowledge: { inline: [], searchable: false },
+        direction: "outbound",
+      }) as unknown as CallSetup;
+    const text = (values: Record<string, string>) => {
+      const s = setup(values);
+      const pos = nextStep(steps, s.values);
+      const t = callInstructions(s, pos, lookahead(steps, s.values, new Set(), pos));
+      return t.slice(t.indexOf("Right now:"));
+    };
+    expect(text({})).toMatch(/If they tell you they are "Owner" themselves, in any words: that answers none of these\. Call note "talking_to" = that name only, with no words/);
+    expect(text({})).toMatch(/only tell you to go ahead and nobody is going to get anyone[^\n]*ask in a few words whether it's them/);
+    expect(text({ [MODE_FIELD]: "Owner" })).not.toMatch(/themselves, in any words/);
   });
 
   it("are checked before going live", () => {

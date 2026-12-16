@@ -4,20 +4,25 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
-import { Inject, Injectable, Logger, Module } from "@nestjs/common";
+import { Inject, Injectable, Logger, Module, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Types } from "mongoose";
 import { z } from "zod";
 import { textsLanguage } from "@outreach/core/languages";
-import { mergeSaidAs, saidAsLines, staleSaidAs, type SaidAs } from "@outreach/core/said-as";
+import { lineFingerprint, mergeSaidAs, saidAsLines, staleSaidAs, type SaidAs } from "@outreach/core/said-as";
 import type { AgentDraft } from "@outreach/core/schemas";
 import type { Line } from "@outreach/core/translate";
 import { ApiError, tooMany } from "../../common/errors";
 import { ENV, type Env } from "../../config/env";
 import type { M } from "../../db/models";
+import { JobsService } from "../jobs/jobs.service";
 
-/** Checked against 14 agents' lines (spoken-lines eval, 2026-12-16): 11 working lines kept, the 3 that didn't rewritten with every fact kept. */
+/** Checked against 14 agents' lines (spoken-lines eval, 2026-12-16): 11 working lines kept, the 3 that didn't rewritten with every fact kept.
+ *  Rules 2 (same day): no stock opener ("Oh, great. It's about…", "Sure, thanks, I'll hold."): the call reacts live before
+ *  each line, and with both the owner heard "Good to hear. Oh, great. …" and "Thanks for going ahead. Sure, thanks, I'll
+ *  hold.". Changing these rules: raise SAID_AS_RULES in core, and SaidAsSweep checks every agent again. */
 export const SAID_AS_SYSTEM = `You prepare a phone agent's lines. Each line is the business's own note for what the agent says at one point of a call, to someone who has never heard of the business. It will be spoken by a voice, so it is heard once and never seen.
+Before each of these lines the agent first reacts, in its own words, to what the person just said. So a line never opens with a stock reaction of its own (words that only acknowledge or thank, said before the point of the line): when one does, return the line without those words and everything else exactly as it is. A greeting or the person's name is not a reaction.
 If a line already works said out loud, return it exactly as it is (most do; never polish a line that works).
 Rewrite it only when a listener would stumble: a headline or tagline instead of a sentence, a feature list with no point, fragments, a phrase repeated, a date or name filled in awkwardly, or wording that says something the business plainly doesn't mean (the call guide shows what they mean).
 When you rewrite: the same language, whole sentences a person would say, about as short; every fact, number (as digits), name, offer and claim in it kept; nothing added that isn't in the line (the call guide is only for what the line means, never for new facts); keep every {variable} and any [bracketed] or <tagged> delivery cue exactly as it is.
@@ -93,5 +98,87 @@ export class SaidAsService {
   }
 }
 
-@Module({ providers: [SaidAsService], exports: [SaidAsService] })
+const SWEEP_MS = 10 * 60_000;
+
+/**
+ * Every agent's lines get their spoken version without anyone opening the editor (2026-12-16: Restaurant Gift Card Demos
+ * was called for a day with none, so "Free gift cards for your restaurant, plus…" was read as typed; 15 of 20 agents
+ * had none, because versions were only made by a build, a publish or the open editor). At start and every 10 minutes,
+ * in the process that runs campaigns: each agent's draft and its live version, where lines haven't been checked since
+ * they (or SAID_AS_RULES) changed. Lines that couldn't be checked are tried again only once they change, or after a restart.
+ */
+@Injectable()
+export class SaidAsSweep implements OnModuleInit, OnModuleDestroy {
+  private readonly log = new Logger("SaidAsSweep");
+  private timer: NodeJS.Timeout | null = null;
+  private running = false;
+  private readonly tried = new Set<string>();
+
+  constructor(
+    private readonly saidAs: SaidAsService,
+    private readonly jobs: JobsService,
+    @InjectModel("Agent") private readonly agents: M<"Agent">,
+    @InjectModel("AgentVersion") private readonly versions: M<"AgentVersion">,
+    @Inject(ENV) private readonly env: Env,
+  ) {}
+
+  onModuleInit() {
+    // The same process as the campaign runner (never locally on the live database: CAMPAIGNS=off there).
+    setImmediate(() => {
+      const on = this.env.CAMPAIGNS === "on" || (this.env.CAMPAIGNS === "auto" && this.jobs.isWorker);
+      if (!on || this.env.NODE_ENV === "test") return;
+      void this.sweep();
+      this.timer = setInterval(() => void this.sweep(), SWEEP_MS);
+    });
+  }
+
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  /** Checks what's out of date; returns how many drafts and live versions were updated. Live versions go first. */
+  async sweep(): Promise<number> {
+    if (this.running) return 0;
+    this.running = true;
+    let n = 0;
+    try {
+      const agents = await this.agents.find({ deletedAt: null }, { workspaceId: 1, draft: 1, publishedVersionId: 1, version: 1 }).lean();
+      for (const a of agents) {
+        if (!a.publishedVersionId) continue;
+        const v = await this.versions.findById(a.publishedVersionId, { config: 1 }).lean();
+        const config = v?.config as AgentDraft | undefined;
+        if (!config?.steps || !this.due(`v:${v!._id}`, config)) continue;
+        const saidAs = await this.saidAs.check(a.workspaceId, config);
+        await this.versions.updateOne({ _id: v!._id }, { $set: { "config.saidAs": saidAs } });
+        n++;
+      }
+      for (const a of agents) {
+        const draft = a.draft as AgentDraft | undefined;
+        if (!draft?.steps || !this.due(`d:${a._id}`, draft)) continue;
+        const saidAs = await this.saidAs.check(a.workspaceId, draft);
+        // Only onto the draft that was checked: an edit since then gets its own check (the editor's, or the next sweep).
+        const r = await this.agents.updateOne({ _id: a._id, version: a.version }, { $set: { "draft.saidAs": saidAs } });
+        if (r.modifiedCount) n++;
+      }
+      if (n) this.log.log(`spoken versions updated on ${n} draft(s) and live version(s)`);
+    } catch (err) {
+      this.log.warn(`sweep: ${(err as Error).message}`);
+    } finally {
+      this.running = false;
+    }
+    return n;
+  }
+
+  /** Out of date, and not already tried with these exact lines. */
+  private due(key: string, flow: AgentDraft): boolean {
+    const stale = staleSaidAs(flow);
+    if (!stale.length) return false;
+    const sig = `${key}:${stale.map((l) => `${l.key}=${lineFingerprint(l.text)}`).join("|")}`;
+    if (this.tried.has(sig)) return false;
+    this.tried.add(sig);
+    return true;
+  }
+}
+
+@Module({ providers: [SaidAsService, SaidAsSweep], exports: [SaidAsService] })
 export class SaidAsModule {}

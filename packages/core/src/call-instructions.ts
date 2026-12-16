@@ -239,6 +239,13 @@ const PERSONALITY: Record<Flow["agent"]["personality"], string> = {
  * pitch and an improvised question, noting the switch in the same reply (replays of the owner's test call
  * 2026-12-15: 0/6 twice).
  */
+/** While the call is with the first person (staff): the names of the others they may turn out to be. */
+function othersThanFirst(flow: CallSetup["flow"], values: Record<string, string>): string[] {
+  const modes = modesOf(flow);
+  if (modes.length < 2 || currentMode(flow, values)?.id !== modes[0].id) return [];
+  return modes.slice(1).map((m) => m.name.trim()).filter(Boolean);
+}
+
 function newVoice(flow: CallSetup["flow"], values: Record<string, string>): string {
   const modes = modesOf(flow);
   if (modes.length < 2 || currentMode(flow, values)?.id !== modes[0].id) return "";
@@ -257,10 +264,12 @@ export const REACTION = "a few words of your own that react to what they actuall
  *  a text answer) it made the model note first and speak in a second round (the hold step: 11/12 in one round before, 0-2/12). */
 export const MEANING = "An answer can come in any form, a question back or a joke too: when what they mean is plain, that is their answer. Ask again only when you really can't tell, never the same thing in other words or to confirm what they plainly meant.";
 /** Put before note's "Say:" / "Then ask:" (call.js and practice.ts `advance`). */
-export const REACT_FIRST = `Start your reply with ${REACTION}. Then the lines below, joined on naturally, in the same reply.`;
+/** "Never two in a row": lines written with their own opener ("Oh, great. It's about…", "Sure, thanks, I'll hold.") got a
+ *  reaction on top ("Good to hear. Oh, great. …", the owner's call 2026-12-16). */
+export const REACT_FIRST = `Start your reply with ${REACTION}. Then the lines below, joined on naturally, in the same reply. If the lines below open with a reaction of their own, yours replaces it: never two in a row.`;
 
 /** The next line for each answer, in words for the model (from `lookahead`). */
-function describeAhead(ahead: Ahead, checks = "", picks = false): string {
+function describeAhead(ahead: Ahead, checks = "", picks = false, themselves: string[] = []): string {
   const check = checks ? `; but ${checks}, since you already have it` : "";
   const line = (c: Ahead["cases"][number]) => {
     const lead = c.when === "any answer" ? "- Whatever they answer:" : `- If ${c.when}:`;
@@ -282,7 +291,13 @@ function describeAhead(ahead: Ahead, checks = "", picks = false): string {
   const busy = ahead.cases.some((c) => c.then.kind === "end")
     ? [`- If they're busy right now, even with a "no thanks" ("No, thank you, I'm busy at the moment"): that's none of these, so no note: ask when's a better time for a couple of minutes (a call back, see On the phone). "Not interested", busy or not, is still a no.`]
     : [];
-  return [`Once you've asked it and they answer it, reply in one turn (a reply to anything else, like the welcome, is not an answer: then just ask it, with no note): first say the words out loud (a word to acknowledge, then the line below in your own words, dropping any part they've already heard, like who you are), then call note with their answer to "${ahead.field}". Words first, then the note. But if your instructions say to read this answer back, this turn is only the read-back: no note, no next line until they confirm.`, ...cases.map(line), ...busy, ...(picks ? [`- ${MEANING}`] : [])].join("\n");
+  // The person who answers may be the one asked for (2026-12-16, the owner's call: "Can I speak to the owner?" asked as Yes/No,
+  // "Sure. Go ahead. I'm on." noted Yes and answered "I'll hold"; "Yeah, I'm the owner." 1/4 in replays). The rule in
+  // "# Who you may be talking to" alone loses to the Yes/No in front of it, so it's one of the answers here.
+  const them = themselves.length
+    ? [`- If they tell you they are ${themselves.map((n) => `"${n}"`).join(" or ")} themselves, in any words: that answers none of these. Call note "${MODE_FIELD}" = that name only, with no words; its result gives your words to them. If they only tell you to go ahead and nobody is going to get anyone, that answers none of these either: ask in a few words whether it's them.`]
+    : [];
+  return [`Once you've asked it and they answer it, reply in one turn (a reply to anything else, like the welcome, is not an answer: then just ask it, with no note): first say the words out loud (a word to acknowledge, in place of any the line below opens with: never two in a row; then the line below in your own words, dropping any part they've already heard, like who you are), then call note with their answer to "${ahead.field}". Words first, then the note. But if your instructions say to read this answer back, this turn is only the read-back: no note, no next line until they confirm.`, ...cases.map(line), ...them, ...busy, ...(picks ? [`- ${MEANING}`] : [])].join("\n");
 }
 
 /**
@@ -451,7 +466,7 @@ You can book into ${setup.calendar.name}. check_times gives the free times; book
   Work out any day they name ("next Monday", "this Friday") from this list, never in your head.
 - ${timeNow(setup.theirZone || setup.zone || setup.flow.timezone || "UTC", now)}${transferLine}
 ${facts}${setup.test ? "\n- This is a test call by the business owner. Act exactly as on a real call." : ""}`,
-    `Right now: ${rightNow(setup, position)}${known}${ahead ? `\n${describeAhead(ahead, knownChecks(values), position.next.kind === "ask" && (position.next.step.answerType === "yesno" || position.next.step.answerType === "choice"))}` : ""}${newVoice(setup.flow, values)}${askedBefore(setup.history, position, ahead)}`,
+    `Right now: ${rightNow(setup, position)}${known}${ahead ? `\n${describeAhead(ahead, knownChecks(values), position.next.kind === "ask" && (position.next.step.answerType === "yesno" || position.next.step.answerType === "choice"), othersThanFirst(setup.flow, values))}` : ""}${newVoice(setup.flow, values)}${askedBefore(setup.history, position, ahead)}`,
   ]
     .filter(Boolean)
     .join("\n\n");

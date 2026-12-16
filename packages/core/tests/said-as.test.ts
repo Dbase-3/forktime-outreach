@@ -16,6 +16,17 @@ const steps: Step[] = [
 const flow = (saidAs?: Flow["saidAs"]) => ({ greeting: "Hi, it's Ava.", steps, saidAs });
 
 describe("said as: the spoken version of a workflow line", () => {
+  // Rules 2 (2026-12-16): the spoken version drops a line's stock opener. The rules' version is in every fingerprint, so a
+  // version made under older rules is out of date (said as typed) until the server's sweep checks it again.
+  it("a version made under older rules is out of date", () => {
+    let h = 5381;
+    for (const ch of (steps[0].kind === "say" ? steps[0].text : "").trim()) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0; // the rules-1 fingerprint
+    const old = flow({ s1: { from: h.toString(36), text: "We help you sell gift cards." } });
+    expect(saidAsFor(old, "s1")).toBeNull();
+    expect(staleSaidAs(old).map((l) => l.key)).toContain("s1");
+    expect(withSaidAs(old).steps[0]).toEqual(steps[0]);
+  });
+
   it("covers Say and Ask lines only, never the welcome or an End line", () => {
     expect(saidAsLines(flow()).map((l) => l.key)).toEqual(["s1", "a1", "s2"]);
   });

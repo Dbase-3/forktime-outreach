@@ -116,7 +116,7 @@ export class DocumentBuilder implements OnModuleInit {
   }
 
   private get models(): PracticeModels {
-    return { agent: this.env.PRACTICE_AGENT_MODEL, caller: this.env.PRACTICE_CALLER_MODEL, judge: this.env.PRACTICE_JUDGE_MODEL, appeal: this.env.BUILDER_MODEL, writer: this.env.BUILDER_MODEL };
+    return { agent: this.env.PRACTICE_AGENT_MODEL, agentThinking: this.env.PRACTICE_AGENT_THINKING, caller: this.env.PRACTICE_CALLER_MODEL, judge: this.env.PRACTICE_JUDGE_MODEL, appeal: this.env.BUILDER_MODEL, writer: this.env.BUILDER_MODEL };
   }
 
   /** What the owner typed, or a document's text → a new agent (the job does the rest). One AI build on the free plan. */

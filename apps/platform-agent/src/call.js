@@ -511,8 +511,8 @@ class PlatformCall {
     // All its languages (it may switch), plus English (numbers, emails and names come in English).
     const hints = [...new Set(languagesOf(cfg.flow).flatMap((l) => listenFor(l)))];
     // The instructions' unchanging part is cached (llm-cache.js); the side checks are short and aren't.
-    this.llm = new anthropic.LLM({ ...VOICE.llm, apiKey: env.anthropicKey(), client: cachingClient({ apiKey: env.anthropicKey() }) });
-    this.sideLlm = new anthropic.LLM({ ...VOICE.llm, apiKey: env.anthropicKey() });
+    this.llm = new anthropic.LLM({ ...VOICE.llm, apiKey: env.anthropicKey(), client: cachingClient({ apiKey: env.anthropicKey(), thinking: VOICE.llmThinking }) });
+    this.sideLlm = new anthropic.LLM({ ...VOICE.sideLlm, apiKey: env.anthropicKey() });
     // Turn detection as on Forktime: LiveKit's text model, on Soniox's words (0.15: an unsure ending waits the longer
     // delay). Its files are baked into the image (the build fails without them); if the plugin won't load, Soniox's own
     // end of turn instead.

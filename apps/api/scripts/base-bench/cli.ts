@@ -11,6 +11,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
+import { thinkingMode, withThinking as thinkingFor } from "@outreach/core/call-model";
+import { MODEL_RATES } from "@outreach/core/call-cost";
 
 const STRIP = ["CLAUDECODE", "ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_EVAL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_PID", "CLAUDE_EFFORT", "AI_AGENT", "MCP_CONNECTION_NONBLOCKING"];
 
@@ -121,9 +123,10 @@ export interface Spend {
 export const newSpend = (): Spend => ({ agent: { requests: 0, input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }, cli: { calls: 0, wouldCostUsd: 0 } });
 
 /** Haiku 4.5 list prices (USD per million tokens), for the agent side. */
-export function agentUsd(s: Spend): number {
+export function agentUsd(s: Spend, model: string): number {
   const a = s.agent;
-  return (a.input * 1 + a.cacheWrite * 1.25 + a.cacheRead * 0.1 + a.output * 5) / 1e6;
+  const r = MODEL_RATES[model] ?? MODEL_RATES["claude-haiku-4-5"];
+  return (a.input * r.input + a.cacheWrite * r.cacheWrite + a.cacheRead * r.cacheRead + a.output * r.output) / 1e6;
 }
 
 /**
@@ -187,9 +190,12 @@ export function hybridClient(o: { api: Anthropic; agentModel: string; callerMode
       create: async (params: Anthropic.MessageCreateParamsNonStreaming, opts?: Anthropic.RequestOptions) => {
         // The agent's requests always carry tools; the caller's never do (so the agent can be the callers' model too).
         if (params.model === agentModel && (agentModel !== callerModel || params.tools)) {
-          // A Claude 5 agent thinks by default and spent the 300-token reply on it (silent turns): off unless BENCH_AGENT_THINKING=on.
-          const claude5 = /-[5-9]-\d/.test(agentModel) && process.env.BENCH_AGENT_THINKING !== "on";
-          const res = await api.messages.create(claude5 ? { ...params, thinking: { type: "disabled" } } : params, opts);
+          // The agent thinks as practice sets it (core call-model, as calls: low). BENCH_AGENT_THINKING=off|low|on overrides.
+          const mode = process.env.BENCH_AGENT_THINKING;
+          const withThinking = mode ? thinkingFor({ ...params, thinking: undefined, output_config: undefined }, thinkingMode(mode)) : params;
+          const res = await api.messages.create(withThinking as Anthropic.MessageCreateParamsNonStreaming, opts);
+          // BENCH_CAPTURE=<file>: every agent request and its reply, one JSON line each, to replay a turn with new wording.
+          if (process.env.BENCH_CAPTURE) fs.appendFileSync(process.env.BENCH_CAPTURE, `${JSON.stringify({ params: withThinking, reply: res.content })}\n`);
           track(res.usage);
           return res;
         }

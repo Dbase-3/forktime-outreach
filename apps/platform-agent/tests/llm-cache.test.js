@@ -33,3 +33,25 @@ describe("prompt caching (owner 2026-12-11)", () => {
     expect(typeof c.models.list).toBe("function");
   });
 });
+
+describe("the call model thinks a little (owner 2026-12-16, as Forktime)", () => {
+  const { VOICE } = require("../src/config");
+
+  it("calls talk on Haiku 5.5 at low thinking, with no temperature; the side checks stay on Haiku 4.5", () => {
+    expect(VOICE.llm.model).toBe("claude-haiku-5-5");
+    expect(VOICE.llm.temperature).toBeUndefined();
+    expect(VOICE.llmThinking).toBe("low");
+    expect(VOICE.sideLlm.model).toBe("claude-haiku-4-5");
+  });
+
+  it("the client sends the thinking setting with room for it (Haiku 5.5's thinking counts toward max_tokens)", async () => {
+    let sent;
+    const fetch = async (_url, init) => {
+      sent = JSON.parse(init.body);
+      return new Response(JSON.stringify({ id: "m", type: "message", role: "assistant", model: "claude-haiku-5-5", content: [], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const c = cachingClient({ apiKey: "test", thinking: "low", fetch });
+    await c.messages.create({ model: "claude-haiku-5-5", max_tokens: 300, messages: [{ role: "user", content: "hi" }] });
+    expect(sent).toMatchObject({ thinking: { type: "adaptive" }, output_config: { effort: "low" }, max_tokens: 4096 });
+  });
+});

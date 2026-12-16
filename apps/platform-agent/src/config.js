@@ -8,6 +8,7 @@ require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
 // packages/core/src/voices.ts), Claude Haiku words the replies.
 
 const { voiceById } = require("@outreach/core/voices");
+const { CALL_MODEL, thinkingMode } = require("@outreach/core/call-model");
 
 const VOICE = {
   // Everything below matches the outreach agent (apps/agent/src/config.js, owner 2026-11-27).
@@ -23,11 +24,16 @@ const VOICE = {
   fish: { model: "s3-pro", temperature: 0.6, topP: 0.7 },
   // Claude 5 models refuse a temperature; older ones get the outreach agent's 0.4.
   llm: (() => {
-    // Haiku 4.5 (owner 2026-11-27): Haiku 5.5 is slower on calls unless its thinking is turned down,
-    // which this plugin can't set. Same model the outreach agent runs on.
-    const model = process.env.PLATFORM_LLM_MODEL || "claude-haiku-4-5";
+    // Haiku 5.5 with low thinking (owner 2026-12-16, as Forktime runs it; core call-model has why and the numbers). The
+    // thinking is set by our client (llm-cache.js cachingClient), which raises max_tokens for it. PLATFORM_LLM_MODEL /
+    // PLATFORM_LLM_THINKING (off | low | on) override, e.g. claude-haiku-4-5 to go back.
+    const model = process.env.PLATFORM_LLM_MODEL || CALL_MODEL;
     return /-[5-9]-\d/.test(model) ? { model, maxTokens: 300 } : { model, temperature: 0.4, maxTokens: 300 };
   })(),
+  llmThinking: thinkingMode(process.env.PLATFORM_LLM_THINKING),
+  // The one-off checks (who picked up, screening, frustration, the wrap-up) stay on Haiku 4.5 with no thinking: every
+  // one of them was measured on it (line-eval, the screening and frustration checks), and they want one word at once.
+  sideLlm: { model: "claude-haiku-4-5", temperature: 0.4, maxTokens: 300 },
   vad: { activationThreshold: 0.5 },
   // Turns as on Forktime (owner 2026-12-05, after a "Sure, go ahead" was never heard): the text turn model decides from
   // Soniox's words whether they're done (0.6 s if so, 1 s if not), and no reply starts before the turn is theirs to end.

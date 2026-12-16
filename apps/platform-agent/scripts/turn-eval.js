@@ -24,6 +24,7 @@ const { MESSAGE_TOOL, messageNow, messageOfStep } = core("caller-messages");
 const { REFERRAL_READ_BACK, REFERRAL_TOOL } = core("referral");
 // Requests go out as on real calls: the instructions' unchanging part marked for caching (src/llm-cache.js).
 const { withCache } = require("../src/llm-cache");
+const { CALL_MODEL, thinkingMode, withThinking } = core("call-model");
 const USAGE = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, requests: 0 };
 const count = (r) => {
   const u = r.usage || {};
@@ -38,7 +39,9 @@ const count = (r) => {
 const env = Object.fromEntries(fs.readFileSync(`${ROOT}/apps/platform-agent/.env`, "utf8").split("\n").filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).replace(/^"|"$/g, "")]));
 const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY_EVAL });
 const RUNS = Number(process.argv[2] || 4);
-const MODEL = "claude-haiku-4-5";
+// The model calls run on and how much it thinks (core call-model); MODEL= / THINK=off|low|on to compare.
+const MODEL = process.env.MODEL || CALL_MODEL;
+const THINK = thinkingMode(process.env.THINK);
 
 const ask = (id, field, question, answerType = "text") => ({ id, kind: "ask", field, question, answerType });
 const TODAY = "Saturday 28 November 2026";
@@ -81,7 +84,7 @@ async function withNoteRound(c, messages, r) {
   if (unconfirmed.length && r.stop_reason === "tool_use") {
     const uses = r.content.filter((b) => b.type === "tool_use");
     const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "save_referral" ? REFERRAL_READ_BACK : "ok" })) }];
-    const r2 = count(await client.messages.create(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, c.saved, c.opts), tools: tools(c.flow, c.opts), messages: more })));
+    const r2 = count(await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, c.saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK)));
     return { ...r2, content: [...r.content, ...r2.content] };
   }
   const ns = notes(r);
@@ -97,7 +100,7 @@ async function withNoteRound(c, messages, r) {
     const uses = r.content.filter((b) => b.type === "tool_use");
     if (uses.some((u) => u.name === "send_message")) return r;
     const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "note" ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${messageNow(message)}` : "ok" })) }];
-    const r2 = count(await client.messages.create(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more })));
+    const r2 = count(await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK)));
     return { ...r2, content: [...r.content, ...r2.content] };
   }
   if (target ? text(r).includes("?") : pos.next.kind !== "ask" || askedInReply(text(r), pos.next.question)) return r; // one round, as on a call
@@ -105,7 +108,7 @@ async function withNoteRound(c, messages, r) {
   const result = target ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${transferNow(target)}` : `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then ask: "${pos.next.question}" Save the answer with note, field "${pos.next.step.field}" (${answerFormat(pos.next.step)}). ${knownDetailsCheck(values)}`.trim();
   const uses = r.content.filter((b) => b.type === "tool_use");
   const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "note" ? result : "ok" })) }];
-  const r2 = count(await client.messages.create(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more })));
+  const r2 = count(await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK)));
   return { ...r2, content: [...r.content, ...r2.content] };
 }
 const tools = (flow, opts) => [
@@ -477,7 +480,7 @@ const CASES = [
     const messages = c.convo.map(([w, t]) => ({ role: w === "a" || w === "tool" ? "assistant" : w === "result" ? "user" : "user", content: w === "tool" ? [{ type: "tool_use", id: t.id, name: t.name, input: t.input }] : w === "result" ? [{ type: "tool_result", tool_use_id: t.id, content: t.text }] : t }));
     const out = [];
     for (let i = 0; i < RUNS; i++) {
-      const r = await withNoteRound(c, messages, count(await client.messages.create(withCache({ model: MODEL, max_tokens: 300, system, tools: tools(c.flow, c.opts), messages }))));
+      const r = await withNoteRound(c, messages, count(await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system, tools: tools(c.flow, c.opts), messages }), THINK))));
       const v = c.pass(r);
       total++; if (v.startsWith("FAIL")) fails++;
       out.push(v + (v.startsWith("FAIL") ? ` | said: "${text(r).slice(0, 90)}" notes=${JSON.stringify(notes(r))}` : ""));

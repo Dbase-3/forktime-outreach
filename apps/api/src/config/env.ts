@@ -23,7 +23,9 @@ const EnvSchema = z.object({
   /** Reading a client's document and building the agent from it (owner 2026-12-03: the first attempt has to be the best). */
   DOCUMENT_MODEL: z.string().default("claude-opus-5-5"),
   /** The agent's side of practice calls: the model real calls run on (apps/platform-agent config). */
-  PRACTICE_AGENT_MODEL: z.string().default("claude-haiku-4-5"),
+  PRACTICE_AGENT_MODEL: z.string().default("claude-haiku-5-5"),
+  /** How much it thinks (off | low | on), as calls do (core call-model: low since 2026-12-16). */
+  PRACTICE_AGENT_THINKING: z.enum(["off", "low", "on"]).default("low"),
   /** Practice callers and the first judge (cost, 2026-12-04: a tenth of Haiku 4.5's price); BUILDER_MODEL re-checks the calls it fails. */
   PRACTICE_CALLER_MODEL: z.string().default("claude-haiku-5-5"),
   PRACTICE_JUDGE_MODEL: z.string().default("claude-haiku-5-5"),

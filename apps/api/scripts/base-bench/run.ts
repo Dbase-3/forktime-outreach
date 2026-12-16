@@ -18,10 +18,11 @@ import { callersFor, scenarioFor, type Caller } from "./callers";
 import { runChecks, type CheckResult } from "./checks";
 import { agentUsd, hybridClient, newSpend } from "./cli";
 import type { BenchAgent } from "./setups";
+import { CALL_MODEL } from "@outreach/core/call-model";
 
 const API_DIR = path.resolve(__dirname, "../../../../../..");
 const OUT = path.join(API_DIR, "scripts/base-bench/out");
-const AGENT_MODEL = process.env.BENCH_AGENT_MODEL || "claude-haiku-4-5"; // PLATFORM_LLM_MODEL on real calls
+const AGENT_MODEL = process.env.BENCH_AGENT_MODEL || CALL_MODEL; // the model real calls run on (core call-model)
 const CALLER_MODEL = process.env.BENCH_CALLER_MODEL || "claude-haiku-5-5"; // practice's caller
 const JUDGE_MODEL = process.env.BENCH_JUDGE_MODEL || "claude-sonnet-5-5"; // practice's appeal judge, on every call here
 
@@ -164,7 +165,7 @@ async function main() {
     finished += 1;
     if (result.passed) passed += 1;
     const why = result.error ? `ERROR ${result.error.slice(0, 120)}` : result.passed ? "ok" : [...result.problems.map((p) => `judge: ${p}`), ...result.checks.filter((x) => !x.passed).map((x) => `${x.id}: ${x.detail}`)].join(" | ").slice(0, 220);
-    console.log(`[${finished}/${jobs.length}] ${result.passed ? "PASS" : "FAIL"} ${j.key} (${result.seconds}s) ${why}  · agent $${agentUsd(spend).toFixed(2)}`);
+    console.log(`[${finished}/${jobs.length}] ${result.passed ? "PASS" : "FAIL"} ${j.key} (${result.seconds}s) ${why}  · agent $${agentUsd(spend, AGENT_MODEL).toFixed(2)}`);
   };
 
   let next = 0;
@@ -175,7 +176,7 @@ async function main() {
   );
   const all = readResults(file);
   fs.writeFileSync(path.join(dir, "report.md"), report(tag, all, agents, compare));
-  console.log(`\n${passed}/${finished} passed this session. Agent side (API): $${agentUsd(spend).toFixed(2)} over ${spend.agent.requests} requests. Caller + judge (subscription): ${spend.cli.calls} calls, would have been $${spend.cli.wouldCostUsd.toFixed(2)} on the API.`);
+  console.log(`\n${passed}/${finished} passed this session. Agent side (API): $${agentUsd(spend, AGENT_MODEL).toFixed(2)} over ${spend.agent.requests} requests. Caller + judge (subscription): ${spend.cli.calls} calls, would have been $${spend.cli.wouldCostUsd.toFixed(2)} on the API.`);
   console.log(`report: ${path.join(dir, "report.md")}`);
 }
 

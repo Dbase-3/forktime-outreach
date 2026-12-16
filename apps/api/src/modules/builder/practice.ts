@@ -17,6 +17,7 @@
 import { MODE_FIELD, SWITCH_NOTE, startingValues } from "@outreach/core/modes";
 import { readsSpeechTags, stripSpeechTags, withoutSpeechTags } from "@outreach/core/speech-tags";
 import { withSaidAs } from "@outreach/core/said-as";
+import { withThinking, type ThinkingMode } from "@outreach/core/call-model";
 import { voiceById } from "@outreach/core/voices";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
@@ -53,6 +54,8 @@ export interface PracticeScenario {
 export interface PracticeModels {
   /** Plays the agent: the model real calls run on. */
   agent: string;
+  /** How much the agent's model thinks, as on calls (core call-model); unset = low, the calls' setting. */
+  agentThinking?: ThinkingMode;
   /** Plays the caller. Any model will do (it never has to match production): the cheapest that stays in character. */
   caller: string;
   /** Judges every call. */
@@ -332,6 +335,7 @@ class AgentSide {
     private readonly client: Anthropic,
     private readonly model: string,
     o: CallOptions,
+    private readonly thinking: ThinkingMode = "low",
   ) {
     // A voice that doesn't read delivery cues gets the lines without them, as a real call does (voice.service runtimeConfig).
     // and each line's "said as" version where it's current, as calls get them.
@@ -713,7 +717,7 @@ class AgentSide {
       // 2023-06-01; this SDK sends 2026-10-21, which refuses temperature on every model: so this request keeps 2023-06-01.
       const sampled = !isClaude5(this.model);
       const res = await this.client.messages.create(
-        {
+        withThinking({
           model: this.model,
           max_tokens: AGENT_MAX_TOKENS,
           system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
@@ -721,7 +725,7 @@ class AgentSide {
           ...(lastRound ? { tool_choice: { type: "none" as const } } : {}),
           ...(sampled ? { temperature: 0.4 } : {}),
           messages: toMessages(this.items),
-        },
+        }, this.thinking),
         sampled ? { headers: { "anthropic-version": AGENT_API_VERSION } } : undefined,
       );
       const text = res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("").trim();
@@ -806,7 +810,7 @@ export async function runPracticeCall(
   models: PracticeModels,
   o: CallOptions,
 ): Promise<{ transcript: PracticeLine[]; outcome: string | null; saved: Record<string, string>; ended: PracticeEnd }> {
-  const agent = new AgentSide(client, models.agent, o);
+  const agent = new AgentSide(client, models.agent, o, models.agentThinking);
   const system = callerSystem(o, agent.values.agent || o.draft.agent.name, agent.setup.direction);
   const maxTurns = o.maxTurns ?? DEFAULT_MAX_TURNS;
   agent.speak(agent.greeting);

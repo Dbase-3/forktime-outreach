@@ -7,6 +7,7 @@
 
 const path = require("path");
 const { splitForCache } = require("@outreach/core/call-instructions");
+const { withThinking } = require("@outreach/core/call-model");
 
 /** The Anthropic SDK the plugin itself uses (not a dependency of ours, so the versions can't drift apart). */
 function sdk() {
@@ -37,13 +38,17 @@ function withCache(params) {
   return marked ? { ...params, system } : params;
 }
 
-/** An Anthropic client for the plugin (`new anthropic.LLM({ client })`) that caches the instructions. */
-function cachingClient({ apiKey, maxRetries = 0 }) {
+/**
+ * An Anthropic client for the plugin (`new anthropic.LLM({ client })`) that caches the instructions and sets how much a
+ * model that thinks by default may think (`thinking`: core call-model; the plugin can't set it, and it skips thinking
+ * blocks in the stream, so only the words and tool calls reach the call).
+ */
+function cachingClient({ apiKey, maxRetries = 0, thinking = "off", fetch }) {
   const Anthropic = sdk();
-  const client = new Anthropic({ apiKey, maxRetries });
+  const client = new Anthropic({ apiKey, maxRetries, ...(fetch ? { fetch } : {}) });
   const create = client.messages.create.bind(client.messages);
   client.messages.create = (params, options) => {
-    const sent = withCache(params);
+    const sent = withThinking(withCache(params), thinking);
     capture(sent);
     return create(sent, options);
   };

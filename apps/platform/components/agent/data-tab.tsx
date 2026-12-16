@@ -3,11 +3,12 @@
 // What the agent collects on every call, and how we judge whether it worked.
 // The fields from Ask steps appear on their own; extra ones are things the
 // agent listens for without asking. Each is required, or has a fallback.
-// Five cards that fold away, the first open (owner 2026-12-16, as on Setup; lib/editor-view.ts).
+// Four cards that fold away, closed unless one has something to fix, and a line saying what each call hands over
+// (owner 2026-12-16, as on Setup; lib/editor-view.ts).
 
 import clsx from "clsx";
 import type React from "react";
-import { Braces, Ear, ListChecks, MessageCircleQuestion, Plus, Send, Trash2 } from "lucide-react";
+import { Ear, ListChecks, MessageCircleQuestion, Plus, Send, Trash2 } from "lucide-react";
 import { dataSchema, structuredResult } from "@outreach/core/agent-data";
 import { newId, toFieldKey } from "@outreach/core/flow-tree";
 import type { DataField, FieldType, Flow, SuccessCheck } from "@outreach/core/types";
@@ -116,12 +117,22 @@ export function DataTab({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flow) =
         <AfterCall flow={flow} onEdit={onEdit} />
       </FoldCard>
 
-      <FoldCard {...card("handover")} icon={<Braces size={16} />} title="Each call hands over">
-        <Hint>Sent to your CRM, webhook or sheet by the campaign that made the call.</Hint>
-        <pre className="overflow-x-auto rounded-lg border border-line bg-subtle p-3 font-mono text-xs leading-relaxed text-fg-2">
-          {JSON.stringify({ outcome: "…", ...Object.fromEntries(Object.entries(example.data).map(([k]) => [k, schema.find((s) => s.key === k)?.type === "yesno" ? true : "…"])) }, null, 2)}
-        </pre>
-      </FoldCard>
+      {/* Not a card: it only reports what the cards above add up to (owner 2026-12-16). */}
+      <p className="px-1 pt-2 text-sm leading-relaxed text-fg-3">
+        <span className="font-medium text-fg-2">Each call hands over</span> its outcome
+        {Object.keys(example.data).length > 0 && (
+          <>
+            {" "}and{" "}
+            {Object.keys(example.data).map((k, i, all) => (
+              <span key={k}>
+                <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-fg-2">{k}</code>
+                {i < all.length - 2 ? ", " : i === all.length - 2 ? " and " : ""}
+              </span>
+            ))}
+          </>
+        )}
+        , sent to your CRM, webhook or sheet by the campaign that made the call.
+      </p>
     </div>
   );
 }

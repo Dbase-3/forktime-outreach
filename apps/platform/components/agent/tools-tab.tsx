@@ -3,11 +3,12 @@
 // What the agent can reach beyond talking: the people it puts calls through to, its call link, the actions its workflow uses (and
 // which connected app runs each), plus MCP servers and APIs, coming soon.
 // Tools added now are saved and connect when the backend lands.
-// Five cards that fold away, the first open (owner 2026-12-16, as on Setup and Data; lib/editor-view.ts). The call
-// link card is for owners and admins only, like the link itself.
+// Four cards that fold away, closed unless one has something to fix (owner 2026-12-16, as on Setup and Data;
+// lib/editor-view.ts), then "Used by the workflow" as a plain list: it only reports what the steps use, and its
+// "Connect …" links stay in sight. The call link card is for owners and admins only, like the link itself.
 
 import clsx from "clsx";
-import { Blocks, Globe, Link2, MessageSquare, PhoneForwarded, Plug, Server, Trash2, Workflow } from "lucide-react";
+import { Blocks, Globe, Link2, MessageSquare, PhoneForwarded, Plug, Server, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
@@ -16,9 +17,8 @@ import { INTEGRATIONS, integrationInfo, type IntegrationCategory } from "@outrea
 import type { ActionKind, AgentTool, AppState, Flow } from "@outreach/core/types";
 import { IntegrationLogo } from "../integrations";
 import { Badge, Disclosure, Field, FoldCard, Sheet, useFolds } from "../ui";
-import { useCanManage } from "@/lib/store";
 import { TOOL_GROUPS, startOpen, toolGroups, type ToolGroup } from "@/lib/editor-view";
-import { CallLinkSection } from "./call-link";
+import { CallLinkSection, useCallLink } from "./call-link";
 import { TransfersSection } from "./transfers";
 import { CallerMessagesSection } from "./caller-messages";
 
@@ -31,8 +31,9 @@ export function ToolsTab({ flow, app, onEdit }: { flow: Flow; app: AppState; onE
   const [adding, setAdding] = useState<AgentTool["kind"] | null>(null);
   const used = [...new Set(allSteps(flow.steps).flatMap((s) => (s.kind === "action" ? [s.action] : [])))];
   const connected = INTEGRATIONS.filter((i) => app.integrations.some((c) => c.id === i.id && c.connected));
-  const canManage = useCanManage();
-  const groups = toolGroups(flow, connected.map((i) => i.id));
+  const link = useCallLink(flow.id);
+  const canManage = link.canManage;
+  const groups = toolGroups(flow, link.data ? (link.data.campaign?.status ?? "none") : undefined);
   const folds = useFolds<ToolGroup>(startOpen(TOOL_GROUPS, groups), `tools:${flow.id}`);
   const card = (group: ToolGroup) => ({ summary: groups[group].summary, problem: groups[group].problem, open: folds.isOpen(group), onToggle: () => folds.toggle(group) });
 
@@ -51,35 +52,6 @@ export function ToolsTab({ flow, app, onEdit }: { flow: Flow; app: AppState; onE
           <CallLinkSection flow={flow} bare />
         </FoldCard>
       )}
-
-      <FoldCard {...card("used")} icon={<Workflow size={16} />} title="Used by the workflow">
-        {used.length === 0 ? (
-          <p className="text-sm text-fg-3">No actions yet. Add a Book, Transfer, Text, CRM or Webhook step in the workflow.</p>
-        ) : (
-          <ul className="divide-y divide-line rounded-xl border border-line">
-            {used.map((action) => {
-              const need = RUNS_ON[action];
-              const apps = need ? connected.filter((i) => need.categories.includes(i.category)) : [];
-              return (
-                <li key={action} className="flex items-center gap-3 px-3 py-2.5">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-fg-2"><Blocks size={15} /></span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-medium">{ACTION_LABELS[action]}</span>
-                    <span className="block truncate text-xs text-fg-3">
-                      {need ? (apps.length ? `Through ${apps.map((a) => a.name).join(", ")}` : "No app connected yet") : action === "text" ? (app.numbers.find((n) => n.id === flow.numberId) ? `From ${app.numbers.find((n) => n.id === flow.numberId)?.display}` : "Needs a phone number") : "Built in"}
-                    </span>
-                  </span>
-                  {need && apps.length === 0 ? (
-                    <Link href="/integrations" className="text-xs font-medium text-accent hover:underline">{need.missing}</Link>
-                  ) : apps.length > 0 ? (
-                    <span className="flex -space-x-1">{apps.slice(0, 3).map((a) => <IntegrationLogo key={a.id} info={a} size="sm" />)}</span>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </FoldCard>
 
       <FoldCard {...card("own")} icon={<Server size={16} />} title="Your own systems">
         <p className="mb-1 text-sm text-fg-3">Soon the agent will look things up in your own systems mid-call: stock, prices, order status, your booking engine.</p>
@@ -121,6 +93,36 @@ export function ToolsTab({ flow, app, onEdit }: { flow: Flow; app: AppState; onE
           </ul>
         )}
       </FoldCard>
+
+      <section className="px-1 pt-2">
+        <h3 className="eyebrow mb-2">Used by the workflow</h3>
+        {used.length === 0 ? (
+          <p className="text-sm text-fg-3">No actions yet. Add a Book, Transfer, Text, CRM or Webhook step in the workflow.</p>
+        ) : (
+          <ul className="divide-y divide-line rounded-xl border border-line">
+            {used.map((action) => {
+              const need = RUNS_ON[action];
+              const apps = need ? connected.filter((i) => need.categories.includes(i.category)) : [];
+              return (
+                <li key={action} className="flex items-center gap-3 px-3 py-2.5">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-fg-2"><Blocks size={15} /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium">{ACTION_LABELS[action]}</span>
+                    <span className="block truncate text-xs text-fg-3">
+                      {need ? (apps.length ? `Through ${apps.map((a) => a.name).join(", ")}` : "No app connected yet") : action === "text" ? (app.numbers.find((n) => n.id === flow.numberId) ? `From ${app.numbers.find((n) => n.id === flow.numberId)?.display}` : "Needs a phone number") : "Built in"}
+                    </span>
+                  </span>
+                  {need && apps.length === 0 ? (
+                    <Link href="/integrations" className="text-xs font-medium text-accent hover:underline">{need.missing}</Link>
+                  ) : apps.length > 0 ? (
+                    <span className="flex -space-x-1">{apps.slice(0, 3).map((a) => <IntegrationLogo key={a.id} info={a} size="sm" />)}</span>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
 
       <AddToolSheet
         kind={adding}

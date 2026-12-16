@@ -1,5 +1,5 @@
 // The agent editor's setup tabs as groups that fold away (owner 2026-12-16: "there's no separation… in one glance it's
-// confusing; group them, collapse them into an accordion, keep the first one open"). It replaced a simple view with an
+// confusing; group them, collapse them into an accordion"). It replaced a simple view with an
 // "All settings" switch the same day: nothing is hidden now, only folded. Each group says in one line what's set when
 // it's closed, and a group with something to fix says so and opens on its own. Pure, so it's tested.
 
@@ -11,7 +11,6 @@ import { messageIssues } from "@outreach/core/caller-messages";
 import { dataSchema } from "@outreach/core/agent-data";
 import { factKeysUsed } from "@outreach/core/agent-advice";
 import { textsLanguage } from "@outreach/core/languages";
-import { allSteps } from "@outreach/core/flow-tree";
 import { PROVIDER_LABEL, speaks, voiceById } from "@outreach/core/voices";
 import { zoneName } from "@outreach/core/timezones";
 import type { Flow, PhoneNumber } from "@outreach/core/types";
@@ -21,9 +20,9 @@ export type Group = { summary: string; problem?: string };
 
 export const SETUP_GROUPS = ["voice", "welcome", "instructions", "facts", "people", "number", "about"] as const;
 export type SetupGroup = (typeof SETUP_GROUPS)[number];
-export const DATA_GROUPS = ["asked", "listened", "checks", "after", "handover"] as const;
+export const DATA_GROUPS = ["asked", "listened", "checks", "after"] as const;
 export type DataGroup = (typeof DATA_GROUPS)[number];
-export const TOOL_GROUPS = ["transfers", "messages", "link", "used", "own"] as const;
+export const TOOL_GROUPS = ["transfers", "messages", "link", "own"] as const;
 export type ToolGroup = (typeof TOOL_GROUPS)[number];
 
 const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
@@ -87,26 +86,32 @@ export function dataGroups(flow: Flow, connected: string[]): Record<DataGroup, G
     listened: { summary: flow.dataFields.length ? count(flow.dataFields.length, "field", "fields") : "None yet" },
     checks: { summary: flow.checks.length ? count(flow.checks.length, "check", "checks") : "None yet" },
     after: { summary: after.length ? count(after.length, "action", "actions") : "Nothing yet", problem: missing.length ? notConnected(missing.map((m) => m.name)) : undefined },
-    handover: { summary: `Outcome + ${count(schema.length, "answer", "answers")}` },
   };
 }
 
-/** The Tools tab's groups. */
-export function toolGroups(flow: Flow, connected: string[]): Record<ToolGroup, Group> {
+/** Where the agent's call link stands: no link made, or its campaign's status; undefined while it loads. */
+export type LinkState = "none" | "draft" | "running" | "paused" | "done";
+const LINK_WORDS: Record<LinkState, string> = { none: "Not made yet", draft: "Off", running: "On", paused: "Paused", done: "Off" };
+
+/**
+ * The Tools tab's groups. "Used by the workflow" isn't one: it only reports what the steps use, so it's a plain list
+ * under the cards, with its "Connect …" links in plain sight.
+ */
+export function toolGroups(flow: Flow, link?: LinkState): Record<ToolGroup, Group> {
   const transfers = flow.transfers ?? [];
   const messages = flow.messages ?? [];
-  const used = new Set(allSteps(flow.steps).flatMap((s) => (s.kind === "action" ? [s.action] : [])));
-  const missing = missingIntegrations({ steps: flow.steps, tools: flow.tools }, connected);
   return {
     transfers: { summary: transfers.length ? transfers.map((t) => t.name).join(", ") : "Nobody yet", problem: transferIssues(flow)[0]?.message },
     messages: { summary: messages.length ? count(messages.length, "message", "messages") : "None yet", problem: messageIssues(flow)[0]?.message },
-    link: { summary: flow.direction === "inbound" ? "Only for agents that make calls" : "Have it call anyone you send it" },
-    used: { summary: used.size ? count(used.size, "action", "actions") : "No actions yet", problem: missing.length ? notConnected(missing.map((m) => m.name)) : undefined },
+    link: { summary: flow.direction === "inbound" ? "Only for agents that make calls" : link ? LINK_WORDS[link] : "" },
     own: { summary: flow.tools.length ? count(flow.tools.length, "tool", "tools") : "Coming soon" },
   };
 }
 
-/** Which groups start open: the first, and any with a problem. */
+/**
+ * Which groups start open: only those with something to fix (owner 2026-12-16: every card closed, so all the
+ * titles fit on one screen; it first opened the first card too, and Voice alone filled a laptop screen).
+ */
 export function startOpen<K extends string>(order: readonly K[], groups: Record<K, Group>): K[] {
-  return order.filter((k, i) => i === 0 || groups[k].problem);
+  return order.filter((k) => groups[k].problem);
 }

@@ -56,10 +56,9 @@ describe("the Setup tab's cards", () => {
 });
 
 describe("which cards start open", () => {
-  it("the first, and any with a problem", () => {
-    const g = setupGroups(blank(), ctx);
-    expect(startOpen(SETUP_GROUPS, g)).toEqual(["voice", "number"]);
-    expect(startOpen(SETUP_GROUPS, setupGroups({ ...blank(), numberId: "n1" }, ctx))).toEqual(["voice"]);
+  it("only those with something to fix: all closed otherwise, so every title fits on one screen", () => {
+    expect(startOpen(SETUP_GROUPS, setupGroups(blank(), ctx))).toEqual(["number"]);
+    expect(startOpen(SETUP_GROUPS, setupGroups({ ...blank(), numberId: "n1" }, ctx))).toEqual([]);
   });
 });
 
@@ -69,14 +68,22 @@ describe("the Data and Tools tabs' cards", () => {
     const d = dataGroups(flow, []);
     expect(d.listened.summary).toBe("1 field");
     expect(d.checks.summary).toBe(flow.checks.length ? `${flow.checks.length} check${flow.checks.length === 1 ? "" : "s"}` : "None yet");
-    expect(startOpen(DATA_GROUPS, d)).toEqual(["asked"]);
+    expect(startOpen(DATA_GROUPS, d)).toEqual([]);
   });
 
-  it("a tool that isn't connected flags its card and opens it", () => {
+  it("the call link card says where the link stands", () => {
+    expect(toolGroups(blank(), "none").link.summary).toBe("Not made yet");
+    expect(toolGroups(blank(), "running").link.summary).toBe("On");
+    expect(toolGroups(blank(), "paused").link.summary).toBe("Paused");
+    expect(toolGroups(blank(), "draft").link.summary).toBe("Off");
+    expect(toolGroups(blank()).link.summary).toBe(""); // still loading: no line rather than a guess
+    expect(toolGroups({ ...blank(), direction: "inbound" }, "none").link.summary).toBe("Only for agents that make calls");
+    expect(startOpen(TOOL_GROUPS, toolGroups(blank(), "none"))).toEqual([]);
+  });
+
+  it("counts tools", () => {
     const flow: Flow = { ...blank(), tools: [{ id: "x", name: "Check availability", kind: "integration", integration: "calcom", description: "" } as never] };
-    expect(toolGroups(flow, []).used.problem).toBe("Cal.com isn't connected");
-    expect(startOpen(TOOL_GROUPS, toolGroups(flow, []))).toEqual(["transfers", "used"]);
-    expect(toolGroups(flow, ["calcom"]).used.problem).toBeUndefined();
+    expect(toolGroups(flow).own.summary).toBe("1 tool");
     expect(toolCount(flow)).toBe(1);
   });
 

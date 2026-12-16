@@ -15,7 +15,7 @@ import { ApiError, ws } from "@/lib/api";
 import { useApp, useCanManage } from "@/lib/store";
 import { Badge } from "../ui";
 
-type LinkOut = {
+export type LinkOut = {
   campaign: { id: string; name: string; status: "draft" | "running" | "paused" | "done"; version: number; pausedReason: string | null; days: number[]; startHour: number; endHour: number; anyTime: boolean; attempts: number } | null;
   url: string | null;
 };
@@ -23,12 +23,18 @@ type LinkOut = {
 const clock = (h: number) => `${String(h).padStart(2, "0")}:00`;
 const EXAMPLE = `{ "phone": "+14165550123", "name": "Sam Lee", "purpose": "Asked for a quote on the website" }`;
 
-export function CallLinkSection({ flow, bare }: { flow: Flow; /** Inside a card that has the title. */ bare?: boolean }) {
+/** The agent's call link (owners and admins only; null for others). Shared with the Tools tab's card line. */
+export function useCallLink(flowId: string): { data: LinkOut | undefined; key: readonly unknown[]; canManage: boolean } {
   const app = useApp();
   const canManage = useCanManage();
+  const key = ["call-link", app.workspace.id, flowId] as const;
+  const { data } = useQuery({ queryKey: key, queryFn: () => ws<LinkOut>(`/agents/${flowId}/call-link`), enabled: canManage });
+  return { data, key, canManage };
+}
+
+export function CallLinkSection({ flow, bare }: { flow: Flow; /** Inside a card that has the title. */ bare?: boolean }) {
   const queries = useQueryClient();
-  const key = ["call-link", app.workspace.id, flow.id];
-  const { data } = useQuery({ queryKey: key, queryFn: () => ws<LinkOut>(`/agents/${flow.id}/call-link`), enabled: canManage });
+  const { data, key, canManage } = useCallLink(flow.id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);

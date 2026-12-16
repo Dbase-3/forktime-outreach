@@ -284,7 +284,7 @@ export function Modal({ open, onClose, title, description, children, footer, wid
  */
 /**
  * One group of settings as a card that folds away (owner 2026-12-16, the agent editor's tabs: "group them… collapse
- * them into an accordion, keep the first one open"). Closed, it says in one line what's set; something to fix shows
+ * them into an accordion"). Closed, it says in one line what's set; something to fix shows
  * as an amber dot and its words, open or closed (colour is only ever the dot, as on `Notice`). Controlled, so a
  * link elsewhere can open it; `id` is the scroll target.
  */
@@ -325,7 +325,7 @@ export function FoldCard({ id, icon, title, summary, problem, open, onToggle, ch
 const foldsSeen = new Map<string, Set<string>>();
 
 /**
- * Which of a tab's FoldCards are open: `start` (the first, and any with a problem) the first time, then whatever the
+ * Which of a tab's FoldCards are open: `start` (those with a problem) the first time, then whatever the
  * person opened, kept under `remember` (e.g. "setup:<agent id>") while the page is open.
  */
 export function useFolds<K extends string>(start: K[], remember?: string): { isOpen: (k: K) => boolean; toggle: (k: K) => void; open: (k: K) => void } {

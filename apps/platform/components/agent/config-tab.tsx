@@ -1,12 +1,12 @@
 "use client";
 
 // The agent's setup, first tab on the left, as seven cards that fold away (owner 2026-12-16: "there's no separation
-// of concern… in one glance it's confusing; group them, collapse them, keep the first one open"): Voice, Welcome
-// message (who's talking and what they say first, before the rules: owner 2026-11-27; the welcome got its own card
-// the same day so the open first card is short and the rest is in view), Instructions (persona, tone, rules),
-// Business facts ({key} values it says), Who it talks to, Phone number, and About this agent (description, speaks
-// for, used for, time zone). A closed card says what's set in one line; one with something to fix opens on its own
-// (lib/editor-view.ts). The steps live in the workflow; "Change with AI" is the box under the setup.
+// of concern… in one glance it's confusing; group them, collapse them"): Voice, Welcome message (who's talking and
+// what they say first, before the rules: owner 2026-11-27), Instructions (persona, tone, rules), Business facts
+// ({key} values it says), Who it talks to, Phone number, and About this agent (description, speaks for, used for,
+// time zone). All start closed, so every title fits on one screen; a closed card says what's set in one line, and
+// one with something to fix opens on its own (lib/editor-view.ts). The steps live in the workflow; "Change with AI"
+// is the box under the setup.
 
 import { AudioLines, Building2, Loader2, MessageSquareQuote, Phone, ScrollText, Settings2, Undo2, Users, Workflow, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";

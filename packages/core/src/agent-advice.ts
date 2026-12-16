@@ -4,6 +4,7 @@
 // recording wording is advice, never a rule: owner 2026-12-03). Checks of what the OWNER WROTE, not of calls.
 
 import { MODE_FIELD, modesOf } from "./modes";
+import { emailAsks } from "./agent-data";
 import type { Flow, Step } from "./types";
 
 export interface AdviceItem {
@@ -12,7 +13,7 @@ export interface AdviceItem {
   stepId?: string;
 }
 
-type Lines = Pick<Flow, "greeting" | "steps" | "prompt"> & Partial<Pick<Flow, "facts" | "agent" | "transfers" | "messages" | "direction">>;
+type Lines = Pick<Flow, "greeting" | "steps" | "prompt"> & Partial<Pick<Flow, "facts" | "agent" | "transfers" | "messages" | "direction" | "dataFields">>;
 
 /** Every line the agent says word for word, with its step (the welcome has none). */
 function spokenLines(flow: Pick<Flow, "greeting" | "steps">): { text: string; stepId?: string; kind: string }[] {
@@ -150,6 +151,9 @@ export function agentAdvice(flow: Lines, ctx: { connected: string[]; contactFiel
 
   // Long lines: callers drift off or talk over them.
   for (const l of lines) if (words(l.text) > LONG_LINE_WORDS) out.push({ level: "suggest", stepId: l.stepId, message: `${l.kind === "welcome" ? "The welcome" : "A line"} runs about ${Math.round(words(l.text) / 2.6)} seconds. Split it, or leave a question for them halfway.` });
+
+  // An email question: calls leave it out (owner 2026-12-16: "taking an email over the phone call is next to impossible").
+  for (const s of emailAsks({ steps: flow.steps, dataFields: flow.dataFields ?? [] })) out.push({ level: "suggest", stepId: s.id, message: "Calls skip this question: an email can't be taken reliably over the phone. Bookings go out on the number they're on, and any email you already have for them." });
 
   // Lines said one after another with no question between: together they are one long speech.
   for (const run of spokenRuns(flow.steps)) {

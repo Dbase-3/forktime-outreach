@@ -26,6 +26,7 @@ import { callBackLabel, callBackTime, contactZone, zoneOfNumber } from "@outreac
 import { readTimezone } from "@outreach/core/timezones";
 import { readsSpeechTags, withoutSpeechTags } from "@outreach/core/speech-tags";
 import { withSaidAs } from "@outreach/core/said-as";
+import { withoutEmailAsks } from "@outreach/core/agent-data";
 import { voiceById } from "@outreach/core/voices";
 import { TRANSFER_RING_SEC, dtmfOf, nextOpenWords, transferOpen } from "@outreach/core/transfer";
 import { ENV, type Env } from "../../config/env";
@@ -119,6 +120,8 @@ export function meetingZone(
 const DEAD_AFTER_MS = 45_000;
 /** After End is pressed, how long the agent has to file the call before the API does. */
 const HANG_UP_GRACE_MS = 20_000;
+/** No number and no email for them (a hidden number): the calendar can't book, and calls never ask for an email (owner 2026-12-16). */
+const NO_CONTACT = "This call has no number or email for them, so the calendar can't book it. Don't offer times or ask for their email: say the team will confirm a time with them.";
 
 /** The other side's number on a phone call: the number dialled when we call out, the caller's when they call in. */
 export const theirNumber = (call: { direction?: string | null; fromNumber?: string | null; toNumber?: string | null }) => (call.direction === "outbound" ? call.toNumber : call.fromNumber) ?? null;
@@ -324,6 +327,7 @@ export class VoiceService {
       startedAt: new Date(),
       live: true,
       test: true,
+      testerEmail: user.email,
       config: draft,
       ...(left !== null ? { maxMinutes: Math.max(1, Math.min(10, Math.ceil(left / 60))) } : {}),
     });
@@ -384,7 +388,7 @@ export class VoiceService {
     if (!draft && call.agentVersionId) draft = (await this.versions.findById(call.agentVersionId).lean())?.config as AgentDraft | undefined;
     if (!draft) throw notFound("That agent");
     // "Said as": each line's spoken version where it's current (@outreach/core/said-as); before cues are stripped, which would change the lines.
-    draft = withSaidAs(draft);
+    draft = withoutEmailAsks(withSaidAs(draft)); // and never an email question (owner 2026-12-16)
     // Delivery cues ([warm], <emphasis>…</emphasis>) are for Fish Audio's S3 Pro only: any other voice gets the lines without them.
     if (!readsSpeechTags(voiceById(draft.agent.voiceId).provider)) draft = withoutSpeechTags(draft);
     const settings = await this.data.settings(ws);
@@ -785,9 +789,15 @@ export class VoiceService {
   }
 
   /** Who a booking is for: their answers, then the call's contact, then the number they're on (same rule as CRM saves). */
-  private async bookingPerson(call: { contactId?: Types.ObjectId | null; workspaceId: Types.ObjectId; saved?: unknown }, theirs: string | null | undefined) {
+  private async bookingPerson(call: { _id: Types.ObjectId; contactId?: Types.ObjectId | null; workspaceId: Types.ObjectId; saved?: unknown }, theirs: string | null | undefined) {
     const contact = call.contactId ? await this.contacts.findOne({ _id: call.contactId, workspaceId: call.workspaceId }, { name: 1, phoneE164: 1, email: 1 }).lean() : null;
-    return personOf({ contact, saved: (call.saved ?? {}) as Record<string, string>, fromNumber: theirs ?? undefined });
+    const person = personOf({ contact, saved: (call.saved ?? {}) as Record<string, string>, fromNumber: theirs ?? undefined });
+    // A browser test call has no number: it books under the tester's own email, so the test still books (calls never ask for one).
+    if (!person.phone && !person.email) {
+      const tester = await this.calls.findById(call._id, { testerEmail: 1 }).lean();
+      if (tester?.testerEmail) return { ...person, email: tester.testerEmail };
+    }
+    return person;
   }
 
   /** Free times from a day on (default today), in words with the exact values to book. Never throws for a provider problem: the model gets a sentence. */
@@ -798,7 +808,7 @@ export class VoiceService {
     // A call with no number and no email for them (a browser test call; owner's test 2026-12-16: the booking was refused
     // with "Attendee must have at least one contact method", and only then was the email asked for).
     const person = await this.bookingPerson(call, theirNumber(call));
-    const askEmail = person.phone || person.email ? "" : "\nThere's no phone number or email for them on this call, and a booking needs one: once they pick a time, ask for their email (have them spell it) and pass it to book_time.";
+    if (!person.phone && !person.email) return { text: NO_CONTACT };
     const today = dateIn(timeZone);
     const start = from && from > today ? from : today;
     try {
@@ -812,7 +822,7 @@ export class VoiceService {
       // Said plainly (owner's test call 2026-12-15: "I've got some times in Karachi time" to someone in Karachi).
       // A phone call whose person's zone isn't known still names it (they may be elsewhere); a browser test call is the owner.
       const zoneNote = theirs ? "" : theirNumber(call) ? `\nIf they might be in another time zone, say the times are ${zoneName(timeZone)} time.` : `\nSay them as plain times. Name the time zone (${zoneName(timeZone)} time) only if they ask, or they've said they're somewhere else.`;
-      return { text: text ? `${where} (${cal.eventType.minutes} minutes each), with the value to book each one in brackets:\n${text}${zoneNote}${askEmail}` : `No free times from ${start} for a few weeks. Ask which other day suits them, or say the team will be in touch.` };
+      return { text: text ? `${where} (${cal.eventType.minutes} minutes each), with the value to book each one in brackets:\n${text}${zoneNote}` : `No free times from ${start} for a few weeks. Ask which other day suits them, or say the team will be in touch.` };
     } catch (err) {
       this.log.warn(`free times failed for call ${String(callId)}: ${err instanceof Error ? err.message : err}`);
       return { text: "The calendar can't be checked right now. Say the team will confirm a time with them." };
@@ -827,7 +837,7 @@ export class VoiceService {
     if (!cal) return { ok: false, text: "The calendar isn't connected. Say the team will confirm a time with them." };
     const person = await this.bookingPerson(call, theirNumber(call));
     // Nothing to reach them on: ask, rather than send a booking the calendar refuses.
-    if (!email && !person.email && !person.phone) return { ok: false, text: "There's no phone number or email for them on this call, and the calendar needs one to book. Ask for their email (have them spell it), then call book_time again with it. Nothing is booked yet." };
+    if (!email && !person.email && !person.phone) return { ok: false, text: NO_CONTACT };
     try {
       const booked = await cal.client.book({ calendarId: cal.eventType.id, minutes: cal.eventType.minutes, start, name, timeZone, email: email || person.email || undefined, phone: person.phone, metadata: { mintiCallId: String(callId), ...(call.test ? { test: "yes" } : {}) } });
       const when = whenLabel(booked.start || start, timeZone);
@@ -841,9 +851,9 @@ export class VoiceService {
       const at = call.answeredAt ? Math.max(0, Math.round((Date.now() - new Date(call.answeredAt).getTime()) / 1000)) : undefined;
       await this.calls.updateOne({ _id: callId }, { $push: { transcript: { who: "action", text: `Not booked: ${why}`.slice(0, 400), ...(at !== undefined ? { at } : {}) } } });
       const email = /email/i.test(why);
-      // An email it needs (Cal.com: "responses - {email}error_required_field"): ask for one. Checked before the setup
-      // problem below, which it also matches (owner's test call 2026-12-04: "the team will confirm" instead of asking).
-      if (email && !(err instanceof CalendarSetupError)) return { ok: false, text: "This calendar needs an email address to book. Ask for their email, then call book_time again with it." };
+      // An email it needs (Cal.com: "responses - {email}error_required_field"): calls never ask for one (owner
+      // 2026-12-16), so the team confirms. The transcript line above tells the owner why.
+      if (email && !(err instanceof CalendarSetupError)) return { ok: false, text: "The calendar wouldn't take the booking without an email on file for them. Don't ask for their email or offer other times: tell them, in a few words, that you couldn't lock it in on this call and the team will confirm a time with them. Nothing is booked." };
       // The calendar's own setup (a required question a call can't answer): every time would fail the same way.
       if (err instanceof CalendarSetupError || /error_required_field/i.test(why)) {
         return { ok: false, text: "The calendar couldn't take the booking because of how it's set up, not because of this time: don't offer other times or call book_time again. Tell them, in a few words, that you couldn't lock it in on this call and the team will confirm a time with them. Nothing is booked." };

@@ -77,7 +77,7 @@ send_message sends the person on this call one of these. Which, and when:
 ${list.map((m) => `- ${m.name.trim()} (message "${m.id}", ${m.channel === "email" ? "an email" : "a text"}): ${m.when.trim() || "when they ask for it"}. It says: "${gist(m)}"`).join("\n")}
 - Send one only when what's happening matches when it's for, or they ask for it. Say what you're sending in a few words; don't read it out unless they ask what it says.
 - A text goes only to the number of this call. If they want it on another number, say you can only text the number they're on.
-- An email needs their email address. If "This call" lists one, check it with them first; otherwise ask for it, say it back letter by letter, and send once they say it's right.
+- An email goes only to the email already on file for them (under "This call"). With none, it can't be sent: say so plainly. Never ask for their email.
 - Say it's sent only when send_message says so. If it couldn't be sent, tell them plainly.${bookingLine}`;
 }
 
@@ -88,7 +88,7 @@ export const MESSAGE_TOOL = {
     "Only when what's happening matches when it's for, or they ask for it, and once per message. " +
     'At a step that sends a message they don\'t want, use message "skip".',
   message: 'Which to send (the id in quotes under Texts and emails you can send), or "skip".',
-  email: "Emails only: their address, as they confirmed it on this call (or the one under This call, once they've said it's right). Empty for a text.",
+  email: "Emails only: the email under This call, if there is one (never one you asked for). Empty for a text.",
 };
 
 /** What the model is told when the workflow is at a Text step that sends one of the agent's messages. */

@@ -147,8 +147,8 @@ export class CallerMessages {
     const said = input.email.toLowerCase();
     const onFile = unverified ? "" : (person?.email ?? "").toLowerCase();
     const to = said || onFile || String((call.saved as Record<string, string> | undefined)?.email ?? "").toLowerCase();
-    if (!to) return { sent: false, line: null, text: "No email address for them yet. Ask for it, say it back letter by letter, and once they say it's right, call send_message again with it as email." };
-    if (!isEmailAddress(to)) return { sent: false, line: null, text: `"${to}" isn't a whole email address. Ask for it again and say it back.` };
+    if (!to) return { sent: false, line: null, text: "There's no email on file for them, so it can't go by email. Tell them plainly; never ask for their email on a call." };
+    if (!isEmailAddress(to)) return { sent: false, line: null, text: `"${to}" isn't a whole email address, so nothing was sent. Tell them plainly; never ask for their email on a call.` };
     if (!(await claimDaily(this.workspaces, ws, zone, "emails", this.env.CALLER_EMAILS_PER_DAY))) return refuse("today's limit for emails", "today's limit for emails has been reached. Tell them plainly.");
     const replyTo = m.replyTo?.trim() || (await this.ownerEmail(ws));
     const why = await this.mailer.sendCallerMessage({ to, business, replyTo, subject: subject || m.name, body: text });

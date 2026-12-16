@@ -175,19 +175,24 @@ describe("booking during a call", () => {
     expect(seen.bookings.at(-1)).toMatchObject({ eventTypeId: 11, start: new Date(start).toISOString(), attendee: { name: "Ann Lee", timeZone: "Australia/Sydney", phoneNumber: "+61400111222" }, metadata: { mintiCallId: callId, test: "yes" } });
   });
 
-  it("a call with no number and no email (a browser test call) asks for an email first, and never sends a booking Cal.com would refuse", async () => {
+  it("never asks for an email (owner 2026-12-16): no number and no email = no times, nothing sent; a browser test call books under the tester's email", async () => {
     const { callId } = await bookingCall(true, null);
     const times = await signedPost(`/runtime/calls/${callId}/calendar/times`, {}).expect(200);
-    expect(times.body.text).toMatch(/no phone number or email for them on this call.*ask for their email/);
+    expect(times.body.text).toMatch(/no number or email for them.*team will confirm/);
+    expect(times.body.text).toMatch(/Don't offer times or ask for their email/);
     const before = seen.bookings.length;
     const start = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10) + "T09:00:00.000+11:00";
     const res = await signedPost(`/runtime/calls/${callId}/calendar/book`, { start, name: "Ann Lee" }).expect(200);
-    expect(res.body).toMatchObject({ ok: false, text: expect.stringMatching(/Ask for their email/) });
+    expect(res.body).toMatchObject({ ok: false, text: expect.stringMatching(/Don't offer times or ask for their email/) });
     expect(seen.bookings.length).toBe(before);
-    expect((await signedPost(`/runtime/calls/${callId}/calendar/book`, { start, name: "Ann Lee", email: "ann@example.com" }).expect(200)).body.ok).toBe(true);
-    // With the number on the call, nothing is asked.
+    // The tester of a browser call: the booking goes out on their own sign-in email.
+    await app.get(getModelToken("Call")).updateOne({ _id: new Types.ObjectId(callId) }, { $set: { testerEmail: "owner@example.com" } });
+    expect((await signedPost(`/runtime/calls/${callId}/calendar/times`, {}).expect(200)).body.text).toMatch(/30 minutes each/);
+    expect((await signedPost(`/runtime/calls/${callId}/calendar/book`, { start, name: "Ann Lee" }).expect(200)).body.ok).toBe(true);
+    expect(seen.bookings.at(-1)).toMatchObject({ attendee: { name: "Ann Lee", email: "owner@example.com" } });
+    // With the number on the call, nothing is said about it.
     const withNumber = await bookingCall(true);
-    expect((await signedPost(`/runtime/calls/${withNumber.callId}/calendar/times`, {}).expect(200)).body.text).not.toMatch(/no phone number or email/);
+    expect((await signedPost(`/runtime/calls/${withNumber.callId}/calendar/times`, {}).expect(200)).body.text).not.toMatch(/no number or email/);
   });
 
   it("answers the event type's required title and notes questions (a required title refused every booking from a call)", async () => {
@@ -236,20 +241,22 @@ describe("booking during a call", () => {
     expect(seen.slots.at(-1)!.get("timeZone")).toBe("Australia/Sydney");
   });
 
-  it("Cal.com's own \"{email}error_required_field\" means ask for their email, not a calendar setup problem (owner's test call 2026-12-04)", async () => {
+  it("a calendar that demands an email (Cal.com\'s \"{email}error_required_field\") is never answered by asking: the team confirms", async () => {
     questions = [{ slug: "email", required: true }];
     const { callId } = await bookingCall(true);
     const res = await signedPost(`/runtime/calls/${callId}/calendar/book`, { start: new Date(Date.now() + 2 * 86_400_000).toISOString(), name: "Bo Lee" }).expect(200);
     expect(res.body.ok).toBe(false);
-    expect(res.body.text).toMatch(/needs an email address/);
+    expect(res.body.text).toMatch(/team will confirm/);
+    expect(res.body.text).toMatch(/Don't ask for their email/);
     questions = [];
   });
 
-  it("when the event type needs an email, the model is told to ask for one", async () => {
+  it("when the event type needs an email, the model isn't told to ask for one", async () => {
     const { callId } = await bookingCall(true);
     const res = await signedPost(`/runtime/calls/${callId}/calendar/book`, { start: new Date(Date.now() + 86_400_000).toISOString(), name: "Needs Email" }).expect(200);
     expect(res.body.ok).toBe(false);
-    expect(res.body.text).toMatch(/needs an email/);
+    expect(res.body.text).not.toMatch(/Ask for their email/);
+    expect(res.body.text).toMatch(/team will confirm/);
   });
 
   it("without a connection, the model hears the team will confirm (no error)", async () => {

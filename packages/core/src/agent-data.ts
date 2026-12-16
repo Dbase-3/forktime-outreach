@@ -4,8 +4,8 @@
 // to their default. Pure.
 
 import { MODE_FIELD, modeField } from "./modes";
-import { allSteps } from "./flow-tree";
-import type { AnswerType, DataField, FieldType, Flow } from "./types";
+import { allSteps, removeStep } from "./flow-tree";
+import type { AnswerType, DataField, FieldType, Flow, Step } from "./types";
 
 export interface SchemaField {
   key: string;
@@ -84,4 +84,27 @@ export function structuredResult(schema: SchemaField[], saved: Record<string, st
     if (field.fallback?.trim()) usedFallback.push(field.key);
   }
   return { data, missingRequired, usedFallback };
+}
+
+/**
+ * Calls never ask for an email (owner 2026-12-16: "taking an email over the phone call is next to impossible"; bench
+ * builds kept adding "the best email for the invite"). A booking goes out on the number they're on and any email on file.
+ * Told to every builder (create, Write with AI, Change with AI); the call is told its own line (call-instructions).
+ */
+export const NO_EMAIL_ASKS =
+  "Never ask for an email on a call, in any step, line or rule: nobody can get an email address right by voice. A booking goes out on the number they're on and any email already on file, so don't add an ask step, a field to capture or a read-back for an email.";
+
+const EMAIL_KEY = /(^|_)e_?mails?($|_)/i;
+
+/** The Ask steps that save an email: the field is an email field, or named as one. Structural only, never the question's words. */
+export function emailAsks(flow: Pick<Flow, "steps" | "dataFields">): Step[] {
+  const typed = new Set(flow.dataFields.filter((f) => f.type === "email").map((f) => f.key));
+  return allSteps(flow.steps).filter((s) => s.kind === "ask" && !!s.field && (typed.has(s.field) || EMAIL_KEY.test(s.field)));
+}
+
+/** The flow a call runs: its email questions left out (agents built before the rule keep them in the editor, flagged). */
+export function withoutEmailAsks<F extends Pick<Flow, "steps" | "dataFields">>(flow: F): F {
+  const asks = emailAsks(flow);
+  if (!asks.length) return flow;
+  return { ...flow, steps: asks.reduce((steps, s) => removeStep(steps, s.id), flow.steps) };
 }

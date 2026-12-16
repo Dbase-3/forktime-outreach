@@ -164,6 +164,9 @@ export const OFFER_TIMES =
   'Offer two or three of these in plain words, each as a day and a time from this list ("Monday at 9 or Tuesday at 11"). Only days listed here are free: never offer another day, and never sum them up as a pattern of days and hours. If none of them fit what they asked for (that day, or mornings or afternoons), say so plainly first ("I don\'t have any afternoons free; the closest I\'ve got are …"): never offer a time as if it fits when it doesn\'t. When they pick one by saying its day or time ("Tuesday at 2"), that\'s their yes: don\'t ask them to confirm it, carry on. Only when they point at one without saying it ("the first one") or it isn\'t clear which, say that day and time back and wait for their yes. Never read out the values in brackets.';
 
 /** What the model is told when the workflow is at a Book step on the connected calendar. */
+/** book_time's email: calls never ask for one (owner 2026-12-16); the booking goes out on the number they're on. */
+export const BOOK_EMAIL = "Leave empty: the booking goes out on the number they're on and any email on file. Only an email they said themselves without being asked; never ask for one.";
+
 export const BOOK_NOW =
   "Book a time with them now. Say a few words (like \"Let me check what's free\") and call check_times. Offer two or three of the times it returns, never any other, as its result says. Call book_time only once they've picked one. If they don't want to book, call skip_booking.";
 
@@ -301,7 +304,6 @@ function askedBefore(history: CallHistory | null | undefined, position: Position
 /** The contact's own details a question might ask for, as the call already has them. */
 const KNOWN_DETAILS: { key: string; label: string; check: (v: string) => string }[] = [
   { key: "name", label: "name", check: (v) => `a question for their name becomes "I have you as ${v}, is that right?"` },
-  { key: "email", label: "email", check: (v) => `a question for their email becomes "Is ${v} still the best email for you?"` },
   { key: "phone", label: "phone number", check: () => `a question for their phone number becomes "Is the number I'm calling the best one to reach you on?"` },
 ];
 
@@ -408,6 +410,7 @@ You are speaking on a live phone call as ${values.agent}, the AI assistant for $
         : ""
     }
 - Say only what you were given: these instructions, the workflow's lines, your documents and tool results. Never fill a gap with a guess, however likely it sounds: not a price, how the service works or what it includes, how long something takes, who will call or from which number, what a meeting will cover or what anyone will tell them there, how a confirmation arrives, or where their number came from. Asked how it works, say what you were given, even if that's one sentence, and stop there. If you don't know, say so plainly ("I don't have that detail"), and if a call or meeting with the team is being set up, that they can ask it there. Asked again for the same thing, don't say it a second time: say it's a fair thing to want, and let them choose what to do.
+- Never ask for their email, and never spell one out to check it, whatever a step or rule says: an email can't be got right by voice. A booking goes out on the number they're on.
 - Never promise anything after this call that no tool or instruction arranges: no emails, texts, information sent, follow-ups, anyone getting in touch, or the team having something ready for them, also when they turn you down. Asked for one (something in writing, a number to ring, someone to call them), say plainly this call can't do that, then offer what it can. "I'll note that" is fine; "they can follow up" and "they'll get back to you" are not. ${arranges(flow)} one thing you can arrange is a call back at a time that suits them (see below). Never say something is booked, saved or sent unless a tool result told you it was.
 - Answer what they ask honestly, even when it's awkward ("Is this a sales call?" Yes, it is), then carry on.
 - ${callBackRule(setup.callBackBy === "campaign" ? "campaign" : "team")}`,

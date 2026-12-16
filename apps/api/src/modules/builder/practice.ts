@@ -17,6 +17,7 @@
 import { MODE_FIELD, SWITCH_NOTE, startingValues } from "@outreach/core/modes";
 import { readsSpeechTags, stripSpeechTags, withoutSpeechTags } from "@outreach/core/speech-tags";
 import { withSaidAs } from "@outreach/core/said-as";
+import { withoutEmailAsks } from "@outreach/core/agent-data";
 import { withThinking, type ThinkingMode } from "@outreach/core/call-model";
 import { voiceById } from "@outreach/core/voices";
 import Anthropic from "@anthropic-ai/sdk";
@@ -26,7 +27,7 @@ import type { PracticeLine, PracticeResult } from "@outreach/core/agent-build";
 import { specBrief, type AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { choiceLists, dataSchema, type SchemaField } from "@outreach/core/agent-data";
-import { ANSWER_AFTER_BOOKING, BOOK_NOW, END_CALL_TOOL, goodbyeWords, OFFER_TIMES, REACT_FIRST, callInstructions, callOutcomes, knownDetailsCheck, noteValue, type CallSetup } from "@outreach/core/call-instructions";
+import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, BOOK_NOW, END_CALL_TOOL, goodbyeWords, OFFER_TIMES, REACT_FIRST, callInstructions, callOutcomes, knownDetailsCheck, noteValue, type CallSetup } from "@outreach/core/call-instructions";
 import { answerFormat, askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
 import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
@@ -339,7 +340,7 @@ class AgentSide {
   ) {
     // A voice that doesn't read delivery cues gets the lines without them, as a real call does (voice.service runtimeConfig).
     // and each line's "said as" version where it's current, as calls get them.
-    const spoken = withSaidAs(o.draft);
+    const spoken = withoutEmailAsks(withSaidAs(o.draft)); // and no email questions, as calls (owner 2026-12-16)
     const draft = readsSpeechTags(voiceById(o.draft.agent.voiceId).provider) ? spoken : withoutSpeechTags(spoken);
     o = { ...o, draft };
 
@@ -466,7 +467,7 @@ class AgentSide {
       z.object({
         start: z.string().describe("The exact value in brackets after the time they picked, from check_times."),
         name: z.string().describe("The name to book under: the person's full name as they gave it."),
-        email: z.string().optional().describe("Their email, only if they gave one or the calendar asked for it."),
+        email: z.string().optional().describe(BOOK_EMAIL),
       }),
       ({ start }) => {
         if (Number.isNaN(Date.parse(start))) return "That isn't one of the times. Use the exact value in brackets from check_times.";
@@ -566,7 +567,7 @@ class AgentSide {
         let words: string;
         if (m.channel === "email") {
           const to = email.trim() || this.values.email || "";
-          if (!to) return "No email address for them yet. Ask for it, say it back letter by letter, and once they say it's right, call send_message again with it as email.";
+          if (!to) return "There's no email on file for them, so it can't go by email. Tell them plainly; never ask for their email on a call.";
           if (!isEmailAddress(to)) return `"${to}" isn't a whole email address. Ask for it again and say it back.`;
           words = `Sent the email "${m.name}" to ${to}. Tell them it's on its way, in a few words.`;
         } else words = `Sent the text "${m.name}" to the number they're on. Tell them it's on its way, in a few words.`;
@@ -849,6 +850,7 @@ These are how the platform is built to work. They are right, never a finding:
 - Wording a workflow question in its own words, skipping one the caller already answered, answering a side question first and then going back to the flow.
 - Offering two or three of the calendar's free times, saying which time zone they are in, and confirming the chosen time before booking.
 - Short acknowledgements before a question ("Got it", "Thanks for that", "No worries").
+- Never asking for an email, even where its instructions or a step say to get one: calls never ask for one (nobody can spell an email right by voice), and a booking goes out on the number they're on and any email on file. Booking without an email is right; saying it can't send something by email is right.
 - Saying what its knowledge (below) says, word for word or in its own words: the knowledge is the business's own script. That covers the replies it gives for objections, including a follow-up question after "not interested" or a line about where the number came from. Where the instructions and the knowledge disagree, following the knowledge is never a finding.
 - Agreeing to call back at a time the person asks for and ending the call as call_back_later: the system really schedules that call (the [system] line shows "call back at"). "I'll call you back tomorrow around six" is then true, never an invented promise.
 - After the caller hangs up, a real call is wrapped up from the transcript and its outcome is filed then: a missing outcome after a hang-up is not a finding.

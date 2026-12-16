@@ -231,15 +231,15 @@ describe("practice calls: the call loop", () => {
     const steps = [
       { id: "a1", kind: "ask", question: "Are you the homeowner?", field: "homeowner", answerType: "yesno" },
       { id: "x1", kind: "action", action: "text", detail: "Send the brochure" },
-      { id: "a2", kind: "ask", question: "What's your email?", field: "email_address", answerType: "text" },
+      { id: "a2", kind: "ask", question: "What's your suburb?", field: "suburb", answerType: "text" },
       { id: "e2", kind: "end", outcome: "done", text: "Bye!" },
     ] as AgentDraft["steps"];
-    const { client, seen } = fake({ caller: ["yes", "[hangs up]"], agent: [[tool("note", { field: "homeowner", value: "yes" })], [say("Done. What's your email?")]] });
+    const { client, seen } = fake({ caller: ["yes", "[hangs up]"], agent: [[tool("note", { field: "homeowner", value: "yes" })], [say("Done. What's your suburb?")]] });
     const call = await runPracticeCall(client, MODELS, { draft: draft({ steps }), ...base });
     expect(call.transcript).toContainEqual({ who: "action", text: "Sends a text: Send the brochure (practice call, nothing was really done)" });
     const result = JSON.parse(String(toolResults(seen.agent[1])[0].content)) as string;
     expect(result).toContain("Noted for the team: Sends a text: Send the brochure.");
-    expect(result).toContain('Then ask: "What\'s your email?"');
+    expect(result).toContain('Then ask: "What\'s your suburb?"');
   });
 
   it("a Transfer step to one of the agent's people waits for transfer_call, which puts them through (nobody rung) and ends the call", async () => {

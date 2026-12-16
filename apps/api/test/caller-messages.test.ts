@@ -199,13 +199,15 @@ describe("a text after every booking (owner 2026-12-12)", () => {
 });
 
 describe("emails to the caller", () => {
-  it("asks for an address first, then sends from the business with replies to its owner", async () => {
+  it("never asks for an address (owner 2026-12-16): none on file says so; one they gave goes, from the business with replies to its owner", async () => {
     const { callId, ws } = await messageCall();
     const mailer = app.get(Mailer);
     const send = jest.spyOn(mailer, "sendCallerMessage").mockResolvedValue(null);
     const ask = await signed(`/runtime/calls/${callId}/message`, { message: "m_prices", email: "" }).expect(200);
     expect(ask.body).toMatchObject({ sent: false, line: null });
-    expect(ask.body.text).toMatch(/No email address for them yet/);
+    expect(ask.body.text).toMatch(/no email on file for them/);
+    expect(ask.body.text).toMatch(/never ask for their email/);
+    expect(ask.body.text).not.toMatch(/letter by letter/);
     expect((await signed(`/runtime/calls/${callId}/message`, { message: "m_prices", email: "sam@example" }).expect(200)).body.text).toMatch(/isn't a whole email address/);
     const res = await signed(`/runtime/calls/${callId}/message`, { message: "m_prices", email: "Sam@Example.com" }).expect(200);
     expect(res.body).toMatchObject({ sent: true, line: 'Sent the email "Price list" to sam@example.com' });

@@ -9,7 +9,7 @@ const fishaudio = require("@livekit/agents-plugin-fishaudio");
 const soniox = require("@livekit/agents-plugin-soniox");
 const { z } = require("zod");
 const { nextStep, answerFormat, lookahead, askedInReply } = require("@outreach/core/workflow-run");
-const { callInstructions, noteValue, BOOK_NOW, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, goodbyeWords } = require("@outreach/core/call-instructions");
+const { callInstructions, noteValue, BOOK_NOW, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, goodbyeWords } = require("@outreach/core/call-instructions");
 const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
@@ -983,7 +983,7 @@ class PlatformCall {
         parameters: z.object({
           start: z.string().describe("The exact value in brackets after the time they picked, from check_times."),
           name: z.string().describe("The name to book under: the person's full name as they gave it."),
-          email: z.string().optional().describe("Their email, only if they gave one or the calendar asked for it."),
+          email: z.string().optional().describe(BOOK_EMAIL),
         }),
         // Tracked: its line and "booked" are still reported when they hang up while it runs (closeCall waits for it).
         execute: ({ start, name: who, email }) =>

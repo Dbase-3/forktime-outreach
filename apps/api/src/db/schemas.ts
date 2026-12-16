@@ -473,6 +473,8 @@ export const CallSchema = new Schema(
     attempt: Number, // …and which one
     settled: { type: Boolean, default: false }, // a campaign call's end has been acted on (once)
     messageLeft: { type: Boolean, default: false }, // a voicemail answered and the agent left a message
+    /** A browser test call: who started it. A booking with no number for them goes out on this email (calls never ask for one). */
+    testerEmail: { type: String, select: false },
     direction: { type: String, enum: ["inbound", "outbound"], required: true },
     fromNumber: String,
     toNumber: String,

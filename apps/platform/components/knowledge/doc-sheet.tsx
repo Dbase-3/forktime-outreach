@@ -5,8 +5,9 @@
 import { useLiveHeld } from "../billing";
 import { RefreshCw, Trash2 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { knowledgeContent, refreshReading, saveKnowledgeText } from "@/lib/actions";
+import { latestSaver } from "@/lib/latest-saver";
 import { KIND_LABEL, attachedTo, deleteBlockedReason, formatBytes } from "@outreach/core/knowledge";
 import { relativeTime } from "@outreach/core/format";
 import { useApp } from "@/lib/store";
@@ -32,19 +33,46 @@ export function DocSheet({ docId, onClose }: { docId: string | null; onClose: ()
   const [saving, setSaving] = useState<"idle" | "saving" | "saved">("idle");
   const openDoc = useRef(docId);
   openDoc.current = docId;
-  const edits = useRef(0);
   const version = useRef<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
+  // One save at a time, always of the latest text, and nothing from the server replaces letters that aren't saved
+  // yet (they used to vanish when a save's answer refilled the box). One saver per open document.
+  const saver = useMemo(() => {
+    const stillOpen = () => openDoc.current === docId;
+    return latestSaver<string>(
+      async (value) => {
+        if (!docId || version.current === null) return;
+        const doc = await saveKnowledgeText(docId, version.current, value);
+        version.current = doc.version;
+        queries.setQueryData(["knowledge", docId, doc.updatedAt], doc);
+      },
+      {
+        // "Saved" only when nothing was typed since: more typing means another save is on its way.
+        saved: (caughtUp) => {
+          if (!stillOpen()) return;
+          setProblem(null);
+          if (caughtUp) setSaving("saved");
+        },
+        // Another document may be open by the time this one's save comes back: its sign isn't shown there.
+        failed: (err) => {
+          if (!stillOpen()) return;
+          setProblem(err instanceof Error ? err.message : "Couldn't save the text.");
+          setSaving("idle");
+        },
+      },
+    );
+  }, [docId, queries]);
   useEffect(() => {
     if (full.data) {
-      setText(full.data.content);
       version.current = full.data.version;
+      if (!saver.dirty()) setText(full.data.content);
     }
-  }, [full.data]);
+  }, [full.data, saver]);
   useEffect(() => {
     setText(null);
     setProblem(null);
     setSaving("idle");
+    clearTimeout(timer.current);
   }, [docId]);
   // While it's being read on the server, check back every few seconds.
   useEffect(() => {
@@ -55,28 +83,9 @@ export function DocSheet({ docId, onClose }: { docId: string | null; onClose: ()
   const editText = (value: string) => {
     setText(value);
     setSaving("saving");
-    const edit = ++edits.current;
+    saver.push(value);
     clearTimeout(timer.current);
-    timer.current = setTimeout(async () => {
-      if (!docId || version.current === null) return setSaving("idle");
-      // Another document may be open by the time this one's save comes back: its sign isn't shown there.
-      const stillOpen = () => openDoc.current === docId;
-      try {
-        const saved = await saveKnowledgeText(docId, version.current, value);
-        version.current = saved.version;
-        queries.setQueryData(["knowledge", docId, saved.updatedAt], saved);
-        if (stillOpen()) {
-          setProblem(null);
-          // "Saved" only when nothing was typed since: more typing means another save is on its way.
-          if (edits.current === edit) setSaving("saved");
-        }
-      } catch (err) {
-        if (stillOpen()) {
-          setProblem(err instanceof Error ? err.message : "Couldn't save the text.");
-          setSaving("idle");
-        }
-      }
-    }, 700);
+    timer.current = setTimeout(() => void saver.flush(), 700);
   };
   const content = text ?? "";
 

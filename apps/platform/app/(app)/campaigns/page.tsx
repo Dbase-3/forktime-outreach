@@ -108,6 +108,8 @@ export default function CampaignsPage() {
                         <span className="block truncate text-xs text-fg-3">{agent?.name ?? "No agent"} · {c.audience.list ?? "All contacts"}</span>
                         {/* Why it paused itself, on the row (it was only a tooltip on the badge). */}
                         {c.status === "paused" && c.pausedReason && <span className="mt-0.5 block text-xs text-fg-3">Paused: {c.pausedReason}</span>}
+                        {/* The same for a draft that can't start: it was only the play button's tooltip. */}
+                        {c.status === "draft" && blocked && <span className="mt-0.5 block truncate text-xs text-fg-3">Can&apos;t start yet: {blocked}</span>}
                       </td>
                       <td className="hidden truncate px-4 py-3 text-fg-2 lg:table-cell">{c.mode === "always" ? describeTrigger(c.trigger, app.fieldDefs) : "Everyone once"}</td>
                       <td className="hidden px-4 py-3 font-mono text-xs md:table-cell">{count ?? <span className="skeleton inline-block h-3 w-8 rounded" />}</td>

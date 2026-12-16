@@ -76,11 +76,17 @@ export function FieldsTab() {
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
+            {app.fieldDefs.length === 0 && (
+              <tr>
+                <td colSpan={5} className="px-4 py-6 text-center text-sm text-fg-3">No fields yet. Add one above, or import a CSV: its other columns become fields.</td>
+              </tr>
+            )}
             {app.fieldDefs.map((def) => (
               <tr key={def.key}>
                 <td className="px-4 py-2.5">
                   <input className="w-full bg-transparent font-medium outline-none focus:underline" value={def.label} onChange={(e) => update((s) => ({ ...s, fieldDefs: s.fieldDefs.map((d) => (d.key === def.key ? { ...d, label: e.target.value } : d)) }))} aria-label="Field name" />
-                  <div className="font-mono text-2xs text-fg-4">{def.key}</div>
+                  {/* How an agent's lines use it ("Insert variable" writes the same). */}
+                  <div className="font-mono text-2xs text-fg-4" title="Use it in an agent's lines like this">{`{${def.key}}`}</div>
                 </td>
                 <td className="px-4 py-2.5">
                   <TypePicker def={def} uses={fieldUsage(app, def.key)} />

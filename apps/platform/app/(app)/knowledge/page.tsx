@@ -54,7 +54,8 @@ export default function KnowledgePage() {
       <PageHeader
         title="Knowledge"
         subtitle="What your agents know. Add your website, files or notes; every agent can use a document, or only the ones you pick."
-        actions={<span className="inline-flex h-7 items-center rounded-full border border-line bg-surface px-3 font-mono text-xs text-fg-3">{formatBytes(used)} of 50 MB</span>}
+        // How much is in the library (there's no limit on the total: a file can be up to 15 MB). Nothing to say while empty.
+        actions={used > 0 ? <span className="inline-flex h-7 items-center rounded-full border border-line bg-surface px-3 font-mono text-xs text-fg-3">{formatBytes(used)} used</span> : undefined}
       />
 
       <div className="mb-5 grid gap-2 sm:grid-cols-3">

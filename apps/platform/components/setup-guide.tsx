@@ -10,7 +10,9 @@
 // Owner, same day: "it shouldn't be 100% width when the content can't justify it… it's blending into the
 // background, it should pop; use the Start from scratch look". So from `sm` up it's as wide as its content (equal
 // columns sized by the longest step, at most 2xl) and wears that card's wash and slow glaze (choice-card,
-// glaze-sweep in globals.css) with an accent-tinted border. Phones keep the full width.
+// glaze-sweep in globals.css) with an accent-tinted border. Phones keep the full width. Then: "it needs more
+// breathing space, feels too congested": roomier padding and gaps, at least 36rem wide so the Next line wraps less;
+// and "can it be centered": centred on the page from `sm` up.
 
 import clsx from "clsx";
 import { ArrowRight, Check, X } from "lucide-react";
@@ -48,8 +50,8 @@ export function SetupGuide({ steps, next, onHide }: { steps: SetupStep[]; next: 
   const doneCount = steps.filter((s) => s.done).length;
   const stateOf = (s: SetupStep): State => (s.done ? "done" : s.id === next?.id ? "current" : "todo");
   return (
-    <section className="choice-card glaze-sweep w-full rounded-xl border border-accent/25 shadow-sm sm:w-fit sm:max-w-2xl" aria-label="Get set up">
-      <div className="flex items-center gap-2 px-4 pt-3 sm:px-5">
+    <section className="choice-card glaze-sweep w-full rounded-xl border border-accent/25 shadow-sm sm:mx-auto sm:w-fit sm:min-w-[36rem] sm:max-w-3xl" aria-label="Get set up">
+      <div className="flex items-center gap-2 px-5 pt-4 sm:px-6 sm:pt-5">
         <h2 className="metric-label">Get set up</h2>
         <span className="font-mono text-2xs tabular-nums text-fg-3" aria-label={`${doneCount} of ${steps.length} done`}>
           {doneCount}/{steps.length}
@@ -60,7 +62,7 @@ export function SetupGuide({ steps, next, onHide }: { steps: SetupStep[]; next: 
       </div>
 
       {/* From sm up: one track across. */}
-      <ol className="hidden px-4 pb-4 pt-2.5 sm:grid sm:px-5" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
+      <ol className="hidden px-6 pb-6 pt-5 sm:grid" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
         {steps.map((step, i) => {
           const state = stateOf(step);
           return (
@@ -68,17 +70,17 @@ export function SetupGuide({ steps, next, onHide }: { steps: SetupStep[]; next: 
               <div className="flex items-center">
                 <Dot state={state} />
                 <span className="sr-only">{WORD[state]}: </span>
-                {i < steps.length - 1 && <span className={clsx("mx-2 h-px flex-1", step.done ? "bg-fg/30" : "bg-line")} aria-hidden />}
+                {i < steps.length - 1 && <span className={clsx("mx-3 h-px flex-1", step.done ? "bg-fg/30" : "bg-line")} aria-hidden />}
               </div>
-              <div className={clsx("mt-2 pr-3 text-sm font-medium leading-snug", state === "todo" ? "text-fg-3" : "text-fg")}>{step.title}</div>
-              {step.summary && <div className="mt-0.5 truncate pr-3 text-xs text-emerald-700 dark:text-emerald-400">{step.summary}</div>}
+              <div className={clsx("mt-3 pr-6 text-sm font-medium leading-snug", state === "todo" ? "text-fg-3" : "text-fg")}>{step.title}</div>
+              {step.summary && <div className="mt-1 truncate pr-6 text-xs text-emerald-700 dark:text-emerald-400">{step.summary}</div>}
             </li>
           );
         })}
       </ol>
       {next && (
-        <div className="hidden items-center gap-4 border-t border-accent/15 px-4 py-2.5 sm:flex sm:px-5">
-          <p className="min-w-0 flex-1 text-sm text-fg-2">
+        <div className="hidden items-center gap-6 border-t border-accent/15 px-6 py-4 sm:flex">
+          <p className="min-w-0 flex-1 text-sm leading-relaxed text-fg-2">
             <span className="font-medium text-fg">Next: {next.title}.</span> {next.detail}
           </p>
           <Link href={next.href} className="btn-primary h-8 shrink-0 px-3">
@@ -88,11 +90,11 @@ export function SetupGuide({ steps, next, onHide }: { steps: SetupStep[]; next: 
       )}
 
       {/* Phones: the same steps down the side; only the one you're on opens. */}
-      <ol className="px-4 pb-4 pt-2.5 sm:hidden">
+      <ol className="px-5 pb-5 pt-4 sm:hidden">
         {steps.map((step, i) => {
           const state = stateOf(step);
           return (
-            <li key={step.id} className="relative flex gap-2.5 pb-3 last:pb-0" aria-current={state === "current" ? "step" : undefined}>
+            <li key={step.id} className="relative flex gap-3 pb-4 last:pb-0" aria-current={state === "current" ? "step" : undefined}>
               {i < steps.length - 1 && <span className={clsx("absolute bottom-0 left-[7.5px] top-5 w-px", step.done ? "bg-fg/30" : "bg-line")} aria-hidden />}
               <span className="mt-0.5">
                 <Dot state={state} />
@@ -105,8 +107,8 @@ export function SetupGuide({ steps, next, onHide }: { steps: SetupStep[]; next: 
                 </div>
                 {state === "current" && (
                   <>
-                    <p className="mt-0.5 text-sm leading-relaxed text-fg-3">{step.detail}</p>
-                    <Link href={step.href} className="btn-primary mt-2.5 h-9 w-full">
+                    <p className="mt-1 text-sm leading-relaxed text-fg-3">{step.detail}</p>
+                    <Link href={step.href} className="btn-primary mt-3 h-9 w-full">
                       {step.action} <ArrowRight size={14} aria-hidden />
                     </Link>
                   </>

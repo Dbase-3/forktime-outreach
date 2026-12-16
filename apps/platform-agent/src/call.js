@@ -20,6 +20,8 @@ const { VOICE, TIMING, env, voiceSetup } = require("./config");
 const { listenFor } = require("@outreach/core/languages");
 const { flowIn, languagesOf } = require("@outreach/core/translate");
 const { MODE_FIELD, SWITCH_NOTE, startingValues } = require("@outreach/core/modes");
+const { whoByJev, whoQuestion, whoConversation, whoOf, whoHandover } = require("@outreach/core/who-on-line");
+const jevClient = require("./jev");
 const { readsSpeechTags, speechTagStripper, stripSpeechTags } = require("@outreach/core/speech-tags");
 const { voiceById } = require("@outreach/core/voices");
 const { switchDescription } = require("./switch-language");
@@ -57,6 +59,14 @@ function alreadyAsked(reply) {
   return /[?？؟]/.test(reply || "");
 }
 
+/** Whether a reply already said these words (the goodbye end_call carries), ignoring cues, case and punctuation. Pure. */
+function saidAlready(reply, words) {
+  const plain = (t) => stripSpeechTags(String(t || "")).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const said = plain(reply);
+  const goodbye = plain(words);
+  return Boolean(said && goodbye && said.includes(goodbye));
+}
+
 /** Whether `identity` is still in the room (a room without a participant list, as in tests, counts as yes). Pure. */
 function stillInRoom(room, identity) {
   const people = room && room.remoteParticipants;
@@ -81,6 +91,8 @@ class PlatformAgent extends voice.Agent {
     if (!this.call.acceptCallerTurn(newMessage)) throw new voice.StopResponse();
     // Fed up with the agent (Forktime's detector): the instructions for this reply say what to do.
     await this.call.watch.onCallerTurn(newMessage && newMessage.textContent);
+    // Who is on the line now (Jev, calls we place with staff first): the code switches, the reply is told who heard what.
+    if (!(await this.call.readWho(newMessage && newMessage.textContent))) throw new voice.StopResponse();
   }
   /**
    * The voice gets delivery cues only if it reads them (Fish Audio S3 Pro); any other voice gets the words alone, so
@@ -225,6 +237,10 @@ class PlatformCall {
     // Frustration (owner 2026-12-12): read on the side each caller turn; `alert` ends the instructions until said.
     this.watch = new FrustrationWatch(this);
     this.alert = "";
+    // Jev decides who's on the line (owner 2026-12-16); without a key, or JEV_WHO=off, the model does as before.
+    this.whoByJev = whoByJev(cfg.flow, cfg.direction) && jevClient.hasKey() && process.env.JEV_WHO !== "off";
+    /** Replaced in tests. */
+    this.jev = jevClient.jev;
     /** Tool work still running (a booking, a CRM save): its lines are reported before the call's end. */
     this.inflight = new Set();
     /** Who answered (a phone call we placed): replaced in tests. */
@@ -420,7 +436,7 @@ class PlatformCall {
   instructions() {
     // The next line for each answer, so the model can say it with the note: one model round, not two.
     this.ahead = lookahead(this.flow.steps, this.values, this.done, this.position);
-    const text = callInstructions({ ...this.cfg, flow: this.flow }, this.position, this.ahead);
+    const text = callInstructions({ ...this.cfg, flow: this.flow, whoByJev: this.whoByJev }, this.position, this.ahead);
     return this.alert ? `${text}\n\n${this.alert}` : text;
   }
 
@@ -433,6 +449,43 @@ class PlatformCall {
   async setAlert(text) {
     this.alert = text;
     if (this.agent) await Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);
+  }
+
+  /** Adds to what the next reply is told, keeping what's there (a frustration alert and a handover can share a turn). */
+  async addAlert(text) {
+    if (!text) return;
+    return this.setAlert(this.alert ? `${this.alert}\n\n${text}` : text);
+  }
+
+  /**
+   * Who is on the line now, read by Jev while the call is still with whoever picked up (owner 2026-12-16: "use Jev to
+   * smooth the transition from the gatekeeper"). The model used to note it while talking, and every rewording traded one
+   * case for another; Jev was right on 105 of 106 labelled moments. On "it's them" (the same person, or someone new who
+   * came on) the code switches `talking_to` and walks the workflow to their side; the next reply is told whether they've
+   * already heard who's calling (no second "Hi, it's Sara from …"). "Go ahead" alone: ask whether it's them. Anything
+   * else, a slow or missing answer included, changes nothing. Returns false only when the switch reached the workflow's
+   * end (the code says that line).
+   */
+  async readWho(words) {
+    if (!this.whoByJev || this.ended || !String(words || "").trim()) return true;
+    const question = whoQuestion(this.flow, this.values);
+    if (!question) return true;
+    const res = await this.jev({ conversation: whoConversation(this.lines, words) }, { who: { type: "choice", ...question } }, { timeoutMs: Number(process.env.JEV_WHO_TIMEOUT_MS) || 900 });
+    const answer = res && res.ok && res.answers ? res.answers.who : null;
+    const read = whoOf(this.flow, answer);
+    this.log.log(`[Who] ${answer ? `${answer.choice} ${Number((answer.probabilities || {})[answer.choice]).toFixed(2)}` : `no answer (${res && res.error})`} → ${read ? (read.kind === "go_ahead" ? "ask if it's them" : `${read.mode} (${read.kind} person)`) : "no change"} in ${res ? res.ms : "?"} ms`);
+    if (!read || this.ended) return true;
+    if (read.kind !== "go_ahead") {
+      this.saved[MODE_FIELD] = read.mode;
+      this.values[MODE_FIELD] = read.mode;
+      this.api.report({ type: "saved", field: MODE_FIELD, value: read.mode });
+      if (this.advance(`Saved ${MODE_FIELD} = ${read.mode}.`) === undefined) {
+        void this.runPending();
+        return false;
+      }
+    }
+    await this.addAlert(whoHandover(read, this.flow));
+    return true;
   }
 
   /**
@@ -589,6 +642,7 @@ class PlatformCall {
     if (state === "speaking") this.heardSomething = true;
     if (state === "speaking" && this.callerSpeechStart == null) this.callerSpeechStart = this.secondsIn();
     if (state === "speaking") this.silences = 0;
+    if (state === "speaking" && this.whoByJev) jevClient.warm(); // the read after their words finds a warm socket
     if (state === "away") {
       this.onSilence();
       this.armQuietTimer();
@@ -718,7 +772,8 @@ class PlatformCall {
 
   tools() {
     const { cfg } = this;
-    const keys = [...this.fields.keys()];
+    // On a call where Jev decides who's on the line, the model can't note it (two deciders disagreed).
+    const keys = [...this.fields.keys()].filter((k) => !(this.whoByJev && k === MODE_FIELD));
     const tools = {
       end_call: llm.tool({
         description: END_CALL_TOOL,
@@ -1158,7 +1213,9 @@ class PlatformCall {
     // goodbye left the call open with its outcome, do-not-call and call-back already decided). Anything
     // they say meanwhile goes on the transcript unanswered (PlatformAgent.onUserTurnCompleted).
     this.hangingUp = true;
-    if (action.goodbye) {
+    // The model sometimes says its goodbye in the reply that calls end_call AND puts it in `goodbye` (Haiku 5.5, the
+    // owner's call 2026-12-16: "…I'm Sara, an AI assistant for Fork Time." twice). Said already: not again.
+    if (action.goodbye && !saidAlready(this.replyText, action.goodbye)) {
       const handle = this.session.say(action.goodbye, { allowInterruptions: false });
       await handle.waitForPlayout().catch(() => undefined);
     }
@@ -1248,4 +1305,4 @@ class PlatformCall {
   }
 }
 
-module.exports = { PlatformCall, PlatformAgent, runAction, settledItems, withoutCues };
+module.exports = { PlatformCall, PlatformAgent, runAction, settledItems, withoutCues, saidAlready };

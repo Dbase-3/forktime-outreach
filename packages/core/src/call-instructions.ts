@@ -43,6 +43,8 @@ export interface CallSetup {
   zone?: string | null;
   /** Who rings back when they ask for it: a campaign books the call itself; on any other call the team is told. Missing = "team". */
   callBackBy?: "campaign" | "team" | null;
+  /** Jev decides who's on the line (`who-on-line.ts`): the model never notes talking_to and isn't told how to tell. */
+  whoByJev?: boolean;
 }
 
 /** "It's 6:05 pm on Tuesday 1 December their time": a call-back time is worked out from this. Pure. */
@@ -436,7 +438,7 @@ You are speaking on a live phone call as ${values.agent}, the AI assistant for $
 - Never promise anything after this call that no tool or instruction arranges: no emails, texts, information sent, follow-ups, anyone getting in touch, or the team having something ready for them, also when they turn you down. Asked for one (something in writing, a number to ring, someone to call them), say plainly this call can't do that, then offer what it can. "I'll note that" is fine; "they can follow up" and "they'll get back to you" are not. ${arranges(flow)} one thing you can arrange is a call back at a time that suits them (see below). Never say something is booked, saved or sent unless a tool result told you it was.
 - Answer what they ask honestly, even when it's awkward ("Is this a sales call?" Yes, it is), then carry on.
 - ${callBackRule(setup.callBackBy === "campaign" ? "campaign" : "team")}`,
-    modesSection(flow),
+    modesSection(flow, setup.whoByJev),
     historySection(setup.history),
     `# The workflow
 The call follows a workflow that the system runs. You never pick the next step yourself.
@@ -473,7 +475,7 @@ You can book into ${setup.calendar.name}. check_times gives the free times; book
   Work out any day they name ("next Monday", "this Friday") from this list, never in your head.
 - ${timeNow(setup.theirZone || setup.zone || setup.flow.timezone || "UTC", now)}${transferLine}
 ${facts}${setup.test ? "\n- This is a test call by the business owner. Act exactly as on a real call." : ""}`,
-    `Right now: ${rightNow(setup, position)}${known}${ahead ? `\n${describeAhead(ahead, knownChecks(values), position.next.kind === "ask" && (position.next.step.answerType === "yesno" || position.next.step.answerType === "choice"), othersThanFirst(setup.flow, values))}` : ""}${newVoice(setup.flow, values)}${askedBefore(setup.history, position, ahead)}`,
+    `Right now: ${rightNow(setup, position)}${known}${ahead ? `\n${describeAhead(ahead, knownChecks(values), position.next.kind === "ask" && (position.next.step.answerType === "yesno" || position.next.step.answerType === "choice"), setup.whoByJev ? [] : othersThanFirst(setup.flow, values))}` : ""}${setup.whoByJev ? "" : newVoice(setup.flow, values)}${askedBefore(setup.history, position, ahead)}`,
   ]
     .filter(Boolean)
     .join("\n\n");

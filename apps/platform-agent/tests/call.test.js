@@ -798,3 +798,72 @@ describe("delivery cues (Fish Audio S3 Pro only, owner 2026-12-04)", () => {
   });
 });
 
+
+describe("Jev reads who is on the line (owner 2026-12-16: \"use Jev to smooth the transition from the gatekeeper\")", () => {
+  const { saidAlready } = require("../src/call");
+  const modes = [{ id: "m1", kind: "gatekeeper", name: "Staff", recognise: "", goal: "" }, { id: "m2", kind: "decision_maker", name: "Owner", recognise: "", goal: "" }];
+  const steps2 = [{ id: "b0", kind: "branch", condition: { field: "talking_to", op: "any_of", value: "Staff" }, yes: [{ id: "s1", kind: "ask", question: "Can I speak to the owner?", field: "reply", answerType: "text" }], no: [{ id: "t1", kind: "ask", question: "Hi, it's {agent} from {business}. Have you got thirty seconds?", field: "thirty", answerType: "yesno" }] }];
+  function jevCall(answer) {
+    const f = { ...flow, modes, steps: steps2 };
+    const reports = [];
+    const cfg = { flow: f, business: "Northside", direction: "outbound", values: { agent: "Mia", business: "Northside" }, schema: dataSchema(f), choices: {}, knowledge: { inline: [], searchable: false }, test: true, outcomes: ["other"], voice: f.agent, greeting: f.greeting, maxCallMinutes: 10 };
+    const call = new PlatformCall({ ctx: { room: {} }, api: { report: (e) => reports.push(e) }, cfg, vad: null, log: { warn() {}, log() {} } });
+    call.agent = { updateInstructions() {} };
+    call.whoByJev = true;
+    const asked = [];
+    call.jev = async (state, questions) => (asked.push({ state, questions }), answer);
+    call.lines.push({ who: "agent", text: "Hi, it's Mia from Northside. Can I speak to the owner?" });
+    return { call, reports, asked };
+  }
+  const said = (choice, p) => ({ ok: true, ms: 400, answers: { who: { choice, probabilities: { [choice]: p } } } });
+
+  it("the same person saying it's them: switched by the code, and the reply is told not to greet again", async () => {
+    const { call, reports, asked } = jevCall(said("same_0", 0.96));
+    expect(await call.readWho("You've got her. What's up?")).toBe(true);
+    expect(asked[0].state.conversation).toMatch(/Assistant: Hi, it's Mia from Northside\. Can I speak to the owner\?\nCaller: You've got her\. What's up\?$/);
+    expect(Object.keys(asked[0].questions.who.criteria)).toEqual(["first", "same_0", "new_0", "go_ahead"]);
+    expect(call.values.talking_to).toBe("Owner");
+    expect(reports).toContainEqual({ type: "saved", field: "talking_to", value: "Owner" });
+    const text = call.instructions();
+    expect(text).toMatch(/Right now: Ask: "Hi, it's Mia from Northside\. Have you got thirty seconds\?"/);
+    expect(text).toMatch(/already heard who you are: no hello and don't say who you are again/);
+  });
+
+  it("someone new after a hold is greeted with who's calling", async () => {
+    const { call } = jevCall(said("new_0", 0.9));
+    await call.readWho("Hi.");
+    expect(call.values.talking_to).toBe("Owner");
+    expect(call.instructions()).toMatch(/Owner has just come to the phone and hasn't heard you yet: greet them, say your name and who you're calling from/);
+  });
+
+  it("\"go ahead\" alone: no switch, ask whether it's them", async () => {
+    const { call } = jevCall(said("go_ahead", 0.8));
+    await call.readWho("Yeah, go on, I'm listening.");
+    expect(call.values.talking_to).toBe("Staff");
+    expect(call.instructions()).toMatch(/ask in a few words whether they themselves are "Owner", and note nothing yet/);
+  });
+
+  it("staff, an unsure read or no answer change nothing", async () => {
+    for (const answer of [said("first", 0.99), said("same_0", 0.4), { ok: false, ms: 900, error: "timeout" }]) {
+      const { call } = jevCall(answer);
+      expect(await call.readWho("Hang on, I'll grab him.")).toBe(true);
+      expect(call.values.talking_to).toBe("Staff");
+      expect(call.alert).toBe("");
+    }
+  });
+
+  it("once with the owner, Jev isn't asked again; the model can't note talking_to on these calls", async () => {
+    const { call, asked } = jevCall(said("same_0", 0.96));
+    await call.readWho("I'm the owner.");
+    await call.readWho("Sure, go on.");
+    expect(asked).toHaveLength(1);
+    expect(call.tools().note.parameters.shape.field.options).not.toContain("talking_to");
+    expect(call.instructions()).toMatch(/never note talking_to/);
+  });
+
+  it("a goodbye the reply already said isn't said again", () => {
+    expect(saidAlready("Sure, I'll have the team call you back. [warm] Before I go, I'm Sara, an AI assistant for Fork Time.", "Before I go, I'm Sara, an AI assistant for Fork Time.")).toBe(true);
+    expect(saidAlready("Sure thing.", "Thanks for your time. Before I go, I'm Sara.")).toBe(false);
+    expect(saidAlready("", "Bye.")).toBe(false);
+  });
+});

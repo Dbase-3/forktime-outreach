@@ -94,8 +94,14 @@ export function currentMode(flow: Partial<Pick<Flow, "modes">>, values: Record<s
   return modes.find((m) => m.name.trim().toLowerCase() === said) ?? modes[0];
 }
 
+/** How a switch happens when the model decides (calls to us, or without Jev). */
+const SWITCH_BY_MODEL = `- The moment you learn you're talking to someone else (they say who they are, or someone new comes on the line), note ${MODE_FIELD} with their name from this list. The workflow changes with it, so that reply is the note alone, with no words: its result gives you what to say to them. Asked for someone, "that's me" or "speaking" means they ARE that person: note ${MODE_FIELD}, not an answer to the question. Once they've gone to get someone ("hang on, I'll grab her"), the next new voice is that person, even a plain "hi": your whole reply is the note of ${MODE_FIELD} as them, with no words (not even a hello), whatever "Right now" says; its result gives your words to them. Don't ask who they are. If they're put through to someone, the new person hasn't heard you yet: once the note's result is back, introduce yourself again in a sentence, unless its lines already do.`;
+
+/** When Jev decides who's on the line (`who-on-line.ts`): the model never notes it; the instructions say when it changed. */
+const SWITCH_BY_JEV = `- Who you're talking to is worked out for you from what they say, and "This call" shows it: never note ${MODE_FIELD}. Once they've gone to get someone, wait for that person; when they come on, your instructions say so.`;
+
 /** The part of the call instructions about modes (the same all call: cached). "" without anyone set. */
-export function modesSection(flow: Partial<Pick<Flow, "modes">>): string {
+export function modesSection(flow: Partial<Pick<Flow, "modes">>, whoByJev = false): string {
   const people = peopleOf(flow);
   if (people.length === 1) {
     // Owner 2026-12-12: "we call the owners directly, there's no staff". One person, no switching.
@@ -109,7 +115,7 @@ What to do: ${p.goal.trim() || "follow the workflow"}`;
   return `# Who you may be talking to
 Each kind of person has their own goal. "This call" says who you're talking to now; until you know, it's ${modes[0].name.trim()}.
 ${modes.map((m) => `## ${m.name.trim()}\nHow to tell: ${m.recognise.trim() || "they say so"}\nWhat to do: ${m.goal.trim() || "follow the workflow"}`).join("\n")}
-- The moment you learn you're talking to someone else (they say who they are, or someone new comes on the line), note ${MODE_FIELD} with their name from this list. The workflow changes with it, so that reply is the note alone, with no words: its result gives you what to say to them. Asked for someone, "that's me" or "speaking" means they ARE that person: note ${MODE_FIELD}, not an answer to the question. Once they've gone to get someone ("hang on, I'll grab her"), the next new voice is that person, even a plain "hi": your whole reply is the note of ${MODE_FIELD} as them, with no words (not even a hello), whatever "Right now" says; its result gives your words to them. Don't ask who they are. If they're put through to someone, the new person hasn't heard you yet: once the note's result is back, introduce yourself again in a sentence, unless its lines already do.
+${whoByJev ? SWITCH_BY_JEV : SWITCH_BY_MODEL}
 - Asked what it's about, or pressed to just tell them ("what are you selling?", "tell me the offer"), anyone gets a plain answer in a sentence or two of what you're offering, from what you know: never refuse, never "I'd rather explain it to the owner". Then go back to what you were doing (asking for the person, or when they're free).
 - Never guess: a voice that sounds senior is still ${modes[0].name.trim()} until they say otherwise.`;
 }

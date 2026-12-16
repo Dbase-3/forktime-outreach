@@ -282,6 +282,73 @@ export function Modal({ open, onClose, title, description, children, footer, wid
  * settings shown all at once). `summary` says what's inside or what's set, so nothing is hidden that matters.
  * Open by default when it already holds something (`defaultOpen`).
  */
+/**
+ * One group of settings as a card that folds away (owner 2026-12-16, the agent editor's tabs: "group them… collapse
+ * them into an accordion, keep the first one open"). Closed, it says in one line what's set; something to fix shows
+ * as an amber dot and its words, open or closed (colour is only ever the dot, as on `Notice`). Controlled, so a
+ * link elsewhere can open it; `id` is the scroll target.
+ */
+export function FoldCard({ id, icon, title, summary, problem, open, onToggle, children }: { id?: string; icon?: ReactNode; title: string; summary?: ReactNode; problem?: string; open: boolean; onToggle: () => void; children: ReactNode }) {
+  const bodyId = useId();
+  const line = problem ?? (open ? null : summary);
+  return (
+    <section id={id} className="scroll-mt-4 rounded-xl border border-line bg-surface">
+      <h3>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={onToggle}
+          className={clsx("flex w-full items-center gap-3 px-4 py-3 text-left outline-none transition-colors hover:bg-subtle focus-visible:ring-[3px] focus-visible:ring-accent/30", open ? "rounded-t-xl" : "rounded-xl")}
+        >
+          {icon && <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-fg-2" aria-hidden>{icon}</span>}
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium text-fg">{title}</span>
+            {line && (
+              <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-sm text-fg-3">
+                {problem && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden />}
+                <span className={clsx("truncate", problem && "text-fg-2")}>{line}</span>
+              </span>
+            )}
+          </span>
+          <ChevronDown size={16} className={clsx("shrink-0 text-fg-3 transition-transform motion-reduce:transition-none", !open && "-rotate-90")} aria-hidden />
+        </button>
+      </h3>
+      <div id={bodyId} hidden={!open} className="border-t border-line p-4">
+        {children}
+      </div>
+    </section>
+  );
+}
+
+// What was open, per `remember` key, for as long as the page is open: switching tabs and back keeps it.
+const foldsSeen = new Map<string, Set<string>>();
+
+/**
+ * Which of a tab's FoldCards are open: `start` (the first, and any with a problem) the first time, then whatever the
+ * person opened, kept under `remember` (e.g. "setup:<agent id>") while the page is open.
+ */
+export function useFolds<K extends string>(start: K[], remember?: string): { isOpen: (k: K) => boolean; toggle: (k: K) => void; open: (k: K) => void } {
+  const [open, setOpenState] = useState<Set<K>>(() => new Set(((remember && foldsSeen.get(remember)) as Set<K> | undefined) ?? start));
+  const setOpen = (fn: (s: Set<K>) => Set<K>) =>
+    setOpenState((s) => {
+      const next = fn(s);
+      if (remember) foldsSeen.set(remember, next);
+      return next;
+    });
+  return {
+    isOpen: (k) => open.has(k),
+    toggle: (k) =>
+      setOpen((s) => {
+        const next = new Set(s);
+        if (next.has(k)) next.delete(k);
+        else next.add(k);
+        return next;
+      }),
+    open: (k) => setOpen((s) => (s.has(k) ? s : new Set(s).add(k))),
+  };
+}
+
 export function Disclosure({ title, summary, defaultOpen = false, children, className }: { title: string; summary?: ReactNode; defaultOpen?: boolean; children: ReactNode; className?: string }) {
   const [open, setOpen] = useState(defaultOpen);
   const id = useId();

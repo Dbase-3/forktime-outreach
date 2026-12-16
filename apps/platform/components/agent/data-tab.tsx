@@ -3,9 +3,11 @@
 // What the agent collects on every call, and how we judge whether it worked.
 // The fields from Ask steps appear on their own; extra ones are things the
 // agent listens for without asking. Each is required, or has a fallback.
+// Five cards that fold away, the first open (owner 2026-12-16, as on Setup; lib/editor-view.ts).
 
 import clsx from "clsx";
-import { Plus, Trash2 } from "lucide-react";
+import type React from "react";
+import { Braces, Ear, ListChecks, MessageCircleQuestion, Plus, Send, Trash2 } from "lucide-react";
 import { dataSchema, structuredResult } from "@outreach/core/agent-data";
 import { newId, toFieldKey } from "@outreach/core/flow-tree";
 import type { DataField, FieldType, Flow, SuccessCheck } from "@outreach/core/types";
@@ -13,7 +15,8 @@ import { AFTER_CALL_LABELS, needsConnection } from "@outreach/core/agent-edits";
 import { integrationInfo } from "@outreach/core/integrations";
 import { useApp } from "@/lib/store";
 import { IntegrationLogo } from "../integrations";
-import { Badge, Toggle } from "../ui";
+import { Badge, FoldCard, Toggle, useFolds } from "../ui";
+import { DATA_GROUPS, dataGroups, startOpen, type DataGroup } from "@/lib/editor-view";
 
 const TYPES: { value: FieldType; label: string }[] = [
   { value: "text", label: "Text" },
@@ -39,11 +42,15 @@ export function DataTab({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flow) =
     });
   };
   const example = structuredResult(schema, {});
+  const app = useApp();
+  const groups = dataGroups(flow, app.integrations.filter((i) => i.connected).map((i) => i.id));
+  const folds = useFolds<DataGroup>(startOpen(DATA_GROUPS, groups), `data:${flow.id}`);
+  const card = (group: DataGroup) => ({ summary: groups[group].summary, problem: groups[group].problem, open: folds.isOpen(group), onToggle: () => folds.toggle(group) });
 
   return (
-    <div className="space-y-6 p-4">
-      <section>
-        <Head title="Asked in the workflow" hint="Each Ask step saves its answer here." />
+    <div className="space-y-3 p-4">
+      <FoldCard {...card("asked")} icon={<MessageCircleQuestion size={16} />} title="Asked in the workflow">
+        <Hint>Each Ask step saves its answer here.</Hint>
         {fromSteps.length === 0 ? (
           <p className="text-sm text-fg-3">No Ask steps yet.</p>
         ) : (
@@ -60,10 +67,10 @@ export function DataTab({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flow) =
             ))}
           </div>
         )}
-      </section>
+      </FoldCard>
 
-      <section>
-        <Head title="Listened for" hint="Picked up from the conversation without a question, e.g. a callback time or what they're interested in." />
+      <FoldCard {...card("listened")} icon={<Ear size={16} />} title="Listened for">
+        <Hint>Picked up from the conversation without a question, e.g. a callback time or what they&apos;re interested in.</Hint>
         <div className="space-y-2">
           {/* Keyed by position: the key follows the label as it's typed, and a changing React key would drop focus (B19). */}
           {flow.dataFields.map((field, i) => (
@@ -99,18 +106,22 @@ export function DataTab({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flow) =
           ))}
           <AddRow label="Add a field" onClick={addField} />
         </div>
-      </section>
+      </FoldCard>
 
-      <Checks checks={flow.checks} onChange={(checks) => onEdit((f) => ({ ...f, checks }))} />
+      <FoldCard {...card("checks")} icon={<ListChecks size={16} />} title="Success checks">
+        <Checks checks={flow.checks} onChange={(checks) => onEdit((f) => ({ ...f, checks }))} />
+      </FoldCard>
 
-      <AfterCall flow={flow} onEdit={onEdit} />
+      <FoldCard {...card("after")} icon={<Send size={16} />} title="After the call">
+        <AfterCall flow={flow} onEdit={onEdit} />
+      </FoldCard>
 
-      <section>
-        <Head title="Each call hands over" hint="Sent to your CRM, webhook or sheet by the campaign that made the call." />
+      <FoldCard {...card("handover")} icon={<Braces size={16} />} title="Each call hands over">
+        <Hint>Sent to your CRM, webhook or sheet by the campaign that made the call.</Hint>
         <pre className="overflow-x-auto rounded-lg border border-line bg-subtle p-3 font-mono text-xs leading-relaxed text-fg-2">
           {JSON.stringify({ outcome: "…", ...Object.fromEntries(Object.entries(example.data).map(([k]) => [k, schema.find((s) => s.key === k)?.type === "yesno" ? true : "…"])) }, null, 2)}
         </pre>
-      </section>
+      </FoldCard>
     </div>
   );
 }
@@ -118,8 +129,8 @@ export function DataTab({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flow) =
 function Checks({ checks, onChange }: { checks: SuccessCheck[]; onChange: (c: SuccessCheck[]) => void }) {
   const set = (id: string, patch: Partial<SuccessCheck>) => onChange(checks.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   return (
-    <section>
-      <Head title="Success checks" hint="Each call is judged against these after it ends: passed, failed or couldn't tell." />
+    <div>
+      <Hint>Each call is judged against these after it ends: passed, failed or couldn&apos;t tell.</Hint>
       <div className="space-y-2">
         {checks.map((check) => (
           <div key={check.id} className="flex items-start gap-2 rounded-lg border border-line p-3">
@@ -132,7 +143,7 @@ function Checks({ checks, onChange }: { checks: SuccessCheck[]; onChange: (c: Su
         ))}
         <AddRow label="Add a check" onClick={() => onChange([...checks, { id: newId("chk"), label: "", description: "" }])} />
       </div>
-    </section>
+    </div>
   );
 }
 
@@ -145,13 +156,8 @@ function RequiredSwitch({ value, onChange }: { value: boolean; onChange: (v: boo
   );
 }
 
-function Head({ title, hint }: { title: string; hint: string }) {
-  return (
-    <div className="mb-2">
-      <h3 className="text-sm font-medium">{title}</h3>
-      <p className="text-xs text-fg-3">{hint}</p>
-    </div>
-  );
+function Hint({ children }: { children: React.ReactNode }) {
+  return <p className="mb-3 text-sm text-fg-3">{children}</p>;
 }
 
 function AddRow({ label, onClick }: { label: string; onClick: () => void }) {
@@ -168,8 +174,8 @@ function AfterCall({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flow) => Flo
   const actions = flow.afterCall ?? [];
   const connected = new Set(app.integrations.filter((i) => i.connected).map((i) => i.id));
   return (
-    <section>
-      <Head title="After the call" hint="Runs once the call ends, with what it collected. Real sending starts with integrations; test calls show what would happen." />
+    <div>
+      <Hint>Runs once the call ends, with what it collected. Real sending starts with integrations; test calls show what would happen.</Hint>
       {actions.length === 0 ? (
         <p className="text-sm text-fg-3">Nothing yet. Ask “Change with AI” below, e.g. “at the end, save them to GoHighLevel”.</p>
       ) : (
@@ -195,6 +201,6 @@ function AfterCall({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flow) => Flo
           })}
         </ul>
       )}
-    </section>
+    </div>
   );
 }

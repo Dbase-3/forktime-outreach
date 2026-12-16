@@ -23,7 +23,7 @@ type LinkOut = {
 const clock = (h: number) => `${String(h).padStart(2, "0")}:00`;
 const EXAMPLE = `{ "phone": "+14165550123", "name": "Sam Lee", "purpose": "Asked for a quote on the website" }`;
 
-export function CallLinkSection({ flow }: { flow: Flow }) {
+export function CallLinkSection({ flow, bare }: { flow: Flow; /** Inside a card that has the title. */ bare?: boolean }) {
   const app = useApp();
   const canManage = useCanManage();
   const queries = useQueryClient();
@@ -72,10 +72,10 @@ export function CallLinkSection({ flow }: { flow: Flow }) {
 
   return (
     <section>
-      <h3 className="eyebrow mb-1">Call link</h3>
+      {!bare && <h3 className="eyebrow mb-1">Call link</h3>}
       <p className="mb-3 text-sm text-fg-3">Send a phone number to this link from Zapier, GoHighLevel, a website form or your own app, and {flow.name} calls them.</p>
       {answersOnly ? (
-        <p className="rounded-lg bg-subtle px-3.5 py-2.5 text-sm text-fg-2">{flow.name} only answers calls. To give it a call link, set “Used for” on Config to making calls too.</p>
+        <p className="rounded-lg bg-subtle px-3.5 py-2.5 text-sm text-fg-2">{flow.name} only answers calls. To give it a call link, set “Used for” on Setup to making calls too.</p>
       ) : !data ? (
         <div className="flex items-center gap-2 text-sm text-fg-3"><Loader2 size={14} className="animate-spin" /> Loading…</div>
       ) : !c ? (

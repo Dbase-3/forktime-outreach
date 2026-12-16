@@ -1,54 +1,86 @@
 import { describe, expect, it } from "vitest";
 import { flowFromTemplate } from "@outreach/core/templates";
 import type { Flow } from "@outreach/core/types";
-import { alsoSetUp, needsAttention, toolCount } from "../lib/editor-view";
+import { DATA_GROUPS, SETUP_GROUPS, TOOL_GROUPS, dataGroups, setupGroups, startOpen, toolCount, toolGroups } from "../lib/editor-view";
 
-const blank = (): Flow => ({ ...flowFromTemplate(null, new Date("2026-12-16T00:00:00Z"), "Australia/Sydney"), direction: "outbound" });
+const ZONE = "Australia/Sydney";
+const blank = (): Flow => ({ ...flowFromTemplate(null, new Date("2026-12-16T00:00:00Z"), ZONE), direction: "outbound", greeting: "Hi, this is {agent}.", prompt: "" });
+const ctx = { numbers: [{ id: "n1", display: "(02) 5550 1234" }], workspaceZone: ZONE };
 
-describe("the simple view's 'Also set up' line", () => {
-  it("a blank agent says only which way it calls", () => {
-    expect(alsoSetUp(blank(), "Australia/Sydney")).toEqual(["Makes calls"]);
-  });
-
-  it("names what the builder filled in, and the time zone only when it isn't the workspace's", () => {
+describe("the Setup tab's cards", () => {
+  it("a closed card says what's set in one line", () => {
     const flow: Flow = {
       ...blank(),
       direction: "both",
       business: "Fork Time",
+      prompt: "You are friendly and brief.",
+      numberId: "n1",
+      timezone: "America/Toronto",
       modes: [
         { id: "a", kind: "gatekeeper", name: "Staff", recognise: "", goal: "" },
         { id: "b", kind: "decision_maker", name: "Owner", recognise: "", goal: "" },
       ],
-      agent: { ...blank().agent, alsoSpeaks: ["Hindi"] },
-      timezone: "America/Toronto",
-      transfers: [{ id: "t", name: "Sales", number: "+14375550100", when: "" } as never],
+      facts: [{ key: "abn", label: "ABN", value: "12 345" }],
     };
-    expect(alsoSetUp(flow, "Australia/Sydney")).toEqual([
-      "Makes and answers calls",
-      "Speaks for Fork Time",
-      "2 people it talks to",
-      "Also speaks Hindi",
-      "Toronto time",
-      "1 data field", // "Talking to", which two people bring: the Data tab counts it too
-      "1 tool",
-    ]);
-    expect(toolCount(flow)).toBe(1);
+    const g = setupGroups(flow, ctx);
+    expect(g.instructions.summary).toBe("5 words");
+    expect(g.facts).toEqual({ summary: "1 fact", problem: undefined });
+    expect(g.people.summary).toBe("Staff, then Owner");
+    expect(g.number).toEqual({ summary: "(02) 5550 1234", problem: undefined });
+    expect(g.about.summary).toBe("Makes and answers calls · speaks for Fork Time · Toronto time");
+    expect(g.voice.summary).toContain(flow.agent.name);
+  });
+
+  it("a blank agent: nothing written yet, and no number is the one thing to fix", () => {
+    const g = setupGroups(blank(), ctx);
+    expect(g.instructions.summary).toBe("Not written yet");
+    expect(g.facts.summary).toBe("None yet");
+    expect(g.about.summary).toBe("Makes calls"); // the workspace's own zone isn't named
+    expect(g.number.problem).toBe("Needs a number to go live");
+    expect(SETUP_GROUPS.filter((k) => setupGroups(blank(), ctx)[k].problem)).toEqual(["number"]);
+  });
+
+  it("flags a missing welcome, and a fact the agent says with no value", () => {
+    const flow: Flow = { ...blank(), greeting: " ", prompt: "Our ABN is {abn}.", facts: [{ key: "abn", label: "ABN", value: "" }] };
+    const g = setupGroups(flow, ctx);
+    expect(g.voice.problem).toBe("Needs a welcome message");
+    expect(g.facts.problem).toBe("1 fact needs a value");
+  });
+
+  it("a person with no name (it can't go live) flags Who it talks to", () => {
+    const flow: Flow = { ...blank(), modes: [{ id: "a", kind: "custom", name: "", recognise: "", goal: "" }] };
+    expect(setupGroups(flow, ctx).people.problem).toBeTruthy();
   });
 });
 
-describe("parts of all settings that show in the simple view anyway", () => {
-  it("nothing on a blank agent", () => {
-    expect(needsAttention(blank(), [])).toEqual({ people: false, languages: false, tools: false });
+describe("which cards start open", () => {
+  it("the first, and any with a problem", () => {
+    const g = setupGroups(blank(), ctx);
+    expect(startOpen(SETUP_GROUPS, g)).toEqual(["voice", "number"]);
+    expect(startOpen(SETUP_GROUPS, setupGroups({ ...blank(), numberId: "n1" }, ctx))).toEqual(["voice"]);
+  });
+});
+
+describe("the Data and Tools tabs' cards", () => {
+  it("count what's there", () => {
+    const flow: Flow = { ...blank(), dataFields: [{ key: "callback_time", label: "Callback time", type: "text", description: "", required: false }] };
+    const d = dataGroups(flow, []);
+    expect(d.listened.summary).toBe("1 field");
+    expect(d.checks.summary).toBe(flow.checks.length ? `${flow.checks.length} check${flow.checks.length === 1 ? "" : "s"}` : "None yet");
+    expect(startOpen(DATA_GROUPS, d)).toEqual(["asked"]);
   });
 
-  it("a person with no name (it can't go live) shows Who it talks to", () => {
-    const flow: Flow = { ...blank(), modes: [{ id: "a", kind: "custom", name: "", recognise: "", goal: "" }] };
-    expect(needsAttention(flow, []).people).toBe(true);
-  });
-
-  it("a tool that isn't connected shows the Tools tab", () => {
+  it("a tool that isn't connected flags its card and opens it", () => {
     const flow: Flow = { ...blank(), tools: [{ id: "x", name: "Check availability", kind: "integration", integration: "calcom", description: "" } as never] };
-    expect(needsAttention(flow, []).tools).toBe(true);
-    expect(needsAttention(flow, ["calcom"]).tools).toBe(false);
+    expect(toolGroups(flow, []).used.problem).toBe("Cal.com isn't connected");
+    expect(startOpen(TOOL_GROUPS, toolGroups(flow, []))).toEqual(["transfers", "used"]);
+    expect(toolGroups(flow, ["calcom"]).used.problem).toBeUndefined();
+    expect(toolCount(flow)).toBe(1);
+  });
+
+  it("an after-call save to a CRM that isn't connected flags After the call", () => {
+    const flow: Flow = { ...blank(), afterCall: [{ id: "a", kind: "save_contact", integration: "gohighlevel", fields: [], detail: "" } as never] };
+    expect(dataGroups(flow, []).after.problem).toBe("GoHighLevel isn't connected");
+    expect(dataGroups(flow, ["gohighlevel"]).after.problem).toBeUndefined();
   });
 });

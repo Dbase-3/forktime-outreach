@@ -3,9 +3,11 @@
 // What the agent can reach beyond talking: the people it puts calls through to, its call link, the actions its workflow uses (and
 // which connected app runs each), plus MCP servers and APIs, coming soon.
 // Tools added now are saved and connect when the backend lands.
+// Five cards that fold away, the first open (owner 2026-12-16, as on Setup and Data; lib/editor-view.ts). The call
+// link card is for owners and admins only, like the link itself.
 
 import clsx from "clsx";
-import { Blocks, Globe, Plug, Plus, Server, Trash2 } from "lucide-react";
+import { Blocks, Globe, Link2, MessageSquare, PhoneForwarded, Plug, Server, Trash2, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
@@ -13,7 +15,9 @@ import { allSteps, newId } from "@outreach/core/flow-tree";
 import { INTEGRATIONS, integrationInfo, type IntegrationCategory } from "@outreach/core/integrations";
 import type { ActionKind, AgentTool, AppState, Flow } from "@outreach/core/types";
 import { IntegrationLogo } from "../integrations";
-import { Badge, Disclosure, Field, Sheet } from "../ui";
+import { Badge, Disclosure, Field, FoldCard, Sheet, useFolds } from "../ui";
+import { useCanManage } from "@/lib/store";
+import { TOOL_GROUPS, startOpen, toolGroups, type ToolGroup } from "@/lib/editor-view";
 import { CallLinkSection } from "./call-link";
 import { TransfersSection } from "./transfers";
 import { CallerMessagesSection } from "./caller-messages";
@@ -27,17 +31,28 @@ export function ToolsTab({ flow, app, onEdit }: { flow: Flow; app: AppState; onE
   const [adding, setAdding] = useState<AgentTool["kind"] | null>(null);
   const used = [...new Set(allSteps(flow.steps).flatMap((s) => (s.kind === "action" ? [s.action] : [])))];
   const connected = INTEGRATIONS.filter((i) => app.integrations.some((c) => c.id === i.id && c.connected));
+  const canManage = useCanManage();
+  const groups = toolGroups(flow, connected.map((i) => i.id));
+  const folds = useFolds<ToolGroup>(startOpen(TOOL_GROUPS, groups), `tools:${flow.id}`);
+  const card = (group: ToolGroup) => ({ summary: groups[group].summary, problem: groups[group].problem, open: folds.isOpen(group), onToggle: () => folds.toggle(group) });
 
   return (
-    <div className="space-y-6 p-4">
-      <TransfersSection flow={flow} app={app} onEdit={onEdit} />
+    <div className="space-y-3 p-4">
+      <FoldCard {...card("transfers")} icon={<PhoneForwarded size={16} />} title="Put calls through">
+        <TransfersSection flow={flow} app={app} onEdit={onEdit} bare />
+      </FoldCard>
 
-      <CallerMessagesSection flow={flow} app={app} onEdit={onEdit} />
+      <FoldCard {...card("messages")} icon={<MessageSquare size={16} />} title="Texts and emails">
+        <CallerMessagesSection flow={flow} app={app} onEdit={onEdit} bare />
+      </FoldCard>
 
-      <CallLinkSection flow={flow} />
+      {canManage && (
+        <FoldCard {...card("link")} icon={<Link2 size={16} />} title="Call link">
+          <CallLinkSection flow={flow} bare />
+        </FoldCard>
+      )}
 
-      <section>
-        <h3 className="eyebrow mb-2">Used by the workflow</h3>
+      <FoldCard {...card("used")} icon={<Workflow size={16} />} title="Used by the workflow">
         {used.length === 0 ? (
           <p className="text-sm text-fg-3">No actions yet. Add a Book, Transfer, Text, CRM or Webhook step in the workflow.</p>
         ) : (
@@ -64,13 +79,9 @@ export function ToolsTab({ flow, app, onEdit }: { flow: Flow; app: AppState; onE
             })}
           </ul>
         )}
-      </section>
+      </FoldCard>
 
-      <section>
-        <div className="mb-2 flex items-center gap-2">
-          <h3 className="eyebrow">Your own systems</h3>
-          <Badge tone="brand">Coming soon</Badge>
-        </div>
+      <FoldCard {...card("own")} icon={<Server size={16} />} title="Your own systems">
         <p className="mb-1 text-sm text-fg-3">Soon the agent will look things up in your own systems mid-call: stock, prices, order status, your booking engine.</p>
         {/* Not working yet, so folded away (review 2026-12-16: two developer tiles sat in the middle of a tab every
             owner reads). Anyone setting one up ahead of launch opens it. */}
@@ -109,7 +120,7 @@ export function ToolsTab({ flow, app, onEdit }: { flow: Flow; app: AppState; onE
             ))}
           </ul>
         )}
-      </section>
+      </FoldCard>
 
       <AddToolSheet
         kind={adding}

@@ -14,7 +14,7 @@ import { FACTS_MAX, addFact } from "@/lib/facts";
 import { useApp } from "@/lib/store";
 import { Confirm } from "../confirm";
 
-export function BusinessFacts({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flow) => Flow) => void }) {
+export function BusinessFacts({ flow, onEdit, bare }: { flow: Flow; onEdit: (fn: (f: Flow) => Flow) => void; /** Inside a card that has the title (the Setup tab). */ bare?: boolean }) {
   const app = useApp();
   const facts = useMemo(() => flow.facts ?? [], [flow.facts]);
   const used = useMemo(() => factKeysUsed(flow), [flow]);
@@ -35,8 +35,8 @@ export function BusinessFacts({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: F
   };
 
   return (
-    <div id="agent-facts" className="scroll-mt-4">
-      <h3 className="eyebrow mb-1">Business facts</h3>
+    <div id={bare ? undefined : "agent-facts"} className="scroll-mt-4">
+      {!bare && <h3 className="eyebrow mb-1">Business facts</h3>}
       <p className="mb-3 text-xs text-fg-3">Details it can say on calls, like your ABN or a call-back number. Use one in any line or the instructions as its {"{name}"}.</p>
 
       {facts.length > 0 && (

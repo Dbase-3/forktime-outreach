@@ -35,7 +35,7 @@ export function useMessagesReady(): Ready | null {
   return ready;
 }
 
-export function CallerMessagesSection({ flow, app, onEdit }: { flow: Flow; app: AppState; onEdit: (fn: (f: Flow) => Flow) => void }) {
+export function CallerMessagesSection({ flow, app, onEdit, bare }: { flow: Flow; app: AppState; onEdit: (fn: (f: Flow) => Flow) => void; /** Inside a card that has the title. */ bare?: boolean }) {
   const [editing, setEditing] = useState<CallerMessage | "text" | "email" | null>(null);
   const ready = useMessagesReady();
   const list = flow.messages ?? [];
@@ -57,7 +57,7 @@ export function CallerMessagesSection({ flow, app, onEdit }: { flow: Flow; app: 
 
   return (
     <section>
-      <h3 className="eyebrow mb-1">Texts and emails</h3>
+      {!bare && <h3 className="eyebrow mb-1">Texts and emails</h3>}
       <p className="mb-3 text-sm text-fg-3">What the agent can send the person it&apos;s talking to: directions, a price list, a link. It sends one when the call matches, or when they ask.</p>
       {hasTexts && ready && !ready.texts && !ready.textsAustralia && <Note>Texts aren&apos;t switched on for your account yet, so the agent will say it can&apos;t text. Emails work.</Note>}
       {hasTexts && ready && !ready.texts && ready.textsAustralia && <Note>For now the agent can text Australian mobiles only. Callers on other numbers are told it can&apos;t text. Emails work everywhere.</Note>}

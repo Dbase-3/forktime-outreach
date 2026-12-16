@@ -16,7 +16,7 @@ import { Field, Sheet, Toggle } from "../ui";
 /** Monday first, as people read a week. */
 const WEEK = [1, 2, 3, 4, 5, 6, 0];
 
-export function TransfersSection({ flow, app, onEdit }: { flow: Flow; app: AppState; onEdit: (fn: (f: Flow) => Flow) => void }) {
+export function TransfersSection({ flow, app, onEdit, bare }: { flow: Flow; app: AppState; onEdit: (fn: (f: Flow) => Flow) => void; /** Inside a card that has the title. */ bare?: boolean }) {
   const [editing, setEditing] = useState<TransferTarget | "new" | null>(null);
   const list = flow.transfers ?? [];
   const usedBy = (id: string) => JSON.stringify(flow.steps).includes(`"transferId":"${id}"`);
@@ -40,7 +40,7 @@ export function TransfersSection({ flow, app, onEdit }: { flow: Flow; app: AppSt
 
   return (
     <section>
-      <h3 className="eyebrow mb-1">Put calls through</h3>
+      {!bare && <h3 className="eyebrow mb-1">Put calls through</h3>}
       <p className="mb-3 text-sm text-fg-3">People or teams the agent can put a caller through to. It rings them while the caller waits, and hands the call over once they pick up.</p>
       {list.length > 0 && (
         <ul className="mb-2 divide-y divide-line rounded-xl border border-line">

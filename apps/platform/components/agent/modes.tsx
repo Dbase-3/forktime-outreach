@@ -87,7 +87,7 @@ function PresetCard({ picked, onPick, label, hint, names }: { picked: boolean; o
   );
 }
 
-export function ModesSection({ flow, onEdit, bare, seeds }: { flow: Flow; onEdit: Edit; /** No heading (the new-agent builder has its own). */ bare?: boolean; /** The builder's people for this kind of business. */ seeds?: AgentMode[] }) {
+export function ModesSection({ flow, onEdit, bare, untitled, seeds }: { flow: Flow; onEdit: Edit; /** No heading (the new-agent builder has its own). */ bare?: boolean; /** No title, but the line under it stays (inside a card that has the title). */ untitled?: boolean; /** The builder's people for this kind of business. */ seeds?: AgentMode[] }) {
   const modes = flow.modes ?? [];
   const [open, setOpen] = useState<string | null>(null);
   const set = (next: AgentMode[]) => onEdit((f) => ({ ...f, modes: next }));
@@ -104,7 +104,7 @@ export function ModesSection({ flow, onEdit, bare, seeds }: { flow: Flow; onEdit
 
   return (
     <div>
-      {!bare && <h3 className="eyebrow mb-1">Who it talks to</h3>}
+      {!bare && !untitled && <h3 className="eyebrow mb-1">Who it talks to</h3>}
       {!bare && <p className="mb-3 text-sm text-fg-3">Who may be on the line, in the order they usually come. The agent switches the moment it knows, and your workflow can branch on <span className="font-medium text-fg-2">Talking to</span>.</p>}
 
       {/* No "Everyone the same way" card (owner 2026-12-12): with one person it did the same thing, and two cards that

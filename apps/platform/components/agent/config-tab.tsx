@@ -1,16 +1,14 @@
 "use client";
 
-// The agent's setup, first tab on the left, top to bottom: description, voice
-// (name, voice, speed, language), the welcome line, its instructions (persona,
-// tone, rules), business facts ({key} values it says), direction, time zone and number. The steps
-// live in the workflow. Writing or changing it with AI is the "Change with AI"
-// box under the setup (change-with-ai.tsx).
-// Simple view (owner 2026-12-16, `all` off): only what every agent needs to go live or says on every call (voice,
-// welcome, instructions, business facts, number). Description, Speaks for, Also speaks, Who it talks to, Used for
-// and Time zone show with "All settings", or when they have a problem; the last line says what else is set up.
+// The agent's setup, first tab on the left, as six cards that fold away (owner 2026-12-16: "there's no separation
+// of concern… in one glance it's confusing; group them, collapse them, keep the first one open"): Voice and welcome
+// (who's talking and what they say first, before the rules: owner 2026-11-27), Instructions (persona, tone, rules),
+// Business facts ({key} values it says), Who it talks to, Phone number, and About this agent (description, speaks
+// for, used for, time zone). A closed card says what's set in one line; one with something to fix opens on its own
+// (lib/editor-view.ts). The steps live in the workflow; "Change with AI" is the box under the setup.
 
-import { Loader2, Undo2, Workflow, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { AudioLines, Building2, Loader2, Phone, ScrollText, Settings2, Undo2, Users, Workflow, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { allTimezones, offsetLabel, timeIn, zoneName } from "@outreach/core/timezones";
 import type { Direction, Flow } from "@outreach/core/types";
 import type { VarGroup } from "@outreach/core/variables";
@@ -24,10 +22,19 @@ import { setAgentNumber } from "@/lib/actions";
 import { VarText } from "../var-text";
 import { BusinessFacts } from "./business-facts";
 import { ModesSection } from "./modes";
-import { Popover } from "../popover";
 import { Confirm } from "../confirm";
-import { Field, Segmented } from "../ui";
-import { alsoSetUp } from "@/lib/editor-view";
+import { Field, FoldCard, Segmented, useFolds } from "../ui";
+import { SETUP_GROUPS, setupGroups, startOpen, type SetupGroup } from "@/lib/editor-view";
+
+/** Where a link elsewhere in the editor points (the go-live problems, a suggestion): that card opens and scrolls in. */
+export const GROUP_ANCHOR: Record<SetupGroup, string> = {
+  voice: "agent-voice",
+  instructions: "agent-instructions",
+  facts: "agent-facts",
+  people: "agent-people",
+  number: "agent-number",
+  about: "agent-about",
+};
 
 export function ConfigTab({
   flow,
@@ -39,9 +46,7 @@ export function ConfigTab({
   canUndo,
   onUndo,
   onDismissUndo,
-  all = true,
-  attention = { people: false, languages: false, tools: false },
-  onShowAll,
+  reveal,
 }: {
   flow: Flow;
   onEdit: (fn: (f: Flow) => Flow) => void;
@@ -52,50 +57,50 @@ export function ConfigTab({
   canUndo: boolean;
   onUndo: () => void;
   onDismissUndo: () => void;
-  all?: boolean;
-  attention?: { people: boolean; languages: boolean; tools: boolean };
-  onShowAll?: () => void;
+  /** Open this card and scroll to it, or to `anchor` inside it (bumped by `at` so the same card can be asked for twice). */
+  reveal?: { group: SetupGroup; anchor?: string; at: number } | null;
 }) {
   const app = useApp();
   const hasWork = flow.steps.length > 0;
+  const groups = setupGroups(flow, { numbers: app.numbers, workspaceZone: app.settings.timezone });
+  const folds = useFolds<SetupGroup>(startOpen(SETUP_GROUPS, groups), `setup:${flow.id}`);
+  const card = (group: SetupGroup) => ({
+    id: GROUP_ANCHOR[group],
+    summary: groups[group].summary,
+    problem: groups[group].problem,
+    open: folds.isOpen(group),
+    onToggle: () => folds.toggle(group),
+  });
+
+  useEffect(() => {
+    if (!reveal) return;
+    folds.open(reveal.group);
+    const t = setTimeout(() => document.getElementById(reveal.anchor ?? GROUP_ANCHOR[reveal.group])?.scrollIntoView({ behavior: "smooth", block: reveal.anchor ? "center" : "start" }), 50);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when a new reveal is asked for
+  }, [reveal?.at]);
 
   return (
-    <div className="space-y-6 p-4">
-      {all && (
-        <>
-          <Field label="Description" hint="One line, shown in the agents list.">
-            <input className="field" value={flow.description} onChange={(e) => onEdit((f) => ({ ...f, description: e.target.value }))} placeholder="What this agent is for" />
+    <div className="space-y-3 p-4">
+      <FoldCard {...card("voice")} icon={<AudioLines size={16} />} title="Voice and welcome">
+        <div className="space-y-5">
+          <div>
+            <LanguageNotice flow={flow} onEdit={onEdit} />
+            <VoicePanel agent={flow.agent} onChange={(patch) => onEdit((f) => ({ ...f, agent: { ...f.agent, ...patch } }))} />
+          </div>
+          <OtherLanguages flow={flow} onEdit={onEdit} />
+          <Field label="Welcome message" hint="The first thing the agent says when the call connects.">
+            <div id="agent-welcome" className="relative">
+              <VarText className="field min-h-20 leading-relaxed" value={flow.greeting} onChange={(greeting) => onEdit((f) => ({ ...f, greeting }))} groups={vars.filter((g) => g.title !== "Answers on this call")} disabled={busy === "agent"} aria-label="Welcome message" />
+              {busy === "agent" && <Shimmer />}
+            </div>
           </Field>
+        </div>
+      </FoldCard>
 
-          <SpeaksFor flow={flow} onEdit={onEdit} />
-        </>
-      )}
-
-      {/* Who's talking and what they say first, before the rules (owner 2026-11-27). */}
-      <div>
-        <h3 className="eyebrow mb-3">Voice</h3>
-        <LanguageNotice flow={flow} onEdit={onEdit} />
-        <VoicePanel agent={flow.agent} onChange={(patch) => onEdit((f) => ({ ...f, agent: { ...f.agent, ...patch } }))} />
-        {(all || attention.languages) && (
-          <div className="mt-4">
-            <OtherLanguages flow={flow} onEdit={onEdit} />
-          </div>
-        )}
-      </div>
-
-      <div id="agent-welcome" className="scroll-mt-4">
-        <Field label="Welcome message" hint="The first thing the agent says when the call connects.">
-          <div className="relative">
-            <VarText className="field min-h-20 leading-relaxed" value={flow.greeting} onChange={(greeting) => onEdit((f) => ({ ...f, greeting }))} groups={vars.filter((g) => g.title !== "Answers on this call")} disabled={busy === "agent"} aria-label="Welcome message" />
-            {busy === "agent" && <Shimmer />}
-          </div>
-        </Field>
-      </div>
-
-      {/* Instructions */}
-      <div>
-        <div className="mb-1.5 flex items-center justify-between gap-2">
-          <span className="label mb-0">Instructions</span>
+      <FoldCard {...card("instructions")} icon={<ScrollText size={16} />} title="Instructions">
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <p className="text-sm text-fg-3">Who it is, how it sounds and its rules. The steps it follows are in the Workflow.</p>
           <Confirm
             skip={!hasWork}
             title="Rebuild the workflow?"
@@ -103,7 +108,7 @@ export function ConfigTab({
             action="Rebuild"
             onConfirm={onRebuild}
             trigger={
-              <button type="button" className="btn-ghost h-7 px-2 text-xs" disabled={busy !== null || !flow.prompt.trim()}>
+              <button type="button" className="btn-ghost h-7 shrink-0 px-2 text-xs" disabled={busy !== null || !flow.prompt.trim()}>
                 {busy === "workflow" ? <Loader2 size={13} className="animate-spin" /> : <Workflow size={13} />}
                 {busy === "workflow" ? "Rebuilding…" : "Rebuild workflow"}
               </button>
@@ -122,7 +127,6 @@ export function ConfigTab({
           />
           {busy === "agent" && <Shimmer />}
         </div>
-        <p className="mt-1 text-xs text-fg-3">Who it is, how it sounds and its rules. The steps it follows are in the Workflow.</p>
         {error && <p className="mt-2 text-xs text-rose-700 dark:text-rose-400">{error}</p>}
         {canUndo && !busy && (
           <div className="mt-2 flex items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-fg-2">
@@ -131,51 +135,44 @@ export function ConfigTab({
             <button type="button" className="btn-icon h-7 w-7" onClick={onDismissUndo} aria-label="Dismiss"><X size={13} /></button>
           </div>
         )}
-      </div>
+      </FoldCard>
 
-      <BusinessFacts flow={flow} onEdit={onEdit} />
+      <FoldCard {...card("facts")} icon={<Building2 size={16} />} title="Business facts">
+        <BusinessFacts flow={flow} onEdit={onEdit} bare />
+      </FoldCard>
 
-      {(all || attention.people) && (
-        <div className="border-t border-line pt-5">
-          <ModesSection flow={flow} onEdit={onEdit} />
-        </div>
-      )}
+      <FoldCard {...card("people")} icon={<Users size={16} />} title="Who it talks to">
+        <ModesSection flow={flow} onEdit={onEdit} untitled />
+      </FoldCard>
 
-      {all && (
-      <div className="grid gap-4 xl:grid-cols-2">
-        <div>
-          <span className="label">Used for</span>
-          <Segmented<Direction>
-            value={flow.direction}
-            onChange={(direction) => onEdit((f) => ({ ...f, direction }))}
-            options={[
-              { value: "outbound", label: "Making calls" },
-              { value: "inbound", label: "Answering" },
-              { value: "both", label: "Both" },
-            ]}
-          />
-        </div>
-        <TimezoneField value={flow.timezone} onChange={(timezone) => onEdit((f) => ({ ...f, timezone }))} />
-      </div>
-      )}
-
-      <div id="agent-number" className="border-t border-line pt-5">
-        <h3 className="eyebrow mb-1">Phone number</h3>
-        <p className="mb-3 text-xs text-fg-3">It makes and answers calls on this number. Each number belongs to one agent.</p>
+      <FoldCard {...card("number")} icon={<Phone size={16} />} title="Phone number">
+        <p className="mb-3 text-sm text-fg-3">It makes and answers calls on this number. Each number belongs to one agent.</p>
         <NumberField flow={flow} onEdit={onEdit} />
-      </div>
+      </FoldCard>
 
-      {/* Nothing hidden silently: what else is set up, and the way to all of it. */}
-      {!all && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-4 text-sm text-fg-3">
-          <span className="min-w-0 flex-1 basis-60">Also set up: {alsoSetUp(flow, app.settings.timezone).join(" · ")}</span>
-          {onShowAll && (
-            <button type="button" className="btn-secondary h-7 px-2.5 text-xs" onClick={onShowAll}>
-              Show all settings
-            </button>
-          )}
+      <FoldCard {...card("about")} icon={<Settings2 size={16} />} title="About this agent">
+        <div className="space-y-5">
+          <Field label="Description" hint="One line, shown in the agents list.">
+            <input className="field" value={flow.description} onChange={(e) => onEdit((f) => ({ ...f, description: e.target.value }))} placeholder="What this agent is for" />
+          </Field>
+          <SpeaksFor flow={flow} onEdit={onEdit} />
+          <div className="grid gap-4 xl:grid-cols-2">
+            <div>
+              <span className="label">Used for</span>
+              <Segmented<Direction>
+                value={flow.direction}
+                onChange={(direction) => onEdit((f) => ({ ...f, direction }))}
+                options={[
+                  { value: "outbound", label: "Making calls" },
+                  { value: "inbound", label: "Answering" },
+                  { value: "both", label: "Both" },
+                ]}
+              />
+            </div>
+            <TimezoneField value={flow.timezone} onChange={(timezone) => onEdit((f) => ({ ...f, timezone }))} />
+          </div>
         </div>
-      )}
+      </FoldCard>
     </div>
   );
 }

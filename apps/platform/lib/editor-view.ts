@@ -1,5 +1,7 @@
-// The agent editor's two views (owner 2026-12-16): simple shows what every agent needs to go live or says on every
-// call; "all settings" adds what the builder already filled in. Pure, so it's tested.
+// The agent editor's setup tabs as groups that fold away (owner 2026-12-16: "there's no separation… in one glance it's
+// confusing; group them, collapse them into an accordion, keep the first one open"). It replaced a simple view with an
+// "All settings" switch the same day: nothing is hidden now, only folded. Each group says in one line what's set when
+// it's closed, and a group with something to fix says so and opens on its own. Pure, so it's tested.
 
 import { modeIssues, peopleOf } from "@outreach/core/modes";
 import { switchingIssues } from "@outreach/core/translate";
@@ -7,45 +9,104 @@ import { missingIntegrations } from "@outreach/core/connections";
 import { transferIssues } from "@outreach/core/transfer";
 import { messageIssues } from "@outreach/core/caller-messages";
 import { dataSchema } from "@outreach/core/agent-data";
+import { factKeysUsed } from "@outreach/core/agent-advice";
+import { textsLanguage } from "@outreach/core/languages";
+import { allSteps } from "@outreach/core/flow-tree";
+import { PROVIDER_LABEL, speaks, voiceById } from "@outreach/core/voices";
 import { zoneName } from "@outreach/core/timezones";
-import type { Flow } from "@outreach/core/types";
+import type { Flow, PhoneNumber } from "@outreach/core/types";
 
-/** localStorage key: the person's choice, kept per browser. */
-export const ALL_SETTINGS_KEY = "minti.editor.allSettings";
+/** One group: what it holds in a line, and the problem to fix there (if any). */
+export type Group = { summary: string; problem?: string };
+
+export const SETUP_GROUPS = ["voice", "instructions", "facts", "people", "number", "about"] as const;
+export type SetupGroup = (typeof SETUP_GROUPS)[number];
+export const DATA_GROUPS = ["asked", "listened", "checks", "after", "handover"] as const;
+export type DataGroup = (typeof DATA_GROUPS)[number];
+export const TOOL_GROUPS = ["transfers", "messages", "link", "used", "own"] as const;
+export type ToolGroup = (typeof TOOL_GROUPS)[number];
+
+const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+const words = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
+const notConnected = (names: string[]) => `${[...new Set(names)].join(", ")} ${new Set(names).size === 1 ? "isn't" : "aren't"} connected`;
 
 /** How many things the Tools tab holds (its count). */
 export function toolCount(flow: Pick<Flow, "tools"> & Partial<Pick<Flow, "transfers" | "messages">>): number {
   return flow.tools.length + (flow.transfers?.length ?? 0) + (flow.messages?.length ?? 0);
 }
 
-/**
- * The parts of all settings that have a problem: these show in the simple view too, so nothing that stops the
- * agent going live is ever hidden.
- */
-export function needsAttention(flow: Flow, connected: string[]): { people: boolean; languages: boolean; tools: boolean } {
+/** The Setup tab's groups. `numbers` = the workspace's, to name the agent's; `workspaceZone` to say a different zone. */
+export function setupGroups(flow: Flow, ctx: { numbers: Pick<PhoneNumber, "id" | "display">[]; workspaceZone: string }): Record<SetupGroup, Group> {
+  const voice = voiceById(flow.agent.voiceId);
+  const language = flow.agent.language;
+  const also = flow.agent.alsoSpeaks ?? [];
+  const voiceProblem = !flow.greeting.trim()
+    ? "Needs a welcome message"
+    : textsLanguage(flow) !== language
+      ? `Its lines aren't in ${language} yet`
+      : !speaks(voice, language)
+        ? `The voice doesn't speak ${language}`
+        : switchingIssues(flow)[0];
+
+  const facts = flow.facts ?? [];
+  const used = factKeysUsed(flow);
+  const blank = facts.filter((f) => used.has(f.key) && !f.value.trim()).length;
+
+  const people = peopleOf(flow);
+  const number = ctx.numbers.find((n) => n.id === flow.numberId);
+  const direction = flow.direction === "outbound" ? "Makes calls" : flow.direction === "inbound" ? "Answers calls" : "Makes and answers calls";
+  const zone = flow.timezone && flow.timezone !== ctx.workspaceZone ? `${zoneName(flow.timezone).replace(/ \(.*\)$/, "")} time` : null;
+
   return {
-    people: modeIssues(flow).length > 0,
-    languages: switchingIssues(flow).length > 0,
-    tools: missingIntegrations(flow, connected).length > 0 || transferIssues(flow).length > 0 || messageIssues(flow).length > 0,
+    voice: {
+      summary: [`${flow.agent.name} · ${voice.name} (${PROVIDER_LABEL[voice.provider]})`, language, also.length ? `also ${also.join(", ")}` : null].filter(Boolean).join(" · "),
+      problem: voiceProblem || undefined,
+    },
+    instructions: { summary: flow.prompt.trim() ? count(words(flow.prompt), "word", "words") : "Not written yet" },
+    facts: {
+      summary: facts.length ? count(facts.length, "fact", "facts") : "None yet",
+      problem: blank ? `${count(blank, "fact needs", "facts need")} a value` : undefined,
+    },
+    people: {
+      summary: people.length ? people.map((p) => p.name.trim()).join(", then ") : "Anyone who picks up",
+      problem: modeIssues(flow)[0],
+    },
+    number: { summary: number?.display ?? "None yet", problem: number ? undefined : "Needs a number to go live" },
+    about: { summary: [direction, flow.business?.trim() ? `speaks for ${flow.business.trim()}` : null, zone].filter(Boolean).join(" · ") },
   };
 }
 
-/**
- * One line at the end of the simple view saying what else is set up, so nothing is hidden silently:
- * ["Makes calls", "Speaks for Fork Time", "2 people", "Also speaks Hindi", "Sydney time", "3 data fields", "1 tool"].
- * The time zone only when it isn't the workspace's.
- */
-export function alsoSetUp(flow: Flow, workspaceZone: string): string[] {
-  const out: string[] = [flow.direction === "outbound" ? "Makes calls" : flow.direction === "inbound" ? "Answers calls" : "Makes and answers calls"];
-  if (flow.business?.trim()) out.push(`Speaks for ${flow.business.trim()}`);
-  const people = peopleOf(flow).length;
-  if (people > 0) out.push(people === 1 ? "1 person it talks to" : `${people} people it talks to`);
-  const also = flow.agent.alsoSpeaks ?? [];
-  if (also.length > 0) out.push(`Also speaks ${also.join(", ")}`);
-  if (flow.timezone && flow.timezone !== workspaceZone) out.push(`${zoneName(flow.timezone).replace(/ \(.*\)$/, "")} time`);
-  const fields = dataSchema(flow).length;
-  if (fields > 0) out.push(fields === 1 ? "1 data field" : `${fields} data fields`);
-  const tools = toolCount(flow);
-  if (tools > 0) out.push(tools === 1 ? "1 tool" : `${tools} tools`);
-  return out;
+/** The Data tab's groups. */
+export function dataGroups(flow: Flow, connected: string[]): Record<DataGroup, Group> {
+  const schema = dataSchema(flow);
+  const asked = schema.filter((f) => f.from === "step").length;
+  const after = flow.afterCall ?? [];
+  const missing = missingIntegrations({ steps: [], tools: [], afterCall: after }, connected);
+  return {
+    asked: { summary: asked ? count(asked, "answer", "answers") : "No Ask steps yet" },
+    listened: { summary: flow.dataFields.length ? count(flow.dataFields.length, "field", "fields") : "None yet" },
+    checks: { summary: flow.checks.length ? count(flow.checks.length, "check", "checks") : "None yet" },
+    after: { summary: after.length ? count(after.length, "action", "actions") : "Nothing yet", problem: missing.length ? notConnected(missing.map((m) => m.name)) : undefined },
+    handover: { summary: `Outcome + ${count(schema.length, "answer", "answers")}` },
+  };
+}
+
+/** The Tools tab's groups. */
+export function toolGroups(flow: Flow, connected: string[]): Record<ToolGroup, Group> {
+  const transfers = flow.transfers ?? [];
+  const messages = flow.messages ?? [];
+  const used = new Set(allSteps(flow.steps).flatMap((s) => (s.kind === "action" ? [s.action] : [])));
+  const missing = missingIntegrations({ steps: flow.steps, tools: flow.tools }, connected);
+  return {
+    transfers: { summary: transfers.length ? transfers.map((t) => t.name).join(", ") : "Nobody yet", problem: transferIssues(flow)[0]?.message },
+    messages: { summary: messages.length ? count(messages.length, "message", "messages") : "None yet", problem: messageIssues(flow)[0]?.message },
+    link: { summary: flow.direction === "inbound" ? "Only for agents that make calls" : "Have it call anyone you send it" },
+    used: { summary: used.size ? count(used.size, "action", "actions") : "No actions yet", problem: missing.length ? notConnected(missing.map((m) => m.name)) : undefined },
+    own: { summary: flow.tools.length ? count(flow.tools.length, "tool", "tools") : "Coming soon" },
+  };
+}
+
+/** Which groups start open: the first, and any with a problem. */
+export function startOpen<K extends string>(order: readonly K[], groups: Record<K, Group>): K[] {
+  return order.filter((k, i) => i === 0 || groups[k].problem);
 }

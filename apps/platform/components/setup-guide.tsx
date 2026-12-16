@@ -7,6 +7,10 @@
 // up it is one slim track across the page with the next step on a single line under it; on phones the same
 // steps run down the side. No numbered circles, no progress bar, no tinted boxes. What's done is decided by
 // setupSteps() in lib/setup-steps.ts; this file only draws it.
+// Owner, same day: "it shouldn't be 100% width when the content can't justify it… it's blending into the
+// background, it should pop; use the Start from scratch look". So from `sm` up it's as wide as its content (equal
+// columns sized by the longest step, at most 2xl) and wears that card's wash and slow glaze (choice-card,
+// glaze-sweep in globals.css) with an accent-tinted border. Phones keep the full width.
 
 import clsx from "clsx";
 import { ArrowRight, Check, X } from "lucide-react";
@@ -44,7 +48,7 @@ export function SetupGuide({ steps, next, onHide }: { steps: SetupStep[]; next: 
   const doneCount = steps.filter((s) => s.done).length;
   const stateOf = (s: SetupStep): State => (s.done ? "done" : s.id === next?.id ? "current" : "todo");
   return (
-    <section className="card overflow-hidden" aria-label="Get set up">
+    <section className="choice-card glaze-sweep w-full rounded-xl border border-accent/25 shadow-sm sm:w-fit sm:max-w-2xl" aria-label="Get set up">
       <div className="flex items-center gap-2 px-4 pt-3 sm:px-5">
         <h2 className="metric-label">Get set up</h2>
         <span className="font-mono text-2xs tabular-nums text-fg-3" aria-label={`${doneCount} of ${steps.length} done`}>
@@ -73,7 +77,7 @@ export function SetupGuide({ steps, next, onHide }: { steps: SetupStep[]; next: 
         })}
       </ol>
       {next && (
-        <div className="hidden items-center gap-3 border-t border-line bg-subtle/60 px-4 py-2.5 sm:flex sm:px-5">
+        <div className="hidden items-center gap-4 border-t border-accent/15 px-4 py-2.5 sm:flex sm:px-5">
           <p className="min-w-0 flex-1 text-sm text-fg-2">
             <span className="font-medium text-fg">Next: {next.title}.</span> {next.detail}
           </p>

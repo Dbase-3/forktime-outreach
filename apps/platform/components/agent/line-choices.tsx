@@ -95,7 +95,7 @@ export function LineChoices({ kind, list, onChange, brief, language, label }: { 
                   aria-label={player.playing === key ? "Stop" : `Hear this line (${x.style})`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    void player.toggle(key, () => sayLine({ voiceId, text, agent: agentName, business }));
+                    void player.toggle(key, () => sayLine({ voiceId, text, agent: agentName, business, speed: DEFAULT_AGENT.speed }));
                   }}
                 >
                   {player.loading === key ? <Loader2 size={14} className="animate-spin" /> : player.playing === key ? <Pause size={14} /> : <Play size={14} />}

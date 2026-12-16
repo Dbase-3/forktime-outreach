@@ -259,7 +259,7 @@ Rules:
 };
 
 /** Every new agent starts on Fish Audio's Sarah (owner 2026-12-15). */
-export const DEFAULT_AGENT: AgentVoice = { name: "Ava", voiceId: "fish_sarah", personality: "friendly", speed: 1, language: "English" };
+export const DEFAULT_AGENT: AgentVoice = { name: "Ava", voiceId: "fish_sarah", personality: "friendly", speed: 1.05, language: "English" }; // speed: owner 2026-12-16
 
 export const BLANK_PROMPT = `You are {agent}, the AI assistant at {business}.
 

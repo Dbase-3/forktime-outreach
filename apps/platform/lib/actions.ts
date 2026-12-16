@@ -114,7 +114,7 @@ export async function tweakLine(brief: string, kind: LineKind, text: string, how
 }
 
 /** A line said in a voice, as an object URL for an <audio> (the caller revokes it). */
-export async function sayLine(o: { voiceId: string; text: string; agent: string; business: string }): Promise<string> {
+export async function sayLine(o: { voiceId: string; text: string; agent: string; business: string; speed?: number }): Promise<string> {
   const id = currentWorkspace();
   if (!id) throw new ApiError(0, "no_workspace", "Pick a workspace first.");
   let res: Response;

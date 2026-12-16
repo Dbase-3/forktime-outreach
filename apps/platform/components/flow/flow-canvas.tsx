@@ -9,14 +9,29 @@ import { AlertCircle, Flag, Maximize2, Minus, Play, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { DRAG_THRESHOLD, distance, fitAll, midpoint, pinch, wheelZoomSpeed, zoomAt, type Point, type View } from "@/lib/canvas-view";
 import { layoutFlow, type InsertAt, type LayoutEdge, type LayoutNode } from "@/lib/flow-layout";
-import type { Step } from "@outreach/core/types";
+import type { Container } from "@outreach/core/flow-tree";
+import type { CallerMessage, FieldDef, Step, TransferTarget } from "@outreach/core/types";
 import { footnote, metaOf, summarize } from "./meta";
-import type { StepListContext } from "./step-list";
+
+// What the canvas needs from the editor: the fields, who steps reach, what's picked and what to do on a click.
+export interface FlowContext {
+  defs: FieldDef[];
+  questions: Record<string, string>; // saved field → the question that asks it
+  transfers?: TransferTarget[]; // who Transfer steps put callers through to
+  messages?: CallerMessage[]; // what Text steps send
+  selectedId: string | null;
+  activeId?: string | null; // the step a test call is on
+  issueIds: Set<string>;
+  /** The agent is locked (being built): steps open to be read, and there's nowhere to add one. */
+  readOnly?: boolean;
+  onAdd: (container: Container, index: number) => void;
+  onSelect: (id: string) => void;
+}
 
 interface Props {
   steps: Step[];
   greeting: string;
-  ctx: StepListContext;
+  ctx: FlowContext;
   onAddAt: (at: InsertAt) => void;
   onEditGreeting: () => void;
 }
@@ -47,10 +62,20 @@ export function FlowCanvas({ steps, greeting, ctx, onAddAt, onEditGreeting }: Pr
     setView({ z, x: (el.clientWidth - layout.width * z) / 2, y: 32 });
   }, [layout.width]);
 
+  // Fit once, when the canvas first has a width: on phones it's mounted hidden behind Setup (no width yet).
   useEffect(() => {
+    const el = box.current;
+    if (!el || fitted.current) return;
+    const tryFit = () => {
+      if (fitted.current || el.clientWidth === 0) return;
+      fitted.current = true;
+      fit();
+    };
+    tryFit();
     if (fitted.current) return;
-    fitted.current = true;
-    fit();
+    const watch = new ResizeObserver(tryFit);
+    watch.observe(el);
+    return () => watch.disconnect();
   }, [fit]);
 
   /** The whole workflow on screen (the percentage and the fit button). */
@@ -299,7 +324,7 @@ function EdgeControl({ edge, a, b, onAdd, readOnly }: { edge: LayoutEdge; a: Lay
   );
 }
 
-function NodeBox({ node, greeting, ctx, onEditGreeting, onAddAt }: { node: LayoutNode; greeting: string; ctx: StepListContext; onEditGreeting: () => void; onAddAt: (at: InsertAt) => void }) {
+function NodeBox({ node, greeting, ctx, onEditGreeting, onAddAt }: { node: LayoutNode; greeting: string; ctx: FlowContext; onEditGreeting: () => void; onAddAt: (at: InsertAt) => void }) {
   const style = { left: node.x, top: node.y, width: node.w, height: node.h };
   if (node.kind === "start") {
     return (

@@ -2,7 +2,7 @@
 
 // One agent, on a split screen (owner 2026-11-26): its setup on the left (Setup first, then Knowledge, Data, Tools;
 // Setup, Data and Tools as cards that fold away: lib/editor-view.ts, owner 2026-12-16) and on the right three tabs,
-// Workflow (canvas or list; a clicked step opens on the left), Preview (talk
+// Workflow (the canvas, for everyone: owner 2026-12-16 dropped the list view; a clicked step opens on the left), Preview (talk
 // to it by voice, ElevenLabs-style, or by text) and Rehearsal (AI callers ring
 // it and Minti improves what goes wrong: rehearsal.tsx). Under the setup sits
 // "Change with AI": a blank agent is written whole from a description, then
@@ -24,7 +24,7 @@ import { agentAdvice } from "@outreach/core/agent-advice";
 import { BOOKING_TEXT_ID, bookingText, confirmsBookingsByText } from "@outreach/core/caller-messages";
 import { BUILDING_MESSAGE } from "@outreach/core/agent-build";
 import { BRIEF_MAX } from "@outreach/core/schemas";
-import { TOP, allSteps, findStep, flowIssues, insertStep, makeStep, moveStep, removeStep, updateStep, type Container } from "@outreach/core/flow-tree";
+import { allSteps, findStep, flowIssues, insertStep, makeStep, moveStep, removeStep, updateStep, type Container } from "@outreach/core/flow-tree";
 import { useQuery } from "@tanstack/react-query";
 import type { Contact } from "@outreach/core/types";
 import { ApiError, ws } from "@/lib/api";
@@ -35,9 +35,8 @@ import { useAgentBuilds } from "@/lib/use-agent-build";
 import { humanize } from "@outreach/core/format";
 import { businessOf, variableGroups } from "@outreach/core/variables";
 import type { Flow, Step } from "@outreach/core/types";
-import { FlowCanvas } from "../flow/flow-canvas";
+import { FlowCanvas, type FlowContext } from "../flow/flow-canvas";
 import { metaOf } from "../flow/meta";
-import { StepList, type StepListContext } from "../flow/step-list";
 import { AddStepSheet, decisionFields, withFacts, type NewStepChoice } from "../flow/step-sheet";
 import { Confirm } from "../confirm";
 import { Popover } from "../popover";
@@ -66,7 +65,6 @@ import { SplitDivider, useSplit } from "./split-divider";
 
 type SetupTab = "config" | "knowledge" | "data" | "tools" | "step";
 type MainTab = "workflow" | "preview" | "rehearsal";
-type View = "canvas" | "list";
 
 function saveFlow(id: string, fn: (flow: Flow) => Flow): void {
   update((s) => ({ ...s, flows: s.flows.map((f) => (f.id === id ? { ...fn(f), updatedAt: nowIso() } : f)) }));
@@ -91,7 +89,6 @@ export function AgentEditor({ id }: { id: string }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [adding, setAdding] = useState<{ container: Container; index: number } | null>(null);
-  const [view, setView] = useState<View>("list");
   // Undo after Write with AI puts back only what the AI wrote, so edits made meanwhile stay (B28).
   const [undo, setUndo] = useState<Partial<Flow> | null>(null);
   const [drawn, setDrawn] = useState(0); // bumps when AI (or undo) replaces the workflow, so the canvas refits
@@ -137,7 +134,6 @@ export function AgentEditor({ id }: { id: string }) {
   };
 
   useEffect(() => {
-    if (window.matchMedia("(min-width: 768px)").matches) setView("canvas");
     // A freshly written agent opens on its workflow, so the owner sees what was built.
     const params = new URLSearchParams(window.location.search);
     if (params.get("blank") === "1") setFocusBrief(true);
@@ -210,7 +206,7 @@ export function AgentEditor({ id }: { id: string }) {
   const questions = useMemo(() => Object.fromEntries(allSteps(steps).flatMap((s) => (s.kind === "ask" && s.field ? [[s.field, s.question]] : []))), [steps]);
   // Everything the instructions can use: the contact's fields and every answer the workflow saves.
   const vars = useMemo(() => withFacts(variableGroups(app.fieldDefs, Object.keys(questions).map((key) => ({ key, label: humanize(key) }))), flow?.facts), [app.fieldDefs, questions, flow?.facts]);
-  const ctx: StepListContext = useMemo(
+  const ctx: FlowContext = useMemo(
     () => ({
       defs: app.fieldDefs,
       questions,
@@ -495,35 +491,22 @@ export function AgentEditor({ id }: { id: string }) {
         <section className={clsx("flex min-w-0 flex-1 flex-col lg:min-w-[320px]", phoneSetup && "max-md:hidden")}>
           <div className="flex shrink-0 items-center gap-3 border-b border-line pr-3 max-md:hidden">
             <TabBar tabs={[{ id: "workflow", label: "Workflow", count: allSteps(flow.steps).length }, { id: "preview", label: "Preview" }, { id: "rehearsal" as const, label: "Rehearsal" }]} value={mainTab} onChange={setMainTab} bare />
-            {mainTab === "workflow" && (
-              <div className="ml-auto">
-                <Segmented<View> value={view} onChange={setView} options={[{ value: "canvas", label: "Canvas" }, { value: "list", label: "List" }]} />
-              </div>
-            )}
           </div>
 
           <div className="relative min-h-0 flex-1">
             {/* Workflow (stays mounted under Preview so the canvas keeps its place) */}
             <div className={clsx("absolute inset-0", mainTab !== "workflow" && "invisible")}>
-              {view === "canvas" ? (
-                <FlowCanvas
-                  key={drawn}
-                  steps={flow.steps}
-                  greeting={flow.greeting}
-                  ctx={ctx}
-                  onAddAt={(at) => !locked && setAdding(at)}
-                  onEditGreeting={() => {
-                    setSetupTab("config");
-                    setPhoneSetup(true);
-                  }}
-                />
-              ) : (
-                <div className="h-full overflow-y-auto px-4 pb-10 pt-4">
-                  <div className="mx-auto max-w-2xl">
-                    <StepList steps={flow.steps} container={TOP} depth={0} ctx={ctx} />
-                  </div>
-                </div>
-              )}
+              <FlowCanvas
+                key={drawn}
+                steps={flow.steps}
+                greeting={flow.greeting}
+                ctx={ctx}
+                onAddAt={(at) => !locked && setAdding(at)}
+                onEditGreeting={() => {
+                  setSetupTab("config");
+                  setPhoneSetup(true);
+                }}
+              />
               {writer.busy && (
                 <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-background/70 backdrop-blur-[2px]">
                   <Loader2 size={20} className="animate-spin text-fg-3" />

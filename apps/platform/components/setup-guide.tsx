@@ -12,7 +12,7 @@
 // columns sized by the longest step, at most 2xl) and wears that card's wash and slow glaze (choice-card,
 // glaze-sweep in globals.css) with an accent-tinted border. Phones keep the full width. Then: "it needs more
 // breathing space, feels too congested": roomier padding and gaps, at least 36rem wide so the Next line wraps less;
-// and "can it be centered": centred on the page from `sm` up.
+// Centred was tried and dropped the same day: the rest of Home starts at the left edge, so the card does too.
 
 import clsx from "clsx";
 import { ArrowRight, Check, X } from "lucide-react";
@@ -50,7 +50,7 @@ export function SetupGuide({ steps, next, onHide }: { steps: SetupStep[]; next: 
   const doneCount = steps.filter((s) => s.done).length;
   const stateOf = (s: SetupStep): State => (s.done ? "done" : s.id === next?.id ? "current" : "todo");
   return (
-    <section className="choice-card glaze-sweep w-full rounded-xl border border-accent/25 shadow-sm sm:mx-auto sm:w-fit sm:min-w-[36rem] sm:max-w-3xl" aria-label="Get set up">
+    <section className="choice-card glaze-sweep w-full rounded-xl border border-accent/25 shadow-sm sm:w-fit sm:min-w-[36rem] sm:max-w-3xl" aria-label="Get set up">
       <div className="flex items-center gap-2 px-5 pt-4 sm:px-6 sm:pt-5">
         <h2 className="metric-label">Get set up</h2>
         <span className="font-mono text-2xs tabular-nums text-fg-3" aria-label={`${doneCount} of ${steps.length} done`}>

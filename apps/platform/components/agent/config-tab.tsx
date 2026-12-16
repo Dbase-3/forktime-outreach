@@ -5,6 +5,9 @@
 // tone, rules), business facts ({key} values it says), direction, time zone and number. The steps
 // live in the workflow. Writing or changing it with AI is the "Change with AI"
 // box under the setup (change-with-ai.tsx).
+// Simple view (owner 2026-12-16, `all` off): only what every agent needs to go live or says on every call (voice,
+// welcome, instructions, business facts, number). Description, Speaks for, Also speaks, Who it talks to, Used for
+// and Time zone show with "All settings", or when they have a problem; the last line says what else is set up.
 
 import { Loader2, Undo2, Workflow, X } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -24,6 +27,7 @@ import { ModesSection } from "./modes";
 import { Popover } from "../popover";
 import { Confirm } from "../confirm";
 import { Field, Segmented } from "../ui";
+import { alsoSetUp } from "@/lib/editor-view";
 
 export function ConfigTab({
   flow,
@@ -35,6 +39,9 @@ export function ConfigTab({
   canUndo,
   onUndo,
   onDismissUndo,
+  all = true,
+  attention = { people: false, languages: false, tools: false },
+  onShowAll,
 }: {
   flow: Flow;
   onEdit: (fn: (f: Flow) => Flow) => void;
@@ -45,25 +52,35 @@ export function ConfigTab({
   canUndo: boolean;
   onUndo: () => void;
   onDismissUndo: () => void;
+  all?: boolean;
+  attention?: { people: boolean; languages: boolean; tools: boolean };
+  onShowAll?: () => void;
 }) {
+  const app = useApp();
   const hasWork = flow.steps.length > 0;
 
   return (
     <div className="space-y-6 p-4">
-      <Field label="Description" hint="One line, shown in the agents list.">
-        <input className="field" value={flow.description} onChange={(e) => onEdit((f) => ({ ...f, description: e.target.value }))} placeholder="What this agent is for" />
-      </Field>
+      {all && (
+        <>
+          <Field label="Description" hint="One line, shown in the agents list.">
+            <input className="field" value={flow.description} onChange={(e) => onEdit((f) => ({ ...f, description: e.target.value }))} placeholder="What this agent is for" />
+          </Field>
 
-      <SpeaksFor flow={flow} onEdit={onEdit} />
+          <SpeaksFor flow={flow} onEdit={onEdit} />
+        </>
+      )}
 
       {/* Who's talking and what they say first, before the rules (owner 2026-11-27). */}
       <div>
         <h3 className="eyebrow mb-3">Voice</h3>
         <LanguageNotice flow={flow} onEdit={onEdit} />
         <VoicePanel agent={flow.agent} onChange={(patch) => onEdit((f) => ({ ...f, agent: { ...f.agent, ...patch } }))} />
-        <div className="mt-4">
-          <OtherLanguages flow={flow} onEdit={onEdit} />
-        </div>
+        {(all || attention.languages) && (
+          <div className="mt-4">
+            <OtherLanguages flow={flow} onEdit={onEdit} />
+          </div>
+        )}
       </div>
 
       <div id="agent-welcome" className="scroll-mt-4">
@@ -118,10 +135,13 @@ export function ConfigTab({
 
       <BusinessFacts flow={flow} onEdit={onEdit} />
 
-      <div className="border-t border-line pt-5">
-        <ModesSection flow={flow} onEdit={onEdit} />
-      </div>
+      {(all || attention.people) && (
+        <div className="border-t border-line pt-5">
+          <ModesSection flow={flow} onEdit={onEdit} />
+        </div>
+      )}
 
+      {all && (
       <div className="grid gap-4 xl:grid-cols-2">
         <div>
           <span className="label">Used for</span>
@@ -137,12 +157,25 @@ export function ConfigTab({
         </div>
         <TimezoneField value={flow.timezone} onChange={(timezone) => onEdit((f) => ({ ...f, timezone }))} />
       </div>
+      )}
 
       <div id="agent-number" className="border-t border-line pt-5">
         <h3 className="eyebrow mb-1">Phone number</h3>
         <p className="mb-3 text-xs text-fg-3">It makes and answers calls on this number. Each number belongs to one agent.</p>
         <NumberField flow={flow} onEdit={onEdit} />
       </div>
+
+      {/* Nothing hidden silently: what else is set up, and the way to all of it. */}
+      {!all && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-4 text-sm text-fg-3">
+          <span className="min-w-0 flex-1 basis-60">Also set up: {alsoSetUp(flow, app.settings.timezone).join(" · ")}</span>
+          {onShowAll && (
+            <button type="button" className="btn-secondary h-7 px-2.5 text-xs" onClick={onShowAll}>
+              Show all settings
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

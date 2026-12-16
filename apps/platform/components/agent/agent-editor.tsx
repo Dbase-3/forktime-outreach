@@ -1,6 +1,6 @@
 "use client";
 
-// One agent, on a split screen (owner 2026-11-26): its setup on the left
+// One agent, on a split screen (owner 2026-11-26): its setup on the left (simple, or "All settings": lib/editor-view.ts)
 // (Config first, then Knowledge, Data, Tools) and on the right three tabs,
 // Workflow (canvas or list; a clicked step opens on the left), Preview (talk
 // to it by voice, ElevenLabs-style, or by text) and Rehearsal (AI callers ring
@@ -40,7 +40,8 @@ import { StepList, type StepListContext } from "../flow/step-list";
 import { AddStepSheet, decisionFields, withFacts, type NewStepChoice } from "../flow/step-sheet";
 import { Confirm } from "../confirm";
 import { Popover } from "../popover";
-import { EmptyState, Notice, NOTICE_BUTTON, Segmented } from "../ui";
+import { EmptyState, Notice, NOTICE_BUTTON, Segmented, Toggle } from "../ui";
+import { ALL_SETTINGS_KEY, needsAttention } from "@/lib/editor-view";
 import { draftFields, useAgentWriter } from "./agent-writer";
 import { ConfigTab } from "./config-tab";
 import { DataTab } from "./data-tab";
@@ -76,6 +77,14 @@ export function AgentEditor({ id }: { id: string }) {
   const [setupTab, setSetupTab] = useState<SetupTab>("config");
   const [mainTab, setMainTab] = useState<MainTab>("preview");
   const [phoneSetup, setPhoneSetup] = useState(true); // phones show one pane: setup, or the main tab
+  // Simple or all settings (owner 2026-12-16): simple shows what every agent needs; the choice is kept per browser.
+  const [allSettings, setAllSettingsState] = useState(false);
+  useEffect(() => setAllSettingsState(localStorage.getItem(ALL_SETTINGS_KEY) === "1"), []);
+  const setAllSettings = (on: boolean) => {
+    setAllSettingsState(on);
+    localStorage.setItem(ALL_SETTINGS_KEY, on ? "1" : "0");
+    if (!on) setSetupTab((t) => (t === "data" || t === "tools" ? "config" : t));
+  };
   const [split, setSplit] = useSplit(); // the left pane's width in %, dragged with the divider
   const panes = useRef<HTMLDivElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -269,13 +278,17 @@ export function AgentEditor({ id }: { id: string }) {
     showMain("workflow");
   };
 
+  // In the simple view Data, Tools and Rehearsal are hidden, except a tab that's open (something sent you there) and
+  // Tools when it has a problem: nothing that stops the agent going live is ever out of sight.
+  const attention = needsAttention(flow, app.integrations.filter((i) => i.connected).map((i) => i.id));
   const setupTabs: { id: SetupTab; label: string; count?: number }[] = [
     { id: "config", label: "Setup" },
     { id: "knowledge", label: "Knowledge", count: docsForAgent(app, flow).length },
-    { id: "data", label: "Data", count: dataSchema(flow).length },
-    { id: "tools", label: "Tools", count: flow.tools.length + (flow.transfers?.length ?? 0) + (flow.messages?.length ?? 0) || undefined },
+    ...(allSettings || setupTab === "data" ? [{ id: "data" as const, label: "Data", count: dataSchema(flow).length }] : []),
+    ...(allSettings || attention.tools || setupTab === "tools" ? [{ id: "tools" as const, label: "Tools", count: flow.tools.length + (flow.transfers?.length ?? 0) + (flow.messages?.length ?? 0) || undefined }] : []),
     ...(selected ? [{ id: "step" as const, label: metaOf(selected).label }] : []),
   ];
+  const showRehearsal = allSettings || mainTab === "rehearsal";
 
   return (
     <div className="flex h-[calc(100dvh-48px)] flex-col max-lg:h-[calc(100dvh-48px-60px)]">
@@ -399,27 +412,40 @@ export function AgentEditor({ id }: { id: string }) {
         <Segmented<"setup" | MainTab>
           value={phoneSetup ? "setup" : mainTab}
           onChange={(v) => (v === "setup" ? setPhoneSetup(true) : showMain(v))}
-          options={[{ value: "setup", label: "Setup" }, { value: "workflow", label: "Workflow" }, { value: "preview", label: "Preview" }, { value: "rehearsal", label: "Rehearse" }]}
+          options={[{ value: "setup", label: "Setup" }, { value: "workflow", label: "Workflow" }, { value: "preview", label: "Preview" }, ...(showRehearsal ? [{ value: "rehearsal" as const, label: "Rehearse" }] : [])]}
         />
       </div>
 
       <div ref={panes} className="flex min-h-0 flex-1" style={{ "--split": `${split}%` } as CSSProperties}>
         {/* Left: the agent's setup (its width set by the divider from tablet up) */}
         <aside className={clsx("flex w-full min-w-0 flex-col bg-surface md:w-auto md:flex-none md:basis-[var(--split)]", !phoneSetup && "max-md:hidden")}>
-          <TabBar
-            tabs={setupTabs}
-            value={setupTab}
-            onChange={(t) => {
-              if (t !== "step") setSelectedId(null);
-              setSetupTab(t);
-            }}
-          />
+          <div className="flex shrink-0 items-center gap-2 border-b border-line pr-3">
+            <div className="min-w-0 flex-1">
+              <TabBar
+                tabs={setupTabs}
+                value={setupTab}
+                onChange={(t) => {
+                  if (t !== "step") setSelectedId(null);
+                  setSetupTab(t);
+                }}
+                bare
+              />
+            </div>
+            {/* Not a <label>: a click on the switch inside one fires twice. */}
+            <span className="flex shrink-0 items-center gap-2 text-xs text-fg-3">
+              <span>All settings</span>
+              <Toggle checked={allSettings} onChange={setAllSettings} label="Show all settings" />
+            </span>
+          </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             <LockedFields locked={locked}>
             {setupTab === "config" && (
               <ConfigTab
                 flow={flow}
                 onEdit={edit}
+                all={allSettings}
+                attention={attention}
+                onShowAll={() => setAllSettings(true)}
                 vars={vars}
                 busy={writer.busy}
                 error={writer.busy === null && writer.mode === "workflow" ? writer.error : null}
@@ -471,7 +497,7 @@ export function AgentEditor({ id }: { id: string }) {
         {/* Right: Workflow | Preview | Rehearsal */}
         <section className={clsx("flex min-w-0 flex-1 flex-col lg:min-w-[320px]", phoneSetup && "max-md:hidden")}>
           <div className="flex shrink-0 items-center gap-3 border-b border-line pr-3 max-md:hidden">
-            <TabBar tabs={[{ id: "workflow", label: "Workflow", count: allSteps(flow.steps).length }, { id: "preview", label: "Preview" }, { id: "rehearsal", label: "Rehearsal" }]} value={mainTab} onChange={setMainTab} bare />
+            <TabBar tabs={[{ id: "workflow", label: "Workflow", count: allSteps(flow.steps).length }, { id: "preview", label: "Preview" }, ...(showRehearsal ? [{ id: "rehearsal" as const, label: "Rehearsal" }] : [])]} value={mainTab} onChange={setMainTab} bare />
             {mainTab === "workflow" && (
               <div className="ml-auto">
                 <Segmented<View> value={view} onChange={setView} options={[{ value: "canvas", label: "Canvas" }, { value: "list", label: "List" }]} />

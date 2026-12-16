@@ -18,6 +18,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { BUILD_MIN_CHARS } from "@outreach/core/agent-build";
 import { GOALS, OWN_BUSINESSES, PLAYBOOKS, exampleBriefs, goalsFor, industriesFor, simplestPeople, startingPeople, wantsHook, type Audience, type BuildSetup, type Goal, type Industry, type OwnBusiness } from "@outreach/core/agent-setup";
 import { isBookingCalendar } from "@outreach/core/calendar";
+import { BOOKING_TEXT_ID, bookingText, confirmsBookingsByText } from "@outreach/core/caller-messages";
 import { integrationName } from "@outreach/core/connections";
 import { modeIssues, peopleOf } from "@outreach/core/modes";
 import { randomAgentName } from "@outreach/core/numbers";
@@ -74,6 +75,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   const opening = useOpening();
   const ending = useEnding();
   const [calendar, setCalendar] = useState("");
+  const [bookingTextOff, setBookingTextOff] = useState(false);
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,6 +103,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     setBrief("");
     setFile(null);
     setScratch(blankFlow());
+    setBookingTextOff(false);
     setPeopleTouched(false);
     setNotes("");
     setError(null);
@@ -129,9 +132,19 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   }, [industry, direction]);
 
   // A placeholder booking step, so "Send after every booking" is offered for texts and emails (never sent).
+  // With a calendar, the written confirmation text comes switched on (owner 2026-12-16: calls never ask for an email,
+  // and owners forget the text); turned off, it stays off for this agent.
   useEffect(() => {
-    setScratch((f) => ({ ...f, steps: calendar ? [{ id: "wiz_book", kind: "action", action: "book", detail: "", integration: calendar }] : [] }));
-  }, [calendar]);
+    setScratch((f) => {
+      const others = (f.messages ?? []).filter((m) => m.id !== BOOKING_TEXT_ID);
+      const confirm = calendar && !bookingTextOff && !confirmsBookingsByText({ messages: others });
+      return {
+        ...f,
+        steps: calendar ? [{ id: "wiz_book", kind: "action", action: "book", detail: "", integration: calendar }] : [],
+        messages: confirm ? [...others, (f.messages ?? []).find((m) => m.id === BOOKING_TEXT_ID) ?? bookingText()] : others,
+      };
+    });
+  }, [calendar, bookingTextOff]);
 
   // Calls in have no hook (CEO notes): the step is just the welcome there.
   const steps = ALL_STEPS.map((s) => (s.id === "approach" && direction === "inbound" ? { ...s, label: "Welcome" } : s));
@@ -422,7 +435,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
       )}
       {step === "approach" && <StepOpening o={opening} inputs={openingInputs} />}
       {step === "ending" && <StepEnding e={ending} source={sourceNow} inputKey={endingKey} brief={openingInputs.brief} />}
-      {step === "tools" && <StepTools scratch={scratch} app={app} onEdit={editScratch} calendars={calendars} calendar={calendar} onCalendar={setCalendar} notes={notes} onNotes={setNotes} />}
+      {step === "tools" && <StepTools scratch={scratch} app={app} onEdit={editScratch} calendars={calendars} calendar={calendar} onCalendar={setCalendar} bookingText={!bookingTextOff} onBookingText={(on) => setBookingTextOff(!on)} notes={notes} onNotes={setNotes} />}
       {step === "review" && <StepReview rows={reviewRows} onEdit={(id) => go(steps.findIndex((s) => s.id === id))} />}
       {error && step !== "people" && (
         <p className="mt-3 text-sm text-rose-700 dark:text-rose-400" role="alert">

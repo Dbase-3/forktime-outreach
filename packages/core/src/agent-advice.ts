@@ -5,12 +5,15 @@
 
 import { MODE_FIELD, modesOf } from "./modes";
 import { emailAsks } from "./agent-data";
+import { booksOnCalendar, confirmsBookingsByText } from "./caller-messages";
 import type { Flow, Step } from "./types";
 
 export interface AdviceItem {
   level: "block" | "suggest";
   message: string;
   stepId?: string;
+  /** A one-click fix the editor offers: "booking_text" adds the written confirmation text (`bookingText`). */
+  fix?: "booking_text";
 }
 
 type Lines = Pick<Flow, "greeting" | "steps" | "prompt"> & Partial<Pick<Flow, "facts" | "agent" | "transfers" | "messages" | "direction" | "dataFields">>;
@@ -131,7 +134,7 @@ function hasBookStep(steps: Step[], connected: Set<string>): { any: boolean; liv
  * What to fix or consider before (and after) going live. `contactFields`: the contact's own variables
  * (first_name, name… and the workspace's fields), which are empty when a contact doesn't have them.
  */
-export function agentAdvice(flow: Lines, ctx: { connected: string[]; contactFields: string[] }): AdviceItem[] {
+export function agentAdvice(flow: Lines, ctx: { connected: string[]; contactFields: string[]; /** false: texts can't go from this account yet. */ texts?: boolean }): AdviceItem[] {
   const out: AdviceItem[] = [];
   const lines = spokenLines(flow);
 
@@ -151,6 +154,18 @@ export function agentAdvice(flow: Lines, ctx: { connected: string[]; contactFiel
 
   // Long lines: callers drift off or talk over them.
   for (const l of lines) if (words(l.text) > LONG_LINE_WORDS) out.push({ level: "suggest", stepId: l.stepId, message: `${l.kind === "welcome" ? "The welcome" : "A line"} runs about ${Math.round(words(l.text) / 2.6)} seconds. Split it, or leave a question for them halfway.` });
+
+  // Bookings nothing confirms by text (owner 2026-12-16: calls never ask for an email, so someone with no email on file
+  // gets no details; owners forget to set the text up).
+  if (booksOnCalendar(flow) && !confirmsBookingsByText(flow))
+    out.push({
+      level: "suggest",
+      fix: "booking_text",
+      message:
+        ctx.texts === false
+          ? "No text confirms a booking. Texts aren't switched on for your account yet, so for now people with no email on file get no details. Add the confirmation text so it's ready."
+          : "No text confirms a booking, so people with no email on file get no details. Add a confirmation text (it's written for you).",
+    });
 
   // An email question: calls leave it out (owner 2026-12-16: "taking an email over the phone call is next to impossible").
   for (const s of emailAsks({ steps: flow.steps, dataFields: flow.dataFields ?? [] })) out.push({ level: "suggest", stepId: s.id, message: "Calls skip this question: an email can't be taken reliably over the phone. Bookings go out on the number they're on, and any email you already have for them." });

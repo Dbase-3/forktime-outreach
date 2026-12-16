@@ -21,6 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { docsForAgent } from "@outreach/core/knowledge";
 import { dataSchema } from "@outreach/core/agent-data";
 import { agentAdvice } from "@outreach/core/agent-advice";
+import { BOOKING_TEXT_ID, bookingText, confirmsBookingsByText } from "@outreach/core/caller-messages";
 import { BUILDING_MESSAGE } from "@outreach/core/agent-build";
 import { BRIEF_MAX } from "@outreach/core/schemas";
 import { TOP, allSteps, findStep, flowIssues, insertStep, makeStep, moveStep, removeStep, updateStep, type Container } from "@outreach/core/flow-tree";
@@ -42,6 +43,7 @@ import { Confirm } from "../confirm";
 import { Popover } from "../popover";
 import { EmptyState, Notice, NOTICE_BUTTON, Segmented, Toggle } from "../ui";
 import { ALL_SETTINGS_KEY, needsAttention } from "@/lib/editor-view";
+import { useMessagesReady } from "./caller-messages";
 import { draftFields, useAgentWriter } from "./agent-writer";
 import { ConfigTab } from "./config-tab";
 import { DataTab } from "./data-tab";
@@ -167,6 +169,13 @@ export function AgentEditor({ id }: { id: string }) {
     setPhoneSetup(true);
     setTimeout(() => document.getElementById(anchor)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
+  // The written confirmation text, added in one click from the suggestion (owner 2026-12-16), shown on Tools to edit.
+  const addBookingText = () => {
+    edit((f) => (confirmsBookingsByText(f) ? f : { ...f, messages: [...(f.messages ?? []).filter((m) => m.id !== BOOKING_TEXT_ID), bookingText()] }));
+    setSelectedId(null);
+    setSetupTab("tools");
+    setPhoneSetup(true);
+  };
   const showMain = (tab: MainTab) => {
     setMainTab(tab);
     setPhoneSetup(false);
@@ -184,9 +193,10 @@ export function AgentEditor({ id }: { id: string }) {
   const steps = useMemo(() => flow?.steps ?? [], [flow?.steps]);
   // Beyond "will it run": what makes a first call go badly (owner 2026-12-03). "block" joins the problems and keeps it
   // from going live; "suggest" is advice under its own heading, never counted or blocking.
+  const messagesReady = useMessagesReady();
   const advice = useMemo(
-    () => (flow ? agentAdvice(flow, { connected: app.integrations.filter((i) => i.connected).map((i) => i.id), contactFields: app.fieldDefs.map((d) => d.key) }) : []),
-    [flow, app.fieldDefs, app.integrations],
+    () => (flow ? agentAdvice(flow, { connected: app.integrations.filter((i) => i.connected).map((i) => i.id), contactFields: app.fieldDefs.map((d) => d.key), texts: messagesReady ? messagesReady.texts || messagesReady.textsAustralia : undefined }) : []),
+    [flow, app.fieldDefs, app.integrations, messagesReady],
   );
   const suggestions = useMemo(() => advice.filter((a) => a.level === "suggest"), [advice]);
   const issues = useMemo(
@@ -345,7 +355,7 @@ export function AgentEditor({ id }: { id: string }) {
                 <ul className="space-y-1">
                   {suggestions.map((s, i) => (
                     <li key={i}>
-                      <button type="button" onClick={() => (s.stepId ? select(s.stepId) : showConfig("agent-welcome"))} className="w-full rounded-md px-2 py-1.5 text-left text-sm text-fg-2 hover:bg-muted">{s.message}</button>
+                      <button type="button" onClick={() => (s.fix === "booking_text" ? addBookingText() : s.stepId ? select(s.stepId) : showConfig("agent-welcome"))} className="w-full rounded-md px-2 py-1.5 text-left text-sm text-fg-2 hover:bg-muted">{s.message}</button>
                     </li>
                   ))}
                 </ul>

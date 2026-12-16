@@ -11,10 +11,13 @@ import { GOALS, OWN_BUSINESSES, PLAYBOOKS, industriesFor, type Audience, type Go
 import { integrationName } from "@outreach/core/connections";
 import { AVAILABLE_INTEGRATIONS, integrationInfo } from "@outreach/core/integrations";
 import { isBookingCalendar } from "@outreach/core/calendar";
+import { BOOKING_TEXT_ID, bookingText, confirmsBookingsByText } from "@outreach/core/caller-messages";
+import { fill } from "@outreach/core/variables";
 import { formatBytes } from "@outreach/core/knowledge";
 import type { AgentMode, AppState, Flow } from "@outreach/core/types";
 import { DOCUMENT_TYPES } from "@/lib/agent-build";
 import { IntegrationLogo } from "../integrations";
+import { Toggle } from "../ui";
 import { CallerMessagesSection } from "./caller-messages";
 import { ModesSection } from "./modes";
 import { TransfersSection } from "./transfers";
@@ -326,7 +329,10 @@ export function StepPeople({ scratch, onEdit, problem, seeds }: { scratch: Flow;
 /** The calendars a call can book into, for the "connect one" line (keyed ones; sign-in ones only where set up). */
 const BOOKABLE = AVAILABLE_INTEGRATIONS.filter((i) => isBookingCalendar(i.id) && !i.oauth);
 
-export function StepTools(p: { scratch: Flow; app: AppState; onEdit: (fn: (f: Flow) => Flow) => void; calendars: string[]; calendar: string; onCalendar: (id: string) => void; notes: string; onNotes: (t: string) => void }) {
+export function StepTools(p: { scratch: Flow; app: AppState; onEdit: (fn: (f: Flow) => Flow) => void; calendars: string[]; calendar: string; onCalendar: (id: string) => void; bookingText: boolean; onBookingText: (on: boolean) => void; notes: string; onNotes: (t: string) => void }) {
+  // The written confirmation text (owner 2026-12-16), offered once a calendar is picked, unless they wrote their own.
+  const ours = (p.scratch.messages ?? []).find((m) => m.id === BOOKING_TEXT_ID);
+  const theirOwn = confirmsBookingsByText({ messages: (p.scratch.messages ?? []).filter((m) => m.id !== BOOKING_TEXT_ID) });
   return (
     <div className="space-y-6">
       <Lead title="What can it do during a call?" hint="All optional. Skip this and the agent just talks; you can add these later." />
@@ -360,6 +366,19 @@ export function StepTools(p: { scratch: Flow; app: AppState; onEdit: (fn: (f: Fl
               </a>
               . You can add it after the build too.
             </p>
+          </div>
+        )}
+        {p.calendar && !theirOwn && (
+          <div className="mt-3 flex items-start gap-3 rounded-lg border border-line p-3">
+            <div className="min-w-0 flex-1">
+              <span className="block text-sm font-medium">Text them the booking details</span>
+              <span className="mt-0.5 block text-sm text-fg-3">
+                {p.bookingText
+                  ? `Goes by itself after every booking, e.g. “${fill((ours ?? bookingText()).body, { first_name: "Sam", business: p.scratch.business?.trim() || p.app.settings.businessName?.trim() || "your business", booked_time: "Thursday at 10 am" })}” Edit it under Texts and emails.`
+                  : "The agent never asks for an email, so people with no email on file won't get the details."}
+              </span>
+            </div>
+            <Toggle checked={p.bookingText} onChange={p.onBookingText} label="Text them the booking details" />
           </div>
         )}
       </section>

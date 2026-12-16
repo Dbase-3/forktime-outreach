@@ -1,6 +1,7 @@
 // Starter agents. Picking one copies it with fresh ids; the customer edits the copy.
 
 import { BOOKED_FIELD, BOOKED_TIME, newId } from "./flow-tree";
+import { booksOnCalendar, bookingText } from "./caller-messages";
 import type { AgentVoice, Direction, Flow, Step } from "./types";
 
 /** The picture on a template's card. The web app maps each to an icon (components/agent/template-icon.tsx). */
@@ -286,6 +287,8 @@ export function flowFromTemplate(template: FlowTemplate | null, now = new Date()
     checks: [],
     timezone,
     tools: [],
+    // A template that books comes with the written confirmation text, as the builder does (owner 2026-12-16).
+    ...(booksOnCalendar(body) ? { messages: [bookingText()] } : {}),
     ...body,
   };
 }

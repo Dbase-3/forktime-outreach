@@ -5,7 +5,7 @@ import { DRAFT_SYSTEM } from "../src/agent-draft";
 import { BUILDER_SYSTEM } from "../src/agent-builder";
 import { DOCUMENT_BUILD_RULES, UNDERSTAND_SYSTEM } from "../src/agent-document";
 import { BOOK_EMAIL } from "../src/call-instructions";
-import { messagesSection, MESSAGE_TOOL } from "../src/caller-messages";
+import { BOOKING_TEXT_ID, booksOnCalendar, bookingText, confirmsBookingsByText, messagesSection, MESSAGE_TOOL } from "../src/caller-messages";
 import type { Step } from "../src/types";
 
 const ask = (id: string, field: string, question: string): Step => ({ id, kind: "ask", field, question, answerType: "text" }) as Step;
@@ -39,5 +39,29 @@ describe("calls never ask for an email (owner 2026-12-16)", () => {
     expect(section).toMatch(/Never ask for their email/);
     expect(section).not.toMatch(/letter by letter/);
     expect(MESSAGE_TOOL.email).toMatch(/never one you asked for/);
+  });
+});
+
+describe("a text confirms bookings (owner 2026-12-16: people forget to set it up)", () => {
+  const book = { id: "b", kind: "action", action: "book", detail: "", integration: "calcom" } as Step;
+  const base = { greeting: "Hi", prompt: "", dataFields: [] };
+  const tip = (flow: Parameters<typeof agentAdvice>[0], texts?: boolean) => agentAdvice(flow, { connected: [], contactFields: [], texts }).find((a) => a.fix === "booking_text");
+
+  it("an agent that books with no confirmation text gets a one-click suggestion; texts off says so", () => {
+    expect(tip({ ...base, steps: [book] })?.message).toMatch(/written for you/);
+    expect(tip({ ...base, steps: [book] }, false)?.message).toMatch(/aren't switched on for your account yet/);
+    expect(tip({ ...base, steps: [say("s", "Hi")] })).toBeUndefined();
+    expect(tip({ ...base, steps: [book], messages: [bookingText()] })).toBeUndefined();
+    // An email after booking doesn't count: it only reaches people with an email on file.
+    expect(tip({ ...base, steps: [book], messages: [{ ...bookingText(), channel: "email", subject: "Booked" }] })).toBeDefined();
+  });
+
+  it("the written text is short, fills the booked time and fits one text", () => {
+    const m = bookingText();
+    expect(m).toMatchObject({ id: BOOKING_TEXT_ID, channel: "text", afterBooking: true });
+    expect(m.body).toContain("{booked_time}");
+    expect(m.body.length).toBeLessThan(160);
+    expect(booksOnCalendar({ steps: [{ id: "d", kind: "branch", yes: [book], no: [] } as unknown as Step] })).toBe(true);
+    expect(confirmsBookingsByText({ messages: [m] })).toBe(true);
   });
 });

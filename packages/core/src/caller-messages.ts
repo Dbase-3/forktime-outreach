@@ -103,3 +103,31 @@ export function messageLine(m: Pick<CallerMessage, "name" | "channel">, to: stri
   const what = `${m.channel === "email" ? "email" : "text"} "${m.name.trim()}"`;
   return why ? `Not sent: the ${what} (${why})` : `Sent the ${what}${to ? ` to ${to}` : ""}`;
 }
+
+/**
+ * The confirmation text an agent that books is offered (owner 2026-12-16: calls never ask for an email, so someone with
+ * no email on file hears nothing after the call unless a text confirms it; owners forget to set one up). Written for
+ * them, sent by itself after every booking with the booked time; they can edit it or turn it off.
+ */
+export const BOOKING_TEXT_ID = "msg_booking_text";
+export function bookingText(): CallerMessage {
+  return {
+    id: BOOKING_TEXT_ID,
+    name: "Booking confirmation",
+    channel: "text",
+    when: "",
+    afterBooking: true,
+    body: "Hi {first_name|there}, you're booked with {business} for {booked_time}. See you then!",
+  };
+}
+
+/** The agent books on a calendar (a Book step). */
+export function booksOnCalendar(flow: Pick<Flow, "steps">): boolean {
+  const walk = (steps: Step[]): boolean => steps.some((s) => (s.kind === "action" && s.action === "book") || (s.kind === "branch" && (walk(s.yes) || walk(s.no))));
+  return walk(flow.steps);
+}
+
+/** A text goes by itself after every booking. */
+export function confirmsBookingsByText(flow: Pick<Flow, "messages">): boolean {
+  return (flow.messages ?? []).some((m) => m.afterBooking && m.channel === "text" && m.body.trim());
+}

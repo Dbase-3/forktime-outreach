@@ -21,8 +21,8 @@ import { VarText } from "../var-text";
 type Ready = Awaited<ReturnType<typeof callerMessagesReady>>;
 let readyOnce: Promise<Ready> | null = null;
 
-export function CallerMessagesSection({ flow, app, onEdit }: { flow: Flow; app: AppState; onEdit: (fn: (f: Flow) => Flow) => void }) {
-  const [editing, setEditing] = useState<CallerMessage | "text" | "email" | null>(null);
+/** What this server can send (asked once per page load); null until it answers. */
+export function useMessagesReady(): Ready | null {
   const [ready, setReady] = useState<Ready | null>(null);
   useEffect(() => {
     let live = true;
@@ -32,6 +32,12 @@ export function CallerMessagesSection({ flow, app, onEdit }: { flow: Flow; app: 
       live = false;
     };
   }, []);
+  return ready;
+}
+
+export function CallerMessagesSection({ flow, app, onEdit }: { flow: Flow; app: AppState; onEdit: (fn: (f: Flow) => Flow) => void }) {
+  const [editing, setEditing] = useState<CallerMessage | "text" | "email" | null>(null);
+  const ready = useMessagesReady();
   const list = flow.messages ?? [];
   const usedBy = (id: string) => JSON.stringify(flow.steps).includes(`"messageId":"${id}"`);
   // Texts to Australian mobiles go from Minti's own sender; anywhere else from the agent's own number (not the shared demo line).
@@ -173,7 +179,7 @@ function MessageSheet({ message, flow, app, onClose, onSave }: { message: Caller
               {body.length} of {TEXT_MAX_CHARS} characters{parts > 1 ? ` · sent as ${parts} texts` : ""}. Goes only to the number the call is on.
             </span>
           )}
-          {email && <span className="hint block">The agent asks for their email address and spells it back before sending. It comes from your business name.</span>}
+          {email && <span className="hint block">Goes only to an email you already have for them: the agent never asks for one on a call. It comes from your business name.</span>}
         </div>
         {email && (
           <Field label="Replies go to" hint="Blank: the workspace owner's email.">

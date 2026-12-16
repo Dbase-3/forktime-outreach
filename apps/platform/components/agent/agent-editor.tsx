@@ -350,7 +350,7 @@ export function AgentEditor({ id }: { id: string }) {
                 <ul className="space-y-1">
                   {suggestions.map((s, i) => (
                     <li key={i}>
-                      <button type="button" onClick={() => (s.fix === "booking_text" ? addBookingText() : s.stepId ? select(s.stepId) : showConfig("voice", "agent-welcome"))} className="w-full rounded-md px-2 py-1.5 text-left text-sm text-fg-2 hover:bg-muted">{s.message}</button>
+                      <button type="button" onClick={() => (s.fix === "booking_text" ? addBookingText() : s.stepId ? select(s.stepId) : showConfig("welcome"))} className="w-full rounded-md px-2 py-1.5 text-left text-sm text-fg-2 hover:bg-muted">{s.message}</button>
                     </li>
                   ))}
                 </ul>

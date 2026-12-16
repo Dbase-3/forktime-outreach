@@ -29,6 +29,7 @@ describe("the Setup tab's cards", () => {
     expect(g.number).toEqual({ summary: "(02) 5550 1234", problem: undefined });
     expect(g.about.summary).toBe("Makes and answers calls · speaks for Fork Time · Toronto time");
     expect(g.voice.summary).toContain(flow.agent.name);
+    expect(g.welcome.summary).toBe("“Hi, this is {agent}.”");
   });
 
   it("a blank agent: nothing written yet, and no number is the one thing to fix", () => {
@@ -43,7 +44,8 @@ describe("the Setup tab's cards", () => {
   it("flags a missing welcome, and a fact the agent says with no value", () => {
     const flow: Flow = { ...blank(), greeting: " ", prompt: "Our ABN is {abn}.", facts: [{ key: "abn", label: "ABN", value: "" }] };
     const g = setupGroups(flow, ctx);
-    expect(g.voice.problem).toBe("Needs a welcome message");
+    expect(g.welcome.problem).toBe("Needs a welcome message");
+    expect(g.voice.problem).toBeUndefined();
     expect(g.facts.problem).toBe("1 fact needs a value");
   });
 

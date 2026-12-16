@@ -19,7 +19,7 @@ import type { Flow, PhoneNumber } from "@outreach/core/types";
 /** One group: what it holds in a line, and the problem to fix there (if any). */
 export type Group = { summary: string; problem?: string };
 
-export const SETUP_GROUPS = ["voice", "instructions", "facts", "people", "number", "about"] as const;
+export const SETUP_GROUPS = ["voice", "welcome", "instructions", "facts", "people", "number", "about"] as const;
 export type SetupGroup = (typeof SETUP_GROUPS)[number];
 export const DATA_GROUPS = ["asked", "listened", "checks", "after", "handover"] as const;
 export type DataGroup = (typeof DATA_GROUPS)[number];
@@ -40,9 +40,8 @@ export function setupGroups(flow: Flow, ctx: { numbers: Pick<PhoneNumber, "id" |
   const voice = voiceById(flow.agent.voiceId);
   const language = flow.agent.language;
   const also = flow.agent.alsoSpeaks ?? [];
-  const voiceProblem = !flow.greeting.trim()
-    ? "Needs a welcome message"
-    : textsLanguage(flow) !== language
+  const voiceProblem =
+    textsLanguage(flow) !== language
       ? `Its lines aren't in ${language} yet`
       : !speaks(voice, language)
         ? `The voice doesn't speak ${language}`
@@ -62,6 +61,7 @@ export function setupGroups(flow: Flow, ctx: { numbers: Pick<PhoneNumber, "id" |
       summary: [`${flow.agent.name} · ${voice.name} (${PROVIDER_LABEL[voice.provider]})`, language, also.length ? `also ${also.join(", ")}` : null].filter(Boolean).join(" · "),
       problem: voiceProblem || undefined,
     },
+    welcome: { summary: flow.greeting.trim() ? `“${flow.greeting.trim()}”` : "Not written yet", problem: flow.greeting.trim() ? undefined : "Needs a welcome message" },
     instructions: { summary: flow.prompt.trim() ? count(words(flow.prompt), "word", "words") : "Not written yet" },
     facts: {
       summary: facts.length ? count(facts.length, "fact", "facts") : "None yet",

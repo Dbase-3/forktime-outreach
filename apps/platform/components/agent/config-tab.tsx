@@ -1,13 +1,14 @@
 "use client";
 
-// The agent's setup, first tab on the left, as six cards that fold away (owner 2026-12-16: "there's no separation
-// of concern… in one glance it's confusing; group them, collapse them, keep the first one open"): Voice and welcome
-// (who's talking and what they say first, before the rules: owner 2026-11-27), Instructions (persona, tone, rules),
+// The agent's setup, first tab on the left, as seven cards that fold away (owner 2026-12-16: "there's no separation
+// of concern… in one glance it's confusing; group them, collapse them, keep the first one open"): Voice, Welcome
+// message (who's talking and what they say first, before the rules: owner 2026-11-27; the welcome got its own card
+// the same day so the open first card is short and the rest is in view), Instructions (persona, tone, rules),
 // Business facts ({key} values it says), Who it talks to, Phone number, and About this agent (description, speaks
 // for, used for, time zone). A closed card says what's set in one line; one with something to fix opens on its own
 // (lib/editor-view.ts). The steps live in the workflow; "Change with AI" is the box under the setup.
 
-import { AudioLines, Building2, Loader2, Phone, ScrollText, Settings2, Undo2, Users, Workflow, X } from "lucide-react";
+import { AudioLines, Building2, Loader2, MessageSquareQuote, Phone, ScrollText, Settings2, Undo2, Users, Workflow, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { allTimezones, offsetLabel, timeIn, zoneName } from "@outreach/core/timezones";
 import type { Direction, Flow } from "@outreach/core/types";
@@ -29,6 +30,7 @@ import { SETUP_GROUPS, setupGroups, startOpen, type SetupGroup } from "@/lib/edi
 /** Where a link elsewhere in the editor points (the go-live problems, a suggestion): that card opens and scrolls in. */
 export const GROUP_ANCHOR: Record<SetupGroup, string> = {
   voice: "agent-voice",
+  welcome: "agent-welcome",
   instructions: "agent-instructions",
   facts: "agent-facts",
   people: "agent-people",
@@ -82,19 +84,21 @@ export function ConfigTab({
 
   return (
     <div className="space-y-3 p-4">
-      <FoldCard {...card("voice")} icon={<AudioLines size={16} />} title="Voice and welcome">
+      <FoldCard {...card("voice")} icon={<AudioLines size={16} />} title="Voice">
         <div className="space-y-5">
           <div>
             <LanguageNotice flow={flow} onEdit={onEdit} />
             <VoicePanel agent={flow.agent} onChange={(patch) => onEdit((f) => ({ ...f, agent: { ...f.agent, ...patch } }))} />
           </div>
           <OtherLanguages flow={flow} onEdit={onEdit} />
-          <Field label="Welcome message" hint="The first thing the agent says when the call connects.">
-            <div id="agent-welcome" className="relative">
-              <VarText className="field min-h-20 leading-relaxed" value={flow.greeting} onChange={(greeting) => onEdit((f) => ({ ...f, greeting }))} groups={vars.filter((g) => g.title !== "Answers on this call")} disabled={busy === "agent"} aria-label="Welcome message" />
-              {busy === "agent" && <Shimmer />}
-            </div>
-          </Field>
+        </div>
+      </FoldCard>
+
+      <FoldCard {...card("welcome")} icon={<MessageSquareQuote size={16} />} title="Welcome message">
+        <p className="mb-3 text-sm text-fg-3">The first thing the agent says when the call connects.</p>
+        <div className="relative">
+          <VarText className="field min-h-20 leading-relaxed" value={flow.greeting} onChange={(greeting) => onEdit((f) => ({ ...f, greeting }))} groups={vars.filter((g) => g.title !== "Answers on this call")} disabled={busy === "agent"} aria-label="Welcome message" />
+          {busy === "agent" && <Shimmer />}
         </div>
       </FoldCard>
 

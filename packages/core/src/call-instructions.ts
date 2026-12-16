@@ -294,8 +294,15 @@ function describeAhead(ahead: Ahead, checks = "", picks = false, themselves: str
   // The person who answers may be the one asked for (2026-12-16, the owner's call: "Can I speak to the owner?" asked as Yes/No,
   // "Sure. Go ahead. I'm on." noted Yes and answered "I'll hold"; "Yeah, I'm the owner." 1/4 in replays). The rule in
   // "# Who you may be talking to" alone loses to the Yes/No in front of it, so it's one of the answers here.
+  // Naming the field matters: "You've got her. What's up?" was understood ("Thanks for picking up…") but noted as a Yes
+  // to "Can I speak to the owner?", which leads to "I'll hold" (4/6; 6/6 naming it). "Whether it's them" was asked as
+  // "is the owner around?"; "whether you're speaking with the owner" is asked as that. Keep it SHORT: a longer, emphatic
+  // version ("that is not an answer to …, so never note …") took staff's "You can tell me the offer" from 3/4 to 0/4,
+  // and "note only "talking_to"" made staff's plain "Yeah, always" also note talking_to = Staff in silence (4/4 → 1/4)
+  // until the line ended with "Anything else is an answer as usual."
+  const people = themselves.map((n) => `"${n}"`).join(" or ");
   const them = themselves.length
-    ? [`- If they tell you they are ${themselves.map((n) => `"${n}"`).join(" or ")} themselves, in any words: that answers none of these. Call note "${MODE_FIELD}" = that name only, with no words; its result gives your words to them. If they only tell you to go ahead and nobody is going to get anyone, that answers none of these either: ask in a few words whether it's them.`]
+    ? [`- If they say they are ${people} themselves: note "${MODE_FIELD}" = that name alone (not "${ahead.field}"), with no words; its result gives your words to them. If they only say go ahead, ask whether you're speaking with ${people}. Anything else is an answer as usual.`]
     : [];
   return [`Once you've asked it and they answer it, reply in one turn (a reply to anything else, like the welcome, is not an answer: then just ask it, with no note): first say the words out loud (a word to acknowledge, in place of any the line below opens with: never two in a row; then the line below in your own words, dropping any part they've already heard, like who you are), then call note with their answer to "${ahead.field}". Words first, then the note. But if your instructions say to read this answer back, this turn is only the read-back: no note, no next line until they confirm.`, ...cases.map(line), ...them, ...busy, ...(picks ? [`- ${MEANING}`] : [])].join("\n");
 }

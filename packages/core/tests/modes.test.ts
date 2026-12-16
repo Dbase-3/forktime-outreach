@@ -112,9 +112,9 @@ describe("modes", () => {
       const t = callInstructions(s, pos, lookahead(steps, s.values, new Set(), pos));
       return t.slice(t.indexOf("Right now:"));
     };
-    expect(text({})).toMatch(/If they tell you they are "Owner" themselves, in any words: that answers none of these\. Call note "talking_to" = that name only, with no words/);
-    expect(text({})).toMatch(/only tell you to go ahead and nobody is going to get anyone[^\n]*ask in a few words whether it's them/);
-    expect(text({ [MODE_FIELD]: "Owner" })).not.toMatch(/themselves, in any words/);
+    expect(text({})).toMatch(/If they say they are "Owner" themselves: note "talking_to" = that name alone \(not "owner_back"\), with no words/);
+    expect(text({})).toMatch(/If they only say go ahead, ask whether you're speaking with "Owner"\. Anything else is an answer as usual\./);
+    expect(text({ [MODE_FIELD]: "Owner" })).not.toMatch(/If they say they are/);
   });
 
   it("are checked before going live", () => {

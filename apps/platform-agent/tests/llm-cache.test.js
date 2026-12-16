@@ -37,10 +37,9 @@ describe("prompt caching (owner 2026-12-11)", () => {
 describe("the call model thinks a little (owner 2026-12-16, as Forktime)", () => {
   const { VOICE } = require("../src/config");
 
-  it("calls talk on Haiku 5.5 at low thinking, with no temperature; the side checks stay on Haiku 4.5", () => {
-    expect(VOICE.llm.model).toBe("claude-haiku-5-5");
-    expect(VOICE.llm.temperature).toBeUndefined();
-    expect(VOICE.llmThinking).toBe("low");
+  it("calls talk on Haiku 4.5 again (owner 2026-12-17: speed), at temperature 0.4; the side checks stay on Haiku 4.5", () => {
+    expect(VOICE.llm.model).toBe("claude-haiku-4-5");
+    expect(VOICE.llm.temperature).toBe(0.4);
     expect(VOICE.sideLlm.model).toBe("claude-haiku-4-5");
   });
 

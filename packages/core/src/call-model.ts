@@ -6,7 +6,11 @@
 // calls, 2026-12-16): Haiku 4.5 106, Haiku 5.5 off 102, Haiku 5.5 low 109; one-reply test: low answered and noted in
 // one round 36 of 42 (Haiku 4.5: 9), with no added facts. Side tasks (line checks, frustration, wrap-up) run with it off.
 
-export const CALL_MODEL = "claude-haiku-5-5";
+// Back on Haiku 4.5 (owner 2026-12-17: "haiku 5.5 had no difference on the quality… people are going to hang up our
+// outbound calls like this"). With Jev deciding who's on the line, the replays scored the same or better on 4.5: Jev end
+// to end 98/100 (5.5 low 97), the CEO's and owner's 45 moments 145/160 after the busy line's call-back wording (5.5 low
+// 141); each model request 1.06 s median against 1.72 s, first word ~0.63 s against ~1.5 s. 5.5 stays a setting away.
+export const CALL_MODEL = "claude-haiku-4-5";
 
 export type ThinkingMode = "off" | "low" | "on";
 

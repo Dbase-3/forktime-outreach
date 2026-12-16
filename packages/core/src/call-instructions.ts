@@ -291,7 +291,7 @@ function describeAhead(ahead: Ahead, checks = "", picks = false, themselves: str
   // Busy isn't a no (the CEO's test call 2026-12-15: "No, thank you. I'm busy at the moment." was noted Not interested
   // and got the goodbye, 6/6 in replays; the call-back rule in "On the phone" alone: 4/6). Shown where an answer ends the call.
   const busy = ahead.cases.some((c) => c.then.kind === "end")
-    ? [`- If they're busy right now, even with a "no thanks" ("No, thank you, I'm busy at the moment"): that's none of these, so no note: ask when's a better time for a couple of minutes (a call back, see On the phone). "Not interested", busy or not, is still a no.`]
+    ? [`- If they're busy right now, even with a "no thanks" ("No, thank you, I'm busy at the moment"): that's none of these, so no note: ask when's a better time for a couple of minutes (a call back, see On the phone): the time they give for that is when to call them back, never a time to book. "Not interested", busy or not, is still a no.`]
     : [];
   // The person who answers may be the one asked for (2026-12-16, the owner's call: "Can I speak to the owner?" asked as Yes/No,
   // "Sure. Go ahead. I'm on." noted Yes and answered "I'll hold"; "Yeah, I'm the owner." 1/4 in replays). The rule in

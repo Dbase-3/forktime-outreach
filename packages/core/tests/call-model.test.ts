@@ -24,6 +24,6 @@ describe("the call model's thinking (Haiku 5.5 thinks unless told)", () => {
     expect(thinkingMode(" LOW ")).toBe("low");
     expect(thinkingMode(undefined)).toBe("low");
     expect(thinkingMode("max")).toBe("low");
-    expect(CALL_MODEL).toBe("claude-haiku-5-5");
+    expect(CALL_MODEL).toBe("claude-haiku-4-5");
   });
 });

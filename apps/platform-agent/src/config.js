@@ -24,9 +24,9 @@ const VOICE = {
   fish: { model: "s3-pro", temperature: 0.6, topP: 0.7 },
   // Claude 5 models refuse a temperature; older ones get the outreach agent's 0.4.
   llm: (() => {
-    // Haiku 5.5 with low thinking (owner 2026-12-16, as Forktime runs it; core call-model has why and the numbers). The
-    // thinking is set by our client (llm-cache.js cachingClient), which raises max_tokens for it. PLATFORM_LLM_MODEL /
-    // PLATFORM_LLM_THINKING (off | low | on) override, e.g. claude-haiku-4-5 to go back.
+    // Haiku 4.5 again since 2026-12-17 (core call-model has why and the numbers). PLATFORM_LLM_MODEL /
+    // PLATFORM_LLM_THINKING (off | low | on) override, e.g. claude-haiku-5-5 with low thinking, which our client sets
+    // (llm-cache.js cachingClient raises max_tokens for it).
     const model = process.env.PLATFORM_LLM_MODEL || CALL_MODEL;
     return /-[5-9]-\d/.test(model) ? { model, maxTokens: 300 } : { model, temperature: 0.4, maxTokens: 300 };
   })(),

@@ -325,7 +325,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     // The follow-up's own agent, if it has one, must be fit too.
     const agentId = e.agentId ? String(e.agentId) : cfg.agentId;
     if (e.agentId && agentProblem(ctx.flows.find((f) => f.id === agentId), ctx.defs, "The agent", ctx.numbers)) return skip("agent_unavailable");
-    const agentDoc = await this.agents.findOne({ _id: new Types.ObjectId(agentId), workspaceId: ctx.ws, deletedAt: null }, { publishedVersionId: 1, draft: 1, numberId: 1 }).lean();
+    const agentDoc = await this.agents.findOne({ _id: new Types.ObjectId(agentId), workspaceId: ctx.ws, deletedAt: null }, { publishedVersionId: 1, publishedN: 1, draft: 1, numberId: 1 }).lean();
     if (!agentDoc?.publishedVersionId) return skip("agent_unavailable");
     // The agent's own bought number when it has one (owner 2026-12-02), else the shared Minti line.
     const own = ctx.numbers.find((n) => n.id === String(agentDoc.numberId));
@@ -337,7 +337,7 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
 
     let callId: Types.ObjectId;
     try {
-      const call = await this.calls.create({ workspaceId: ctx.ws, agentId: agentDoc._id, agentVersionId: agentDoc.publishedVersionId, campaignId: c._id, enrollmentId: claimed._id, attempt: claimed.attempt, contactId: e.contactId, direction: "outbound", fromNumber, toNumber: to, startedAt: now, live: true, test: false });
+      const call = await this.calls.create({ workspaceId: ctx.ws, agentId: agentDoc._id, agentVersionId: agentDoc.publishedVersionId, ...(agentDoc.publishedN ? { agentVersionN: agentDoc.publishedN } : {}), campaignId: c._id, enrollmentId: claimed._id, attempt: claimed.attempt, contactId: e.contactId, direction: "outbound", fromNumber, toNumber: to, startedAt: now, live: true, test: false });
       callId = call._id;
     } catch (err) {
       if ((err as { code?: number }).code !== 11000) throw err;

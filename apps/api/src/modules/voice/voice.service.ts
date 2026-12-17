@@ -246,7 +246,7 @@ export class VoiceService {
     const from = (digits && !digits.startsWith("+") ? toE164(`+${digits}`, "US") : null) ?? toE164(o.from, countryOfZone(settings.timezone)); // null: a hidden number
     const contact = from ? await this.contacts.findOne({ workspaceId: ws, phoneE164: from, deletedAt: null }, { _id: 1 }).lean() : null;
     const now = new Date();
-    const call = await this.calls.create({ workspaceId: ws, agentId: agent._id, agentVersionId: agent.publishedVersionId, contactId: contact?._id ?? null, direction: "inbound", ...(from ? { fromNumber: from } : {}), toNumber: num.e164, room: o.room, startedAt: now, answeredAt: now, live: true, test: false });
+    const call = await this.calls.create({ workspaceId: ws, agentId: agent._id, agentVersionId: agent.publishedVersionId, ...(agent.publishedN ? { agentVersionN: agent.publishedN } : {}), contactId: contact?._id ?? null, direction: "inbound", ...(from ? { fromNumber: from } : {}), toNumber: num.e164, room: o.room, startedAt: now, answeredAt: now, live: true, test: false });
     const callId = String(call._id);
     await this.record(callId, o.room);
     this.live.emit(ws, { type: "call", id: callId });

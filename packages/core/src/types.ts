@@ -105,6 +105,8 @@ export interface Flow {
   agent: AgentVoice;
   /** Live, and edited since it was published: calls and campaigns still use the published version (from the API). */
   unpublishedChanges?: boolean;
+  /** The number of the version calls use now (History, owner 2026-12-18); unset until it's first published. */
+  publishedVersion?: number;
   /** The language the welcome and the workflow's lines are written in (unset: English). Must match agent.language to go live. */
   textsIn?: string;
   /**
@@ -380,6 +382,7 @@ export interface Call {
   engagement?: "high" | "medium" | "low"; // asked questions / brief replies / passive
   transferTo?: "person" | "agent"; // a transfer went to a person, or was routed to another agent
   test?: boolean; // the owner trying the agent from the editor (left out of analytics)
+  agentVersion?: number; // the published version it ran ("Version N"); a test call runs the draft and has none
   campaignId?: string; // made by a campaign…
   attempt?: number; // …on this try for the person
   path?: string[]; // the workflow steps a real call walked, in order

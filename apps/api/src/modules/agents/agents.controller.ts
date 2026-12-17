@@ -53,7 +53,22 @@ export class AgentsController {
   @Post(":id/publish")
   async publish(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
     await this.lock.assertFree(ctx.workspaceId!, oid(id, "That agent"));
-    return this.service.publish(ctx.workspaceId!, oid(id, "That agent"), parse(V, body).version, ctx.userId);
+    const { version, note } = parse(V.extend({ note: z.string().max(300).optional() }), body);
+    return this.service.publish(ctx.workspaceId!, oid(id, "That agent"), version, ctx.userId, note);
+  }
+
+  /** Discard changes: the draft goes back to the published version. */
+  @Post(":id/discard")
+  async discard(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
+    await this.lock.assertFree(ctx.workspaceId!, oid(id, "That agent"));
+    return this.service.discard(ctx.workspaceId!, oid(id, "That agent"), parse(V, body).version);
+  }
+
+  /** Restore an earlier version into the draft (History). Nothing goes live until it's published. */
+  @Post(":id/versions/:versionId/restore")
+  async restore(@Ctx() ctx: RequestContext, @Param("id") id: string, @Param("versionId") versionId: string, @Body() body: unknown) {
+    await this.lock.assertFree(ctx.workspaceId!, oid(id, "That agent"));
+    return this.service.restore(ctx.workspaceId!, oid(id, "That agent"), parse(V, body).version, oid(versionId, "That version"));
   }
 
   /** POST /w/:ws/agents/:id/said-as: the spoken version of lines changed since they were checked ({ saidAs }, not saved). */

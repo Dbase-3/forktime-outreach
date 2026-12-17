@@ -5,6 +5,8 @@
 // campaign uses can't be unpublished or deleted.
 
 import { agentAdvice } from "@outreach/core/agent-advice";
+import { agentChanges } from "@outreach/core/agent-versions";
+import { NOT_ANSWERED, WIN_OUTCOMES } from "@outreach/core/stats";
 import { BillingService } from "../billing/billing.service";
 import { SaidAsService } from "../builder/said-as";
 import { draftHash } from "../../common/draft-hash";
@@ -29,6 +31,8 @@ export class AgentsService implements OnModuleInit {
     @InjectModel("PhoneNumber") private readonly numbers: M<"PhoneNumber">,
     @InjectModel("Campaign") private readonly campaigns: M<"Campaign">,
     @InjectModel("Knowledge") private readonly knowledge: M<"Knowledge">,
+    @InjectModel("Call") private readonly calls: M<"Call">,
+    @InjectModel("User") private readonly users: M<"User">,
     private readonly data: WorkspaceData,
     private readonly billing: BillingService,
     private readonly saidAs: SaidAsService,
@@ -43,6 +47,22 @@ export class AgentsService implements OnModuleInit {
       }
     } catch (err) {
       console.warn(`agent fingerprints: ${err instanceof Error ? err.message : err}`);
+    }
+    // Version numbers on agents and calls (History, 2026-12-18): once for what was published and called before.
+    try {
+      for (const a of await this.agents.find({ publishedVersionId: { $type: "objectId" }, publishedN: null }, { publishedVersionId: 1 }).lean()) {
+        const v = await this.versions.findById(a.publishedVersionId, { n: 1 }).lean();
+        if (v) await this.agents.updateOne({ _id: a._id, publishedN: null }, { $set: { publishedN: v.n } });
+      }
+      const unnumbered = await this.calls.find({ agentVersionId: { $type: "objectId" }, agentVersionN: { $exists: false } }, { agentVersionId: 1 }).lean();
+      const byVersion = new Map<string, Types.ObjectId[]>();
+      for (const c of unnumbered) byVersion.set(String(c.agentVersionId), [...(byVersion.get(String(c.agentVersionId)) ?? []), c._id]);
+      for (const [vid, ids] of byVersion) {
+        const v = await this.versions.findById(vid, { n: 1 }).lean();
+        if (v) await this.calls.updateMany({ _id: { $in: ids } }, { $set: { agentVersionN: v.n } });
+      }
+    } catch (err) {
+      console.warn(`version numbers: ${err instanceof Error ? err.message : err}`);
     }
   }
 
@@ -99,7 +119,7 @@ export class AgentsService implements OnModuleInit {
     }
   }
 
-  async publish(ws: Types.ObjectId, id: Types.ObjectId, version: number, userId: Types.ObjectId) {
+  async publish(ws: Types.ObjectId, id: Types.ObjectId, version: number, userId: Types.ObjectId, note = "") {
     const current = await this.agents.findOne({ _id: id, workspaceId: ws, deletedAt: null }).lean();
     if (!current) throw notFound("That agent");
     if (current.version !== version) throw stale(agentOut(current));
@@ -115,8 +135,9 @@ export class AgentsService implements OnModuleInit {
     // (a check that fails leaves them as written; it never stops going live).
     const draft: AgentDraft = { ...(current.draft as AgentDraft), saidAs: await this.saidAs.check(ws, current.draft as AgentDraft) };
     const last = await this.versions.findOne({ agentId: id }).sort({ n: -1 }).lean();
-    const v = await this.versions.create({ workspaceId: ws, agentId: id, n: (last?.n ?? 0) + 1, config: draft, publishedBy: userId });
-    return agentOut(await saveVersioned(this.agents, { _id: id, workspaceId: ws }, version, { $set: { status: "live", publishedVersionId: v._id, publishedHash: draftHash(draft), "draft.saidAs": draft.saidAs } }, agentOut, "That agent"));
+    const changes = last ? agentChanges(last.config as AgentDraft, draft) : [];
+    const v = await this.versions.create({ workspaceId: ws, agentId: id, n: (last?.n ?? 0) + 1, config: draft, publishedBy: userId, note: note.trim(), changes });
+    return agentOut(await saveVersioned(this.agents, { _id: id, workspaceId: ws }, version, { $set: { status: "live", publishedVersionId: v._id, publishedN: v.n, publishedHash: draftHash(draft), "draft.saidAs": draft.saidAs } }, agentOut, "That agent"));
   }
 
   /** "Said as" for the saved draft's lines not checked since they changed (the editor asks once typing stops). Not saved: the editor merges it. */
@@ -131,9 +152,68 @@ export class AgentsService implements OnModuleInit {
     return agentOut(await saveVersioned(this.agents, { _id: id, workspaceId: ws }, version, { $set: { status: "draft" } }, agentOut, "That agent"));
   }
 
+  /**
+   * History (owner 2026-12-18): every published version, newest first, with who published it, their note, what changed
+   * from the one before and how its calls went (real calls only); and what the draft changes from the live version.
+   */
   async versionsOf(ws: Types.ObjectId, id: Types.ObjectId) {
-    const list = await this.versions.find({ workspaceId: ws, agentId: id }, { config: 0 }).sort({ n: -1 }).lean();
-    return list.map((v) => ({ id: String(v._id), n: v.n, publishedAt: v.createdAt.toISOString() }));
+    const agent = await this.agents.findOne({ _id: id, workspaceId: ws, deletedAt: null }, { draft: 1, status: 1, publishedVersionId: 1 }).lean();
+    if (!agent) throw notFound("That agent");
+    const list = await this.versions.find({ workspaceId: ws, agentId: id }, { config: 0 }).sort({ n: -1 }).limit(100).lean();
+    const people = new Map((await this.users.find({ _id: { $in: list.flatMap((v) => (v.publishedBy ? [v.publishedBy] : [])) } }, { name: 1, email: 1 }).lean()).map((u) => [String(u._id), u.name?.trim() || u.email]));
+    const notAnswered = (f: string) => ({ $in: [{ $ifNull: [f, ""] }, NOT_ANSWERED] });
+    const stats = await this.calls.aggregate<{ _id: Types.ObjectId; total: number; answered: number; wins: number }>([
+      { $match: { workspaceId: ws, agentId: id, test: { $ne: true }, live: { $ne: true }, agentVersionId: { $in: list.map((v) => v._id) } } },
+      {
+        $group: {
+          _id: "$agentVersionId",
+          total: { $sum: 1 },
+          answered: { $sum: { $cond: [{ $or: [{ $eq: ["$direction", "inbound"] }, { $not: [{ $or: [notAnswered("$endReason"), notAnswered("$outcome")] }] }] }, 1, 0] } },
+          wins: { $sum: { $cond: [{ $regexMatch: { input: { $ifNull: ["$outcome", ""] }, regex: WIN_OUTCOMES.source } }, 1, 0] } },
+        },
+      },
+    ]);
+    const callsOf = new Map(stats.map((x) => [String(x._id), { total: x.total, answered: x.answered, wins: x.wins }]));
+    const live = await (agent.publishedVersionId ? this.versions.findById(agent.publishedVersionId, { config: 1 }).lean() : null);
+    return {
+      versions: list.map((v) => ({
+        id: String(v._id),
+        n: v.n,
+        publishedAt: v.createdAt.toISOString(),
+        by: v.publishedBy ? people.get(String(v.publishedBy)) ?? null : null,
+        note: v.note ?? "",
+        changes: v.changes ?? null,
+        live: agent.status === "live" && String(v._id) === String(agent.publishedVersionId),
+        calls: callsOf.get(String(v._id)) ?? { total: 0, answered: 0, wins: 0 },
+      })),
+      // What Publish would change; null when it has never been published.
+      pending: live ? agentChanges(live.config as AgentDraft, agent.draft as AgentDraft) : null,
+    };
+  }
+
+  /** Discard changes: the draft goes back to the version calls use now (the agent stays as live as it was). */
+  async discard(ws: Types.ObjectId, id: Types.ObjectId, version: number) {
+    const current = await this.agents.findOne({ _id: id, workspaceId: ws, deletedAt: null }, { publishedVersionId: 1 }).lean();
+    if (!current) throw notFound("That agent");
+    if (!current.publishedVersionId) throw conflict("It has never been published, so there's nothing to go back to.");
+    return this.putBack(ws, id, version, current.publishedVersionId);
+  }
+
+  /** Restore: an earlier version becomes the draft. Calls keep using the published one until it's published. */
+  async restore(ws: Types.ObjectId, id: Types.ObjectId, version: number, versionId: Types.ObjectId) {
+    return this.putBack(ws, id, version, versionId);
+  }
+
+  private async putBack(ws: Types.ObjectId, id: Types.ObjectId, version: number, versionId: Types.ObjectId) {
+    const v = await this.versions.findOne({ _id: versionId, workspaceId: ws, agentId: id }, { config: 1 }).lean();
+    if (!v) throw notFound("That version");
+    const config = v.config as AgentDraft;
+    // Knowledge deleted since then is left off (a draft can't point at a document that's gone).
+    const kept = config.knowledgeIds?.length
+      ? new Set((await this.knowledge.find({ _id: { $in: config.knowledgeIds.filter((x) => Types.ObjectId.isValid(x)).map((x) => new Types.ObjectId(x)) }, workspaceId: ws, deletedAt: null }, { _id: 1 }).lean()).map((k) => String(k._id)))
+      : new Set<string>();
+    const draft = parse(AgentDraftSchema, { ...config, knowledgeIds: (config.knowledgeIds ?? []).filter((k) => kept.has(k)) });
+    return agentOut(await saveVersioned(this.agents, { _id: id, workspaceId: ws }, version, { $set: { draft } }, agentOut, "That agent"));
   }
 
   /** A copy starts as a draft with no number (numbers belong to one agent). */

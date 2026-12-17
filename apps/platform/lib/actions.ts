@@ -50,7 +50,28 @@ async function currentFlow(id: string): Promise<Flow | undefined> {
   return read()?.flows.find((f) => f.id === id);
 }
 
-export const publishAgent = (id: string) => agentCall(id, "/publish");
+export const publishAgent = (id: string, note?: string) => agentCall(id, "/publish", note?.trim() ? { note: note.trim() } : {});
+/** Discard changes: the draft goes back to the version calls use (History, owner 2026-12-18). */
+export const discardAgentChanges = (id: string) => agentCall(id, "/discard");
+/** An earlier version becomes the draft; nothing reaches calls until it's published. */
+export const restoreAgentVersion = (id: string, versionId: string) => agentCall(id, `/versions/${versionId}/restore`);
+
+export interface AgentVersionRow {
+  id: string;
+  n: number;
+  publishedAt: string;
+  by: string | null;
+  note: string;
+  /** What changed from the version before; null on versions published before 2026-12-18. */
+  changes: string[] | null;
+  live: boolean;
+  calls: { total: number; answered: number; wins: number };
+}
+/** History: the published versions, newest first, and what the saved draft changes from the live one (null: never published). */
+export async function agentVersions(id: string): Promise<{ versions: AgentVersionRow[]; pending: string[] | null }> {
+  await flush(); // what's typed counts as the draft
+  return ws(`/agents/${id}/versions`);
+}
 export const unpublishAgent = (id: string) => agentCall(id, "/unpublish");
 export const setAgentNumber = (id: string, numberId: string | null) => agentCall(id, "/number", { numberId }, "PUT");
 

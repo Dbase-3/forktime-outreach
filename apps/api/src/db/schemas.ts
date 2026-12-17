@@ -135,6 +135,7 @@ export const AgentSchema = new Schema(
     numberId: { type: ObjectId, default: null },
     publishedVersionId: { type: ObjectId, default: null },
     publishedHash: { type: String, default: null }, // the draft's fingerprint when it was published (common/draft-hash.ts)
+    publishedN: { type: Number, default: null }, // the published version's number (AgentVersion.n): copied onto each call it takes
     version: { type: Number, default: 1 },
     deletedAt: { type: Date, default: null },
   },
@@ -145,7 +146,15 @@ AgentSchema.index({ workspaceId: 1, deletedAt: 1, updatedAt: -1 });
 AgentSchema.index({ numberId: 1 }, { unique: true, partialFilterExpression: { numberId: { $type: "objectId" } } });
 
 export const AgentVersionSchema = new Schema(
-  { workspaceId: { type: ObjectId, required: true }, agentId: { type: ObjectId, required: true }, n: { type: Number, required: true }, config: { type: Mixed, required: true }, publishedBy: ObjectId },
+  {
+    workspaceId: { type: ObjectId, required: true },
+    agentId: { type: ObjectId, required: true },
+    n: { type: Number, required: true },
+    config: { type: Mixed, required: true },
+    publishedBy: ObjectId,
+    note: { type: String, default: "" }, // what the owner wrote when publishing (History, owner 2026-12-18)
+    changes: { type: [String], default: undefined }, // core agentChanges from the version before; unset on versions from before 2026-12-18
+  },
   opts,
 );
 AgentVersionSchema.index({ agentId: 1, n: 1 }, { unique: true });
@@ -470,6 +479,7 @@ export const CallSchema = new Schema(
     contactId: { type: ObjectId, default: null }, // null: an unknown caller
     agentId: { type: ObjectId, required: true },
     agentVersionId: ObjectId,
+    agentVersionN: Number, // that version's number, "Version N" in the call drawer (a test call runs the draft: none)
     campaignId: ObjectId,
     enrollmentId: ObjectId, // a campaign call: whose try it is…
     attempt: Number, // …and which one

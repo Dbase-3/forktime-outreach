@@ -59,7 +59,11 @@ export function CallOverview({ call, app, contact }: { call: Call; app: AppState
         <Fact label="How it ended">{call.live ? "Still on the call" : call.endReason ? END_REASONS[call.endReason] : "—"}</Fact>
         <Fact label="Number"><span className="font-mono">{call.theirNumber ? displayNumber(call.theirNumber) : (contact?.phone ?? (call.test ? "None (browser)" : "Hidden"))}</span></Fact>
         <Fact label="When">{whenText(call.startedAt)}</Fact>
-        <Fact label="Agent">{flow ? <Link href={`/agents/${flow.id}`} className="text-accent hover:underline">{flow.name}</Link> : "Deleted agent"}</Fact>
+        <Fact label="Agent">
+          {flow ? <Link href={`/agents/${flow.id}`} className="text-accent hover:underline">{flow.name}</Link> : "Deleted agent"}
+          {/* Which published version took it (History, owner 2026-12-18); a test call runs the draft. */}
+          {call.agentVersion ? <span className="text-fg-3"> · Version {call.agentVersion}</span> : call.test ? <span className="text-fg-3"> · Draft</span> : null}
+        </Fact>
         {attempt && <Fact label="Try">{attempt}</Fact>}
         {call.callBackAt && <Fact label="Call back">{whenText(call.callBackAt)}</Fact>}
         {call.missing && call.missing.length > 0 && <Fact label="Didn't get" wide>{call.missing.map(humanize).join(", ")}</Fact>}

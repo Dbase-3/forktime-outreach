@@ -28,7 +28,7 @@ import { allSteps, findStep, flowIssues, insertStep, makeStep, moveStep, removeS
 import { useQuery } from "@tanstack/react-query";
 import type { Contact } from "@outreach/core/types";
 import { ApiError, ws } from "@/lib/api";
-import { publishAgent, unpublishAgent } from "@/lib/actions";
+import { discardAgentChanges, publishAgent, unpublishAgent } from "@/lib/actions";
 import { creationOf } from "@/lib/agent-build";
 import { getState, nowIso, update, useApp } from "@/lib/store";
 import { useAgentBuilds } from "@/lib/use-agent-build";
@@ -62,6 +62,8 @@ import { LockedFields } from "./locked-fields";
 import { BuiltSheet } from "./readiness";
 import { RehearsalPanel } from "./rehearsal";
 import { SplitDivider, useSplit } from "./split-divider";
+import { UndoRedoButtons, useUndoRedo } from "./undo-redo";
+import { DiscardChanges, PublishChanges, VersionHistory } from "./versions";
 
 type SetupTab = "config" | "knowledge" | "data" | "tools" | "step";
 type MainTab = "workflow" | "preview" | "rehearsal";
@@ -99,8 +101,10 @@ export function AgentEditor({ id }: { id: string }) {
   // undo that belonged to the old draft.
   const selectedNow = useRef(selectedId);
   selectedNow.current = selectedId;
+  const [reloads, setReloads] = useState(0); // the server's draft was loaded again: Undo starts over
   const build = useAgentBuilds(id, {
     onReloaded: () => {
+      setReloads((n) => n + 1);
       setDrawn((n) => n + 1);
       setUndo(null);
       const steps = getState()?.flows.find((f) => f.id === id)?.steps ?? [];
@@ -186,6 +190,24 @@ export function AgentEditor({ id }: { id: string }) {
   }, []);
 
   const steps = useMemo(() => flow?.steps ?? [], [flow?.steps]);
+  // Undo / Redo over the whole draft (owner 2026-12-18). A step that's gone after it closes.
+  const history = useUndoRedo(
+    flow,
+    (patch) => {
+      if (locked) return;
+      saveFlow(id, (f) => ({ ...f, ...patch }));
+      if (patch.steps && selectedNow.current && !findStep(patch.steps, selectedNow.current)) select(null);
+    },
+    locked,
+    reloads,
+  );
+  /** Discard or Restore replaced the draft from the server: redraw the workflow, close a step that's gone. */
+  const replaced = () => {
+    setDrawn((n) => n + 1);
+    setUndo(null);
+    const now = getState()?.flows.find((f) => f.id === id)?.steps ?? [];
+    if (selectedNow.current && !findStep(now, selectedNow.current)) select(null);
+  };
   // Beyond "will it run": what makes a first call go badly (owner 2026-12-03). "block" joins the problems and keeps it
   // from going live; "suggest" is advice under its own heading, never counted or blocking.
   const messagesReady = useMessagesReady();
@@ -354,14 +376,25 @@ export function AgentEditor({ id }: { id: string }) {
             )}
           </Popover>
         )}
+        <UndoRedoButtons state={history} />
+        <VersionHistory flow={flow} locked={locked} go={go} onReplaced={replaced} />
         <AgentMenu flow={flow} locked={locked} afterDelete={() => router.push("/agents")} />
         {flow.status === "live" ? (
           <>
-            {/* Calls and campaigns use the published version: edits since then reach them only once published (owner 2026-12-01: a new voice wasn't heard). */}
+            {/* Calls and campaigns use the published version: edits since then reach them only once published (owner 2026-12-01: a new voice wasn't heard).
+                Discard puts the draft back; Publish asks for a note and says so when a running campaign uses it (owner 2026-12-18). */}
             {flow.unpublishedChanges && (
-              <button type="button" className="btn-primary h-8" disabled={issues.length > 0 || going || locked} onClick={() => void go(() => publishAgent(flow.id))} title={locked ? BUILDING_MESSAGE : issues.length ? issues[0]?.message : "Calls and campaigns use the published version. Publish your edits so they use these."}>
-                {going ? "Publishing…" : "Publish changes"}
-              </button>
+              <>
+                <DiscardChanges flow={flow} disabled={going || locked} onDiscard={() => void go(() => discardAgentChanges(flow.id)).then((ok) => ok && replaced())} />
+                <PublishChanges
+                  flow={flow}
+                  callingIn={callingIn}
+                  busy={going}
+                  disabled={issues.length > 0 || going || locked}
+                  title={locked ? BUILDING_MESSAGE : issues.length ? issues[0]?.message : "Calls and campaigns use the published version. Publish your edits so they use these."}
+                  onPublish={(note) => void go(() => publishAgent(flow.id, note))}
+                />
+              </>
             )}
             {/* The plan ended: it isn't taking calls, so not "Live" but Paused, and the way back is renewing (owner 2026-12-03). */}
             {held ? (
@@ -397,7 +430,7 @@ export function AgentEditor({ id }: { id: string }) {
           title, which phones never show (review 2026-12-16; owner 2026-12-01: a new voice wasn't heard on calls). */}
       {flow.status === "live" && flow.unpublishedChanges && !locked && (
         <Notice bar tone="info" className="px-3 sm:px-4" title={`You've changed ${flow.name.trim() || "this agent"} since it went live.`}>
-          Calls still use the earlier version until you press Publish changes.
+          Calls still use {flow.publishedVersion ? `version ${flow.publishedVersion}` : "the earlier version"} until you press Publish changes.
           {issues.length > 0 && ` Fix ${issues.length === 1 ? "the problem" : `the ${issues.length} problems`} first.`}
         </Notice>
       )}

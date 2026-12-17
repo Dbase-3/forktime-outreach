@@ -4,10 +4,14 @@ import type { Call, Flow } from "./types";
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** Outcomes that mean the call did its job (booked, set, transferred, …). */
+/** Outcomes that mean the call did its job (booked, set, transferred, …). The API counts them in MongoDB with its source. */
+export const WIN_OUTCOMES = /booked|_set|promise|transferred|given|taken/;
 export function isWin(outcome: string): boolean {
-  return /booked|_set|promise|transferred|given|taken/.test(outcome);
+  return WIN_OUTCOMES.test(outcome);
 }
+
+/** What `pickupOf` reads as not answered, by end reason or outcome. */
+export const NOT_ANSWERED = ["voicemail", "busy", "failed", "no_answer"];
 
 export type Pickup = "answered" | "voicemail" | "no_answer" | "busy" | "failed";
 

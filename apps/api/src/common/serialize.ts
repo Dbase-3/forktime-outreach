@@ -14,7 +14,7 @@ export type Versioned<T> = T & { version: number };
 export function agentOut(a: Row<"Agent">): Versioned<Flow> & { publishedVersionId?: string } {
   // Live, and edited since it was published: calls and campaigns still use the published version until it's published again.
   const unpublishedChanges = a.status === "live" && Boolean(a.publishedHash) && a.publishedHash !== draftHash(a.draft);
-  return { ...(a.draft as Omit<Flow, "id" | "status" | "numberId" | "updatedAt">), id: String(a._id), status: a.status as Flow["status"], numberId: s(a.numberId), publishedVersionId: s(a.publishedVersionId), updatedAt: iso(a.updatedAt), version: a.version, unpublishedChanges };
+  return { ...(a.draft as Omit<Flow, "id" | "status" | "numberId" | "updatedAt">), id: String(a._id), status: a.status as Flow["status"], numberId: s(a.numberId), publishedVersionId: s(a.publishedVersionId), updatedAt: iso(a.updatedAt), version: a.version, unpublishedChanges, publishedVersion: a.publishedN ?? undefined };
 }
 
 export function campaignOut(c: Row<"Campaign">): Versioned<Campaign> {
@@ -131,6 +131,7 @@ export function callOut(c: Row<"Call">): Call {
     engagement: (c.engagement ?? undefined) as Call["engagement"],
     transferTo: (c.transferTo ?? undefined) as Call["transferTo"],
     test: c.test || undefined,
+    agentVersion: c.agentVersionN ?? undefined,
     campaignId: c.campaignId ? String(c.campaignId) : undefined,
     attempt: c.attempt ?? undefined,
     path: c.path?.length ? c.path : undefined,

@@ -243,7 +243,9 @@ describe("booking during a call", () => {
     const booked = await signedPost(`/runtime/calls/${callId}/calendar/book`, { start, name: "Tom Hill" }).expect(200);
     expect(booked.body.ok).toBe(true);
     expect(seen.bookings.at(-1)).toMatchObject({ attendee: { name: "Tom Hill", timeZone: "America/Toronto" } });
-    expect(booked.body.when).toMatch(/ at 5 pm$/); // 9 am Sydney (+11) = 5 pm the day before in Toronto (-5)
+    // 9 am Sydney (+11) = 5 pm the day before in Toronto (-5): said as their time, and both clocks on the transcript (2026-12-18).
+    expect(booked.body.when).toMatch(/ at 5 pm your time$/);
+    expect(booked.body.line).toMatch(/ at 5 pm Toronto time \(\w+ \d+ \w+ at 9 am Sydney\)$/);
   });
 
   it("with no time zone and a number that doesn't pin one, or on a call to the business, it stays on the agent's clock", async () => {

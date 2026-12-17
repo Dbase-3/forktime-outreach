@@ -104,3 +104,16 @@ describe("the instructions at a Book step", () => {
     expect(text).not.toContain("check_times");
   });
 });
+
+describe("bookedWords: whose clock", () => {
+  it("says their own time to them, and names both clocks for the transcript", async () => {
+    const { bookedWords, zoneCity } = await import("../src/calendar");
+    const iso = "2026-12-19T00:30:00Z"; // Fri 7:30 pm in New York, Sat 10:30 am in Brisbane
+    expect(bookedWords(iso, "America/New_York", "Australia/Brisbane")).toEqual({
+      said: "Friday 18 December at 7:30 pm your time",
+      line: "Friday 18 December at 7:30 pm New York time (Saturday 19 December at 10:30 am Brisbane)",
+    });
+    expect(bookedWords(iso, "Australia/Brisbane", "Australia/Brisbane")).toEqual({ said: "Saturday 19 December at 10:30 am", line: "Saturday 19 December at 10:30 am" });
+    expect([zoneCity("America/Argentina/Buenos_Aires"), zoneCity("Etc/GMT-10"), zoneCity("UTC")]).toEqual(["Buenos Aires", "Etc/GMT-10", "UTC"]);
+  });
+});

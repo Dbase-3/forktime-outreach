@@ -62,6 +62,19 @@ describe("reading a document into an agent", () => {
     calling: { days: [1, 2, 3, 4, 5, 6], startHour: 10, endHour: 19, theirTime: true, attempts: 3, retryHours: 72, voicemail: "leave_message", notes: "" },
     qaChecks: [{ label: "AI disclosed", description: "Said it's an AI." }], toConfirm: ["Licence number"], needsTools: ["calendar_booking", "do_not_call_register", "send_text"],
   };
+  it("behind a front desk, the guide leaves out what only staff say (the decider heard it as a first pitch)", () => {
+    const s: AgentSpecT = { ...spec, objections: [
+      { when: "What exactly do you do?", answer: "We help restaurants bring customers back.", who: "staff" },
+      { when: "How much is it?", answer: "Free for the first month.", who: "decider" },
+      { when: "Is this a sales call?", answer: "Yes, a short one.", who: "anyone" },
+      { when: "Too expensive", answer: "Tax credits and $0 down." }, // read before the label existed: anyone
+    ] };
+    const desk = guideText(s, undefined, { frontDesk: true });
+    expect(desk).not.toMatch(/What exactly do you do/);
+    expect(desk).toMatch(/How much is it\?[\s\S]*Is this a sales call\?[\s\S]*Too expensive/);
+    expect(guideText(s)).toMatch(/What exactly do you do/); // no front desk: whoever picks up may need it
+  });
+
   it("the build pass sees the spec, not the raw document; objection answers go to the call guide", () => {
     const brief = specBrief(spec);
     expect(brief).toMatch(/\{licence_number\}: Licence number \(blank: the owner fills it in\)/);
@@ -98,13 +111,14 @@ describe("cleanSpec: the two reads, made exact", () => {
   it("unknown words become the safe default; numbers are clamped; the two parts merge", async () => {
     const { cleanSpec, SpecTalk, SpecData } = await import("../src/agent-document");
     expect(Object.keys(SpecTalk.shape).filter((k) => k in SpecData.shape)).toEqual([]);
-    const talk = { name: "Setter", summary: "s", direction: "Outbound calls", company: "", agentName: "", language: "hindi", voice: { gender: "Woman", accent: "" }, timezone: "", goal: "g", persona: "p", opening: "o", flow: [], objections: [], rules: [], voicemail: "" };
+    const talk = { name: "Setter", summary: "s", direction: "Outbound calls", company: "", agentName: "", language: "hindi", voice: { gender: "Woman", accent: "" }, timezone: "", goal: "g", persona: "p", opening: "o", flow: [], objections: [{ when: "a", answer: "b", who: " Staff " }, { when: "c", answer: "d", who: "the owner" }], rules: [], voicemail: "" };
     const data = { facts: [], contactFields: [], fields: [{ key: "bill", label: "Bill", type: "Number", description: "" }, { key: "x", label: "X", type: "currency", description: "" }], outcomes: [], calling: { days: [5, 1, 1, 9, -1], startHour: 30, endHour: 3, theirTime: true, attempts: 99, retryHours: 0, voicemail: "Leave_Message", notes: "" }, qaChecks: [], toConfirm: [], needsTools: ["Calendar_Booking", "fax"] };
     const s = cleanSpec({ ...talk, ...data });
     expect([s.direction, s.language, s.voice.gender]).toEqual(["outbound", "Hindi", "any"]);
     expect(s.fields.map((f) => f.type)).toEqual(["number", "text"]);
     expect(s.calling).toMatchObject({ days: [1, 5], startHour: 23, endHour: 24, attempts: 10, retryHours: 1, voicemail: "leave_message" });
     expect(s.needsTools).toEqual(["calendar_booking"]);
+    expect(s.objections.map((o) => o.who)).toEqual(["staff", "anyone"]);
   });
 });
 

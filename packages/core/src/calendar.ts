@@ -67,6 +67,20 @@ export function timeLabel(iso: string, timeZone: string): string {
 /** "Tuesday 2 December at 9 am". */
 export const whenLabel = (iso: string, timeZone: string) => `${dayLabel(iso, timeZone)} at ${timeLabel(iso, timeZone)}`;
 
+/** "New York" for America/New_York; a zone that isn't a place (UTC, Etc/GMT-10) as itself. */
+export const zoneCity = (zone: string) => (zone.includes("/") && !zone.startsWith("Etc/") ? (zone.split("/").pop() ?? zone).replace(/_/g, " ") : zone);
+
+/**
+ * A booked time in words, naming whose clock (owner 2026-12-18: a booking said as "Friday at 7:30 pm" to someone in
+ * New York showed as Saturday morning in Brisbane, and looked wrong). `said` is for the person (and {booked_time}):
+ * their own clock, "your time" when it isn't the business's. `line` is for the transcript: both clocks, by name.
+ */
+export function bookedWords(iso: string, theirZone: string, ownZone: string): { said: string; line: string } {
+  const theirs = whenLabel(iso, theirZone);
+  if (theirZone === ownZone) return { said: theirs, line: theirs };
+  return { said: `${theirs} your time`, line: `${theirs} ${zoneCity(theirZone)} time (${whenLabel(iso, ownZone)} ${zoneCity(ownZone)})` };
+}
+
 /**
  * Free times in words for the model: a few days, a few times each, every time
  * followed by the exact value to book it with. Days come in order; a day with

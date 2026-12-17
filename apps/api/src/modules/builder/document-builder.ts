@@ -18,6 +18,7 @@ import { BUILD_AI_USES, BUILD_MIN_CHARS, REHEARSALS_PER_AGENT_PER_DAY, REHEARSAL
 import { AgentDraft as DraftShape, DRAFT_SYSTEM, applyDraft, draftUserMessage, fieldKey } from "@outreach/core/agent-draft";
 import { applySetup, cantDoWith, setupBrief, setupRules, type BuildSetup } from "@outreach/core/agent-setup";
 import type { AgentMode, CallerMessage, TransferTarget } from "@outreach/core/types";
+import { frontDeskOf } from "@outreach/core/front-desk";
 import { DOCUMENT_BUILD_RULES, SpecData, SpecTalk, UNDERSTAND_PART, campaignRulesOf, campaignSummary, cleanSpec, UNDERSTAND_SYSTEM, guideText, insteadOf, notSupportedOf, specBrief, withFactKeys, type AgentSpecT } from "@outreach/core/agent-document";
 import { defaultCampaign } from "@outreach/core/campaign";
 import { withChosenLines, type ChosenLinesT } from "@outreach/core/call-lines";
@@ -393,7 +394,8 @@ export class DocumentBuilder implements OnModuleInit {
     const zone = validZone(spec.timezone) || validZone(settings.timezone) || "UTC";
     const base = flowFromTemplate(null, new Date(), zone);
     // The call guide: objection answers, rules and details the agent reads mid-call.
-    const guide = guideText(spec, cantDoWith(setup));
+    // Staff first behind Minti's front desk: staff never read the guide, so their replies are left out (owner 2026-12-18).
+    const guide = guideText(spec, cantDoWith(setup), { frontDesk: Boolean(frontDeskOf(parts)) && spec.direction !== "inbound" });
     // Only facts the agent can use: one with a value, or a blank that a line, the instructions or the guide says.
     // (The first production build asked the owner for 15 blanks; 10 were said nowhere, 4 of them only for texts.)
     const usedKeys = factKeysUsed({ greeting: parts.greeting, prompt: parts.prompt, steps: parts.steps as never, facts: listed }, [guide]);
@@ -477,7 +479,7 @@ export class DocumentBuilder implements OnModuleInit {
     if (!spec) return this.knowledgeText(ws, await this.draftOf(ws, agentId));
     // What the agent can do now (people to put through, messages to send) isn't "can't do yet" for the fixer.
     const d = await this.draftOf(ws, agentId);
-    return guideText(spec, cantDoWith({ transfers: d.transfers ?? [], messages: d.messages ?? [] }));
+    return guideText(spec, cantDoWith({ transfers: d.transfers ?? [], messages: d.messages ?? [] }), { frontDesk: Boolean(frontDeskOf(d)) && d.direction !== "inbound" });
   }
 
   private async draftOf(ws: Types.ObjectId, agentId: Types.ObjectId): Promise<AgentDraft> {

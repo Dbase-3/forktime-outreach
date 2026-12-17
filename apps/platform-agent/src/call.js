@@ -1106,7 +1106,7 @@ class PlatformCall {
                 res = { ok: false, text: "The calendar didn't answer. Say the team will confirm the time with them." };
               }
               if (!res.ok) return res.text;
-              this.api.report({ type: "line", line: { who: "action", text: `Booked in ${name}: ${res.when}${cfg.test ? " (test call, really booked)" : ""}`, at: Math.round(this.secondsIn()) } });
+              this.api.report({ type: "line", line: { who: "action", text: `Booked in ${name}: ${res.line || res.when}${cfg.test ? " (test call, really booked)" : ""}`, at: Math.round(this.secondsIn()) } });
               this.api.report({ type: "action", action: "booked" });
               const then = this.finishBookingStep(`Booked: ${res.when}.`, true, res.when);
               if (then === undefined) {
@@ -1138,7 +1138,7 @@ class PlatformCall {
       if (change.change === "move") {
         const { id, start } = change;
         const res = await this.api.changeBooking({ change: "move", id, start }).catch((err) => ({ ok: false, text: `The calendar didn't answer (${err.message.slice(0, 80)}). Say the team will sort it out.` }));
-        if (res.ok) changeLine(`Moved in ${name} to ${res.when}`);
+        if (res.ok) changeLine(`Moved in ${name} to ${res.line || res.when}`); // line: both clocks by name (the API, 2026-12-18)
         return res.ok ? `${res.text} Tell them, in a few words.` : res.text;
       }
       const { id, reason } = change;

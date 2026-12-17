@@ -26,7 +26,7 @@ export const SpecTalk = z.object({
   persona: z.string().describe("tone and manner, in a few lines"),
   opening: z.string().describe("how the call opens, word for word where the document gives the words, including any version for when the person's name is unknown"),
   flow: z.array(z.object({ stage: z.string().describe("short name, e.g. Gatekeeper, Pitch, Discovery, Booking"), detail: z.string().describe("what happens in this stage: the lines (word for word where given), the questions, and each branch: what the person says → what the agent does next") })).describe("the call from start to end, in order"),
-  objections: z.array(z.object({ when: z.string().describe("what the person says or asks"), answer: z.string().describe("the reply, word for word where given") })),
+  objections: z.array(z.object({ when: z.string().describe("what the person says or asks"), answer: z.string().describe("the reply, word for word where given"), who: z.string().describe("who says it: staff (only whoever picks up before the person who decides: a receptionist, an assistant, a gatekeeper), decider (the person who decides) or anyone") })),
   rules: z.array(z.string()).describe("must-do and never-say rules for the conversation itself (disclosures, claims never to make, when to end the call, privacy lines), each one line"),
   voicemail: z.string().describe("the voicemail message, word for word where given; empty if none"),
 });
@@ -56,7 +56,11 @@ type FieldType = (typeof FIELD_TYPES)[number];
 const TOOLS = ["calendar_booking", "transfer_to_person", "send_text", "send_email", "crm_save", "do_not_call_register"] as const;
 
 /** The spec with its loose parts made exact (the schema is kept small: a strict one is too big for structured outputs). */
-export type AgentSpecT = Omit<RawSpec, "direction" | "language" | "voice" | "fields" | "calling" | "needsTools"> & {
+/** Who an objection comes from. Specs read before 2026-12-18 have none: anyone. */
+export type ObjectionWho = "staff" | "decider" | "anyone";
+
+export type AgentSpecT = Omit<RawSpec, "direction" | "language" | "voice" | "fields" | "calling" | "needsTools" | "objections"> & {
+  objections: { when: string; answer: string; who?: ObjectionWho }[];
   direction: "outbound" | "inbound" | "both";
   language: string;
   voice: { gender: "female" | "male" | "any"; accent: string };
@@ -66,6 +70,11 @@ export type AgentSpecT = Omit<RawSpec, "direction" | "language" | "voice" | "fie
 };
 
 const clampInt = (n: number, lo: number, hi: number, d: number) => (Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : d);
+
+const whoOf = (w?: string): ObjectionWho => {
+  const t = (w ?? "").trim().toLowerCase();
+  return t === "staff" || t === "decider" ? t : "anyone";
+};
 
 /** What the model read, made exact: unknown words become the safe default, numbers are clamped. */
 export function cleanSpec(raw: RawSpec): AgentSpecT {
@@ -78,6 +87,7 @@ export function cleanSpec(raw: RawSpec): AgentSpecT {
     direction: dir === "inbound" || dir === "both" ? dir : "outbound",
     language: lang,
     voice: { gender: g === "female" || g === "male" ? g : "any", accent: raw.voice.accent },
+    objections: raw.objections.map((o) => ({ ...o, who: whoOf(o.who) })),
     fields: raw.fields.map((f) => ({ ...f, type: (FIELD_TYPES as readonly string[]).includes(f.type.trim().toLowerCase()) ? (f.type.trim().toLowerCase() as FieldType) : "text" })),
     calling: {
       days: [...new Set(raw.calling.days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort(),
@@ -166,11 +176,17 @@ export function cantDoLine(missing: { transfer: boolean; text: boolean; email: b
   return `WHAT THIS CALL CAN'T DO: ${what.join(", or ")}. Where a reply below offers that, leave the offer out: say what this call can do instead, never that the team will get in touch.`;
 }
 
-export function guideText(spec: AgentSpecT, missing?: { transfer: boolean; text: boolean; email: boolean }): string {
+/**
+ * The call guide (a knowledge document the agent reads mid-call). `frontDesk`: the agent's calls reach staff first and
+ * Minti's front desk talks to them (core front-desk.ts), so staff never read the guide; their replies are left out, or
+ * the person who decides heard them as a first pitch before the script's own (owner 2026-12-18, "pitch said twice").
+ */
+export function guideText(spec: AgentSpecT, missing?: { transfer: boolean; text: boolean; email: boolean }, opts: { frontDesk?: boolean } = {}): string {
   const parts = [`${spec.company || "The business"}: call guide for ${spec.name}`, "", `What the calls are for: ${spec.goal}`];
   const cant = cantDoLine(missing);
   if (cant) parts.push("", cant);
-  if (spec.objections.length) parts.push("", "OBJECTIONS AND QUESTIONS: answer once, briefly, then go back to the call.", ...spec.objections.map((o) => `When they say: ${o.when}\nReply: ${o.answer}`));
+  const objections = opts.frontDesk ? spec.objections.filter((o) => o.who !== "staff") : spec.objections;
+  if (objections.length) parts.push("", "OBJECTIONS AND QUESTIONS: answer once, briefly, then go back to the call.", ...objections.map((o) => `When they say: ${o.when}\nReply: ${o.answer}`));
   if (spec.rules.length) parts.push("", "RULES", ...spec.rules.map((r) => `- ${r}`));
   const known = spec.facts.filter((f) => f.value.trim());
   // As {key}, filled in on each call from the agent's business facts, so a value changed in Config is the one said.
@@ -229,7 +245,7 @@ export function withFactKeys(spec: AgentSpecT, key: (raw: string) => string): Ag
     opening: fix(spec.opening),
     voicemail: fix(spec.voicemail),
     flow: spec.flow.map((f) => ({ ...f, detail: fix(f.detail) })),
-    objections: spec.objections.map((o) => ({ when: o.when, answer: fix(o.answer) })),
+    objections: spec.objections.map((o) => ({ ...o, answer: fix(o.answer) })),
     rules: spec.rules.map(fix),
   };
 }

@@ -9,7 +9,7 @@ import { businessOf } from "@outreach/core/variables";
 import { choiceLists, dataSchema, structuredResult } from "@outreach/core/agent-data";
 import { INLINE_KNOWLEDGE_CHARS, callOutcomes, type CallHistory, type CallSetup } from "@outreach/core/call-instructions";
 import { AFTER_CALL_LABELS, integrationName, needsConnection } from "@outreach/core/connections";
-import { CRMS, addDays, bookingCalendarOf, dateIn, describeSlots, whenLabel } from "@outreach/core/calendar";
+import { CRMS, addDays, bookedWords, bookingCalendarOf, dateIn, describeSlots, whenLabel } from "@outreach/core/calendar";
 import { lineOf, riskyDestination } from "@outreach/core/phone-risk";
 import { bytesPerChar, callCost, type CallUsage } from "@outreach/core/call-cost";
 import { callNote, personOf } from "@outreach/core/crm";
@@ -705,9 +705,9 @@ export class VoiceService {
   }
 
   /** Move or cancel one of the bookings this call found or made (never any other). */
-  async changeBooking(callId: Types.ObjectId, body: unknown): Promise<{ ok: boolean; text: string; when?: string }> {
+  async changeBooking(callId: Types.ObjectId, body: unknown): Promise<{ ok: boolean; text: string; when?: string; line?: string }> {
     const input = parse(z.discriminatedUnion("change", [z.object({ change: z.literal("move"), id: z.string().min(1).max(100), start: z.string().min(10).max(40) }), z.object({ change: z.literal("cancel"), id: z.string().min(1).max(100), reason: z.string().max(300).default("") })]), body);
-    const { timeZone, cal } = await this.bookingContext(callId);
+    const { timeZone, ownZone, cal } = await this.bookingContext(callId);
     if (!cal) return { ok: false, text: "The calendar isn't connected. Say the team will help with their booking." };
     const refs = ((await this.calls.findById(callId, { bookingRefs: 1 }).select("+bookingRefs").lean())?.bookingRefs ?? []) as string[];
     if (!refs.includes(input.id)) return { ok: false, text: "That isn't one of their bookings. Call find_booking first and use the value in brackets." };
@@ -720,9 +720,9 @@ export class VoiceService {
       if (Number.isNaN(Date.parse(input.start))) return { ok: false, text: "That isn't one of the free times. Use the exact value in brackets from check_times." };
       const moved = await cal.client.reschedule(input.id, input.start, cal.eventType.minutes);
       await this.calls.updateOne({ _id: callId }, { $addToSet: { bookingRefs: moved.id } });
-      const when = whenLabel(moved.start || input.start, timeZone);
-      this.log.log(`call ${String(callId)} moved booking ${input.id} to ${when}`);
-      return { ok: true, when, text: `Moved to ${when}.` };
+      const { said: when, line } = bookedWords(moved.start || input.start, timeZone, ownZone);
+      this.log.log(`call ${String(callId)} moved booking ${input.id} to ${line}`);
+      return { ok: true, when, line, text: `Moved to ${when}.` };
     } catch (err) {
       const why = err instanceof ProviderError ? err.message : "the calendar didn't answer";
       this.log.warn(`booking change failed for call ${String(callId)}: ${why}`);
@@ -805,7 +805,7 @@ export class VoiceService {
     const timeZone = meetingZone(call, settings, contact?.timezone, await this.unknownZoneOf(call));
     const provider = bookingCalendarOf(draft, await this.data.connected(call.workspaceId));
     const cal = provider ? await this.connections.calendar(call.workspaceId, provider) : null;
-    return { call, timeZone, theirs: timeZone !== agentZone, cal };
+    return { call, timeZone, ownZone: agentZone, theirs: timeZone !== agentZone, cal };
   }
 
   /** Who a booking is for: their answers, then the call's contact, then the number they're on (same rule as CRM saves). */
@@ -859,20 +859,21 @@ export class VoiceService {
   }
 
   /** Book a time for the caller. A refusal comes back as words for the model, not an error. */
-  async book(callId: Types.ObjectId, body: unknown): Promise<{ ok: boolean; text: string; when?: string }> {
+  async book(callId: Types.ObjectId, body: unknown): Promise<{ ok: boolean; text: string; when?: string; line?: string }> {
     const { start, name, email } = parse(z.object({ start: z.string().min(10).max(40), name: z.string().trim().min(1).max(120), email: z.string().trim().email().max(200).optional().or(z.literal("")) }), body);
     if (Number.isNaN(Date.parse(start))) return { ok: false, text: "That isn't one of the times. Use the exact value in brackets from check_times." };
-    const { call, timeZone, cal } = await this.bookingContext(callId);
+    const { call, timeZone, ownZone, cal } = await this.bookingContext(callId);
     if (!cal) return { ok: false, text: "The calendar isn't connected. Say the team will confirm a time with them." };
     const person = await this.bookingPerson(call, theirNumber(call));
     // Nothing to reach them on: ask, rather than send a booking the calendar refuses.
     if (!email && !person.email && !person.phone) return { ok: false, text: NO_CONTACT };
     try {
       const booked = await cal.client.book({ calendarId: cal.eventType.id, minutes: cal.eventType.minutes, start, name, timeZone, email: email || person.email || undefined, phone: person.phone, metadata: { mintiCallId: String(callId), ...(call.test ? { test: "yes" } : {}) } });
-      const when = whenLabel(booked.start || start, timeZone);
+      // Whose clock (owner 2026-12-18): `when` is said to them and fills {booked_time}; `line` names both clocks on the transcript.
+      const { said: when, line } = bookedWords(booked.start || start, timeZone, ownZone);
       await this.calls.updateOne({ _id: callId }, { $addToSet: { bookingRefs: booked.id } });
-      this.log.log(`call ${String(callId)} booked ${booked.id} for ${when}`);
-      return { ok: true, when, text: `Booked: ${when}.` };
+      this.log.log(`call ${String(callId)} booked ${booked.id} for ${line}`);
+      return { ok: true, when, line, text: `Booked: ${when}.` };
     } catch (err) {
       const why = err instanceof ProviderError ? err.message : "the calendar didn't answer";
       this.log.warn(`booking failed for call ${String(callId)}: ${why}`);

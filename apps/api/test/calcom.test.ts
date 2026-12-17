@@ -32,6 +32,8 @@ function fakeCalCom(): Server {
     if (url.pathname === "/v2/slots") {
       seen.slots.push(url.searchParams);
       const day = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+      // Like Cal.com, only the days asked for (start and end are both days, end included).
+      if (day < (url.searchParams.get("start") ?? "") || day > (url.searchParams.get("end") ?? "9999")) return send(200, { status: "success", data: {} });
       return send(200, { status: "success", data: { [day]: [{ start: `${day}T09:00:00.000+11:00` }, { start: `${day}T10:30:00.000+11:00` }] } });
     }
     if (url.pathname === "/v2/bookings" && req.method === "GET") {
@@ -164,6 +166,19 @@ describe("booking during a call", () => {
     const q = seen.slots.at(-1)!;
     expect(q.get("eventTypeId")).toBe("11");
     expect(q.get("timeZone")).toBe("Australia/Sydney");
+  });
+
+  it("a day they asked for with nothing free looks two more weeks ahead and says so, never \"for a few weeks\" unchecked (Hannah, 2026-12-17)", async () => {
+    const { callId } = await bookingCall(true);
+    const dayAfter = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    // The only free day is in two days: asking for tomorrow alone finds it in the next look, named as later.
+    const later = await signedPost(`/runtime/calls/${callId}/calendar/times`, { from: dayAfter(1), days: 1 }).expect(200);
+    expect(later.body.text).toMatch(/^Nothing is free from \d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}\. The next free times are later:/);
+    expect(later.body.text).toMatch(/9 am \[/);
+    // Asking from after it: nothing in either look, and the answer names the days that were checked.
+    const none = await signedPost(`/runtime/calls/${callId}/calendar/times`, { from: dayAfter(3), days: 7 }).expect(200);
+    expect(none.body.text).toMatch(/^No free times from \d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}\./);
+    expect(none.body.text).not.toMatch(/few weeks/);
   });
 
   it("books in the caller's name with the call's number, and says when", async () => {

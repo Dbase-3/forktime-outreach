@@ -812,17 +812,26 @@ export class VoiceService {
     const today = dateIn(timeZone);
     const start = from && from > today ? from : today;
     try {
-      let starts = await cal.client.slots(cal.eventType.id, start, addDays(start, days - 1), timeZone);
-      // Nothing that week: look one more fortnight ahead before saying so.
-      if (!starts.length && !from) starts = await cal.client.slots(cal.eventType.id, addDays(start, days), addDays(start, days + 13), timeZone);
-      const text = describeSlots(starts.filter((s) => Date.parse(s) > Date.now()), timeZone);
+      const future = (s: string[]) => s.filter((x) => Date.parse(x) > Date.now());
+      let starts = future(await cal.client.slots(cal.eventType.id, start, addDays(start, days - 1), timeZone));
+      // Nothing in what was asked: look one more fortnight ahead before saying so, for a day they asked for too
+      // (Hannah, 2026-12-17: Friday the 18th to the 24th was empty and "No free times … for a few weeks" was said
+      // as "Friday's fully booked for the next few weeks", with Friday the 25th free).
+      let later = false;
+      if (!starts.length) {
+        starts = future(await cal.client.slots(cal.eventType.id, addDays(start, days), addDays(start, days + 13), timeZone));
+        later = starts.length > 0;
+      }
+      const text = describeSlots(starts, timeZone);
+      const lastDay = addDays(start, days + 13);
       const where = theirs
         ? `Free times in their own time zone (${zoneName(timeZone)}), so they're their local times: say them as "your time"`
         : `Free times in ${zoneName(timeZone)} time`;
       // Said plainly (owner's test call 2026-12-15: "I've got some times in Karachi time" to someone in Karachi).
       // A phone call whose person's zone isn't known still names it (they may be elsewhere); a browser test call is the owner.
       const zoneNote = theirs ? "" : theirNumber(call) ? `\nIf they might be in another time zone, say the times are ${zoneName(timeZone)} time.` : `\nSay them as plain times. Name the time zone (${zoneName(timeZone)} time) only if they ask, or they've said they're somewhere else.`;
-      return { text: text ? `${where} (${cal.eventType.minutes} minutes each), with the value to book each one in brackets:\n${text}${zoneNote}` : `No free times from ${start} for a few weeks. Ask which other day suits them, or say the team will be in touch.` };
+      const gap = later ? `Nothing is free from ${start} to ${addDays(start, days - 1)}. The next free times are later:\n` : "";
+      return { text: text ? `${gap}${where} (${cal.eventType.minutes} minutes each), with the value to book each one in brackets:\n${text}${zoneNote}` : `No free times from ${start} to ${lastDay}. Ask which other day suits them, or say the team will be in touch.` };
     } catch (err) {
       this.log.warn(`free times failed for call ${String(callId)}: ${err instanceof Error ? err.message : err}`);
       return { text: "The calendar can't be checked right now. Say the team will confirm a time with them." };

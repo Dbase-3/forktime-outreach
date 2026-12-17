@@ -109,7 +109,8 @@ describe("practice calls: the front desk and Jev (owner 2026-12-17)", () => {
     const reads: string[] = [];
     const jev = async (state: Record<string, unknown>) => {
       reads.push(String(state.conversation));
-      return reads.length === 1 ? { ok: true, ms: 1, answers: { who: { choice: "first", probabilities: { first: 0.99 } } } } : { ok: true, ms: 1, answers: { who: { choice: "new_0", probabilities: { new_0: 0.9 } } } };
+      const who = (choice: string, p: number) => ({ ok: true, ms: 1, answers: { who: { choice, probabilities: { [choice]: p } as Record<string, number> } } });
+      return reads.length === 1 ? who("first", 0.99) : who("new_0", 0.9);
     };
     const { client, seen } = fake({
       caller: ["Hang on, I'll get her.", "Hi, Rachel here.", "[hangs up]"],

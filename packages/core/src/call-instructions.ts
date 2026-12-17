@@ -202,6 +202,18 @@ export function goodbyeWords(direction: "inbound" | "outbound", agent: string, b
     : base;
 }
 
+/**
+ * The AI note once is enough (owner's test call 2026-12-18: "Before I go, I'm Hannah, an AI assistant for Walletly"
+ * said in a goodbye that was talked over, then again in the next one; "why are you repeating that again and again?").
+ * Once an agent line has said it, the code leaves it out of any later goodbye and the instructions say so.
+ */
+export const toldAi = (text: string) => /\bAI assistant\b/i.test(text);
+/** A goodbye without its AI sentence ("Lovely. Before I go, I'm Sara, an AI assistant for X. Thanks." → "Lovely. Thanks."). */
+export function withoutAiNote(text: string): string {
+  return text.replace(/[^.!?]*\bAI assistant\b[^.!?]*[.!?]?/gi, " ").replace(/\s+/g, " ").trim();
+}
+export const TOLD_AI_ALREADY = "They've already heard on this call that you're an AI assistant: don't say it again, in a goodbye or anywhere else.";
+
 export const ANSWER_AFTER_BOOKING =
   "Booked. The system says the goodbye next and the call ends. If their last words asked something you haven't answered, answer it now in one short sentence, from what you know (or say plainly that you don't know). Otherwise say nothing. Don't repeat the booking, don't say goodbye.";
 

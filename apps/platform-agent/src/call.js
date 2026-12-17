@@ -9,7 +9,7 @@ const fishaudio = require("@livekit/agents-plugin-fishaudio");
 const soniox = require("@livekit/agents-plugin-soniox");
 const { z } = require("zod");
 const { nextStep, answerFormat, lookahead, askedInReply } = require("@outreach/core/workflow-run");
-const { callInstructions, noteValue, BOOK_NOW, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, goodbyeWords } = require("@outreach/core/call-instructions");
+const { callInstructions, noteValue, BOOK_NOW, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, goodbyeWords, toldAi, withoutAiNote, TOLD_AI_ALREADY } = require("@outreach/core/call-instructions");
 const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
@@ -468,7 +468,8 @@ class PlatformCall {
   instructions() {
     // The next line for each answer, so the model can say it with the note: one model round, not two.
     this.ahead = lookahead(this.flow.steps, this.values, this.done, this.position);
-    const text = callInstructions({ ...this.cfg, flow: this.flow, values: this.values, whoByJev: this.whoByJev }, this.position, this.ahead);
+    const base = callInstructions({ ...this.cfg, flow: this.flow, values: this.values, whoByJev: this.whoByJev }, this.position, this.ahead);
+    const text = this.toldAi ? `${base}\n\n${TOLD_AI_ALREADY}` : base;
     return this.alert ? `${text}\n\n${this.alert}` : text;
   }
 
@@ -795,6 +796,11 @@ class PlatformCall {
     this.agentSpokeLast = who === "agent";
     if (who === "agent" && this.alert) void this.setAlert(""); // said: the instructions go back to normal
     if (who === "agent" && asksForPhoneNumber(text)) this.setAwaitingPhone(true);
+    // They've heard it's an AI: later goodbyes leave the note out, the instructions say so (owner 2026-12-18).
+    if (who === "agent" && !this.toldAi && toldAi(text)) {
+      this.toldAi = true;
+      if (this.agent) Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);
+    }
     this.lines.push({ who, text });
     // A line is added once it's finished; its time is when it started (the agent's voice, or their voice).
     const started = who === "agent" ? this.agentSpeechStart : this.callerSpeechStart;
@@ -1138,6 +1144,13 @@ class PlatformCall {
                 this.log.warn(`[Call] book_time failed: ${err.message}`);
                 res = { ok: false, text: "The calendar didn't answer. Say the team will confirm the time with them." };
               }
+              if (!res.ok && res.final) {
+                // No time would get through (owner's test call 2026-12-18): the booking step ends as not booked, so
+                // the workflow takes its not-booked path instead of the agent improvising ("You're all set").
+                const then = this.finishBookingStep("Not booked.", false);
+                if (then === undefined) return undefined; // the workflow's not-booked ending is said by the code
+                return then ? `${res.text}\n\n${then}` : res.text;
+              }
               if (!res.ok) return res.text;
               this.api.report({ type: "line", line: { who: "action", text: `Booked in ${name}: ${res.line || res.when}${cfg.test ? " (test call, really booked)" : ""}`, at: Math.round(this.secondsIn()) } });
               this.api.report({ type: "action", action: "booked" });
@@ -1313,8 +1326,10 @@ class PlatformCall {
     this.hangingUp = true;
     // The model sometimes says its goodbye in the reply that calls end_call AND puts it in `goodbye` (Haiku 5.5, the
     // owner's call 2026-12-16: "…I'm Sara, an AI assistant for Fork Time." twice). Said already: not again.
-    if (action.goodbye && !saidAlready(this.replyText, action.goodbye)) {
-      const handle = this.session.say(action.goodbye, { allowInterruptions: false });
+    // They've already heard it's an AI (a goodbye talked over, the welcome): not again (owner's call 2026-12-18).
+    const goodbye = action.goodbye && this.toldAi && !toldAi(this.replyText || "") ? withoutAiNote(action.goodbye) : action.goodbye;
+    if (goodbye && !saidAlready(this.replyText, action.goodbye)) {
+      const handle = this.session.say(goodbye, { allowInterruptions: false });
       await handle.waitForPlayout().catch(() => undefined);
     }
     await sleep(TIMING.hangupDelayMs);

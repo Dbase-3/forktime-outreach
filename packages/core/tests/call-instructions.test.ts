@@ -194,3 +194,14 @@ describe("the instructions are laid out for prompt caching (owner 2026-12-11)", 
     expect(splitForCache("just words")).toEqual(["", "just words"]);
   });
 });
+
+describe("the AI note once (owner's test call 2026-12-18: said in two goodbyes, \"why are you repeating that?\")", () => {
+  it("finds it and takes it out of a goodbye, leaving the rest", async () => {
+    const { toldAi, withoutAiNote } = await import("../src/call-instructions");
+    expect(toldAi("Before I go, I'm Hannah, an AI assistant for Walletly.")).toBe(true);
+    expect(toldAi("Thanks so much, Abir.")).toBe(false);
+    expect(withoutAiNote("Lovely, I'll call back then. Before I go, I'm Sara, an AI assistant for Fork Time. Thanks.")).toBe("Lovely, I'll call back then. Thanks.");
+    expect(withoutAiNote("Before I go, I'm Sara, an AI assistant for Fork Time.")).toBe("");
+    expect(withoutAiNote("Thanks for your time!")).toBe("Thanks for your time!");
+  });
+});

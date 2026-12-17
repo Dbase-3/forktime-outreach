@@ -177,6 +177,29 @@ describe("booking into a connected calendar", () => {
     expect(call.position.next.kind).toBe("action");
   });
 
+  it("a booking no time would get through ends the step as not booked, and the workflow's ending is said by the code (owner's call 2026-12-18)", async () => {
+    const { call } = calendarCall(async () => ({ ok: false, final: true, text: "Nothing is booked, and it can't be booked on this call." }));
+    call.note("wants", "yes");
+    expect(await call.calendarTools().book_time.execute({ start: "x", name: "Ann" }, {})).toBeUndefined();
+    expect([call.saved.booked, call.values.booked_time]).toEqual(["No", ""]);
+    expect(call.done.has("a1")).toBe(true);
+    expect(call.pending && call.pending.type).toBe("end");
+  });
+
+  it("once they've heard it's an AI, a later goodbye leaves the note out", async () => {
+    const { call } = calendarCall(async () => ({ ok: true }));
+    call.onItem({ role: "assistant", textContent: "Thanks! Before I go, I'm Mia, an AI assistant for Northside." });
+    expect(call.instructions()).toMatch(/already heard on this call that you're an AI assistant/);
+    const said = [];
+    call.session = { say: (text) => (said.push(text), { waitForPlayout: async () => undefined }) };
+    call.finalize = async () => "ended";
+    call.agentState = "listening";
+    call.replyText = "";
+    call.pending = { type: "end", goodbye: "Lovely, talk soon. Before I go, I'm Mia, an AI assistant for Northside." };
+    await call.runPending();
+    expect(said).toEqual(["Lovely, talk soon."]);
+  });
+
   it("declining finishes the step and carries on", async () => {
     const { call } = calendarCall(async () => ({ ok: true }));
     call.note("wants", "yes");

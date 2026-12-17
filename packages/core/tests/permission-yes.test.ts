@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ASKS_LEAVE, ASKS_WHAT, PERMISSION_MIN, permissionAsk, permissionHandover, permissionQuestions, permissionYes } from "../src/permission-yes";
 import type { AgentMode, Step } from "../src/types";
 
-const mode = (id: string, name: string, kind: AgentMode["kind"]): AgentMode => ({ id, name, kind, recognise: "", instructions: "" }) as AgentMode;
+const mode = (id: string, name: string, kind: AgentMode["kind"]): AgentMode => ({ id, name, kind, recognise: "", goal: "" }) as AgentMode;
 const desk = { modes: [mode("m1", "Staff", "gatekeeper"), mode("m2", "Owner", "decision_maker")] };
 const ask = (field: string, answerType: string, question = "Have you got 30 seconds?") =>
   ({ kind: "ask", step: { id: "s1", kind: "ask", field, answerType, question } as unknown as Step, question });

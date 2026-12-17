@@ -226,7 +226,10 @@ describe("booking during a call", () => {
     const before = seen.bookings.length;
     const res = await signedPost(`/runtime/calls/${callId}/calendar/book`, { start: new Date(Date.now() + 2 * 86_400_000).toISOString(), name: "Ann Lee" }).expect(200);
     expect(res.body.ok).toBe(false);
-    expect(res.body.text).toMatch(/don't offer other times/);
+    // Final (owner's call 2026-12-18): the agent ends the booking step as not booked; no reason is given to the caller.
+    expect(res.body).toMatchObject({ ok: false, final: true });
+    expect(res.body.text).toMatch(/don't call book_time again or offer other times/);
+    expect(res.body.text).toMatch(/Never say it's booked/);
     expect(seen.bookings.length).toBe(before); // never sent: Cal.com would only refuse it
     const call = await app.get(getModelToken("Call")).findById(callId).lean();
     expect(call.transcript.at(-1)).toMatchObject({ who: "action", text: expect.stringMatching(/^Not booked: Cal\.com's "Intro call" asks for "Company size"/) });
@@ -264,7 +267,8 @@ describe("booking during a call", () => {
     const res = await signedPost(`/runtime/calls/${callId}/calendar/book`, { start: new Date(Date.now() + 2 * 86_400_000).toISOString(), name: "Bo Lee" }).expect(200);
     expect(res.body.ok).toBe(false);
     expect(res.body.text).toMatch(/team will confirm/);
-    expect(res.body.text).toMatch(/Don't ask for their email/);
+    expect(res.body.final).toBe(true);
+    expect(res.body.text).toMatch(/don't mention the calendar, the system or an email/);
     questions = [];
   });
 

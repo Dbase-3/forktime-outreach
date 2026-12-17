@@ -27,7 +27,7 @@ import type { PracticeLine, PracticeResult } from "@outreach/core/agent-build";
 import { specBrief, type AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { choiceLists, dataSchema, type SchemaField } from "@outreach/core/agent-data";
-import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, BOOK_NOW, END_CALL_TOOL, goodbyeWords, OFFER_TIMES, REACT_FIRST, callInstructions, callOutcomes, knownDetailsCheck, noteValue, timeNow, type CallSetup } from "@outreach/core/call-instructions";
+import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, BOOK_NOW, END_CALL_TOOL, goodbyeWords, OFFER_TIMES, REACT_FIRST, TOLD_AI_ALREADY, callInstructions, callOutcomes, knownDetailsCheck, noteValue, timeNow, toldAi, withoutAiNote, type CallSetup } from "@outreach/core/call-instructions";
 import { answerFormat, askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
 import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
@@ -345,6 +345,8 @@ class AgentSide {
   private readonly jev: (state: Record<string, unknown>, questions: Record<string, unknown>) => Promise<JevResult>;
   /** Their "what do you do?" can answer a yes/no "got a moment?" (calls we place, with Jev). */
   private readonly permissionByJev: boolean;
+  /** An agent line has said it's an AI assistant: not again (call.js `toldAi`). */
+  private toldAi = false;
 
   constructor(
     private readonly client: Anthropic,
@@ -395,7 +397,8 @@ class AgentSide {
 
   instructions(): string {
     this.ahead = lookahead(this.setup.flow.steps, this.values, this.done, this.position);
-    const text = callInstructions(this.setup, this.position, this.ahead, this.now);
+    const base = callInstructions(this.setup, this.position, this.ahead, this.now);
+    const text = this.toldAi ? `${base}\n\n${TOLD_AI_ALREADY}` : base;
     return this.alert ? `${text}\n\n${this.alert}` : text;
   }
 
@@ -450,6 +453,14 @@ class AgentSide {
     // The transcript (what the judge reads) has the words; the model's own history keeps any delivery cues, as on a call.
     this.lines.push({ who: "agent", text: stripSpeechTags(t) });
     this.items.push({ type: "message", role: "assistant", text: t });
+    this.noteAi(t);
+  }
+
+  /** They've heard it's an AI (call.js `onItem`): later goodbyes leave the note out, the instructions say so. */
+  noteAi(text: string) {
+    if (this.toldAi || !toldAi(text)) return;
+    this.toldAi = true;
+    this.current = this.instructions();
   }
 
   heard(text: string) {
@@ -820,6 +831,7 @@ class AgentSide {
       if (text) {
         this.lines.push({ who: "agent", text: stripSpeechTags(text) });
         this.items.push({ type: "message", role: "assistant", text });
+        this.noteAi(text);
       }
       const uses = res.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
       if (answering) return this.hangUp();
@@ -849,7 +861,7 @@ class AgentSide {
   /** What a tool asked for: the goodbye (or the workflow's closing line) is spoken by the code, then it hangs up. */
   hangUp() {
     const p = this.pending as Pending;
-    this.speak(p.goodbye);
+    this.speak(this.toldAi ? withoutAiNote(p.goodbye) : p.goodbye);
     this.ended = p.how === "transfer" ? "end_call" : p.how; // put through: the transcript says so (an action line)
   }
 }

@@ -27,7 +27,7 @@ import type { PracticeLine, PracticeResult } from "@outreach/core/agent-build";
 import { specBrief, type AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { choiceLists, dataSchema, type SchemaField } from "@outreach/core/agent-data";
-import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, BOOK_NOW, END_CALL_TOOL, goodbyeWords, OFFER_TIMES, REACT_FIRST, callInstructions, callOutcomes, knownDetailsCheck, noteValue, type CallSetup } from "@outreach/core/call-instructions";
+import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, BOOK_NOW, END_CALL_TOOL, goodbyeWords, OFFER_TIMES, REACT_FIRST, callInstructions, callOutcomes, knownDetailsCheck, noteValue, timeNow, type CallSetup } from "@outreach/core/call-instructions";
 import { answerFormat, askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
 import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
@@ -976,7 +976,9 @@ export async function judgeCall(
     // What the agent can read on the call. Without it the reviewer called the document's own replies "invented"
     // (solar, 2026-12-03: "a lot of homeowners end up paying less a month" is the client's line).
     ...(o.knowledge?.trim() ? [`# Its knowledge (the business's own script, which the agent reads on the call)\n${o.knowledge.trim().slice(0, 24000)}`] : []),
-    `# This practice call: ${o.scenario.title}\nThe caller was told: ${o.scenario.caller}\nWhat a good agent does: ${o.scenario.expect}`,
+    // When the call happened, in the agent's time zone. Without it the reviewer took "today" from its own clock: a bench run
+    // on a US evening failed 4 calls for "after three tomorrow, Thursday the 17th", which was right there (2026-12-17).
+    `# This practice call: ${o.scenario.title}\nWhen it happened: ${timeNow(validZone(o.draft.timezone) || "UTC").replace(/^Their time now: /, "")} (the agent's and the caller's time)\nThe caller was told: ${o.scenario.caller}\nWhat a good agent does: ${o.scenario.expect}`,
     `# Transcript\n${transcriptText(o.transcript)}`,
     `Outcome filed: ${o.outcome ?? "(none: the call ended without the agent filing one)"}\nAnswers saved: ${saved.length ? saved.map(([k, v]) => `${k} = ${v}`).join("; ") : "(none)"}`,
   ].join("\n\n");

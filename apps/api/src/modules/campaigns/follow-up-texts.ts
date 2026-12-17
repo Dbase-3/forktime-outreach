@@ -11,7 +11,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { FOLLOW_UP_TEXT_MAX, NEVER_ANSWERED } from "@outreach/core/campaign";
-import { contactZone, nextCallTime } from "@outreach/core/dialing";
+import { campaignZone, nextCallTime } from "@outreach/core/dialing";
 import { businessOf, fill } from "@outreach/core/variables";
 import type { Flow } from "@outreach/core/types";
 import type { Types } from "mongoose";
@@ -90,7 +90,7 @@ export class FollowUpTexts {
     const settings = await this.data.settings(ws);
 
     if (!cfg.anyTime) {
-      const zone = contactZone({ timezone: contact.timezone, phoneE164: t.to }, cfg.unknownZone || settings.timezone).zone; // each person's own hours
+      const zone = campaignZone(cfg, { timezone: contact.timezone, phoneE164: t.to }, settings.timezone); // the campaign's "Whose time"
       if (!zone) return void (await skip("no_time_zone"));
       const next = nextCallTime(now, { window: { days: cfg.days, startHour: cfg.startHour, endHour: cfg.endHour }, zone });
       if (!next) return void (await skip("no_calling_time"));

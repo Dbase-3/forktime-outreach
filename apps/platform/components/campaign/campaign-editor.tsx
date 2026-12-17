@@ -7,6 +7,7 @@
 
 import { DEFAULT_UNKNOWN_ZONE, SKIP_UNKNOWN_ZONE } from "@outreach/core/dialing";
 import { zoneName } from "@outreach/core/timezones";
+import { zoneCity } from "@outreach/core/calendar";
 import { TimezoneSelect } from "../timezone-select";
 import type { CampaignCheck } from "./use-check";
 import { useQuery } from "@tanstack/react-query";
@@ -103,7 +104,7 @@ export function CampaignEditor({ id }: { id: string }) {
   // holds everyone until that time. So on a draft the button says Schedule, and the confirm names the time.
   const scheduled = scheduledStart(c);
   const startsLater = c.startAt && new Date(c.startAt).getTime() > Date.now() ? c.startAt : null;
-  const startBody = startWords({ agentName: agent?.name ?? "", mode: c.mode, count, from: own ? own.display : `the Minti line${line ? ` (${line.display})` : ""}`, anyTime: c.anyTime, days: c.days, startHour: c.startHour, endHour: c.endHour, startAt: startsLater });
+  const startBody = startWords({ agentName: agent?.name ?? "", mode: c.mode, count, from: own ? own.display : `the Minti line${line ? ` (${line.display})` : ""}`, anyTime: c.anyTime, days: c.days, startHour: c.startHour, endHour: c.endHour, startAt: startsLater, oneZone: c.contactTimezone === false ? zoneCity(c.unknownZone && c.unknownZone !== SKIP_UNKNOWN_ZONE ? c.unknownZone : app.settings.timezone) : null });
   const startLabel = c.status === "paused" ? "Resume" : scheduled ? "Schedule" : "Start";
   // Resume says which cards were changed while it was paused (owner 2026-12-18: a running campaign is paused to edit).
   const changed = c.status === "paused" ? campaignChanges(c.ranWith, c) : [];
@@ -419,10 +420,10 @@ function WhenSection({ c, app, edit, zones }: { c: Campaign; app: AppState; edit
           <span className="text-sm text-fg-3">to</span>
           <select className="field h-9 w-auto" value={c.endHour} onChange={(e) => edit((x) => ({ ...x, endHour: Number(e.target.value) }))} aria-label="Until">{[...hours.slice(1), 24].map((h) => <option key={h} value={h}>{h === 24 ? "midnight" : hourLabel(h)}</option>)}</select>
         </Row>
-        {/* Always each person's own hours (owner 2026-12-18: "the call is already going in their time zone, why do we
-            select one?"): the only choice left is for people it can't place. */}
+        {/* One of two (owner 2026-12-18: "at a time only one can be true"): each person's own hours, with a fallback
+            only for people it can't place, or one time zone for everyone. */}
         <Row label="Whose time">
-          <UnknownZone c={c} app={app} edit={edit} zones={zones} />
+          <WhoseTime c={c} app={app} edit={edit} zones={zones} />
         </Row>
         </LockedWhileRunning>}
         {/* Most campaigns never touch these: folded to one row that says what's set. */}
@@ -729,6 +730,45 @@ function localInput(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** Each person's own time, or one time zone for everyone (`contactTimezone` off; the zone is `unknownZone`). */
+function WhoseTime({ c, app, edit, zones }: { c: Campaign; app: AppState; edit: Edit; zones: CampaignCheck["zones"] }) {
+  const one = c.contactTimezone === false;
+  const workspaceZone = app.settings.timezone;
+  return (
+    <div className="w-full space-y-2.5">
+      <Segmented<"each" | "one">
+        value={one ? "one" : "each"}
+        onChange={(v) =>
+          edit((x) => ({
+            ...x,
+            contactTimezone: v === "each",
+            // "Don't call them" only means something for people it can't place.
+            ...(v === "one" && x.unknownZone === SKIP_UNKNOWN_ZONE ? { unknownZone: "" } : {}),
+          }))
+        }
+        options={[
+          { value: "each", label: "Each person's time" },
+          { value: "one", label: "One time zone" },
+        ]}
+      />
+      {one ? (
+        <div className="space-y-1">
+          <TimezoneSelect
+            className="field h-9 w-full sm:w-[26rem]"
+            label="Time zone"
+            value={c.unknownZone && c.unknownZone !== SKIP_UNKNOWN_ZONE ? c.unknownZone : ""}
+            onChange={(v) => edit((x) => ({ ...x, unknownZone: v }))}
+            extra={[{ value: "", label: `Your workspace's time zone (${zoneName(workspaceZone)})` }]}
+          />
+          <p className="text-xs text-fg-3">Everyone is called in these days and hours on {zoneCity(c.unknownZone && c.unknownZone !== SKIP_UNKNOWN_ZONE ? c.unknownZone : workspaceZone)} time, wherever they are.</p>
+        </div>
+      ) : (
+        <UnknownZone c={c} app={app} edit={edit} zones={zones} />
+      )}
+    </div>
+  );
+}
+
 /**
  * Whose clock each person is called on (owner 2026-12-04): their own time zone, else their number's, else this
  * choice for people it can't place (the workspace's zone, a zone picked here, or skip them), with the count of each.
@@ -741,7 +781,7 @@ function UnknownZone({ c, app, edit, zones }: { c: Campaign; app: AppState; edit
   const showPicker = c.mode === "always" || !zones || zones.unknown > 0 || Boolean(value);
   return (
     <div className="w-full space-y-1.5">
-      <p className="text-sm text-fg-2">These days and hours are each person&rsquo;s own: by their number, else a time zone or place on their contact.</p>
+      <p className="text-sm text-fg-2">We place each person by their number, else a time zone or place on their contact.</p>
       {zones && zones.counted > 0 && (
         <p className="text-xs text-fg-2" role="status">
           {[

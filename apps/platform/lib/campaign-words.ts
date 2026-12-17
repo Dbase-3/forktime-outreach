@@ -34,13 +34,15 @@ export function startWords(o: {
   endHour: number;
   /** A set start time still ahead (call everyone once). */
   startAt?: string | null;
+  /** "One time zone" (owner 2026-12-18): its name ("Brisbane"); unset = each person's own. */
+  oneZone?: string | null;
 }): string {
   const who = o.mode === "once" ? `${o.count.toLocaleString()} ${o.count === 1 ? "person" : "people"}` : "people as they become due,";
   const starting = o.mode === "once" && o.startAt ? `, starting ${startAtWords(o.startAt)}` : "";
   const named = daysWords(o.days);
   // "Weekdays" reads as a word mid-sentence; "Mon, Wed, Fri" keeps its capitals.
   const days = o.days.length === 7 ? "every day" : `only on ${/^[A-Z][a-z]+s$/.test(named) ? named.toLowerCase() : named}`;
-  const when = o.anyTime ? "at any time, any day" : `${days}, ${hourLabel(o.startHour)} to ${o.endHour === 24 ? "midnight" : hourLabel(o.endHour)} in each person's time zone`; // always their own hours (owner 2026-12-18)
+  const when = o.anyTime ? "at any time, any day" : `${days}, ${hourLabel(o.startHour)} to ${o.endHour === 24 ? "midnight" : hourLabel(o.endHour)}${o.oneZone ? ` on ${o.oneZone} time for everyone` : " in each person's time zone"}`; // "Whose time" (owner 2026-12-18)
   return `${o.agentName.trim() || "The agent"} will ring ${who} from ${o.from}${starting}, ${when}. These are real calls. You can pause any time.`;
 }
 

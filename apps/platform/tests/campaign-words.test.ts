@@ -13,6 +13,8 @@ describe("what Start will do, in a sentence", () => {
     expect(startWords(base)).toBe("Ava will ring 248 people from the Minti line (+1 437 563 3151), only on weekdays, 9 am to 6 pm in each person's time zone. These are real calls. You can pause any time.");
     expect(startWords({ ...base, days: [1, 3, 5], endHour: 24 })).toContain("only on Mon, Wed, Fri, 9 am to midnight in each person's time zone.");
     expect(startWords({ ...base, days: [0, 1, 2, 3, 4, 5, 6] })).toContain(", every day, 9 am to 6 pm in each person's time zone.");
+    // One time zone for everyone (owner 2026-12-18).
+    expect(startWords({ ...base, oneZone: "Brisbane" })).toContain("only on weekdays, 9 am to 6 pm on Brisbane time for everyone.");
   });
   it("once: counts the people, one person or many", () => {
     expect(startWords({ ...base, count: 1 })).toContain("will ring 1 person from");

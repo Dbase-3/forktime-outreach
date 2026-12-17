@@ -128,3 +128,21 @@ describe("call-backs (owner 2026-12-01)", () => {
     expect(callBackLabel(new Date("2026-12-01T20:15:00Z"), "America/New_York")).toBe("Tue 1 Dec, 3:15 pm");
   });
 });
+
+describe("whose time a campaign calls on (owner 2026-12-18: each person's own, or one time zone)", () => {
+  it("each person's own: their number, else their contact, else the campaign's fallback, else the workspace's", async () => {
+    const { campaignZone } = await import("../src/dialing");
+    expect(campaignZone({ contactTimezone: true }, { phoneE164: "+61892000000" }, "Asia/Karachi")).toBe("Australia/Perth");
+    expect(campaignZone({ contactTimezone: true }, { phoneE164: "+61412345678", timezone: "Australia/Sydney" }, "Asia/Karachi")).toBe("Australia/Sydney");
+    // Walletly: Australian mobiles with nothing on the contact fall back to the campaign's Brisbane, not Karachi.
+    expect(campaignZone({ contactTimezone: true, unknownZone: "Australia/Brisbane" }, { phoneE164: "+61412345678" }, "Asia/Karachi")).toBe("Australia/Brisbane");
+    expect(campaignZone({}, { phoneE164: "+61412345678" }, "Asia/Karachi")).toBe("Asia/Karachi");
+    expect(campaignZone({ unknownZone: "skip" }, { phoneE164: "+61412345678" }, "Asia/Karachi")).toBeNull();
+  });
+  it("one time zone: everyone on it, whatever their number says", async () => {
+    const { campaignZone } = await import("../src/dialing");
+    expect(campaignZone({ contactTimezone: false, unknownZone: "America/Chicago" }, { phoneE164: "+61892000000" }, "Asia/Karachi")).toBe("America/Chicago");
+    expect(campaignZone({ contactTimezone: false }, { phoneE164: "+61892000000" }, "Asia/Karachi")).toBe("Asia/Karachi");
+    expect(campaignZone({ contactTimezone: false, unknownZone: "skip" }, {}, "Asia/Karachi")).toBe("Asia/Karachi");
+  });
+});

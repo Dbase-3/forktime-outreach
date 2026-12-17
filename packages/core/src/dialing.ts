@@ -345,6 +345,17 @@ export const DEFAULT_UNKNOWN_ZONE = "America/Chicago";
  * are": a zone, or "skip" = null, not called). Until 2026-12-18 their own time zone came first, like Genesys';
  * mobiles still need it, since they carry no place. Pure.
  */
+/**
+ * Whose clock a campaign calls someone on (owner 2026-12-18, "Whose time": "at a time only one can be true"). Each
+ * person's own (`contactTimezone` on, the default): `contactZone`, with the campaign's `unknownZone` (else the
+ * workspace's) for people it can't place, or null = skip them. One time zone (`contactTimezone` off): everyone on
+ * `unknownZone`, else the workspace's. Pure.
+ */
+export function campaignZone(cfg: { contactTimezone?: boolean; unknownZone?: string }, person: { timezone?: string | null; phoneE164?: string | null }, workspaceZone: string): string | null {
+  if (cfg.contactTimezone === false) return (cfg.unknownZone && cfg.unknownZone !== SKIP_UNKNOWN_ZONE && readTimezone(cfg.unknownZone)) || workspaceZone;
+  return contactZone(person, cfg.unknownZone || workspaceZone).zone;
+}
+
 export function contactZone(person: { timezone?: string | null; phoneE164?: string | null }, unknown: string): { zone: string | null; from: ZoneFrom | null } {
   const r = reachOf(person.phoneE164);
   if (r.zones.length === 1) return { zone: r.zones[0], from: "number" };

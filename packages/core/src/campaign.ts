@@ -10,6 +10,7 @@ import { dataSchema } from "./agent-data";
 import { flowIssues, newId, outcomesOf } from "./flow-tree";
 import { hourLabel, WEEKDAYS } from "./format";
 import { countryOfZone, dncSet, toE164 } from "./phone";
+import { zoneCity } from "./calendar";
 import type { Campaign, Contact, FieldDef, Flow, PhoneNumber, Trigger, WorkspaceSettings } from "./types";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -124,7 +125,7 @@ export function campaignSummary(c: Campaign, flows: Pick<Flow, "id" | "name">[],
   const lines = [
     `${agent} calls ${who}${rules.length ? ` where ${rules.join(c.audience.filter.match === "all" ? " and " : " or ")}` : ""} (${audienceCount} ${audienceCount === 1 ? "person" : "people"} now).`,
     c.mode === "always" ? `${describeTrigger(c.trigger, defs)}.` : c.startAt ? `Starting ${new Date(c.startAt).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}.` : "Starting as soon as you start it.",
-    `${c.anyTime ? "Any day, any time" : `${daysWords(c.days)}, ${hourLabel(c.startHour)} to ${hourLabel(c.endHour)}${c.contactTimezone ? " in each person's time zone" : ""}`}. No answer or voicemail: ${c.attempts > 1 ? `${c.attempts - 1} more ${c.attempts === 2 ? "try" : "tries"}, ${c.retryHours} h apart` : "no retry"}${c.voicemail === "leave_message" ? ". A voicemail gets a message the first time" : ". A voicemail is hung up on"}.`,
+    `${c.anyTime ? "Any day, any time" : `${daysWords(c.days)}, ${hourLabel(c.startHour)} to ${hourLabel(c.endHour)}${c.contactTimezone === false ? ` on ${c.unknownZone && c.unknownZone !== "skip" ? `${zoneCity(c.unknownZone)} time` : "your workspace's time"} for everyone` : " in each person's time zone"}`}. No answer or voicemail: ${c.attempts > 1 ? `${c.attempts - 1} more ${c.attempts === 2 ? "try" : "tries"}, ${c.retryHours} h apart` : "no retry"}${c.voicemail === "leave_message" ? ". A voicemail gets a message the first time" : ". A voicemail is hung up on"}.`,
   ];
   for (const f of c.followUps) {
     const what = f.action === "call" ? `call again${f.agentId && f.agentId !== c.agentId ? ` with ${flows.find((x) => x.id === f.agentId)?.name ?? "another agent"}` : ""}` : "send a text";

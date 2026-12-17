@@ -25,7 +25,7 @@ import { InjectModel } from "@nestjs/mongoose";
 import { dataSchema } from "@outreach/core/agent-data";
 import { NEVER_ANSWERED, agentProblem, dueDate } from "@outreach/core/campaign";
 import { CRMS } from "@outreach/core/calendar";
-import { afterAttempt, contactZone, localTime, nextCallTime, reached, scheduleRound, startInstant, zoneOfNumber, zonedInstant } from "@outreach/core/dialing";
+import { afterAttempt, campaignZone, localTime, nextCallTime, reached, scheduleRound, startInstant, zoneOfNumber, zonedInstant } from "@outreach/core/dialing";
 import { countryOfZone, dncSet } from "@outreach/core/phone";
 import { riskyDestination } from "@outreach/core/phone-risk";
 import type { FieldDef, Flow, WorkspaceSettings } from "@outreach/core/types";
@@ -301,10 +301,9 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
 
     const lateCallBack = e.source === "call_back" && e.nextAttemptAt && now.getTime() - new Date(e.nextAttemptAt).getTime() > CALL_BACK_LATE_MS;
     if (!cfg.anyTime && (!e.callNow || lateCallBack || e.respectHours)) {
-      // Their clock (core contactZone): their number, else a time zone set on them, else the campaign's zone for people
-      // it can't tell (older campaigns: the workspace's), or "skip" them. Always each person's own hours (owner
-      // 2026-12-18: the "each person's time zone" switch is gone; `contactTimezone` off is no longer read).
-      const zone = contactZone({ timezone: contact.timezone, phoneE164: to }, cfg.unknownZone || ctx.settings.timezone).zone;
+      // Whose time (core campaignZone, owner 2026-12-18): each person's own (their number, else a time zone set on them,
+      // else the campaign's zone for people it can't tell, or "skip" them), or one time zone for everyone.
+      const zone = campaignZone(cfg, { timezone: contact.timezone, phoneE164: to }, ctx.settings.timezone);
       if (!zone) return skip("no_time_zone");
       const next = nextCallTime(now, { window: { days: cfg.days, startHour: cfg.startHour, endHour: cfg.endHour }, zone });
       if (!next) return skip("no_calling_time");

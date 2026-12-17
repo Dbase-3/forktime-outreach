@@ -8,10 +8,9 @@ import { Injectable, Logger, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { dataSchema } from "@outreach/core/agent-data";
 import { personOf } from "@outreach/core/crm";
-import { callBackLabel, zoneOfNumber } from "@outreach/core/dialing";
+import { callBackLabel, contactZone } from "@outreach/core/dialing";
 import { humanize } from "@outreach/core/format";
 import { CALL_EMAILS_PER_DAY, callTimeLabel, durationLabel, notificationsOf, wantsSummary, type NotificationPrefs } from "@outreach/core/notifications";
-import { readTimezone } from "@outreach/core/timezones";
 import type { Types } from "mongoose";
 import type { M, Row } from "../../db/models";
 import { Mailer } from "../auth/mailer";
@@ -105,7 +104,7 @@ export class CallEmails implements OnModuleInit {
     const who = person.name || (theirs ? theirs : "A caller with a hidden number");
     const notes: string[] = [];
     if (call.outcome === "call_back_later") {
-      const zone = readTimezone(contact?.timezone) ?? zoneOfNumber(theirs, wsZone);
+      const zone = contactZone({ timezone: contact?.timezone, phoneE164: theirs }, wsZone).zone ?? wsZone; // core: their number first
       const when = call.callBackAt ? `around ${callBackLabel(new Date(call.callBackAt), zone)} their time` : "(they didn't say when)";
       notes.push(call.campaignId ? `Asked to be called back ${when}. The campaign will call them.` : `Asked to be called back ${when}. Please call them.`);
     }

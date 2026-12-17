@@ -32,7 +32,6 @@ export function startWords(o: {
   days: number[];
   startHour: number;
   endHour: number;
-  contactTimezone: boolean;
   /** A set start time still ahead (call everyone once). */
   startAt?: string | null;
 }): string {
@@ -41,7 +40,7 @@ export function startWords(o: {
   const named = daysWords(o.days);
   // "Weekdays" reads as a word mid-sentence; "Mon, Wed, Fri" keeps its capitals.
   const days = o.days.length === 7 ? "every day" : `only on ${/^[A-Z][a-z]+s$/.test(named) ? named.toLowerCase() : named}`;
-  const when = o.anyTime ? "at any time, any day" : `${days}, ${hourLabel(o.startHour)} to ${o.endHour === 24 ? "midnight" : hourLabel(o.endHour)}${o.contactTimezone ? " in each person's time zone" : ""}`;
+  const when = o.anyTime ? "at any time, any day" : `${days}, ${hourLabel(o.startHour)} to ${o.endHour === 24 ? "midnight" : hourLabel(o.endHour)} in each person's time zone`; // always their own hours (owner 2026-12-18)
   return `${o.agentName.trim() || "The agent"} will ring ${who} from ${o.from}${starting}, ${when}. These are real calls. You can pause any time.`;
 }
 

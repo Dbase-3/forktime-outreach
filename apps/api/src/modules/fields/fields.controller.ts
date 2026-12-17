@@ -7,7 +7,8 @@ import { Body, Controller, Delete, Get, Param, Patch, Post } from "@nestjs/commo
 import { InjectModel } from "@nestjs/mongoose";
 import { fieldUsage } from "@outreach/core/field-usage";
 import { FieldDefSchema } from "@outreach/core/schemas";
-import { readTimezone } from "@outreach/core/timezones";
+import { readZoneOrPlace } from "@outreach/core/places";
+import { phoneParts } from "@outreach/core/phone";
 import type { FieldType } from "@outreach/core/types";
 import { z } from "zod";
 import { Ctx } from "../../common/decorators";
@@ -68,7 +69,9 @@ export class FieldsController {
 
   /**
    * "Use as time zone" (owner 2026-12-04): an imported column holding time zones becomes every contact's own time zone
-   * (the built-in one campaigns ring people by), read in one standard form. Values it can't read are left and counted.
+   * (the built-in one campaigns ring people by), read in one standard form. Since 2026-12-18 it also reads places (a
+   * state, a city, an address: core `readZoneOrPlace`, with their number's country), and their number still comes
+   * first when it places them (core contactZone). Values it can't read are left and counted.
    * Contacts that already have one keep it unless `overwrite`. The column itself stays (remove it after, if you like).
    */
   @Post(":key/as-timezone")
@@ -77,13 +80,13 @@ export class FieldsController {
     const ws = ctx.workspaceId!;
     if (!(await this.fields.exists({ workspaceId: ws, key }))) throw notFound("That field");
     const path = `fields.${key}`;
-    const cursor = this.contacts.find({ workspaceId: ws, deletedAt: null, [path]: { $exists: true } }, { [path]: 1, timezone: 1 }).lean().cursor({ batchSize: 1000 });
+    const cursor = this.contacts.find({ workspaceId: ws, deletedAt: null, [path]: { $exists: true } }, { [path]: 1, timezone: 1, phoneE164: 1 }).lean().cursor({ batchSize: 1000 });
     const out = { set: 0, kept: 0, unreadable: 0, examples: [] as string[] };
     let ops: Parameters<typeof this.contacts.bulkWrite>[0] = [];
     for await (const c of cursor) {
       const raw = plainFields({ [key]: (c.fields as Record<string, unknown>)?.[key] })[key] ?? "";
       if (!raw.trim()) continue;
-      const zone = readTimezone(raw);
+      const zone = readZoneOrPlace(raw, c.phoneE164 ? phoneParts(c.phoneE164)?.country : null);
       if (!zone) {
         out.unreadable++;
         if (out.examples.length < 5 && !out.examples.includes(raw)) out.examples.push(raw);

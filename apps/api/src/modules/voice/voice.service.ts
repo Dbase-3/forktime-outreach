@@ -22,8 +22,7 @@ import { KnowledgeIndex } from "../../common/knowledge-index";
 import { LiveEvents } from "../../common/live-events";
 import { ApiError, conflict, notFound, unprocessable } from "../../common/errors";
 import { countryOfZone, dncSet, toE164 } from "@outreach/core/phone";
-import { callBackLabel, callBackTime, contactZone, zoneOfNumber } from "@outreach/core/dialing";
-import { readTimezone } from "@outreach/core/timezones";
+import { SKIP_UNKNOWN_ZONE, callBackLabel, callBackTime, contactZone } from "@outreach/core/dialing";
 import { readsSpeechTags, withoutSpeechTags } from "@outreach/core/speech-tags";
 import { withSaidAs } from "@outreach/core/said-as";
 import { withoutEmailAsks } from "@outreach/core/agent-data";
@@ -102,18 +101,33 @@ export const EventsBody = z.object({ events: z.array(Event).min(1).max(200) });
 const roomOf = (callId: string) => `pf-${callId}`;
 /**
  * The clock a call talks in ("today", the coming days, free times, the booked time): on a call we placed, the
- * person's own (their contact's time zone, else their number's: core contactZone), else the agent's; on a call to
- * us, the agent's (a business taking calls talks in its own hours).
+ * person's own (`personZone`); on a call to us, the workspace's (a business taking calls talks in its own hours).
+ * Agents have no time zone of their own since 2026-12-18 (owner: "agent is stateless").
  */
 export function meetingZone(
   call: { direction?: string | null; toNumber?: string | null; fromNumber?: string | null },
-  draft: { timezone?: string } | undefined,
   settings: { timezone: string },
   contactTimezone?: string | null,
+  unknown?: string | null,
 ): string {
-  const agentZone = validZone(draft?.timezone) || validZone(settings.timezone) || "UTC";
-  if (call.direction !== "outbound") return agentZone;
-  return contactZone({ timezone: contactTimezone, phoneE164: theirNumber(call) }, agentZone).zone ?? agentZone;
+  const own = validZone(settings.timezone) || "UTC";
+  if (call.direction !== "outbound") return own;
+  return personZone(call, settings, contactTimezone, unknown);
+}
+
+/**
+ * The other side's clock (owner 2026-12-18: agents have no time zone of their own; the campaign decides): core
+ * contactZone (their number, else a time zone set on them), else the campaign's "If we can't tell where they are"
+ * zone, else the workspace's.
+ */
+export function personZone(
+  call: { direction?: string | null; toNumber?: string | null; fromNumber?: string | null },
+  settings: { timezone: string },
+  contactTimezone?: string | null,
+  unknown?: string | null,
+): string {
+  const fallback = (unknown && unknown !== SKIP_UNKNOWN_ZONE && validZone(unknown)) || validZone(settings.timezone) || "UTC";
+  return contactZone({ timezone: contactTimezone, phoneE164: theirNumber(call) }, fallback).zone ?? fallback;
 }
 
 /** A test call this old whose room is gone was left live by a call agent that stopped. */
@@ -397,7 +411,11 @@ export class VoiceService {
     const person = contact ? contactOut(contact) : null;
     // "Today", the list of coming days and booking times: in the person's own zone on calls we place (owner
     // 2026-12-04: Walletly owners in Toronto and Copenhagen were offered Sydney times), the agent's on calls to us.
-    const zone = meetingZone(call, draft, settings, contact?.timezone);
+    const unknown = await this.unknownZoneOf(call);
+    const zone = meetingZone(call, settings, contact?.timezone, unknown);
+    // The agent's own "time zone" is the workspace's (owner 2026-12-18): the agent and core read flow.timezone where
+    // the call has no zone, so it's set here for every call, whatever an older draft holds.
+    draft = { ...draft, timezone: validZone(settings.timezone) || "UTC" };
     // A caller to our number is matched by caller ID only, which can be faked: their stored email, fields and
     // earlier answers aren't handed to the model, so it can't read someone else's details out (review 2026-12-02).
     // Their name stays (the welcome may use it). Calls we placed reached the number we chose: those keep it all.
@@ -452,13 +470,15 @@ export class VoiceService {
       maxCallMinutes: call.maxMinutes ?? (call.test ? 10 : 15),
       voicemail: call.direction === "outbound" && call.toNumber ? await this.voicemailFor(call, values) : null,
       history: call.contactId && !unverified ? await this.historyOf(call, draft, values, zone) : null,
-      theirZone: this.zoneOf(call, draft, settings, contact?.timezone),
+      theirZone: personZone(call, settings, contact?.timezone, unknown),
     };
   }
 
-  /** The person's time zone: the contact's own (2026-12-04), else their number's, else the agent's, else the workspace's. */
-  zoneOf(call: { direction?: string | null; fromNumber?: string | null; toNumber?: string | null }, draft: AgentDraft | undefined, settings: { timezone: string }, contactZone?: string | null): string {
-    return readTimezone(contactZone) ?? zoneOfNumber(theirNumber(call), validZone(draft?.timezone) || validZone(settings.timezone) || "UTC");
+  /** A campaign call's "If we can't tell where they are" zone (unset = the workspace's), or null. */
+  private async unknownZoneOf(call: { campaignId?: Types.ObjectId | null }): Promise<string | null> {
+    if (!call.campaignId) return null;
+    const c = await this.campaigns.findById(call.campaignId, { "config.unknownZone": 1 }).lean();
+    return ((c?.config as { unknownZone?: string } | undefined)?.unknownZone) || null;
   }
 
   /**
@@ -544,7 +564,7 @@ export class VoiceService {
         if (e.doNotCall && (await this.optOut(call))) after.lines.unshift({ who: "action", text: "Added to the do-not-call list: they asked not to be called again" });
         // They asked to be called back: the time, in their zone. A campaign books that call (campaign-runner).
         const theirs = call.contactId ? await this.contacts.findOne({ _id: call.contactId, workspaceId: call.workspaceId }, { timezone: 1 }).lean() : null;
-        const zone = this.zoneOf(call, draft, await this.data.settings(call.workspaceId), theirs?.timezone);
+        const zone = personZone(call, await this.data.settings(call.workspaceId), theirs?.timezone, await this.unknownZoneOf(call));
         const callBackAt = e.outcome === "call_back_later" ? callBackTime(e.callBack, zone, new Date()) : null;
         if (e.outcome === "call_back_later") {
           const when = callBackAt ? callBackLabel(callBackAt, zone) : null;
@@ -781,8 +801,8 @@ export class VoiceService {
     if (!draft) throw notFound("That agent");
     const settings = await this.data.settings(call.workspaceId);
     const contact = call.contactId ? await this.contacts.findOne({ _id: call.contactId, workspaceId: call.workspaceId }, { timezone: 1 }).lean() : null;
-    const agentZone = validZone(draft.timezone) || validZone(settings.timezone) || "UTC";
-    const timeZone = meetingZone(call, draft, settings, contact?.timezone);
+    const agentZone = validZone(settings.timezone) || "UTC";
+    const timeZone = meetingZone(call, settings, contact?.timezone, await this.unknownZoneOf(call));
     const provider = bookingCalendarOf(draft, await this.data.connected(call.workspaceId));
     const cal = provider ? await this.connections.calendar(call.workspaceId, provider) : null;
     return { call, timeZone, theirs: timeZone !== agentZone, cal };

@@ -27,7 +27,7 @@ describe("the Setup tab's cards", () => {
     expect(g.facts).toEqual({ summary: "1 fact", problem: undefined });
     expect(g.people.summary).toBe("Staff, then Owner");
     expect(g.number).toEqual({ summary: "(02) 5550 1234", problem: undefined });
-    expect(g.about.summary).toBe("Makes and answers calls · speaks for Fork Time · Toronto time");
+    expect(g.about.summary).toBe("Makes and answers calls · speaks for Fork Time"); // agents have no time zone of their own (2026-12-18)
     expect(g.voice.summary).toContain(flow.agent.name);
     expect(g.welcome.summary).toBe("“Hi, this is {agent}.”");
   });

@@ -17,6 +17,7 @@ import { readAnswer } from "@outreach/core/spoken";
 import type { Contact, Flow } from "@outreach/core/types";
 import { Badge, Segmented } from "../ui";
 import { LiveVoice } from "./live-voice";
+import { useApp } from "@/lib/store";
 
 type Mode = "voice" | "chat";
 
@@ -27,7 +28,12 @@ export function PreviewPanel({ flow, business, contacts, onActiveStep }: { flow:
   // list"; 2026-11-28 a test call run as the first synced contact saved that contact to the CRMs).
   const contactId = picked ?? "";
   const contact = contacts.find((c) => c.id === contactId);
-  const begin = useMemo(() => () => startPractice(withoutEmailAsks(withSaidAs(flow)), { agentName: flow.agent.name, business, contactFields: callValues(flow, contact) }), [flow, business, contact]);
+  // The workspace's time zone, not the agent's (owner 2026-12-18: agents have none of their own), like real calls.
+  const zone = useApp().settings.timezone;
+  const begin = useMemo(() => () => {
+    const inZone = { ...flow, timezone: zone };
+    return startPractice(withoutEmailAsks(withSaidAs(inZone)), { agentName: flow.agent.name, business, contactFields: callValues(inZone, contact) });
+  }, [flow, zone, business, contact]);
   const [state, setState] = useState<PracticeState>(begin);
   const [voiceSaved, setVoiceSaved] = useState<Record<string, string>>({});
   const [voiceKey, setVoiceKey] = useState(0); // a new key starts the voice side over

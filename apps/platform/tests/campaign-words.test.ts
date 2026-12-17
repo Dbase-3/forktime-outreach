@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { concernsAgent, paceSummary, scheduledStart, startAtWords, startWords } from "../lib/campaign-words";
 
-const base = { agentName: "Ava", mode: "once" as const, count: 248, from: "the Minti line (+1 437 563 3151)", anyTime: false, days: [1, 2, 3, 4, 5], startHour: 9, endHour: 18, contactTimezone: true };
+const base = { agentName: "Ava", mode: "once" as const, count: 248, from: "the Minti line (+1 437 563 3151)", anyTime: false, days: [1, 2, 3, 4, 5], startHour: 9, endHour: 18 };
 
 describe("what Start will do, in a sentence", () => {
   it("call any time: says so and never names days or hours", () => {
@@ -11,7 +11,7 @@ describe("what Start will do, in a sentence", () => {
   });
   it("set hours: names the days and the hours", () => {
     expect(startWords(base)).toBe("Ava will ring 248 people from the Minti line (+1 437 563 3151), only on weekdays, 9 am to 6 pm in each person's time zone. These are real calls. You can pause any time.");
-    expect(startWords({ ...base, contactTimezone: false, days: [1, 3, 5], endHour: 24 })).toContain("only on Mon, Wed, Fri, 9 am to midnight.");
+    expect(startWords({ ...base, days: [1, 3, 5], endHour: 24 })).toContain("only on Mon, Wed, Fri, 9 am to midnight in each person's time zone.");
     expect(startWords({ ...base, days: [0, 1, 2, 3, 4, 5, 6] })).toContain(", every day, 9 am to 6 pm in each person's time zone.");
   });
   it("once: counts the people, one person or many", () => {

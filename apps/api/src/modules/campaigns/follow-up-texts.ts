@@ -90,7 +90,7 @@ export class FollowUpTexts {
     const settings = await this.data.settings(ws);
 
     if (!cfg.anyTime) {
-      const zone = cfg.contactTimezone ? contactZone({ timezone: contact.timezone, phoneE164: t.to }, cfg.unknownZone || settings.timezone).zone : settings.timezone;
+      const zone = contactZone({ timezone: contact.timezone, phoneE164: t.to }, cfg.unknownZone || settings.timezone).zone; // each person's own hours
       if (!zone) return void (await skip("no_time_zone"));
       const next = nextCallTime(now, { window: { days: cfg.days, startHour: cfg.startHour, endHour: cfg.endHour }, zone });
       if (!next) return void (await skip("no_calling_time"));

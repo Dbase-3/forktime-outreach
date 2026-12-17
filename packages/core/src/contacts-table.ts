@@ -1,9 +1,9 @@
 // The Contacts table: columns, sorting, filtering, paging and export. Pure.
 
-import { readTimezone } from "./timezones";
+import { readZoneOrPlace } from "./places";
 import { csvCell } from "./csv";
 import { dateOrderOf, groupHolds, toIsoDate } from "./conditions";
-import { toE164 } from "./phone";
+import { phoneParts, toE164 } from "./phone";
 import { parseCsv } from "./csv";
 import { toFieldKey } from "./flow-tree";
 import { guessType } from "./conditions";
@@ -122,8 +122,8 @@ const GUESS: [RegExp, Target][] = [
   [/^(last ?name|surname)$/i, "last_name"],
   [/phone|mobile|cell|^tel/i, "phone"],
   [/e-?mail/i, "email"],
-  // The names list tools use for a contact's time zone (Genesys: tz, time_zone, timezone).
-  [/^(time ?zone|time_zone|tz|timezone_name|iana_?(time ?zone)?)$/i, "timezone"],
+  // A time zone column is never picked for them (owner 2026-12-18: "that column could have data in any format"):
+  // the number places most people; the owner can still pick a time zone or place column for the rest.
 ];
 
 export function analyzeCsv(text: string, defs: FieldDef[]): { columns: ImportColumn[]; rows: string[][] } {
@@ -156,7 +156,7 @@ export const IMPORT_PROBLEM_TEXT: Record<ImportProblem["reason"], string> = {
   repeated: "Same number earlier in the file: not added again",
   bad_phone: "Phone number can't be dialled: added, but campaigns skip it",
   unreadable: "Value doesn't fit the field's type: added, kept as written",
-  bad_timezone: "Time zone not recognised (use a place like Australia/Sydney, or an offset like GMT+10): added without one",
+  bad_timezone: "Time zone or place not recognised (a time zone like Australia/Sydney, a state like WA, or a city): added without one",
 };
 
 export interface ImportPlan {
@@ -214,9 +214,10 @@ export function planImport(columns: ImportColumn[], rows: string[][], list: stri
       if ((type === "date" && !iso) || (type === "number" && !NUMBERISH.test(value))) problems.push({ row: index, reason: "unreadable", column: c.label.trim() || c.name, value });
       fields[c.target.slice(6)] = iso ?? value;
     }
-    // Their time zone in one standard form; one that can't be read is left out and reported, never guessed.
+    // Where they are, from a column the owner picked: a time zone as written, or a place (a state, a city, an address),
+    // read with their number's country; one that can't be read is left out and reported, never guessed.
     const zoneText = get(at("timezone"));
-    const timezone = zoneText ? readTimezone(zoneText) : null;
+    const timezone = zoneText ? readZoneOrPlace(zoneText, e164 ? phoneParts(e164)?.country : null) : null;
     if (zoneText && !timezone) problems.push({ row: index, reason: "bad_timezone", column: columns.find((c) => c.target === "timezone")?.name, value: zoneText });
     return [{ name, phone, email: get(at("email")) || undefined, ...(timezone ? { timezone } : {}), groups: list.trim() ? [list.trim()] : [], fields, sourceId }];
   });

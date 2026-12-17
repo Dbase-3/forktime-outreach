@@ -9,8 +9,7 @@
 // is the box under the setup.
 
 import { AudioLines, Building2, Loader2, MessageSquareQuote, Phone, ScrollText, Settings2, Undo2, Users, Workflow, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { allTimezones, offsetLabel, timeIn, zoneName } from "@outreach/core/timezones";
+import { useEffect, useState } from "react";
 import type { Direction, Flow } from "@outreach/core/types";
 import type { VarGroup } from "@outreach/core/variables";
 import { numberOwner } from "@outreach/core/numbers";
@@ -173,7 +172,8 @@ export function ConfigTab({
                 ]}
               />
             </div>
-            <TimezoneField value={flow.timezone} onChange={(timezone) => onEdit((f) => ({ ...f, timezone }))} />
+            {/* No time zone here (owner 2026-12-18: "agent is stateless"): calls go by each person's clock, set on the
+                campaign; calls to the business and test calls by the workspace's (Settings → General). */}
           </div>
         </div>
       </FoldCard>
@@ -229,19 +229,5 @@ function NumberField({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flow) => F
 
 function Shimmer() {
   return <div className="skeleton pointer-events-none absolute inset-0 rounded-lg opacity-80" aria-hidden />;
-}
-
-function TimezoneField({ value, onChange }: { value: string; onChange: (zone: string) => void }) {
-  const zones = useMemo(() => allTimezones(), []);
-  const list = zones.includes(value) ? zones : [value, ...zones];
-  return (
-    <Field label="Time zone" hint={`It's ${timeIn(value)} there now. “Today”, opening hours and booking times are read in this zone.`}>
-      <select className="field" value={value} onChange={(e) => onChange(e.target.value)}>
-        {list.map((z) => (
-          <option key={z} value={z}>{zoneName(z)} · {offsetLabel(z)}</option>
-        ))}
-      </select>
-    </Field>
-  );
 }
 

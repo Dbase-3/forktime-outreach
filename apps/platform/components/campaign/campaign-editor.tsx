@@ -103,7 +103,7 @@ export function CampaignEditor({ id }: { id: string }) {
   // holds everyone until that time. So on a draft the button says Schedule, and the confirm names the time.
   const scheduled = scheduledStart(c);
   const startsLater = c.startAt && new Date(c.startAt).getTime() > Date.now() ? c.startAt : null;
-  const startBody = startWords({ agentName: agent?.name ?? "", mode: c.mode, count, from: own ? own.display : `the Minti line${line ? ` (${line.display})` : ""}`, anyTime: c.anyTime, days: c.days, startHour: c.startHour, endHour: c.endHour, contactTimezone: c.contactTimezone, startAt: startsLater });
+  const startBody = startWords({ agentName: agent?.name ?? "", mode: c.mode, count, from: own ? own.display : `the Minti line${line ? ` (${line.display})` : ""}`, anyTime: c.anyTime, days: c.days, startHour: c.startHour, endHour: c.endHour, startAt: startsLater });
   const startLabel = c.status === "paused" ? "Resume" : scheduled ? "Schedule" : "Start";
   // Resume says which cards were changed while it was paused (owner 2026-12-18: a running campaign is paused to edit).
   const changed = c.status === "paused" ? campaignChanges(c.ranWith, c) : [];
@@ -419,9 +419,10 @@ function WhenSection({ c, app, edit, zones }: { c: Campaign; app: AppState; edit
           <span className="text-sm text-fg-3">to</span>
           <select className="field h-9 w-auto" value={c.endHour} onChange={(e) => edit((x) => ({ ...x, endHour: Number(e.target.value) }))} aria-label="Until">{[...hours.slice(1), 24].map((h) => <option key={h} value={h}>{h === 24 ? "midnight" : hourLabel(h)}</option>)}</select>
         </Row>
-        <Row label="Time zone">
-          <label className="flex items-center gap-2 text-sm text-fg-2"><Toggle checked={c.contactTimezone} onChange={(v) => edit((x) => ({ ...x, contactTimezone: v }))} label="In each person's own time zone" /> In each person&apos;s own time zone</label>
-          {c.contactTimezone ? <UnknownZone c={c} app={app} edit={edit} zones={zones} /> : <p className="w-full text-xs text-fg-3">Off: the hours are in your workspace&apos;s time zone ({zoneName(app.settings.timezone)}) for everyone.</p>}
+        {/* Always each person's own hours (owner 2026-12-18: "the call is already going in their time zone, why do we
+            select one?"): the only choice left is for people it can't place. */}
+        <Row label="Whose time">
+          <UnknownZone c={c} app={app} edit={edit} zones={zones} />
         </Row>
         </LockedWhileRunning>}
         {/* Most campaigns never touch these: folded to one row that says what's set. */}
@@ -736,28 +737,35 @@ function UnknownZone({ c, app, edit, zones }: { c: Campaign; app: AppState; edit
   const workspaceZone = app.settings.timezone;
   const value = c.unknownZone ?? "";
   const unknownWords = value === SKIP_UNKNOWN_ZONE ? "not called" : `called on ${zoneName(value || workspaceZone)} hours`;
+  // The picker matters only when someone can't be placed: always for "keep calling" (people join later).
+  const showPicker = c.mode === "always" || !zones || zones.unknown > 0 || Boolean(value);
   return (
     <div className="w-full space-y-1.5">
-      <p className="text-xs text-fg-3">Each person&rsquo;s own time zone first (from their contact), then their number&rsquo;s when it shows one. People with neither:</p>
-      <TimezoneSelect
-        className="field h-9 w-full sm:w-[26rem]"
-        label="People whose time zone isn't known"
-        value={value}
-        onChange={(v) => edit((x) => ({ ...x, unknownZone: v }))}
-        extra={[
-          { value: "", label: `Your workspace's time zone (${zoneName(workspaceZone)})` },
-          { value: DEFAULT_UNKNOWN_ZONE, label: "US Central (USA hours)" },
-          { value: SKIP_UNKNOWN_ZONE, label: "Don't call them" },
-        ]}
-      />
+      <p className="text-sm text-fg-2">These days and hours are each person&rsquo;s own: by their number, else a time zone or place on their contact.</p>
       {zones && zones.counted > 0 && (
         <p className="text-xs text-fg-2" role="status">
           {[
-            zones.contact ? `${zones.contact.toLocaleString()} by their own time zone` : "",
-            zones.number ? `${zones.number.toLocaleString()} by their number` : "",
-            zones.unknown ? `${zones.unknown.toLocaleString()} not known (${unknownWords})` : "",
+            zones.number ? `${zones.number.toLocaleString()} placed by their number` : "",
+            zones.contact ? `${zones.contact.toLocaleString()} by their contact` : "",
+            zones.unknown ? `${zones.unknown.toLocaleString()} we can't place (${unknownWords})` : "",
           ].filter(Boolean).join(" · ")}
         </p>
+      )}
+      {showPicker && (
+        <div className="space-y-1">
+          <span className="block text-xs text-fg-3">If we can&rsquo;t tell where someone is</span>
+          <TimezoneSelect
+            className="field h-9 w-full sm:w-[26rem]"
+            label="If we can't tell where someone is"
+            value={value}
+            onChange={(v) => edit((x) => ({ ...x, unknownZone: v }))}
+            extra={[
+              { value: "", label: `Your workspace's time zone (${zoneName(workspaceZone)})` },
+              { value: DEFAULT_UNKNOWN_ZONE, label: "US Central (USA hours)" },
+              { value: SKIP_UNKNOWN_ZONE, label: "Don't call them" },
+            ]}
+          />
+        </div>
       )}
     </div>
   );

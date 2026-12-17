@@ -224,9 +224,7 @@ export class CampaignsController {
     const soonPeople = await this.contacts.find({ _id: { $in: soon.map((e) => e.contactId) } }, { name: 1, phoneE164: 1, timezone: 1 }).lean();
     const upNext = soon.map((e) => {
       const p = soonPeople.find((x) => String(x._id) === String(e.contactId));
-      const zone = e.waitReason === "campaign_hours" && !cfg.contactTimezone
-        ? settings.timezone
-        : contactZone({ timezone: p?.timezone, phoneE164: p?.phoneE164 }, cfg.unknownZone && cfg.unknownZone !== SKIP_UNKNOWN_ZONE ? cfg.unknownZone : settings.timezone).zone ?? settings.timezone;
+      const zone = contactZone({ timezone: p?.timezone, phoneE164: p?.phoneE164 }, cfg.unknownZone && cfg.unknownZone !== SKIP_UNKNOWN_ZONE ? cfg.unknownZone : settings.timezone).zone ?? settings.timezone;
       return { id: String(e._id), name: p?.name ?? "", at: e.nextAttemptAt.toISOString(), zone, reason: e.waitReason ?? "" };
     });
     const count = (k: string) => states.find((s) => s._id === k)?.n ?? 0;

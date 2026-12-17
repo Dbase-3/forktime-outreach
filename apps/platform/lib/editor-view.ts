@@ -12,7 +12,6 @@ import { dataSchema } from "@outreach/core/agent-data";
 import { factKeysUsed } from "@outreach/core/agent-advice";
 import { textsLanguage } from "@outreach/core/languages";
 import { PROVIDER_LABEL, speaks, voiceById } from "@outreach/core/voices";
-import { zoneName } from "@outreach/core/timezones";
 import type { Flow, PhoneNumber } from "@outreach/core/types";
 
 /** One group: what it holds in a line, and the problem to fix there (if any). */
@@ -53,7 +52,6 @@ export function setupGroups(flow: Flow, ctx: { numbers: Pick<PhoneNumber, "id" |
   const people = peopleOf(flow);
   const number = ctx.numbers.find((n) => n.id === flow.numberId);
   const direction = flow.direction === "outbound" ? "Makes calls" : flow.direction === "inbound" ? "Answers calls" : "Makes and answers calls";
-  const zone = flow.timezone && flow.timezone !== ctx.workspaceZone ? `${zoneName(flow.timezone).replace(/ \(.*\)$/, "")} time` : null;
 
   return {
     voice: {
@@ -71,7 +69,8 @@ export function setupGroups(flow: Flow, ctx: { numbers: Pick<PhoneNumber, "id" |
       problem: modeIssues(flow)[0],
     },
     number: { summary: number?.display ?? "None yet", problem: number ? undefined : "Needs a number to go live" },
-    about: { summary: [direction, flow.business?.trim() ? `speaks for ${flow.business.trim()}` : null, zone].filter(Boolean).join(" · ") },
+    // No time zone of its own (owner 2026-12-18): calls go by the person's clock, else the workspace's.
+    about: { summary: [direction, flow.business?.trim() ? `speaks for ${flow.business.trim()}` : null].filter(Boolean).join(" · ") },
   };
 }
 

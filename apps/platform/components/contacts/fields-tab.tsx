@@ -172,8 +172,10 @@ function TypePicker({ def, uses }: { def: { key: string; label: string; type: Fi
 }
 
 /** A column that holds time zones, by its name (the import matches the same names to the built-in time zone). */
+/** A column that may say where someone is: a time zone, or a place (owner 2026-12-18: mobiles carry no place). */
 function looksLikeTimezone(def: { key: string; label: string }): boolean {
-  return /time.?zone|^tz$/i.test(def.key) || /time ?zone/i.test(def.label);
+  const where = /time.?zone|^tz$|state|province|region|city|suburb|town|address|location/i;
+  return where.test(def.key) || where.test(def.label);
 }
 
 /**
@@ -200,7 +202,7 @@ function UseAsTimezone({ def, filled }: { def: { key: string; label: string }; f
     <span className="mr-1 inline-flex flex-col items-end align-middle">
       <Confirm
         title={`Use ${def.label || def.key} as each contact's time zone?`}
-        body={`The ${filled.toLocaleString()} ${filled === 1 ? "contact" : "contacts"} with a value get it as their own time zone, and campaigns call them in it. Contacts that already have a time zone keep theirs. The column stays; remove it after if you like.`}
+        body={`It reads time zones (Australia/Perth) and places (a state like WA, a city, an address). The ${filled.toLocaleString()} ${filled === 1 ? "contact" : "contacts"} with a value it can read get that time zone. Campaigns still go by their number first, so it matters for mobiles, which don't say where someone is. Contacts that already have a time zone keep theirs. The column stays.`}
         action="Use as time zone"
         onConfirm={() => void run()}
         trigger={<button type="button" className="btn-ghost h-8 gap-1.5 px-2 text-xs"><Clock size={13} /> Use as time zone</button>}

@@ -4,9 +4,8 @@
 
 import { Injectable, Logger, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
-import { callBackLabel, zoneOfNumber } from "@outreach/core/dialing";
+import { callBackLabel, contactZone } from "@outreach/core/dialing";
 import { notificationsOf, wantsSummary, type NotificationPrefs } from "@outreach/core/notifications";
-import { readTimezone } from "@outreach/core/timezones";
 import type { Types } from "mongoose";
 import type { M } from "../../db/models";
 import { Mailer } from "../auth/mailer";
@@ -45,7 +44,8 @@ export class CallBackNotice implements OnModuleInit {
     // Settings → Notifications: turned off, or the summary email (CallEmails) already carries the request.
     const prefs = notificationsOf(w.notifications as Partial<NotificationPrefs> | undefined);
     if (!prefs.callBacks || wantsSummary(prefs, call)) return 0;
-    const zone = readTimezone(contact?.timezone) ?? zoneOfNumber(theirs ?? null, w.settings?.timezone || "UTC");
+    // Their clock, by the one rule (core contactZone: their number first; owner 2026-12-18).
+    const zone = contactZone({ timezone: contact?.timezone, phoneE164: theirs ?? null }, w.settings?.timezone || "UTC").zone ?? (w.settings?.timezone || "UTC");
     const people = await this.members.find({ workspaceId: call.workspaceId, role: { $in: ["owner", "admin"] } }, { userId: 1 }).lean();
     const emails = prefs.recipients.length ? prefs.recipients : (await this.users.find({ _id: { $in: people.map((m) => m.userId) } }, { email: 1 }).lean()).map((u) => u.email);
     const draft = (agent?.draft ?? {}) as { agent?: { name?: string }; name?: string };

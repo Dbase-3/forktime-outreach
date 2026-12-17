@@ -428,7 +428,8 @@ export class DocumentBuilder implements OnModuleInit {
     await this.index.reindex(doc._id);
     await this.agents.updateOne({ _id: agent._id }, { $set: { "draft.knowledgeIds": [String(doc._id)] }, $inc: { version: 1 } });
 
-    // Calls it makes: a draft campaign with the document's calling settings (never started here).
+    // Calls it makes: a draft campaign with the document's calling settings (never started here). Its hours are each
+    // person's own (owner 2026-12-18), and a time zone the document names is who it calls when the number can't tell.
     let campaignId: string | null = null;
     if (draft.direction !== "inbound") {
       const { id: _i, status: _st, called: _c, answered: _a, createdAt: _t, ...config } = defaultCampaign(String(agent._id));
@@ -436,7 +437,7 @@ export class DocumentBuilder implements OnModuleInit {
       const days = [...new Set(c.days)].sort();
       const camp = await this.campaigns.create({
         workspaceId: ws,
-        config: { ...config, name: `${draft.name} calls`.slice(0, 120), days: days.length ? days : config.days, startHour: c.startHour, endHour: Math.max(c.endHour, c.startHour + 1), contactTimezone: c.theirTime, attempts: c.attempts, retryHours: c.retryHours, voicemail: c.voicemail, voicemailText: c.voicemail === "leave_message" ? spec.voicemail.slice(0, 1000) : "" },
+        config: { ...config, name: `${draft.name} calls`.slice(0, 120), days: days.length ? days : config.days, startHour: c.startHour, endHour: Math.max(c.endHour, c.startHour + 1), contactTimezone: true, ...(validZone(spec.timezone) && validZone(spec.timezone) !== validZone(settings.timezone) ? { unknownZone: validZone(spec.timezone)! } : {}), attempts: c.attempts, retryHours: c.retryHours, voicemail: c.voicemail, voicemailText: c.voicemail === "leave_message" ? spec.voicemail.slice(0, 1000) : "" },
       });
       campaignId = String(camp._id);
     }
@@ -554,11 +555,13 @@ export class DocumentBuilder implements OnModuleInit {
 
   /** Rehearsal calls on the agent as it is now (its draft), with its call guide inline. */
   private async practice(buildId: Types.ObjectId, ws: Types.ObjectId, agentId: Types.ObjectId, spec: AgentSpecT | null, round: 1 | 2, scenarios?: PracticeScenario[], label?: string) {
-    const draft = await this.draftOf(ws, agentId);
     const settings = await this.data.settings(ws);
+    // Calls run in the workspace's time zone, not the agent's (owner 2026-12-18: agents have none of their own), and so
+    // do rehearsal calls: callers' "today", the judge's "when it happened".
+    const draft = { ...(await this.draftOf(ws, agentId)), timezone: validZone(settings.timezone) || "UTC" };
     const business = businessOf(draft as never, settings.businessName) || "the business";
     const knowledge = await this.knowledgeText(ws, draft);
-    const values: Record<string, string> = { agent: draft.agent.name, business, today: todayIn(validZone(draft.timezone) || settings.timezone), ...Object.fromEntries((draft.facts ?? []).map((f) => [f.key, f.value || `[${f.label}]`])) };
+    const values: Record<string, string> = { agent: draft.agent.name, business, today: todayIn(draft.timezone), ...Object.fromEntries((draft.facts ?? []).map((f) => [f.key, f.value || `[${f.label}]`])) };
     // Callers played again carry the made-up samples of their first run: a fact filled in since then says its real value.
     const filled = new Set((draft.facts ?? []).filter((f) => f.value.trim()).map((f) => f.key));
     scenarios = scenarios?.map((s) => (s.values ? { ...s, values: Object.fromEntries(Object.entries(s.values).filter(([k]) => !filled.has(k))) } : s));

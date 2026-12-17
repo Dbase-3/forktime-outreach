@@ -93,13 +93,47 @@ const COUNTRY_ZONES: Record<string, string[]> = {
   PE: ["America/Lima"], FJ: ["Pacific/Fiji"],
 };
 
-/** Australian landlines by prefix (after +61): 2 NSW/ACT, 3 VIC/TAS, 7 QLD, 8 SA/NT/WA (three zones). */
+/**
+ * Australian landlines by prefix (national digits after +61; the longest match wins). 2 NSW/ACT, 3 VIC/TAS, 7 QLD;
+ * 8 is three zones, told apart by the next two digits (from Google libphonenumber's place names per prefix, checked
+ * 2026-12-18): 08 5x/6x/9x Western Australia, 08 70–78 and 81–88 South Australia, 08 79 and 89 the Northern
+ * Territory (Darwin, Alice Springs), 08 80 Broken Hill (NSW, on Adelaide time). Mobiles (4) and 13/1300/1800
+ * numbers carry no place. Google's own time zone table was not used: it reads 08 as "Adelaide or Perth", has no
+ * Darwin, and puts every mobile in Sydney.
+ */
+const TWEED_HEADS = [
+  "75506 75507 75508 75513 755183 755184 755185 7552 75530 755330 755338 755339 75534 75535",
+  "75536 755514 75559 75565 75566 75568 75569 75576 75586 75587 75589 75590 75593 75598",
+  "75599 75601 756028 756035 756041 756057 756065 756070 756073 756074 756084 756089 756096 756102",
+  "756104 756115 756125 756129 756152 756161 756193 756222 756232 756241 756250 756311 75633 75643",
+  "756450 756454 756455 756456 756457 756480 756481 756482 7565800 7565803 75659 756629 756630 756631",
+  "756632 756633 756668 75669 756772 756773 756885 756886",
+].join(" ");
+
 const AU_PREFIX: Record<string, string[]> = {
   "2": ["Australia/Sydney"],
   "3": ["Australia/Melbourne"],
   "7": ["Australia/Brisbane"],
-  "8": ["Australia/Adelaide", "Australia/Darwin", "Australia/Perth"],
+  "85": ["Australia/Perth"],
+  "86": ["Australia/Perth"],
+  "89": ["Australia/Perth"],
+  ...Object.fromEntries(["870", "871", "872", "873", "874", "875", "876", "877", "878", "881", "882", "883", "884", "885", "886", "887", "888"].map((p) => [p, ["Australia/Adelaide"]])),
+  "879": ["Australia/Darwin"],
+  "889": ["Australia/Darwin"],
+  "880": ["Australia/Broken_Hill"],
+  // Tweed Heads' exchange (07 55/56) serves Tweed Heads in NSW (daylight saving) and Coolangatta in Queensland
+  // (none): its numbers can't tell which, so they're left to the campaign's "can't tell" zone.
+  ...Object.fromEntries(TWEED_HEADS.split(" ").map((p) => [p, ["Australia/Brisbane", "Australia/Sydney"]])),
 };
+
+/** The longest key of `table` that starts `digits`. */
+function longestPrefix<T>(table: Record<string, T>, digits: string): T | undefined {
+  for (let n = digits.length; n > 0; n--) {
+    const hit = table[digits.slice(0, n)];
+    if (hit) return hit;
+  }
+  return undefined;
+}
 
 /** Where an E.164 number probably is. */
 export function reachOf(e164: string | null | undefined): Reach {
@@ -112,7 +146,7 @@ export function reachOf(e164: string | null | undefined): Reach {
     if (zone) return { country, zones: [zone], exact: true };
   }
   if (country === "AU") {
-    const zones = AU_PREFIX[national[0]];
+    const zones = longestPrefix(AU_PREFIX, national);
     if (zones) return { country, zones, exact: zones.length === 1 };
   }
   const zones = COUNTRY_ZONES[country] ?? [];
@@ -304,17 +338,18 @@ export const SKIP_UNKNOWN_ZONE = "skip";
 export const DEFAULT_UNKNOWN_ZONE = "America/Chicago";
 
 /**
- * The one rule for a person's clock (owner 2026-12-04: a campaign in "each person's time zone" read only the number,
- * and 92 of a workspace's 148 contacts fell back to the workspace's zone, Karachi, for Sydney mobiles and Danish
- * numbers alike). In order: their own time zone (imported or edited; wins over the number, like Genesys' contact
- * time zone), else their number when it pins one zone (US/Canada area codes, Australian landlines, one-zone
- * countries), else `unknown` (a zone, or "skip" = null: they aren't called). Pure.
+ * The one rule for a person's clock. In order (owner 2026-12-18: "nothing is better to deduce a time zone than a
+ * phone number… that column could have data in any format"): their number when it pins one zone (US/Canada area
+ * codes, Australian landlines by range, one-zone countries), else a time zone set on them (picked on their contact,
+ * or a column the owner chose with "Use as time zone"), else `unknown` (the campaign's "If we can't tell where they
+ * are": a zone, or "skip" = null, not called). Until 2026-12-18 their own time zone came first, like Genesys';
+ * mobiles still need it, since they carry no place. Pure.
  */
 export function contactZone(person: { timezone?: string | null; phoneE164?: string | null }, unknown: string): { zone: string | null; from: ZoneFrom | null } {
-  const own = readTimezone(person.timezone);
-  if (own) return { zone: own, from: "contact" };
   const r = reachOf(person.phoneE164);
   if (r.zones.length === 1) return { zone: r.zones[0], from: "number" };
+  const own = readTimezone(person.timezone);
+  if (own) return { zone: own, from: "contact" };
   if (unknown === SKIP_UNKNOWN_ZONE) return { zone: null, from: null };
   return { zone: readTimezone(unknown) ?? "UTC", from: "fallback" };
 }

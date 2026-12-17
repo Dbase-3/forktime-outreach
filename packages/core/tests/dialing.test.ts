@@ -10,7 +10,15 @@ describe("where a number is", () => {
     expect(reachOf("+14375633151")).toEqual({ country: "CA", zones: ["America/Toronto"], exact: true });
     expect(reachOf("+18085550123").zones).toEqual(["Pacific/Honolulu"]);
     expect(reachOf("+61291234567").zones).toEqual(["Australia/Sydney"]);
-    expect(reachOf("+61891234567")).toMatchObject({ exact: false, zones: ["Australia/Adelaide", "Australia/Darwin", "Australia/Perth"] });
+    // 08 is three zones, told apart by the next two digits (2026-12-18): Perth, Adelaide, Darwin, Broken Hill.
+    expect(reachOf("+61891234567")).toMatchObject({ exact: true, zones: ["Australia/Perth"] });
+    expect(reachOf("+61882001234").zones).toEqual(["Australia/Adelaide"]);
+    expect(reachOf("+61889811234").zones).toEqual(["Australia/Darwin"]);
+    expect(reachOf("+61879221234").zones).toEqual(["Australia/Darwin"]);
+    expect(reachOf("+61880871234").zones).toEqual(["Australia/Broken_Hill"]);
+    // Tweed Heads' exchange serves both sides of the NSW–Queensland border: can't tell.
+    expect(reachOf("+61755361234")).toMatchObject({ exact: false, zones: ["Australia/Brisbane", "Australia/Sydney"] });
+    expect(reachOf("+61755381234").zones).toEqual(["Australia/Brisbane"]);
     expect(reachOf("+61412345678")).toMatchObject({ country: "AU", exact: false });
     expect(reachOf("+61412345678").zones).toHaveLength(5);
     expect(reachOf("+923001234567")).toEqual({ country: "PK", zones: ["Asia/Karachi"], exact: true });

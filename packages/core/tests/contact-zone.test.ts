@@ -28,8 +28,9 @@ describe("reading a time zone (owner 2026-12-04: contacts all over the world)", 
 });
 
 describe("a person's clock: their time zone, else their number, else the campaign's choice", () => {
-  it("their own time zone wins over the number", () => {
-    expect(contactZone({ timezone: "Australia/Sydney", phoneE164: "+14165550123" }, DEFAULT_UNKNOWN_ZONE)).toEqual({ zone: "Australia/Sydney", from: "contact" });
+  it("the number wins over a time zone set on them (owner 2026-12-18); that only fills in for numbers with no place", () => {
+    expect(contactZone({ timezone: "Australia/Sydney", phoneE164: "+14165550123" }, DEFAULT_UNKNOWN_ZONE)).toEqual({ zone: "America/Toronto", from: "number" });
+    expect(contactZone({ timezone: "Australia/Perth", phoneE164: "+61412345678" }, DEFAULT_UNKNOWN_ZONE)).toEqual({ zone: "Australia/Perth", from: "contact" });
   });
   it("the number when it pins one zone", () => {
     expect(contactZone({ timezone: null, phoneE164: "+14165550123" }, DEFAULT_UNKNOWN_ZONE)).toEqual({ zone: "America/Toronto", from: "number" });
@@ -48,12 +49,13 @@ describe("a person's clock: their time zone, else their number, else the campaig
 });
 
 describe("importing a time zone column", () => {
-  it("is matched by name, cleaned, and a value it can't read is reported and left out", () => {
-    const csv = "Name,Phone,Timezone\nAnn,+61412345678,Australia/South\nBo,+61412345679,EST\nCy,+61412345670,\n";
+  it("isn't picked by itself (owner 2026-12-18); picked, it reads time zones and places, and one it can't read is reported", () => {
+    const csv = "Name,Phone,Timezone\nAnn,+61412345678,Australia/South\nBo,+61412345679,EST\nCy,+61412345670,\nDi,+61412345671,Perth WA\n";
     const { columns, rows } = analyzeCsv(csv, []);
-    expect(columns.find((c) => c.name === "Timezone")?.target).toBe("timezone");
-    const plan = planImport(columns, rows, "List", [], "s1");
-    expect(plan.contacts.map((c) => c.timezone ?? null)).toEqual(["Australia/Adelaide", null, null]);
+    expect(columns.find((c) => c.name === "Timezone")?.target).toBe("field:timezone");
+    const picked = columns.map((c) => (c.name === "Timezone" ? { ...c, target: "timezone" as const } : c));
+    const plan = planImport(picked, rows, "List", [], "s1");
+    expect(plan.contacts.map((c) => c.timezone ?? null)).toEqual(["Australia/Adelaide", null, null, "Australia/Perth"]);
     expect(plan.contacts[0].fields.timezone).toBeUndefined(); // the built-in, not a custom field
     expect(plan.problems).toEqual([{ row: 1, reason: "bad_timezone", column: "Timezone", value: "EST" }]);
   });

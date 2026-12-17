@@ -52,11 +52,26 @@ export interface CallResult {
   error?: string;
 }
 
+/** A value from apps/api/.env (never printed). */
+function envValue(name: string): string {
+  const line = fs.readFileSync(path.join(API_DIR, ".env"), "utf8").split("\n").find((l) => l.startsWith(`${name}=`));
+  return line?.slice(name.length + 1).trim().replace(/^["']|["']$/g, "") ?? "";
+}
+
 function evalKey(): string {
-  const line = fs.readFileSync(path.join(API_DIR, ".env"), "utf8").split("\n").find((l) => l.startsWith("ANTHROPIC_API_KEY_EVAL="));
-  const key = line?.slice("ANTHROPIC_API_KEY_EVAL=".length).trim().replace(/^["']|["']$/g, "");
+  const key = envValue("ANTHROPIC_API_KEY_EVAL");
   if (!key) throw new Error("ANTHROPIC_API_KEY_EVAL isn't in apps/api/.env");
   return key;
+}
+
+/**
+ * Jev decides who's on the line on real calls, so the bench always runs with it (2026-12-18: two runs started without the
+ * key in the shell ran without Jev; owner calls switched to the owner's side 14 times against 29, and it read as a 10-call
+ * regression). `JEV_WHO=off` still turns it off on purpose.
+ */
+function useJev(): boolean {
+  if (!process.env.TYPESAFE_API_KEY) process.env.TYPESAFE_API_KEY = envValue("TYPESAFE_API_KEY");
+  return Boolean(process.env.TYPESAFE_API_KEY) && process.env.JEV_WHO !== "off";
 }
 
 const arg = (argv: string[], name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
@@ -139,7 +154,8 @@ async function main() {
         if (!done.has(key)) jobs.push({ a, c, run, key });
       }
   }
-  console.log(`${jobs.length} calls to run (${done.size} already done) on ${agents.length} agents, ${parallel} at a time. Agent ${AGENT_MODEL} (API), caller ${CALLER_MODEL} and judge ${JUDGE_MODEL} (subscription).`);
+  const jevOn = useJev();
+  console.log(`${jobs.length} calls to run (${done.size} already done) on ${agents.length} agents, ${parallel} at a time. Agent ${AGENT_MODEL} (API), caller ${CALLER_MODEL} and judge ${JUDGE_MODEL} (subscription). Jev ${jevOn ? "on" : "OFF (no TYPESAFE_API_KEY, or JEV_WHO=off): not how calls run"}.`);
 
   const spend = newSpend();
   const client = hybridClient({ api: new Anthropic({ apiKey: evalKey(), maxRetries: 4 }), agentModel: AGENT_MODEL, callerModel: CALLER_MODEL, judgeModel: JUDGE_MODEL, spend });

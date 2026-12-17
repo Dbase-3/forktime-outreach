@@ -14,7 +14,7 @@
 
 import { voiceById, voiceFor } from "@outreach/core/voices";
 import clsx from "clsx";
-import { AlertTriangle, ArrowLeft, CheckCircle2, Lightbulb, Loader2, Lock, MessageSquareText, PauseCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, Lightbulb, Loader2, Lock, MessageSquareText, PauseCircle, Phone } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -41,7 +41,7 @@ import { AddStepSheet, decisionFields, withFacts, type NewStepChoice } from "../
 import { Confirm } from "../confirm";
 import { Popover } from "../popover";
 import { EmptyState, Notice, NOTICE_BUTTON, Segmented } from "../ui";
-import { toolCount, type SetupGroup } from "@/lib/editor-view";
+import { numberChip, toolCount, type SetupGroup } from "@/lib/editor-view";
 import { useMessagesReady } from "./caller-messages";
 import { draftFields, useAgentWriter } from "./agent-writer";
 import { ConfigTab } from "./config-tab";
@@ -64,8 +64,9 @@ import { RehearsalPanel } from "./rehearsal";
 import { SplitDivider, useSplit } from "./split-divider";
 import { UndoRedoButtons, useUndoRedo } from "./undo-redo";
 import { DiscardChanges, PublishChanges, VersionHistory } from "./versions";
+import { NUMBER_ANCHOR, OverviewTab } from "./overview-tab";
 
-type SetupTab = "config" | "knowledge" | "data" | "tools" | "step";
+type SetupTab = "overview" | "config" | "knowledge" | "data" | "tools" | "step";
 type MainTab = "workflow" | "preview" | "rehearsal";
 
 function saveFlow(id: string, fn: (flow: Flow) => Flow): void {
@@ -76,7 +77,8 @@ export function AgentEditor({ id }: { id: string }) {
   const app = useApp();
   const router = useRouter();
   const flow = app.flows.find((f) => f.id === id);
-  const [setupTab, setSetupTab] = useState<SetupTab>("config");
+  // The editor opens on Overview (owner 2026-12-18: number, version, campaigns, last calls, about).
+  const [setupTab, setSetupTab] = useState<SetupTab>("overview");
   const [mainTab, setMainTab] = useState<MainTab>("preview");
   const [phoneSetup, setPhoneSetup] = useState(true); // phones show one pane: setup, or the main tab
   // A Setup card to open and scroll to, asked for from elsewhere (a go-live problem, a suggestion).
@@ -168,6 +170,13 @@ export function AgentEditor({ id }: { id: string }) {
     setPhoneSetup(true);
     setReveal({ group, anchor, at: Date.now() });
   };
+  /** Overview, scrolled to the phone number (the header's number, the "pick a number" problem). */
+  const showNumber = () => {
+    setSelectedId(null);
+    setSetupTab("overview");
+    setPhoneSetup(true);
+    setTimeout(() => document.getElementById(NUMBER_ANCHOR)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
   // The written confirmation text, added in one click from the suggestion (owner 2026-12-16), shown on Tools to edit.
   const addBookingText = () => {
     edit((f) => (confirmsBookingsByText(f) ? f : { ...f, messages: [...(f.messages ?? []).filter((m) => m.id !== BOOKING_TEXT_ID), bookingText()] }));
@@ -186,7 +195,7 @@ export function AgentEditor({ id }: { id: string }) {
       setMainTab("workflow");
       setSetupTab("step");
       setPhoneSetup(true);
-    } else setSetupTab((t) => (t === "step" ? "config" : t));
+    } else setSetupTab((t) => (t === "step" ? "overview" : t));
   }, []);
 
   const steps = useMemo(() => flow?.steps ?? [], [flow?.steps]);
@@ -306,6 +315,7 @@ export function AgentEditor({ id }: { id: string }) {
   };
 
   const setupTabs: { id: SetupTab; label: string; count?: number }[] = [
+    { id: "overview", label: "Overview" },
     { id: "config", label: "Setup" },
     { id: "knowledge", label: "Knowledge", count: docsForAgent(app, flow).length },
     { id: "data", label: "Data", count: dataSchema(flow).length },
@@ -353,7 +363,7 @@ export function AgentEditor({ id }: { id: string }) {
                         disabled={!issue.stepId && !("number" in issue) && !("facts" in issue)}
                         onClick={() => {
                           if (issue.stepId) select(issue.stepId);
-                          else if ("number" in issue) showConfig("number");
+                          else if ("number" in issue) showNumber();
                           else if ("facts" in issue) showConfig("facts");
                         }} className="w-full rounded-md px-2 py-1.5 text-left text-sm text-fg-2 hover:bg-muted disabled:hover:bg-transparent">{issue.message}</button>
                     </li>
@@ -376,6 +386,7 @@ export function AgentEditor({ id }: { id: string }) {
             )}
           </Popover>
         )}
+        <NumberChip flow={flow} onOpen={showNumber} />
         <UndoRedoButtons state={history} />
         <VersionHistory flow={flow} locked={locked} go={go} onReplaced={replaced} />
         <AgentMenu flow={flow} locked={locked} afterDelete={() => router.push("/agents")} />
@@ -446,7 +457,7 @@ export function AgentEditor({ id }: { id: string }) {
         <Segmented<"setup" | MainTab>
           value={phoneSetup ? "setup" : mainTab}
           onChange={(v) => (v === "setup" ? setPhoneSetup(true) : showMain(v))}
-          options={[{ value: "setup", label: "Setup" }, { value: "workflow", label: "Workflow" }, { value: "preview", label: "Preview" }, { value: "rehearsal" as const, label: "Rehearse" }]}
+          options={[{ value: "setup", label: "Agent" }, { value: "workflow", label: "Workflow" }, { value: "preview", label: "Preview" }, { value: "rehearsal" as const, label: "Rehearse" }]}
         />
       </div>
 
@@ -465,8 +476,9 @@ export function AgentEditor({ id }: { id: string }) {
             />
           </div>
           {/* The folding cards sit on the page's background so each one reads as its own group. */}
-          <div ref={setupScroll} className={clsx("min-h-0 flex-1 overflow-y-auto", (setupTab === "config" || setupTab === "data" || setupTab === "tools") && "bg-background")}>
+          <div ref={setupScroll} className={clsx("min-h-0 flex-1 overflow-y-auto", (setupTab === "overview" || setupTab === "config" || setupTab === "data" || setupTab === "tools") && "bg-background")}>
             <LockedFields locked={locked}>
+            {setupTab === "overview" && <OverviewTab flow={flow} onEdit={edit} />}
             {setupTab === "config" && (
               <ConfigTab
                 flow={flow}
@@ -585,5 +597,27 @@ export function AgentEditor({ id }: { id: string }) {
         builtAt={creationOf(build.builds)?.updatedAt ?? ""}
       />
     </div>
+  );
+}
+
+/**
+ * The agent's phone number in the header, on every tab (owner 2026-12-18: "phone number is crucial and it gets hidden
+ * in the setup"). Amber without one: it can't go live. Opens Overview at the number. Phones show the icon alone.
+ */
+function NumberChip({ flow, onOpen }: { flow: Flow; onOpen: () => void }) {
+  const app = useApp();
+  const chip = numberChip(flow, app.numbers);
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className={clsx("btn-ghost h-8 shrink-0 px-2 text-sm", chip.missing ? "text-amber-800 dark:text-amber-300" : "text-fg-2")}
+      title={chip.missing ? "No phone number yet: it needs one to go live" : `Calls are made and answered on ${chip.text}`}
+      aria-label={chip.missing ? "No phone number: pick one" : `Phone number ${chip.text}`}
+    >
+      <Phone size={15} aria-hidden />
+      <span className="max-sm:hidden">{chip.missing ? "No number" : chip.text}</span>
+      {chip.missing && <span className="h-1.5 w-1.5 rounded-full bg-amber-500 sm:hidden" aria-hidden />}
+    </button>
   );
 }

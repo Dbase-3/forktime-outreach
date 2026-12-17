@@ -35,10 +35,13 @@ export default function CallsPage() {
     return () => clearTimeout(t);
   }, [query]);
   useEffect(() => setPage(1), [search, direction, flowId, outcome, action]);
-  // Links (Home, ⌘K) open a call with ?open=<id>.
+  // Links (Home, ⌘K) open a call with ?open=<id>; an agent's Overview ("See all") filters to it with ?agent=<id>.
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get("open");
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get("open");
     if (id) setOpenId(id);
+    const agent = params.get("agent");
+    if (agent) setFlowId(agent);
   }, []);
 
   const body = { search, direction, agentId: flowId, outcome, action, page, pageSize: 50 };

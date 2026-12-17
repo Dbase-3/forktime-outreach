@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { flowFromTemplate } from "@outreach/core/templates";
 import type { Flow } from "@outreach/core/types";
-import { DATA_GROUPS, SETUP_GROUPS, TOOL_GROUPS, dataGroups, setupGroups, startOpen, toolCount, toolGroups } from "../lib/editor-view";
+import { DATA_GROUPS, SETUP_GROUPS, TOOL_GROUPS, aboutLine, dataGroups, liveState, numberChip, setupGroups, startOpen, toolCount, toolGroups } from "../lib/editor-view";
 
 const ZONE = "Australia/Sydney";
 const blank = (): Flow => ({ ...flowFromTemplate(null, new Date("2026-12-16T00:00:00Z"), ZONE), direction: "outbound", greeting: "Hi, this is {agent}.", prompt: "" });
@@ -26,19 +26,26 @@ describe("the Setup tab's cards", () => {
     expect(g.instructions.summary).toBe("5 words");
     expect(g.facts).toEqual({ summary: "1 fact", problem: undefined });
     expect(g.people.summary).toBe("Staff, then Owner");
-    expect(g.number).toEqual({ summary: "(02) 5550 1234", problem: undefined });
-    expect(g.about.summary).toBe("Makes and answers calls · speaks for Fork Time"); // agents have no time zone of their own (2026-12-18)
+    expect(numberChip(flow, ctx.numbers)).toEqual({ text: "(02) 5550 1234", missing: false });
+    expect(aboutLine(flow)).toBe("Makes and answers calls · speaks for Fork Time"); // agents have no time zone of their own (2026-12-18)
     expect(g.voice.summary).toContain(flow.agent.name);
     expect(g.welcome.summary).toBe("“Hi, this is {agent}.”");
   });
 
-  it("a blank agent: nothing written yet, and no number is the one thing to fix", () => {
+  it("a blank agent: nothing written yet, nothing to fix in Setup; the number (Overview, header) says it's missing", () => {
     const g = setupGroups(blank(), ctx);
     expect(g.instructions.summary).toBe("Not written yet");
     expect(g.facts.summary).toBe("None yet");
-    expect(g.about.summary).toBe("Makes calls"); // the workspace's own zone isn't named
-    expect(g.number.problem).toBe("Needs a number to go live");
-    expect(SETUP_GROUPS.filter((k) => setupGroups(blank(), ctx)[k].problem)).toEqual(["number"]);
+    expect(aboutLine(blank())).toBe("Makes calls"); // the workspace's own zone isn't named
+    expect(SETUP_GROUPS.filter((k) => setupGroups(blank(), ctx)[k].problem)).toEqual([]);
+    expect(numberChip(blank(), ctx.numbers)).toEqual({ text: "No number", missing: true });
+  });
+
+  it("says which version calls use", () => {
+    expect(liveState({ status: "draft" })).toBe("Not live yet. Test calls use what you see here.");
+    expect(liveState({ status: "draft", publishedVersion: 2 })).toMatch(/^Not taking calls\. It was live as version 2/);
+    expect(liveState({ status: "live", publishedVersion: 3 })).toBe("Calls use version 3, the same as you see here.");
+    expect(liveState({ status: "live", publishedVersion: 3, unpublishedChanges: true })).toBe("Calls use version 3. Your edits since then wait for Publish changes.");
   });
 
   it("flags a missing welcome, and a fact the agent says with no value", () => {
@@ -57,8 +64,8 @@ describe("the Setup tab's cards", () => {
 
 describe("which cards start open", () => {
   it("only those with something to fix: all closed otherwise, so every title fits on one screen", () => {
-    expect(startOpen(SETUP_GROUPS, setupGroups(blank(), ctx))).toEqual(["number"]);
-    expect(startOpen(SETUP_GROUPS, setupGroups({ ...blank(), numberId: "n1" }, ctx))).toEqual([]);
+    expect(startOpen(SETUP_GROUPS, setupGroups(blank(), ctx))).toEqual([]);
+    expect(startOpen(SETUP_GROUPS, setupGroups({ ...blank(), greeting: "" }, ctx))).toEqual(["welcome"]);
   });
 });
 

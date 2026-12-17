@@ -1,29 +1,26 @@
 "use client";
 
-// The agent's setup, first tab on the left, as seven cards that fold away (owner 2026-12-16: "there's no separation
+// The agent's setup, the tab after Overview, as five cards that fold away (owner 2026-12-16: "there's no separation
 // of concern… in one glance it's confusing; group them, collapse them"): Voice, Welcome message (who's talking and
 // what they say first, before the rules: owner 2026-11-27), Instructions (persona, tone, rules), Business facts
-// ({key} values it says), Who it talks to, Phone number, and About this agent (description, speaks for, used for,
-// time zone). All start closed, so every title fits on one screen; a closed card says what's set in one line, and
+// ({key} values it says) and Who it talks to. The phone number and "About this agent" are on the Overview tab
+// (owner 2026-12-18: "phone number is crucial and it gets hidden in the setup"). All start closed, so every title fits on one screen; a closed card says what's set in one line, and
 // one with something to fix opens on its own (lib/editor-view.ts). The steps live in the workflow; "Change with AI"
 // is the box under the setup.
 
-import { AudioLines, Building2, Loader2, MessageSquareQuote, Phone, ScrollText, Settings2, Undo2, Users, Workflow, X } from "lucide-react";
-import { useEffect, useState } from "react";
-import type { Direction, Flow } from "@outreach/core/types";
+import { AudioLines, Building2, Loader2, MessageSquareQuote, ScrollText, Undo2, Users, Workflow, X } from "lucide-react";
+import { useEffect } from "react";
+import type { Flow } from "@outreach/core/types";
 import type { VarGroup } from "@outreach/core/variables";
-import { numberOwner } from "@outreach/core/numbers";
 import { useApp } from "@/lib/store";
 import { VoicePanel } from "../flow/voice-panel";
 import { LanguageNotice } from "./language-notice";
 import { OtherLanguages } from "./other-languages";
-import { NumberPicker } from "../numbers/number-picker";
-import { setAgentNumber } from "@/lib/actions";
 import { VarText } from "../var-text";
 import { BusinessFacts } from "./business-facts";
 import { ModesSection } from "./modes";
 import { Confirm } from "../confirm";
-import { Field, FoldCard, Segmented, useFolds } from "../ui";
+import { FoldCard, useFolds } from "../ui";
 import { SETUP_GROUPS, setupGroups, startOpen, type SetupGroup } from "@/lib/editor-view";
 
 /** Where a link elsewhere in the editor points (the go-live problems, a suggestion): that card opens and scrolls in. */
@@ -33,8 +30,6 @@ export const GROUP_ANCHOR: Record<SetupGroup, string> = {
   instructions: "agent-instructions",
   facts: "agent-facts",
   people: "agent-people",
-  number: "agent-number",
-  about: "agent-about",
 };
 
 export function ConfigTab({
@@ -148,82 +143,7 @@ export function ConfigTab({
         <ModesSection flow={flow} onEdit={onEdit} untitled />
       </FoldCard>
 
-      <FoldCard {...card("number")} icon={<Phone size={16} />} title="Phone number">
-        <p className="mb-3 text-sm text-fg-3">It makes and answers calls on this number. Each number belongs to one agent.</p>
-        <NumberField flow={flow} onEdit={onEdit} />
-      </FoldCard>
-
-      <FoldCard {...card("about")} icon={<Settings2 size={16} />} title="About this agent">
-        <div className="space-y-5">
-          <Field label="Description" hint="One line, shown in the agents list.">
-            <input className="field" value={flow.description} onChange={(e) => onEdit((f) => ({ ...f, description: e.target.value }))} placeholder="What this agent is for" />
-          </Field>
-          <SpeaksFor flow={flow} onEdit={onEdit} />
-          <div className="grid gap-4 xl:grid-cols-2">
-            <div>
-              <span className="label">Used for</span>
-              <Segmented<Direction>
-                value={flow.direction}
-                onChange={(direction) => onEdit((f) => ({ ...f, direction }))}
-                options={[
-                  { value: "outbound", label: "Making calls" },
-                  { value: "inbound", label: "Answering" },
-                  { value: "both", label: "Both" },
-                ]}
-              />
-            </div>
-            {/* No time zone here (owner 2026-12-18: "agent is stateless"): calls go by each person's clock, set on the
-                campaign; calls to the business and test calls by the workspace's (Settings → General). */}
-          </div>
-        </div>
-      </FoldCard>
     </div>
-  );
-}
-
-/** The company the agent says it's from ({business}). Blank = the workspace's own name, shown as the placeholder. */
-function SpeaksFor({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flow) => Flow) => void }) {
-  const app = useApp();
-  const own = app.settings.businessName || "your business";
-  return (
-    <Field label="Speaks for" hint={`The company it says it's from, as {business}. Leave blank for ${own}.`}>
-      <input className="field" value={flow.business ?? ""} maxLength={120} onChange={(e) => onEdit((f) => ({ ...f, business: e.target.value }))} placeholder={own} />
-    </Field>
-  );
-}
-
-/** The agent's number. A taken one can be clicked (to see who has it) but is never saved. */
-function NumberField({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flow) => Flow) => void }) {
-  const app = useApp();
-  const [pending, setPending] = useState<string | null>(null);
-  const [liveNote, setLiveNote] = useState(false);
-  const [numberProblem, setNumberProblem] = useState<string | null>(null);
-  return (
-    <>
-      <NumberPicker
-        numbers={app.numbers}
-        flows={app.flows}
-        exceptFlowId={flow.id}
-        value={pending ?? flow.numberId}
-        onChange={(id) => {
-          if (id && numberOwner(app.flows, id, flow.id)) {
-            setPending(id);
-            return;
-          }
-          if (!id && flow.status === "live") {
-            setLiveNote(true);
-            return;
-          }
-          setLiveNote(false);
-          setPending(null);
-          setNumberProblem(null);
-          // The number is saved on its own route (the draft save leaves it out), so it really changes on the server.
-          void setAgentNumber(flow.id, id ?? null).catch((err) => setNumberProblem(err instanceof Error ? err.message : "Couldn't change the number."));
-        }}
-      />
-      {liveNote && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">A live agent needs a number. Switch it to draft first, or pick another number.</p>}
-      {numberProblem && <p className="mt-2 text-xs text-rose-700 dark:text-rose-400">{numberProblem}</p>}
-    </>
   );
 }
 

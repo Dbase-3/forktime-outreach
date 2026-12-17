@@ -14,6 +14,7 @@ import { Sheet } from "./ui";
 /** The words the app uses that a new person won't know yet, each in one line. */
 const WORDS: { word: string; means: string }[] = [
   { word: "Agent", means: "The voice on the phone: what it says, what it knows and the steps it follows." },
+  { word: "Overview", means: "The agent's first tab: its phone number, whether it's live and which version calls use, its campaigns and its last calls." },
   { word: "Workflow", means: "The agent's steps, in order: what it says, what it asks, and how the call ends." },
   { word: "Preview", means: "Talk to an agent from your browser before any real call." },
   { word: "Said as", means: "A line you wrote, put the way it sounds best said out loud, with every fact kept. Calls say that version; yours stays as you typed it." },

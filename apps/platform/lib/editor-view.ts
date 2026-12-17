@@ -17,7 +17,9 @@ import type { Flow, PhoneNumber } from "@outreach/core/types";
 /** One group: what it holds in a line, and the problem to fix there (if any). */
 export type Group = { summary: string; problem?: string };
 
-export const SETUP_GROUPS = ["voice", "welcome", "instructions", "facts", "people", "number", "about"] as const;
+// The phone number and "About this agent" moved to the Overview tab (owner 2026-12-18: "phone number is crucial and it
+// gets hidden in the setup"); the number also shows in the editor's header on every tab (`numberChip`).
+export const SETUP_GROUPS = ["voice", "welcome", "instructions", "facts", "people"] as const;
 export type SetupGroup = (typeof SETUP_GROUPS)[number];
 export const DATA_GROUPS = ["asked", "listened", "checks", "after"] as const;
 export type DataGroup = (typeof DATA_GROUPS)[number];
@@ -50,8 +52,6 @@ export function setupGroups(flow: Flow, ctx: { numbers: Pick<PhoneNumber, "id" |
   const blank = facts.filter((f) => used.has(f.key) && !f.value.trim()).length;
 
   const people = peopleOf(flow);
-  const number = ctx.numbers.find((n) => n.id === flow.numberId);
-  const direction = flow.direction === "outbound" ? "Makes calls" : flow.direction === "inbound" ? "Answers calls" : "Makes and answers calls";
 
   return {
     voice: {
@@ -68,10 +68,27 @@ export function setupGroups(flow: Flow, ctx: { numbers: Pick<PhoneNumber, "id" |
       summary: people.length ? people.map((p) => p.name.trim()).join(", then ") : "Anyone who picks up",
       problem: modeIssues(flow)[0],
     },
-    number: { summary: number?.display ?? "None yet", problem: number ? undefined : "Needs a number to go live" },
-    // No time zone of its own (owner 2026-12-18): calls go by the person's clock, else the workspace's.
-    about: { summary: [direction, flow.business?.trim() ? `speaks for ${flow.business.trim()}` : null].filter(Boolean).join(" · ") },
   };
+}
+
+/** The number in the editor's header, on every tab: its own display, or that there isn't one (amber; it can't go live). */
+export function numberChip(flow: Pick<Flow, "numberId">, numbers: Pick<PhoneNumber, "id" | "display">[]): { text: string; missing: boolean } {
+  const number = numbers.find((n) => n.id === flow.numberId);
+  return number ? { text: number.display, missing: false } : { text: "No number", missing: true };
+}
+
+/** Where the agent stands, in a line under the Overview's "Live" / "Draft" title: which version calls use, and whether edits wait for Publish. */
+export function liveState(flow: Pick<Flow, "status" | "publishedVersion" | "unpublishedChanges">): string {
+  if (flow.status !== "live") return flow.publishedVersion ? `Not taking calls. It was live as version ${flow.publishedVersion}; Go live puts it back.` : "Not live yet. Test calls use what you see here.";
+  const version = flow.publishedVersion ? `version ${flow.publishedVersion}` : "the published version";
+  return flow.unpublishedChanges ? `Calls use ${version}. Your edits since then wait for Publish changes.` : `Calls use ${version}, the same as you see here.`;
+}
+
+/** What the agent does, in a line (the Overview's "About" card when it's closed, and the agents list's wording). */
+export function aboutLine(flow: Pick<Flow, "direction" | "business">): string {
+  // No time zone of its own (owner 2026-12-18): calls go by the person's clock, else the workspace's.
+  const direction = flow.direction === "outbound" ? "Makes calls" : flow.direction === "inbound" ? "Answers calls" : "Makes and answers calls";
+  return [direction, flow.business?.trim() ? `speaks for ${flow.business.trim()}` : null].filter(Boolean).join(" · ");
 }
 
 /** The Data tab's groups. */

@@ -181,7 +181,7 @@ export function agentProblem(agent: Flow | undefined, defs: FieldDef[], role = "
   if (!agent) return `${role} has been deleted. Pick another.`;
   if (agent.status !== "live") return `${role} (${agent.name}) is a draft. Put it live first.`;
   if (!agent.numberId) return `${role} (${agent.name}) has no phone number to call from.`;
-  if (numbers && !numbers.some((n) => n.id === agent.numberId && canCall(n))) return `${role} (${agent.name}) has a sample number, which can't make calls. Give it a real number: Config → Number.`;
+  if (numbers && !numbers.some((n) => n.id === agent.numberId && canCall(n))) return `${role} (${agent.name}) has a sample number, which can't make calls. Give it a real number: Overview → Phone number.`;
   if (agent.direction === "inbound") return `${role} (${agent.name}) only answers calls. Set it to make calls.`;
   if (flowIssues(agent, [...defs.map((d) => ({ key: d.key, type: d.type })), "name", "phone"]).length) return `${role} (${agent.name}) has problems to fix first.`;
   return null;

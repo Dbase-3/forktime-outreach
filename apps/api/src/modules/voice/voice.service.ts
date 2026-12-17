@@ -181,7 +181,7 @@ export class VoiceService {
     const agent = await this.agents.findOne({ _id: agentId, workspaceId: ws, deletedAt: null }).lean();
     if (!agent) throw notFound("That agent");
     const from = agent.numberId ? await this.numbers.findOne({ _id: agent.numberId, workspaceId: ws, status: "active" }).lean() : null;
-    if (!from?.shared && from?.provider !== "telnyx") throw unprocessable("Give this agent a real number first: Setup → Number (get one on Numbers).");
+    if (!from?.shared && from?.provider !== "telnyx") throw unprocessable("Give this agent a real number first: Overview → Phone number (get one on Numbers).");
     const settings = await this.data.settings(ws);
     const to = toE164(o.to, countryOfZone(settings.timezone));
     if (!to) throw unprocessable("That isn't a phone number we can call. Include the country code, like +1 or +61.");

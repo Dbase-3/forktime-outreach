@@ -21,6 +21,7 @@ const { listenFor } = require("@outreach/core/languages");
 const { flowIn, languagesOf } = require("@outreach/core/translate");
 const { MODE_FIELD, SWITCH_NOTE, startingValues } = require("@outreach/core/modes");
 const { whoByJev, whoQuestion, whoConversation, whoOf, whoHandover } = require("@outreach/core/who-on-line");
+const { permissionAsk, permissionQuestions, permissionYes, permissionHandover } = require("@outreach/core/permission-yes");
 const { FRONT_DESK_FIELDS, DECIDER_COMING, DECIDER_NAME, DECIDER_TIME, HOLD_RESULT, atFrontDesk, frontDeskNow } = require("@outreach/core/front-desk");
 const jevClient = require("./jev");
 const { readsSpeechTags, speechTagStripper, stripSpeechTags } = require("@outreach/core/speech-tags");
@@ -113,6 +114,8 @@ class PlatformAgent extends voice.Agent {
     await this.call.watch.onCallerTurn(newMessage && newMessage.textContent);
     // Who is on the line now (Jev, calls we place with staff first): the code switches, the reply is told who heard what.
     if (!(await this.call.readWho(newMessage && newMessage.textContent))) throw new voice.StopResponse();
+    // "What do you do?" to "Have you got 30 seconds?" is a yes (Jev, owner 2026-12-18): the reply is the reason, once.
+    if (!(await this.call.readPermission(newMessage && newMessage.textContent))) throw new voice.StopResponse();
     syncInstructions(_chatCtx, this.instructions);
   }
   /**
@@ -265,6 +268,8 @@ class PlatformCall {
     this.alert = "";
     // Jev decides who's on the line (owner 2026-12-16); without a key, or JEV_WHO=off, the model does as before.
     this.whoByJev = whoByJev(cfg.flow, cfg.direction) && jevClient.hasKey() && process.env.JEV_WHO !== "off";
+    // Their "what do you do?" answering a yes/no "got a moment?" (owner 2026-12-18); JEV_PERMISSION=off turns it off.
+    this.permissionByJev = cfg.direction === "outbound" && jevClient.hasKey() && process.env.JEV_PERMISSION !== "off";
     /** Replaced in tests. */
     this.jev = jevClient.jev;
     /** Tool work still running (a booking, a CRM save): its lines are reported before the call's end. */
@@ -517,6 +522,34 @@ class PlatformCall {
   }
 
   /**
+   * Their question answers ours (owner 2026-12-18, "pitch said twice"): the workflow waits on a yes/no question for the
+   * person who decides ("Have you got 30 seconds?") and they ask what we do instead. Jev reads whether that question asks
+   * for their time or leave to explain and whether they asked what this is about; both = the code saves Yes and walks on,
+   * so the reply is the reason for the call, said once. A slow, missing or unsure read changes nothing. Returns false
+   * only when the walk reached the workflow's end (the code says that line).
+   */
+  async readPermission(words) {
+    if (!this.permissionByJev || this.ended || !String(words || "").trim()) return true;
+    const ask = permissionAsk(this.flow, this.values, this.position && this.position.next, this.cfg.direction);
+    if (!ask) return true;
+    const res = await this.jev({ conversation: whoConversation(this.lines, words) }, permissionQuestions(ask.question), { timeoutMs: Number(process.env.JEV_WHO_TIMEOUT_MS) || 900 });
+    const answers = res && res.ok ? res.answers : null;
+    const yes = permissionYes(answers);
+    const pick = (a) => (a ? `${a.choice} ${Number((a.probabilities || {})[a.choice]).toFixed(2)}` : "-");
+    this.log.log(`[Permission] ${answers ? `${pick(answers.leave)} / ${pick(answers.reply)}` : `no answer (${res && res.error})`} → ${yes ? `yes to ${ask.field}` : "no change"} in ${res ? res.ms : "?"} ms`);
+    if (!yes || this.ended) return true;
+    this.saved[ask.field] = "Yes";
+    this.values[ask.field] = "Yes";
+    this.api.report({ type: "saved", field: ask.field, value: "Yes" });
+    if (this.advance(`Saved ${ask.field} = Yes.`) === undefined) {
+      void this.runPending();
+      return false;
+    }
+    await this.addAlert(permissionHandover(ask.question));
+    return true;
+  }
+
+  /**
    * The caller speaks another of the agent's languages: carry on in it (auto language switching,
    * owner 2026-12-01). The workflow keeps its place (same steps), its lines now the ones prepared in
    * that language; the model's instructions say to speak it. Returns what the model is told.
@@ -670,7 +703,7 @@ class PlatformCall {
     if (state === "speaking") this.heardSomething = true;
     if (state === "speaking" && this.callerSpeechStart == null) this.callerSpeechStart = this.secondsIn();
     if (state === "speaking") this.silences = 0;
-    if (state === "speaking" && this.whoByJev) jevClient.warm(); // the read after their words finds a warm socket
+    if (state === "speaking" && (this.whoByJev || this.permissionByJev)) jevClient.warm(); // the read after their words finds a warm socket
     if (state === "away") {
       this.onSilence();
       this.armQuietTimer();

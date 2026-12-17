@@ -923,6 +923,38 @@ describe("Jev reads who is on the line (owner 2026-12-16: \"use Jev to smooth th
     expect(call.instructions()).toMatch(/never note talking_to/);
   });
 
+  // "What do you do?" to "Have you got thirty seconds?" (owner 2026-12-18, "pitch said twice"): a yes, by the code.
+  const both = (leave, reply, p = 0.9) => ({ ok: true, ms: 400, answers: { leave: { choice: leave, probabilities: { [leave]: p } }, reply: { choice: reply, probabilities: { [reply]: p } } } });
+  const withOwner = (answer) => {
+    const made = jevCall(answer);
+    made.call.permissionByJev = true;
+    made.call.values.talking_to = "Owner";
+    made.call.position = require("@outreach/core/workflow-run").nextStep(made.call.flow.steps, made.call.values, made.call.done);
+    return made;
+  };
+
+  it("the owner asking what we do answers the thirty seconds with a yes, and the reply is told not to ask it again", async () => {
+    const { call, reports, asked } = withOwner(both("asks_leave", "asks_what"));
+    expect(await call.readPermission("What exactly do you guys do?")).toBe(true);
+    expect(asked[0].questions.leave.instructions).toContain('"Hi, it\'s Mia from Northside. Have you got thirty seconds?"');
+    expect(call.values.thirty).toBe("Yes");
+    expect(reports).toContainEqual({ type: "saved", field: "thirty", value: "Yes" });
+    expect(call.instructions()).toMatch(/which answers "Hi, it's Mia from Northside\. Have you got thirty seconds\?" with a yes: don't ask it again/);
+  });
+
+  it("another kind of question, another kind of reply, an unsure or missing read, or staff on the line change nothing", async () => {
+    for (const answer of [both("other", "asks_what"), both("asks_leave", "other"), both("asks_leave", "asks_what", 0.55), { ok: false, ms: 900, error: "timeout" }]) {
+      const { call } = withOwner(answer);
+      expect(await call.readPermission("What's this about?")).toBe(true);
+      expect(call.values.thirty).toBeUndefined();
+      expect(call.alert).toBe("");
+    }
+    const { call, asked } = jevCall(both("asks_leave", "asks_what"));
+    call.permissionByJev = true;
+    expect(await call.readPermission("What's it about?")).toBe(true);
+    expect(asked).toHaveLength(0);
+  });
+
   it("a goodbye the reply already said isn't said again", () => {
     expect(saidAlready("Sure, I'll have the team call you back. [warm] Before I go, I'm Sara, an AI assistant for Fork Time.", "Before I go, I'm Sara, an AI assistant for Fork Time.")).toBe(true);
     expect(saidAlready("Sure thing.", "Thanks for your time. Before I go, I'm Sara.")).toBe(false);
@@ -954,7 +986,7 @@ describe("instructions changed while their turn is handled reach that same reply
   });
   it("PlatformAgent syncs after its checks", async () => {
     const { PlatformAgent } = require("../src/call");
-    const call = { hangingUp: false, screenFirstTurn: async () => true, whileScreening: async () => true, acceptCallerTurn: () => true, watch: { onCallerTurn: async () => undefined }, readWho: async () => true };
+    const call = { hangingUp: false, screenFirstTurn: async () => true, whileScreening: async () => true, acceptCallerTurn: () => true, watch: { onCallerTurn: async () => undefined }, readWho: async () => true, readPermission: async () => true };
     const agent = new PlatformAgent(call, { instructions: "NEW instructions" });
     const ctx = withInstructions("OLD instructions");
     await agent.onUserTurnCompleted(ctx, { textContent: "Yeah, go ahead." });

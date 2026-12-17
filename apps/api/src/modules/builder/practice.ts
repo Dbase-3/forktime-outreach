@@ -39,6 +39,7 @@ import { allSteps } from "@outreach/core/flow-tree";
 import type { Step } from "@outreach/core/types";
 import { DECIDER_COMING, FRONT_DESK_FIELDS, HOLD_RESULT, atFrontDesk, frontDeskNow } from "@outreach/core/front-desk";
 import { whoByJev, whoConversation, whoHandover, whoOf, whoQuestion } from "@outreach/core/who-on-line";
+import { permissionAsk, permissionHandover, permissionQuestions, permissionYes } from "@outreach/core/permission-yes";
 import { jev, jevReady, type JevResult } from "../../common/jev";
 
 /** What a decider-side tool says at the front desk (call.js FRONT_DESK_REFUSAL). */
@@ -342,6 +343,8 @@ class AgentSide {
   /** What the next reply must do first (a handover from readWho); cleared once the agent has replied. */
   private alert = "";
   private readonly jev: (state: Record<string, unknown>, questions: Record<string, unknown>) => Promise<JevResult>;
+  /** Their "what do you do?" can answer a yes/no "got a moment?" (calls we place, with Jev). */
+  private readonly permissionByJev: boolean;
 
   constructor(
     private readonly client: Anthropic,
@@ -382,6 +385,7 @@ class AgentSide {
       // Jev decides who's on the line, as on calls (call.js `whoByJev`), when the API has the key.
       whoByJev: whoByJev(draft, direction) && (o.jev !== undefined || jevReady()),
     };
+    this.permissionByJev = direction === "outbound" && (o.jev !== undefined || jevReady());
     this.jev = o.jev ?? jev;
     this.greeting = fill(draft.greeting, this.values);
     this.outcomes = callOutcomes(draft);
@@ -416,6 +420,25 @@ class AgentSide {
       }
     }
     this.alert = whoHandover(read, this.setup.flow);
+    this.current = this.instructions();
+    return true;
+  }
+
+  /** "What do you do?" to a yes/no "got a moment?" is a yes (call.js `readPermission`). False when that ended the call. */
+  async readPermission(words: string): Promise<boolean> {
+    if (!this.permissionByJev || this.ended || !words.trim()) return true;
+    const ask = permissionAsk(this.setup.flow, this.values, this.position.next, this.setup.direction);
+    if (!ask) return true;
+    const res = await this.jev({ conversation: whoConversation(this.lines.slice(0, -1), words) }, permissionQuestions(ask.question));
+    if (!permissionYes(res.ok ? (res.answers as Parameters<typeof permissionYes>[0]) : null)) return true;
+    this.saved[ask.field] = "Yes";
+    this.values[ask.field] = "Yes";
+    this.action(`Saved ${ask.field}: Yes`);
+    if (this.advance(`Saved ${ask.field} = Yes.`) === undefined) {
+      this.hangUp();
+      return false;
+    }
+    this.alert = this.alert ? `${this.alert}\n\n${permissionHandover(ask.question)}` : permissionHandover(ask.question);
     this.current = this.instructions();
     return true;
   }
@@ -898,6 +921,7 @@ export async function runPracticeCall(
     }
     if (!words) agent.heard("...");
     if (!(await agent.readWho(words))) break;
+    if (!(await agent.readPermission(words))) break;
     await agent.turn();
   }
   return { transcript: agent.lines, outcome: agent.filed?.outcome ?? null, saved: { ...agent.saved }, ended: agent.ended as PracticeEnd };

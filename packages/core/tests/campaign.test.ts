@@ -1,6 +1,6 @@
 import { outcomesOf } from "../src/flow-tree";
 import { describe, expect, it } from "vitest";
-import { audienceBreakdown, audienceOf, callRulesFor, campaignIssues, campaignSummary, daysWords, defaultCampaign, describeTrigger, dueDate, upcomingCalls } from "../src/campaign";
+import { audienceBreakdown, audienceOf, callRulesFor, campaignChanges, campaignIssues, campaignSummary, daysWords, defaultCampaign, describeTrigger, dueDate, upcomingCalls } from "../src/campaign";
 import { TEMPLATES, flowFromTemplate } from "../src/templates";
 import { daysLabel } from "../src/automation";
 import type { Campaign, Contact, FieldDef } from "../src/types";
@@ -154,5 +154,23 @@ describe("call any time", () => {
     const issues = campaignIssues(c, { flows: [], defs: [], audienceCount: 3, now, workspace: { callingDays: [1, 2, 3, 4, 5], callingStart: 9, callingEnd: 17 } });
     expect(issues.join(" ")).not.toMatch(/day to call|end before|workspace's calling hours/);
     expect(campaignSummary(c, [], [], 3)[2]).toMatch(/^Any day, any time\./);
+  });
+});
+
+describe("campaignChanges (Resume says what changed while it was paused, owner 2026-12-18)", () => {
+  const base = defaultCampaign("a1", new Date("2026-12-18T00:00:00Z"));
+  it("names each changed card once, in the editor's order", () => {
+    const after = { ...base, followUps: [{ id: "f1", outcome: "not_interested", action: "call" as const, afterDays: 7 }], startHour: 10, endHour: 16, anyTime: true };
+    expect(campaignChanges(base, after)).toEqual(["Calling hours", "Follow-ups"]);
+    expect(campaignChanges(base, { ...base, name: "New", agentId: "a2" })).toEqual(["Name", "Agent"]);
+  });
+  it("key order, an unset key and \"Call any time\" never set don't count as changes", () => {
+    const reordered = JSON.parse(JSON.stringify({ ...base, audience: { filter: base.audience.filter, list: base.audience.list } }));
+    delete reordered.anyTime;
+    expect(campaignChanges(base, reordered)).toEqual([]);
+    expect(campaignChanges({ ...base, anyTime: false }, { ...base, anyTime: undefined })).toEqual([]);
+  });
+  it("nothing to compare with before it first ran", () => {
+    expect(campaignChanges(null, base)).toEqual([]);
   });
 });

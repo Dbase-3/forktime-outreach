@@ -20,7 +20,7 @@ import { dataSchema } from "@outreach/core/agent-data";
 import { daysLabel } from "@outreach/core/automation";
 import { callBlock, goLiveBlock, onFreePlan, stageOf } from "@outreach/core/billing";
 import { openUpgrade } from "@/lib/upgrade";
-import { FOLLOW_UP_TEXT_MAX, NEVER_ANSWERED, campaignSummary } from "@outreach/core/campaign";
+import { FOLLOW_UP_TEXT_MAX, NEVER_ANSWERED, campaignChanges, campaignSummary } from "@outreach/core/campaign";
 import { ApiError, ws } from "@/lib/api";
 import { addField, deleteCampaign, pauseCampaign, startCampaign } from "@/lib/actions";
 import { concernsAgent, paceSummary, scheduledStart, startWords } from "@/lib/campaign-words";
@@ -105,12 +105,15 @@ export function CampaignEditor({ id }: { id: string }) {
   const startsLater = c.startAt && new Date(c.startAt).getTime() > Date.now() ? c.startAt : null;
   const startBody = startWords({ agentName: agent?.name ?? "", mode: c.mode, count, from: own ? own.display : `the Minti line${line ? ` (${line.display})` : ""}`, anyTime: c.anyTime, days: c.days, startHour: c.startHour, endHour: c.endHour, contactTimezone: c.contactTimezone, startAt: startsLater });
   const startLabel = c.status === "paused" ? "Resume" : scheduled ? "Schedule" : "Start";
+  // Resume says which cards were changed while it was paused (owner 2026-12-18: a running campaign is paused to edit).
+  const changed = c.status === "paused" ? campaignChanges(c.ranWith, c) : [];
+  const confirmBody = changed.length ? `${startBody} Changed since it last ran: ${changed.join(", ")}.` : startBody;
 
   return (
     <div>
       <Link href="/campaigns" className="mb-3 inline-flex items-center gap-1.5 text-sm text-fg-3 hover:text-fg"><ArrowLeft size={15} /> Campaigns</Link>
       <div className="mb-6 flex flex-wrap items-center gap-3">
-        <input className="-ml-1 min-w-0 flex-1 rounded-lg bg-transparent px-1 py-0.5 text-xl font-semibold tracking-[-0.02em] outline-none transition-colors hover:bg-subtle focus:bg-surface focus:ring-[3px] focus:ring-fg/5" value={c.name} onChange={(e) => edit((x) => ({ ...x, name: e.target.value }))} aria-label="Campaign name" />
+        <input className="-ml-1 min-w-0 flex-1 rounded-lg bg-transparent px-1 py-0.5 text-xl font-semibold tracking-[-0.02em] outline-none transition-colors hover:bg-subtle focus:bg-surface focus:ring-[3px] focus:ring-fg/5" value={c.name} onChange={(e) => edit((x) => ({ ...x, name: e.target.value }))} disabled={c.status === "running"} aria-label="Campaign name" />
         <Badge tone={badge.tone} dot>{badge.label}</Badge>
         {c.status === "running" ? (
           <button type="button" className="btn-secondary" disabled={busy} onClick={() => void run(() => pauseCampaign(c.id))}><Pause size={15} /> Pause</button>
@@ -123,7 +126,7 @@ export function CampaignEditor({ id }: { id: string }) {
         ) : (
           <Confirm
             title={c.status === "paused" ? "Resume calling?" : scheduled ? "Schedule the calls?" : "Start calling?"}
-            body={startBody}
+            body={confirmBody}
             action={c.status === "paused" ? "Resume" : scheduled ? "Schedule" : "Start calling"}
             onConfirm={() => void run(() => startCampaign(c.id))}
             trigger={<button type="button" className="btn-primary" disabled={checking || issues.length > 0 || busy}>{scheduled ? <Clock size={15} /> : <Play size={15} />} {startLabel}</button>}
@@ -148,7 +151,7 @@ export function CampaignEditor({ id }: { id: string }) {
       {c.status === "paused" && c.pausedReason && <Notice className="mb-4" title="Paused.">{c.pausedReason}</Notice>}
       {held ? (
         <Notice className="mb-4" title="Nobody is being called right now.">{held}</Notice>
-      ) : c.status === "running" && <p className="mb-4 text-sm text-fg-3">It&apos;s calling: pause it to change who it calls, when, or with which agent.</p>}
+      ) : c.status === "running" && <p className="mb-4 flex items-center gap-1.5 text-sm text-fg-3"><Lock size={13} className="shrink-0" /> It&apos;s calling, so nothing here can be changed. Pause it to edit.</p>}
       {c.status === "done" && <p className="mb-4 text-sm text-fg-3">Finished: everyone it was going to call has been called. Make a new campaign to call them again.</p>}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -193,11 +196,11 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
  * A card most campaigns don't need at first (follow-ups, after the call): folded to its title row with what's set
  * beside it, open when it already holds something. A fresh draft showed some 22 controls at once (review 2026-12-16).
  */
-function FoldSection({ title, summary, holds, children }: { title: string; summary: string; holds: boolean; children: ReactNode }) {
+function FoldSection({ title, summary, holds, locked, children }: { title: string; summary: string; holds: boolean; locked: boolean; children: ReactNode }) {
   return (
     <section className="card p-3 sm:p-4" aria-label={title}>
       <Disclosure title={title} summary={summary} defaultOpen={holds}>
-        <div className="px-1 pb-1">{children}</div>
+        <LockedWhileRunning running={locked} className="px-1 pb-1">{children}</LockedWhileRunning>
       </Disclosure>
     </section>
   );
@@ -207,15 +210,13 @@ function FoldSection({ title, summary, holds, children }: { title: string; summa
 const endWords = (outcome: string) => outcome.replace(/_/g, " ").trim() || "…";
 
 /**
- * What the API refuses to change while a campaign is running (`CAMPAIGN_LOCKED_WHILE_RUNNING`: agent, mode,
- * audience, trigger, days, hours, their time zone). Shown read-only then, so an edit never sits unsaved in the
- * tab and takes a rename down with it (review W6). Everything else (name, retries, voicemail, pace, follow-ups,
- * after the call) still saves while it calls.
+ * A running campaign can't be changed at all (owner 2026-12-18; the API refuses any change): every card's controls
+ * are read-only while it calls, so an edit never sits unsaved in the tab (review W6). Fold-away cards still open and
+ * the campaign's link can still be copied. Pause to edit; Resume says what changed (`campaignChanges`).
  */
-function LockedWhileRunning({ running, note = true, className, children }: { running: boolean; note?: boolean; className?: string; children: ReactNode }) {
+function LockedWhileRunning({ running, className, children }: { running: boolean; className?: string; children: ReactNode }) {
   return (
     <fieldset disabled={running} className={clsx("min-w-0 [&_:disabled]:cursor-not-allowed", className)}>
-      {running && note && <p className="mb-2 flex items-center gap-1.5 text-sm text-fg-3"><Lock size={13} className="shrink-0" /> Pause the campaign to change these.</p>}
       {children}
     </fieldset>
   );
@@ -339,14 +340,16 @@ function WhenSection({ c, app, edit, zones }: { c: Campaign; app: AppState; edit
 
       <div className="mt-3 divide-y divide-line">
         {c.mode === "once" ? (
+          <LockedWhileRunning running={running}>
           <Row label="Start">
             <Segmented<"now" | "at"> value={c.startAt ? "at" : "now"} onChange={(v) => edit((x) => ({ ...x, startAt: v === "now" ? null : new Date(Date.now() + 86400000).toISOString() }))} options={[{ value: "now", label: "When I start it" }, { value: "at", label: "At a set time" }]} />
             {/* Saved with its zone (bug B5); shown in this browser's time. */}
             {c.startAt && <input type="datetime-local" className="field w-auto" value={localInput(new Date(c.startAt))} onChange={(e) => e.target.value && edit((x) => ({ ...x, startAt: new Date(e.target.value).toISOString() }))} aria-label="Start at" />}
           </Row>
+          </LockedWhileRunning>
         ) : (
           <div className="py-2">
-            <LockedWhileRunning running={running} note={false}>
+            <LockedWhileRunning running={running}>
             <div className="mb-2 flex flex-wrap gap-1.5">
               {TRIGGERS.map((opt) => (
                 <button key={opt.kind} type="button" onClick={() => opt.kind !== t.kind && setTrigger(opt.kind)} className={clsx("h-8 rounded-full border px-3 text-sm transition-colors", t.kind === opt.kind ? "border-fg bg-fg text-background" : "border-line text-fg-2 hover:border-line-strong")}>{opt.label}</button>
@@ -398,11 +401,13 @@ function WhenSection({ c, app, edit, zones }: { c: Campaign; app: AppState; edit
           </div>
         )}
 
+        <LockedWhileRunning running={running}>
         <Row label="Days and hours">
           <Segmented<"set" | "any"> value={c.anyTime ? "any" : "set"} onChange={(v) => edit((x) => ({ ...x, anyTime: v === "any" }))} options={[{ value: "set", label: "Set days and hours" }, { value: "any", label: "Call any time" }]} />
           {c.anyTime && <p className="w-full text-xs text-fg-3">Calls can go out as soon as people are due, any day and hour.</p>}
         </Row>
-        {!c.anyTime && <LockedWhileRunning running={running} note={false} className="divide-y divide-line">
+        </LockedWhileRunning>
+        {!c.anyTime && <LockedWhileRunning running={running} className="divide-y divide-line">
         <Row label="Days">
           {WEEKDAYS.map((day, d) => {
             const on = c.days.includes(d);
@@ -419,9 +424,9 @@ function WhenSection({ c, app, edit, zones }: { c: Campaign; app: AppState; edit
           {c.contactTimezone ? <UnknownZone c={c} app={app} edit={edit} zones={zones} /> : <p className="w-full text-xs text-fg-3">Off: the hours are in your workspace&apos;s time zone ({zoneName(app.settings.timezone)}) for everyone.</p>}
         </Row>
         </LockedWhileRunning>}
-        {/* Most campaigns never touch these: folded to one row that says what's set. They still save while it calls. */}
+        {/* Most campaigns never touch these: folded to one row that says what's set. */}
         <Disclosure title="Retries, voicemail and pace" summary={paceSummary(c)} className="py-1">
-        <div className="divide-y divide-line px-1">
+        <LockedWhileRunning running={running} className="divide-y divide-line px-1">
         <Row label="No answer">
           <select className="field h-9 w-auto" value={c.attempts} onChange={(e) => edit((x) => ({ ...x, attempts: Number(e.target.value) }))} aria-label="Tries">{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n === 1 ? "Don't try again" : `Try ${n - 1} more ${n === 2 ? "time" : "times"}`}</option>)}</select>
           {c.attempts > 1 && <select className="field h-9 w-auto" value={c.retryHours} onChange={(e) => edit((x) => ({ ...x, retryHours: Number(e.target.value) }))} aria-label="Gap">{[1, 2, 4, 24].map((h) => <option key={h} value={h}>{h === 24 ? "next day" : `${h} h later`}</option>)}</select>}
@@ -435,7 +440,7 @@ function WhenSection({ c, app, edit, zones }: { c: Campaign; app: AppState; edit
           <select className="field h-9 w-auto" value={c.concurrent} onChange={(e) => edit((x) => ({ ...x, concurrent: Number(e.target.value) }))} aria-label="Calls at once">{[1, 2, 3, 5, 10].map((n) => <option key={n} value={n}>{n} {n === 1 ? "call" : "calls"} at once</option>)}</select>
           <select className="field h-9 w-auto" value={c.maxPerWeek} onChange={(e) => edit((x) => ({ ...x, maxPerWeek: Number(e.target.value) }))} aria-label="Per person">{[1, 2, 3].map((n) => <option key={n} value={n}>at most {n} a week per person</option>)}</select>
         </Row>
-        </div>
+        </LockedWhileRunning>
         </Disclosure>
       </div>
     </Section>
@@ -463,7 +468,7 @@ function FollowUpSection({ c, app, edit }: { c: Campaign; app: AppState; edit: E
   const set = (id: string, patch: Partial<FollowUp>) => edit((x) => ({ ...x, followUps: x.followUps.map((f) => (f.id === id ? { ...f, ...patch } : f)) }));
   const add = () => edit((x) => ({ ...x, followUps: [...x.followUps, { id: newId("fu"), outcome: outcomes[0] ?? "", action: "call", afterDays: 7 }] }));
   return (
-    <FoldSection title="Follow-ups" summary={c.followUps.length ? `${c.followUps.length} ${c.followUps.length === 1 ? "follow-up" : "follow-ups"}` : "None yet"} holds={c.followUps.length > 0}>
+    <FoldSection title="Follow-ups" summary={c.followUps.length ? `${c.followUps.length} ${c.followUps.length === 1 ? "follow-up" : "follow-ups"}` : "None yet"} holds={c.followUps.length > 0} locked={c.status === "running"}>
       <div className="space-y-2">
         {c.followUps.map((f) => (
           <div key={f.id} className="flex flex-wrap items-center gap-2 rounded-lg bg-subtle p-2.5 text-sm">
@@ -517,7 +522,7 @@ function AfterCallSection({ c, app, edit }: { c: Campaign; app: AppState; edit: 
   const goesTo = [...logging, ...(c.webhook.trim() ? ["another app"] : [])];
   const set = [c.writeBacks.length ? `saves ${c.writeBacks.length} ${c.writeBacks.length === 1 ? "answer" : "answers"}` : "", goesTo.length ? `each call goes to ${goesTo.join(", ")}` : ""].filter(Boolean).join(" · ");
   return (
-    <FoldSection title="After the call" summary={set ? set.charAt(0).toUpperCase() + set.slice(1) : "None yet"} holds={Boolean(set)}>
+    <FoldSection title="After the call" summary={set ? set.charAt(0).toUpperCase() + set.slice(1) : "None yet"} holds={Boolean(set)} locked={c.status === "running"}>
       <div className="space-y-4">
         {!set && <p className="text-sm text-fg-3">Save what people said to their contact, or pass each finished call on to another app.</p>}
         {/* Nothing to save from an agent that collects no answers: the whole block goes, heading too. Rows left from another agent stay so they can be removed. */}

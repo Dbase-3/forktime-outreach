@@ -23,7 +23,7 @@ describe("campaigns", () => {
     expect(after.skipped.doNotCall).toBe(1);
   });
 
-  it("starts only when the checks pass, and locks who/when/agent while running", async () => {
+  it("starts only when the checks pass, and can't be changed at all while running (owner 2026-12-18)", async () => {
     const { agent, ws } = await withWorkspace(app, "k2@example.com", { sample: true });
     const b = (await agent.get(`${ws}/bootstrap`)).body;
     const draftAgent = b.flows.find((f: { status: string }) => f.status === "draft");
@@ -37,9 +37,19 @@ describe("campaigns", () => {
     await (app.get(getModelToken("Agent")) as Model<unknown>).updateOne({ _id: new Types.ObjectId(live.id) }, { $set: { numberId: line._id } });
     const started = (await agent.post(`${ws}/campaigns/${fresh.id}/start`).send({ version: fresh.version }).expect(201)).body;
     expect(started.status).toBe("running");
+    expect(started.ranWith).toMatchObject({ name: "Test run", startHour: fresh.startHour });
     const locked = await agent.patch(`${ws}/campaigns/${fresh.id}`).send({ version: started.version, startHour: 10 }).expect(409);
-    expect(locked.body.error.details.locked).toEqual(["startHour"]);
-    await agent.patch(`${ws}/campaigns/${fresh.id}`).send({ version: started.version, name: "Renamed is fine" }).expect(200);
+    expect(locked.body.error.details.changed).toEqual(["Calling hours"]);
+    // "Call any time", the name and the pace used to save while it called.
+    for (const patch of [{ anyTime: true }, { name: "Renamed" }, { attempts: 4 }]) await agent.patch(`${ws}/campaigns/${fresh.id}`).send({ version: started.version, ...patch }).expect(409);
+    // Sending it as it is (a tab saving its copy) still answers, and changes nothing.
+    expect((await agent.patch(`${ws}/campaigns/${fresh.id}`).send({ version: started.version, startHour: fresh.startHour, name: "Test run" }).expect(200)).body.version).toBe(started.version);
+    // Paused, it can be edited; resuming keeps what it now runs with.
+    const paused = (await agent.post(`${ws}/campaigns/${fresh.id}/pause`).send({ version: started.version }).expect(201)).body;
+    const edited = (await agent.patch(`${ws}/campaigns/${fresh.id}`).send({ version: paused.version, anyTime: true, name: "Renamed" }).expect(200)).body;
+    expect(edited.ranWith.anyTime).toBeFalsy();
+    const resumed = (await agent.post(`${ws}/campaigns/${fresh.id}/start`).send({ version: edited.version }).expect(201)).body;
+    expect(resumed.ranWith).toMatchObject({ anyTime: true, name: "Renamed" });
     if (draftAgent) {
       const bad = (await agent.post(`${ws}/campaigns`).send({ agentId: draftAgent.id })).body;
       const refused = await agent.post(`${ws}/campaigns/${bad.id}/start`).send({ version: bad.version }).expect(422);

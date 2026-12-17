@@ -27,6 +27,7 @@ export function campaignOut(c: Row<"Campaign">): Versioned<Campaign> {
     createdAt: iso(c.createdAt),
     startedAt: c.startedAt ? iso(c.startedAt) : null,
     pausedReason: c.status === "paused" ? (c.pausedReason ?? null) : null,
+    ranWith: (c.ranWith as Partial<Campaign> | null | undefined) ?? null,
     version: c.version,
   };
 }

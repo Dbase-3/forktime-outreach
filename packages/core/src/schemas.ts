@@ -172,9 +172,6 @@ export const CampaignInputSchema = z.object({
 });
 export type CampaignInput = z.infer<typeof CampaignInputSchema>;
 
-/** Fields that can't change while a campaign is running (pause first). */
-export const CAMPAIGN_LOCKED_WHILE_RUNNING = ["agentId", "mode", "audience", "trigger", "days", "startHour", "endHour", "contactTimezone", "unknownZone"] as const;
-
 export const KnowledgeInputSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.enum(["url", "sitemap", "site"]), source: z.string().url().max(500), name: short(200).optional(), availableToAll: z.boolean(), attachTo: id.optional() }),
   z.object({ kind: z.literal("text"), name: short(200).min(1), content: text(400_000), availableToAll: z.boolean(), attachTo: id.optional() }),

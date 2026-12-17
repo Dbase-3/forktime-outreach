@@ -738,9 +738,12 @@ describe("the weekly limit: across campaigns, but not for links; Call now; chang
     let progress = (await w.agent.get(`${w.ws}/campaigns/${list.id}/progress`)).body;
     expect(progress.upNext[0]).toMatchObject({ reason: "weekly_cap" });
 
-    // Raising the limit takes effect at once.
+    // Raising the limit (paused to edit: a running campaign can't be changed, owner 2026-12-18) takes effect on resume.
     const fresh = (await w.agent.get(`${w.ws}/campaigns/${list.id}`)).body;
-    await w.agent.patch(`${w.ws}/campaigns/${list.id}`).send({ version: fresh.version, maxPerWeek: 2 }).expect(200);
+    await w.agent.patch(`${w.ws}/campaigns/${list.id}`).send({ version: fresh.version, maxPerWeek: 2 }).expect(409);
+    const paused = (await w.agent.post(`${w.ws}/campaigns/${list.id}/pause`).send({ version: fresh.version }).expect(201)).body;
+    const raised = (await w.agent.patch(`${w.ws}/campaigns/${list.id}`).send({ version: paused.version, maxPerWeek: 2 }).expect(200)).body;
+    await w.agent.post(`${w.ws}/campaigns/${list.id}/start`).send({ version: raised.version }).expect(201);
     await runner.tick(now);
     expect(rang).toEqual(["+923001234570"]);
     await ended((await calls.findOne({ campaignId: new Types.ObjectId(list.id) }).lean())!._id, "caller_hung_up", "done");

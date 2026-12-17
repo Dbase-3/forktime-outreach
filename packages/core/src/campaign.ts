@@ -230,3 +230,55 @@ export function campaignIssues(c: Campaign, ctx: CampaignContext): string[] {
   if (c.webhook.trim() && !/^https:\/\/[^\s/]+\.[^\s]+$/.test(c.webhook.trim())) issues.push("The webhook needs a full https:// address.");
   return issues;
 }
+
+/** Each campaign setting, under the card it's edited in: how "what changed" is said (owner 2026-12-18). */
+const SECTION_OF: Record<string, string> = {
+  name: "Name",
+  agentId: "Agent",
+  audience: "Who to call",
+  mode: "When to call",
+  trigger: "When to call",
+  startAt: "When to call",
+  days: "Calling hours",
+  startHour: "Calling hours",
+  endHour: "Calling hours",
+  anyTime: "Calling hours",
+  contactTimezone: "Calling hours",
+  unknownZone: "Calling hours",
+  concurrent: "Retries, voicemail and pace",
+  attempts: "Retries, voicemail and pace",
+  retryHours: "Retries, voicemail and pace",
+  voicemail: "Retries, voicemail and pace",
+  voicemailText: "Retries, voicemail and pace",
+  maxPerWeek: "Retries, voicemail and pace",
+  followUps: "Follow-ups",
+  writeBacks: "After the call",
+  logTo: "After the call",
+  webhook: "After the call",
+};
+
+/** The same value whatever order its keys are in; an unset key and a missing one are the same. */
+export function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v ?? null);
+}
+
+/**
+ * The campaign's cards whose settings differ between two versions of it, in the editor's order: what Resume says
+ * changed since it last ran. A running campaign can't be changed at all; it's paused to edit (owner 2026-12-18).
+ */
+export function campaignChanges(before: Partial<Campaign> | null | undefined, after: Partial<Campaign>): string[] {
+  if (!before) return [];
+  const changed = new Set<string>();
+  for (const [key, section] of Object.entries(SECTION_OF)) {
+    const a = (before as Record<string, unknown>)[key];
+    const b = (after as Record<string, unknown>)[key];
+    // "Call any time" off and never set read the same.
+    if (key === "anyTime" ? Boolean(a) !== Boolean(b) : stableJson(a) !== stableJson(b)) changed.add(section);
+  }
+  return [...new Set(Object.values(SECTION_OF))].filter((s) => changed.has(s));
+}

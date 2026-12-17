@@ -350,6 +350,8 @@ export const CampaignSchema = new Schema(
     round: { type: String, default: "" }, // "on a schedule": the last round enrolled
     changeCursor: { type: ObjectId, default: null }, // "when a field changes": the last change-log row read
     pausedReason: { type: String, default: null }, // why it paused itself, shown on its page
+    ranWith: { type: Mixed, default: null }, // its config when last started or resumed: Resume says what changed since
+
     dialFailures: { type: Number, default: 0 }, // calls in a row that couldn't be placed: 5 pauses it (a broken line)
     lastDialAt: { type: Date, default: null }, // its last call placed: running campaigns take the shared line in turns
     triggerToken: { type: String, select: false }, // "From another app": the secret in its link (/hooks/campaigns/<token>)

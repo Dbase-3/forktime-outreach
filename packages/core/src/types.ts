@@ -331,6 +331,8 @@ export interface Campaign {
   startedAt?: string | null;
   /** Why the campaign paused itself (e.g. the agent lost its number), shown on its page. */
   pausedReason?: string | null;
+  /** Its settings when it was last started or resumed (null before): Resume says what changed since (`campaignChanges`). */
+  ranWith?: Partial<Campaign> | null;
 }
 
 // ---- Calls ----

@@ -8,7 +8,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post } from "@nestjs/commo
 import { CampaignRunner } from "./campaign-runner";
 import { CampaignTriggers } from "./campaign-triggers";
 import { InjectModel } from "@nestjs/mongoose";
-import { campaignIssues, defaultCampaign, dueDate } from "@outreach/core/campaign";
+import { campaignChanges, campaignIssues, defaultCampaign, dueDate } from "@outreach/core/campaign";
 import { contactZone, SKIP_UNKNOWN_ZONE } from "@outreach/core/dialing";
 import { readTimezone } from "@outreach/core/timezones";
 
@@ -27,7 +27,7 @@ function withUnknownZone<T extends { unknownZone?: string }>(config: T): T {
   return { ...config, unknownZone: zone };
 }
 import { countryOfZone, dncSet } from "@outreach/core/phone";
-import { CAMPAIGN_LOCKED_WHILE_RUNNING, CampaignInputSchema } from "@outreach/core/schemas";
+import { CampaignInputSchema } from "@outreach/core/schemas";
 import type { Campaign } from "@outreach/core/types";
 import type { FilterQuery, Types } from "mongoose";
 import { z } from "zod";
@@ -146,11 +146,14 @@ export class CampaignsController {
   async save(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
     const { version, ...patch } = parse(V.merge(CampaignInputSchema.partial()), body);
     const current = await this.load(ctx.workspaceId!, id);
-    if (current.status === "running") {
-      const locked = CAMPAIGN_LOCKED_WHILE_RUNNING.filter((k) => k in patch && JSON.stringify((patch as Record<string, unknown>)[k]) !== JSON.stringify((current.config as Record<string, unknown>)[k]));
-      if (locked.length) throw conflict("Pause the campaign to change who it calls, when, or with which agent.", { locked });
-    }
     const config = withUnknownZone(parse(CampaignInputSchema, { ...(current.config as object), ...patch }));
+    // A running campaign can't be changed at all (owner 2026-12-18: "Call any time" could still be switched on the
+    // running Walletly campaign): pause it, edit, and Resume says what changed. Sending it as it is still answers.
+    if (current.status === "running") {
+      const changed = campaignChanges(current.config as Partial<Campaign>, config as Partial<Campaign>);
+      if (changed.length) throw conflict("It's calling right now. Pause it to make changes.", { changed });
+      return campaignOut(current);
+    }
     const saved = campaignOut(await saveVersioned(this.campaigns, { _id: current._id, workspaceId: ctx.workspaceId! }, version, { $set: { config } }, campaignOut, "That campaign"));
     // A looser limit or "Call any time" takes effect at once for people already waiting.
     const before = current.config as { maxPerWeek?: number; anyTime?: boolean };
@@ -169,7 +172,7 @@ export class CampaignsController {
     await this.billing.assertSubscribed(ctx.workspaceId!); // minutes used up is fine: it waits for the renewal
     // The runner places the calls from here on (within a few seconds). Hours may have changed while it was paused.
     await this.runner.recheckHours(current._id);
-    return campaignOut(await saveVersioned(this.campaigns, { _id: current._id, workspaceId: ctx.workspaceId! }, version, { $set: { status: "running", pausedReason: null, startedAt: current.startedAt ?? new Date() } }, campaignOut, "That campaign"));
+    return campaignOut(await saveVersioned(this.campaigns, { _id: current._id, workspaceId: ctx.workspaceId! }, version, { $set: { status: "running", pausedReason: null, startedAt: current.startedAt ?? new Date(), ranWith: current.config } }, campaignOut, "That campaign"));
   }
 
   @Post(":id/pause")

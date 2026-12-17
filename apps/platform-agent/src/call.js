@@ -8,8 +8,8 @@ const elevenlabs = require("@livekit/agents-plugin-elevenlabs");
 const fishaudio = require("@livekit/agents-plugin-fishaudio");
 const soniox = require("@livekit/agents-plugin-soniox");
 const { z } = require("zod");
-const { nextStep, answerFormat, lookahead, askedInReply } = require("@outreach/core/workflow-run");
-const { callInstructions, noteValue, BOOK_NOW, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, goodbyeWords, toldAi, withoutAiNote, TOLD_AI_ALREADY } = require("@outreach/core/call-instructions");
+const { nextStep, lookahead, askedInReply } = require("@outreach/core/workflow-run");
+const { callInstructions, noteValue, bookNow, thenAsk, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, goodbyeWords, toldAi, withoutAiNote, TOLD_AI_ALREADY } = require("@outreach/core/call-instructions");
 const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
@@ -17,6 +17,8 @@ const { waitForPickup } = require("./phone");
 const { classifyLine, whoAfterScreening } = require("./line-check");
 
 const { VOICE, TIMING, env, voiceSetup } = require("./config");
+/** check_times' answer holds real times (a value in brackets), not "isn't connected" or "can't be checked". */
+const FREE_TIMES = /\[\d{4}-\d{2}-\d{2}T/;
 const { listenFor } = require("@outreach/core/languages");
 const { flowIn, languagesOf } = require("@outreach/core/translate");
 const { MODE_FIELD, SWITCH_NOTE, startingValues } = require("@outreach/core/modes");
@@ -465,10 +467,45 @@ class PlatformCall {
     this.session.say(this.cfg.greeting, { allowInterruptions: true, addToChatCtx: true });
   }
 
+  /**
+   * Calendar first (owner 2026-12-18): the free times, fetched once the call is answered, so the booking never waits on
+   * the calendar and the question before it is asked only about what's free (core `bookNow`, `TIMES_BEFORE_BOOKING`).
+   * Only real times are kept (values in brackets); "isn't connected" / "can't be checked" go to check_times as before.
+   */
+  prefetchTimes() {
+    if (!this.cfg.calendar || !hasLiveBookingStep(this.flow.steps, this.cfg.calendar.provider)) return null;
+    if (this.timesFetch) return this.timesFetch;
+    const fetch = this.api
+      .freeTimes()
+      .then(({ text }) => {
+        if (this.timesFetch !== fetch) return null; // dropped meanwhile (a failed booking)
+        this.freeTimes = FREE_TIMES.test(text || "") ? text : null;
+        this.timesAt = Date.now();
+        return this.freeTimes;
+      })
+      .catch((err) => {
+        this.log.warn(`[Call] free times ahead failed: ${err.message}`);
+        if (this.timesFetch === fetch) this.timesFetch = null;
+        return null;
+      });
+    this.timesFetch = fetch;
+    return fetch;
+  }
+
+  /** After a booking that didn't go through, or once they're old: the next look at the calendar is fresh. */
+  dropTimes() {
+    this.freeTimes = null;
+    this.timesFetch = null;
+  }
+
   instructions() {
     // The next line for each answer, so the model can say it with the note: one model round, not two.
     this.ahead = lookahead(this.flow.steps, this.values, this.done, this.position);
-    const base = callInstructions({ ...this.cfg, flow: this.flow, values: this.values, whoByJev: this.whoByJev }, this.position, this.ahead);
+    if (this.freeTimes && Date.now() - this.timesAt > TIMING.freeTimesMs) {
+      this.dropTimes();
+      this.prefetchTimes();
+    }
+    const base = callInstructions({ ...this.cfg, flow: this.flow, values: this.values, whoByJev: this.whoByJev, freeTimes: this.freeTimes || null }, this.position, this.ahead);
     const text = this.toldAi ? `${base}\n\n${TOLD_AI_ALREADY}` : base;
     return this.alert ? `${text}\n\n${this.alert}` : text;
   }
@@ -604,6 +641,7 @@ class PlatformCall {
     this.startedAt = Date.now();
     this.api.report({ type: "answered", atMs: this.startedAt });
     this.api.report({ type: "step", path: this.position.path });
+    this.prefetchTimes();
     await this.startSession(participant);
     if (this.ended) return; // they hung up while the session was starting
     if (this.cfg.voicemail) {
@@ -1118,7 +1156,10 @@ class PlatformCall {
         parameters: z.object({ from: z.string().optional().describe("A day to start from, YYYY-MM-DD, when they asked about a particular day. Leave out for the next free times.") }),
         execute: async ({ from }) => {
           try {
-            const { text } = await this.api.freeTimes(/^\d{4}-\d{2}-\d{2}$/.test(from || "") ? from : undefined);
+            const day = /^\d{4}-\d{2}-\d{2}$/.test(from || "") ? from : undefined;
+            // The next free times were fetched when the call was answered: no wait on the calendar.
+            if (!day && this.timesFetch && (await this.timesFetch) && this.freeTimes) return `${this.freeTimes}\n${OFFER_TIMES}`;
+            const { text } = await this.api.freeTimes(day);
             return `${text}\n${OFFER_TIMES}`;
           } catch (err) {
             this.log.warn(`[Call] check_times failed: ${err.message}`);
@@ -1151,7 +1192,10 @@ class PlatformCall {
                 if (then === undefined) return undefined; // the workflow's not-booked ending is said by the code
                 return then ? `${res.text}\n\n${then}` : res.text;
               }
-              if (!res.ok) return res.text;
+              if (!res.ok) {
+                this.dropTimes(); // that time may have gone: the next check_times asks the calendar again
+                return res.text;
+              }
               this.api.report({ type: "line", line: { who: "action", text: `Booked in ${name}: ${res.line || res.when}${cfg.test ? " (test call, really booked)" : ""}`, at: Math.round(this.secondsIn()) } });
               this.api.report({ type: "action", action: "booked" });
               const then = this.finishBookingStep(`Booked: ${res.when}.`, true, res.when);
@@ -1295,8 +1339,8 @@ class PlatformCall {
     const message = next.kind === "action" ? messageOfStep(next.step, this.cfg.flow.messages) : null;
     if (target) parts.push(`Then: ${transferNow(target)}`);
     else if (message) parts.push(`Then: ${messageNow(message)}`);
-    else if (next.kind === "action") parts.push(`Then: ${BOOK_NOW}`);
-    else if (next.kind === "ask") parts.push(`Then ask: "${next.question}" Save the answer with note, field "${next.step.field}" (${answerFormat(next.step)}). ${knownDetailsCheck(this.values)}`.trim());
+    else if (next.kind === "action") parts.push(`Then: ${bookNow(this.freeTimes)}`);
+    else if (next.kind === "ask") parts.push(`${thenAsk({ ...this.cfg, flow: this.flow, freeTimes: this.freeTimes || null }, next.step, next.question)} ${knownDetailsCheck(this.values)}`.trim());
     else parts.push("The workflow has no more steps. Help with anything else they need, then call end_call.");
     return parts.join(" ");
   }

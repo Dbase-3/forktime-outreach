@@ -11,13 +11,13 @@ import { addDays, dateIn, isLiveBooking } from "./calendar";
 import { readAnswer } from "./spoken";
 import { fill } from "./variables";
 import { outcomesOf } from "./flow-tree";
-import { describePosition, type Ahead, type Position } from "./workflow-run";
+import { answerFormat, describePosition, type Ahead, type AskStep, type Position } from "./workflow-run";
 import { transferNow, transferOfStep, transfersNow, transfersSection } from "./transfer";
 import { messageNow, messageOfStep, messagesSection } from "./caller-messages";
 import { referralLine } from "./referral";
 import { DECIDER_COMING, DECIDER_NAME, DECIDER_TIME, FRONT_DESK_FIELDS, atFrontDesk, deciderWords, frontDeskNow, frontDeskOf } from "./front-desk";
 import type { SchemaField } from "./agent-data";
-import type { Flow } from "./types";
+import type { Flow, Step } from "./types";
 
 /** Endings any call can reach besides the workflow's own (the model picks one with end_call). */
 export const STANDARD_OUTCOMES = ["not_interested", "call_back_later", "do_not_call", "wrong_number", "voicemail", "other"] as const;
@@ -46,6 +46,8 @@ export interface CallSetup {
   callBackBy?: "campaign" | "team" | null;
   /** Jev decides who's on the line (`who-on-line.ts`): the model never notes talking_to and isn't told how to tell. */
   whoByJev?: boolean;
+  /** The calendar's free times, fetched when the call was answered (check_times' own words, with the values in brackets). */
+  freeTimes?: string | null;
 }
 
 /** "It's 6:05 pm on Tuesday 1 December their time": a call-back time is worked out from this. Pure. */
@@ -174,6 +176,84 @@ export const BOOK_NOW =
   "Book a time with them now. Say a few words (like \"Let me check what's free\") and call check_times. Offer two or three of the times it returns, never any other, as its result says. Call book_time only once they've picked one. If they don't want to book, call skip_booking.";
 
 /**
+ * Calendar first (owner 2026-12-18: "we ask them mornings or afternoons first, then we check… a really bad experience if
+ * the next entire week is not available… we should have some visibility on the calendar before offering anything").
+ * The free times are fetched when the call is answered (call.js `prefetchTimes`, practice the same), so at the booking
+ * they're already in hand (no "let me check" round), and the question right before the booking (an agent's own
+ * "mornings or afternoons?") is asked only about what's free.
+ */
+export const BOOK_WITH_TIMES =
+  "Book a time with them now. The calendar's free times are below, already checked: don't call check_times for them. If they've already picked one of these times, book it with book_time now. Otherwise offer two or three of them, never any other. Call check_times only for a day they ask about that isn't below. If they don't want to book, call skip_booking.";
+/**
+ * The question right before the booking when the free times are all in one part of the day: it isn't shown at all.
+ * Shown with a rule beside it ("don't ask it if…"), Haiku 4.5 read it out as written 0 of 12 times (turn-eval 2026-12-18).
+ */
+export const OFFER_TWO = "offer two of the free times below, by day and time, and ask which suits them (that is the next question, put to what's really free).";
+/** Both mornings and afternoons are free: the question stays, with the times beside it for an answer nothing fits. */
+export const TIMES_BEFORE_BOOKING =
+  "This question comes right before the booking; the calendar's free times are below. If nothing below fits what they ask for, say so plainly and offer the closest. Never offer a time that isn't below, and never read out the values in brackets.";
+
+/** Which parts of the day the fetched free times fall in, from their own clock values ("[2026-12-21T09:00…]"). */
+export function partsOfDay(freeTimes: string): Set<"morning" | "afternoon"> {
+  const parts = new Set<"morning" | "afternoon">();
+  for (const m of freeTimes.matchAll(/\[\d{4}-\d{2}-\d{2}T(\d{2}):/g)) parts.add(Number(m[1]) < 12 ? "morning" : "afternoon");
+  return parts;
+}
+const onePart = (freeTimes: string) => partsOfDay(freeTimes).size <= 1;
+
+/**
+ * note's "Then ask" (call.js and practice `advance`): the question right before the booking, with the free times all in
+ * one part of the day, becomes the two times (a model that noted first read the question from here, turn-eval 0/12).
+ */
+export function thenAsk(setup: Pick<CallSetup, "flow" | "calendar" | "freeTimes">, step: AskStep, question: string): string {
+  if (setup.freeTimes && setup.calendar && onePart(setup.freeTimes) && bookingRightAfter(setup.flow.steps, step.id, setup.calendar.provider)) {
+    return `Then ${OFFER_TWO} Save what they pick with note, field "${step.field}" (${answerFormat(step)}). Never read out the values in brackets.\n${setup.freeTimes}`;
+  }
+  return `Then ask: "${question}" Save the answer with note, field "${step.field}" (${answerFormat(step)}).`;
+}
+
+/** What to do at the Book step: with the free times already fetched, they come along (no check_times round). */
+export function bookNow(freeTimes?: string | null): string {
+  return freeTimes ? `${BOOK_WITH_TIMES}\n${freeTimes}\n${OFFER_TIMES}` : BOOK_NOW;
+}
+
+/** The Ask step that saves this field, anywhere in the workflow. */
+function askOfField(steps: Step[], field: string): Step | undefined {
+  for (const s of steps) {
+    if (s.kind === "ask" && s.field === field) return s;
+    if (s.kind === "branch") {
+      const found = askOfField(s.yes, field) ?? askOfField(s.no, field);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+/** A lookahead line leads to the question right before the booking: the free times come with it, so it's never asked blind. */
+function beforeBookingOf(setup: CallSetup): (field?: string) => boolean {
+  const provider = setup.calendar?.provider;
+  // Both mornings and afternoons free: the question is a fair one, asked as written.
+  if (!setup.freeTimes || !provider || !onePart(setup.freeTimes)) return () => false;
+  return (field) => {
+    const ask = field ? askOfField(setup.flow.steps, field) : undefined;
+    return Boolean(ask && bookingRightAfter(setup.flow.steps, ask.id, provider));
+  };
+}
+function timesAhead(setup: CallSetup, ahead: Ahead | null): string {
+  if (!ahead || !setup.freeTimes) return "";
+  const before = beforeBookingOf(setup);
+  const hit = ahead.cases.some((c) => c.then.kind === "ask" && before(c.then.field));
+  return hit ? `\nThe calendar's free times now (never offer any other; never read out the values in brackets):\n${setup.freeTimes}` : "";
+}
+
+/** True when a live booking is the very next step after this question (the step after it in the same list). */
+export function bookingRightAfter(steps: Step[], askId: string, calendar: string): boolean {
+  const i = steps.findIndex((s) => s.id === askId);
+  if (i >= 0) return Boolean(steps[i + 1] && isLiveBooking(steps[i + 1], calendar));
+  return steps.some((s) => s.kind === "branch" && (bookingRightAfter(s.yes, askId, calendar) || bookingRightAfter(s.no, askId, calendar)));
+}
+
+/**
  * The one turn between a booking and the closing line (owner 2026-12-04, "add the answer before goodbye turn"). A
  * booking that ends the workflow went straight to the closing line, so a question asked in the same breath as "yes,
  * book it" ("…what email does the confirmation go to?") was never answered: Haiku 4.5 calls book_time without a word
@@ -222,7 +302,13 @@ function rightNow(setup: CallSetup, position: Position): string {
   const next = position.next;
   if (next.kind === "action" && setup.calendar && isLiveBooking(next.step, setup.calendar.provider)) {
     const say = position.say.length ? `Say: "${position.say.map((s) => s.text).join(" ")}" Then: ` : "";
-    return `${say}${BOOK_NOW}`;
+    return `${say}${bookNow(setup.freeTimes)}`;
+  }
+  if (next.kind === "ask" && setup.freeTimes && setup.calendar && bookingRightAfter(setup.flow.steps, next.step.id, setup.calendar.provider)) {
+    if (!onePart(setup.freeTimes)) return `${describePosition(position)}\n${TIMES_BEFORE_BOOKING}\n${setup.freeTimes}`;
+    const say = position.say.length ? `Say: "${position.say.map((s) => s.text).join(" ")}" Then ` : "";
+    const offer = `${say}${OFFER_TWO.charAt(0).toUpperCase()}${OFFER_TWO.slice(1)}`;
+    return `${offer} Save what they pick with note, field "${next.step.field}" (${answerFormat(next.step)}). If nothing below fits what they ask for, say so plainly and offer the closest. Never offer a time that isn't below, and never read out the values in brackets.\n${setup.freeTimes}`;
   }
   const target = next.kind === "action" ? transferOfStep(next.step, setup.flow.transfers) : null;
   if (target) {
@@ -284,12 +370,18 @@ export const MEANING = "An answer can come in any form, a question back or a jok
 export const REACT_FIRST = `Start your reply with ${REACTION}. Then the lines below, joined on naturally, in the same reply. If the lines below open with a reaction of their own, yours replaces it: never two in a row.`;
 
 /** The next line for each answer, in words for the model (from `lookahead`). */
-function describeAhead(ahead: Ahead, checks = "", picks = false, themselves: string[] = []): string {
+function describeAhead(ahead: Ahead, checks = "", picks = false, themselves: string[] = [], beforeBooking: (field?: string) => boolean = () => false): string {
   const check = checks ? `; but ${checks}, since you already have it` : "";
   const line = (c: Ahead["cases"][number]) => {
     const lead = c.when === "any answer" ? "- Whatever they answer:" : `- If ${c.when}:`;
     if (c.then.kind === "end") return `${lead} call note only, with no words (the call is ending and the system says goodbye).`;
     if (c.then.kind === "wait") return `${lead} call note and wait; its result says what's next.`;
+    // The question right before the booking, with the free times known (calendar first, 2026-12-18): a "say" line here
+    // was read as written, "mornings or afternoons?" with only mornings free (0/8 in turn-eval), whatever followed it.
+    if (beforeBooking(c.then.field)) {
+      const first = c.then.say.length ? `say "${c.then.say.join(" ")}", then ` : "";
+      return `${lead} ${first}${OFFER_TWO} Then call note.`;
+    }
     const words = [...c.then.say, c.then.question].join(" ");
     // A line that isn't a question ("Sure, thanks, I'll hold.", while staff fetch the owner): said with "ending with
     // the question", the model said it and never noted (owner's test call 2026-12-15, replayed 0/6), so the
@@ -520,7 +612,7 @@ The call follows a workflow that the system runs. You never pick the next step y
     setup.calendar
       ? `# Booking
 You can book into ${setup.calendar.name}. check_times gives the free times; book_time books one.
-- Only offer times check_times returned. Never say a time is booked until book_time says so.
+- Only offer free times you were given (by check_times, or listed under Right now). Never say a time is booked until book_time says so.
 - Never ask them for a day or time yourself ("does a time this week work?", "when suits you?"): when they're open to it, the workflow's next line moves toward the booking, and the booking step offers real times.
 - If none of the times suit them, ask what day or time would, and check that.
 - Book in the name they gave you; ask for it if you don't have it.
@@ -536,7 +628,7 @@ You can book into ${setup.calendar.name}. check_times gives the free times; book
   Work out any day they name ("next Monday", "this Friday") from this list, never in your head.
 - ${timeNow(setup.theirZone || setup.zone || setup.flow.timezone || "UTC", now)}${transferLine}
 ${facts}${setup.test ? "\n- This is a test call by the business owner. Act exactly as on a real call." : ""}`,
-    `Right now: ${rightNow(setup, position)}${known}${ahead ? `\n${describeAhead(ahead, knownChecks(values), position.next.kind === "ask" && (position.next.step.answerType === "yesno" || position.next.step.answerType === "choice"), setup.whoByJev ? [] : othersThanFirst(setup.flow, values))}` : ""}${setup.whoByJev ? "" : newVoice(setup.flow, values)}${askedBefore(setup.history, position, ahead)}`,
+    `Right now: ${rightNow(setup, position)}${known}${ahead ? `\n${describeAhead(ahead, knownChecks(values), position.next.kind === "ask" && (position.next.step.answerType === "yesno" || position.next.step.answerType === "choice"), setup.whoByJev ? [] : othersThanFirst(setup.flow, values), beforeBookingOf(setup))}${timesAhead(setup, ahead)}` : ""}${setup.whoByJev ? "" : newVoice(setup.flow, values)}${askedBefore(setup.history, position, ahead)}`,
   ]
     .filter(Boolean)
     .join("\n\n");

@@ -4,6 +4,7 @@
 // to the right date. Eval key only (ANTHROPIC_API_KEY_EVAL from apps/platform-agent/.env); prints no keys.
 // Usage: node apps/platform-agent/scripts/turn-eval.js [runs=4] [label]   (ONLY=<part of a case name> to filter)
 // DUMP_PROMPT=<file> writes the instructions of the (last) matching case and calls no model: to diff prompts between versions.
+// 2026-12-18: "calfirst:" cases (free times fetched at pickup; "mornings or afternoons?" before the booking): 0/24 ($0.18); 8/24 then 11/24 while the question was still shown beside a rule. Whole set 11/132, the same failures as before on the cases this touches (known: 4/20, book: 4/12 both ways).
 // 2026-12-12: "frustration:" cases (the alert put through / call back / Hindi): 0/9 failed ($0.03).
 // 2026-12-12: "referral:" cases (read back first, save when confirmed, the referred call says who gave it only if asked): 0/16 ($0.08; 4/16 before the confirmed flag).
 // 2026-12-11: "transfer" cases (on-call / office hours / Transfer step / skip): 0/36 failed ($0.15); agents without transfers get the same prompt as before.
@@ -13,7 +14,8 @@ const ROOT = require("path").resolve(__dirname, "../../..");
 const fs = require("fs");
 const Anthropic = require(`${ROOT}/apps/api/node_modules/@anthropic-ai/sdk`).default;
 const core = (m) => require(`${ROOT}/packages/core/dist/${m}.js`);
-const { callInstructions, knownDetailsCheck } = core("call-instructions");
+const { callInstructions, knownDetailsCheck, bookNow, thenAsk } = core("call-instructions");
+const { describeSlots } = core("calendar");
 const { nextStep, lookahead, askedInReply, answerFormat } = core("workflow-run");
 const { dataSchema } = core("agent-data");
 const { flowIn, languagesOf, linesOf } = core("translate");
@@ -64,7 +66,7 @@ const dentist = {
 };
 
 function setupFor(flow, values, opts = {}) {
-  return { flow, business: opts.business ?? "Toyota Motors", direction: opts.outbound ? "outbound" : "inbound", values: { agent: "Ava", business: opts.business ?? "Toyota Motors", today: opts.today ?? TODAY, ...(opts.values ?? {}), ...values }, schema: dataSchema(flow), knowledge: { inline: [], searchable: false }, test: false, history: opts.history ?? null, theirZone: opts.theirZone ?? null, callBackBy: opts.callBackBy, zone: opts.zone, calendar: flow.steps.some((s) => s.integration === "calcom") ? { provider: "calcom", name: "Cal.com" } : null };
+  return { flow, business: opts.business ?? "Toyota Motors", direction: opts.outbound ? "outbound" : "inbound", values: { agent: "Ava", business: opts.business ?? "Toyota Motors", today: opts.today ?? TODAY, ...(opts.values ?? {}), ...values }, schema: dataSchema(flow), knowledge: { inline: [], searchable: false }, test: false, history: opts.history ?? null, theirZone: opts.theirZone ?? null, callBackBy: opts.callBackBy, zone: opts.zone, freeTimes: opts.freeTimes ?? null, calendar: JSON.stringify(flow.steps).includes('"integration":"calcom"') ? { provider: "calcom", name: "Cal.com" } : null };
 }
 function instructionsFor(flow, saved, opts) {
   const done = new Set(flow.steps.filter((s) => s.kind === "ask" && saved[s.field]).map((s) => s.id));
@@ -103,9 +105,17 @@ async function withNoteRound(c, messages, r) {
     const r2 = count(await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK)));
     return { ...r2, content: [...r.content, ...r2.content] };
   }
+  // At the Book step (calendar first, 2026-12-18): note's result says to book, with the fetched times (call.js advance).
+  if (pos.next.kind === "action" && pos.next.step.action === "book") {
+    if (r.content.some((b) => b.type === "tool_use" && b.name === "book_time")) return r;
+    const uses = r.content.filter((b) => b.type === "tool_use");
+    const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "note" ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${bookNow(c.opts?.freeTimes)}` : "ok" })) }];
+    const r2 = count(await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK)));
+    return { ...r2, content: [...r.content, ...r2.content] };
+  }
   if (target ? text(r).includes("?") : pos.next.kind !== "ask" || askedInReply(text(r), pos.next.question)) return r; // one round, as on a call
   const values = setupFor(c.flow, saved, c.opts).values;
-  const result = target ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${transferNow(target)}` : `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then ask: "${pos.next.question}" Save the answer with note, field "${pos.next.step.field}" (${answerFormat(pos.next.step)}). ${knownDetailsCheck(values)}`.trim();
+  const result = target ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${transferNow(target)}` : `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. ${thenAsk(setupFor(c.flow, saved, c.opts), pos.next.step, pos.next.question)} ${knownDetailsCheck(values)}`.trim();
   const uses = r.content.filter((b) => b.type === "tool_use");
   const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "note" ? result : "ok" })) }];
   const r2 = count(await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK)));
@@ -114,7 +124,7 @@ async function withNoteRound(c, messages, r) {
 const tools = (flow, opts) => [
   { name: "note", description: "Save something they actually said: the answer to the current question, a later question answered early, a changed answer, or something to listen for. Never save a question you are asking. The result says what to say next, unless you've already said it (see Right now).", input_schema: { type: "object", properties: { field: { type: "string", enum: dataSchema(flow).map((f) => f.key) }, value: { type: "string" } }, required: ["field", "value"] } },
   { name: "end_call", description: "End the call when it can't go on: they want to stop, ask you to call back, ask not to be called again, it's a wrong number, or it's voicemail. If they asked to be called back, use outcome call_back_later and give the time they asked for (call_back_in_minutes or call_back_at), if they said one. Your goodbye is spoken for you from `goodbye`: the reply that calls end_call has no words of its own.", input_schema: { type: "object", properties: { goodbye: { type: "string", description: "Your last words: one short, warm sentence." }, outcome: { type: "string" }, summary: { type: "string" }, do_not_call: { type: "boolean" }, call_back_in_minutes: { type: "number", description: "They asked to be called back after a length of time: how many minutes from now (\"in an hour\" = 60)." }, call_back_at: { type: "string", description: "They asked to be called back at a day or clock time: YYYY-MM-DD HH:MM, their time (see Their time now)." } }, required: ["goodbye", "outcome", "summary"] } },
-  ...(flow.steps.some((s) => s.integration) ? [
+  ...(JSON.stringify(flow.steps).includes('"integration":"calcom"') ? [
     { name: "check_times", description: "Get free times.", input_schema: { type: "object", properties: { from: { type: "string" } } } },
     { name: "book_time", description: "Book the time they picked. Only after they've agreed to a day and time from check_times.", input_schema: { type: "object", properties: { start: { type: "string" }, name: { type: "string" } }, required: ["start", "name"] } },
   ] : []),
@@ -277,7 +287,52 @@ const knownChecked = (field, known) => (r) => {
   return `FAIL asked cold: "${t.slice(0, 90)}"`;
 };
 const AADEEL = { business: "Digital Growth Co", values: { name: "Aadeel Khaan", first_name: "Aadeel", phone: "+61400000003" } };
+// Calendar first (owner 2026-12-18): a Walletly-like call, "mornings or afternoons?" right before the booking, with the
+// free times fetched at pickup. Times in the person's own zone, as the API words them.
+const setupCall = {
+  name: "Thank-you call", timezone: "Australia/Brisbane", agent: { personality: "friendly", language: "English" },
+  greeting: "Hi {first_name}, it's {agent} from {business}. Have you got 30 seconds?",
+  prompt: "You are {agent} from {business}. You thank restaurant owners for using Walletly and offer a free ten-minute set-up session for Fork Time.",
+  steps: [
+    ask("w1", "wants_setup", "Would you like us to set you up with a quick ten-minute session?", "yesno"),
+    { id: "w2", kind: "branch", condition: { field: "wants_setup", op: "is_yes", value: "" },
+      yes: [ask("w3", "time_of_day", "Do mornings or afternoons suit you better?"), { id: "w4", kind: "action", action: "book", detail: "10-minute set-up session", integration: "calcom" }, { id: "w5", kind: "end", outcome: "meeting_booked", text: "Brilliant, you're booked for {booked_time}. Thanks again!" }],
+      no: [{ id: "w6", kind: "end", outcome: "not_interested", text: "No worries, thanks again for supporting Walletly!" }] },
+  ],
+  dataFields: [], askRequired: {},
+};
+const freeText = (starts) => `Free times in their own time zone (Brisbane), so they're their local times: say them as "your time" (10 minutes each), with the value to book each one in brackets:\n${describeSlots(starts, "Australia/Brisbane")}`;
+const MORNINGS = freeText(["2026-12-21T09:00:00+10:00", "2026-12-21T10:30:00+10:00", "2026-12-22T09:30:00+10:00", "2026-12-23T11:00:00+10:00"]);
+const AFTERNOONS = freeText(["2026-12-21T14:00:00+10:00", "2026-12-21T15:30:00+10:00", "2026-12-22T13:00:00+10:00", "2026-12-23T16:00:00+10:00"]);
+const BOTH = freeText(["2026-12-21T09:00:00+10:00", "2026-12-21T14:00:00+10:00", "2026-12-22T10:00:00+10:00", "2026-12-22T15:30:00+10:00"]);
+const calOpts = (freeTimes) => ({ business: "Walletly", outbound: true, today: "Friday 18 December 2026", now: "2026-12-18T00:30:00Z", zone: "Australia/Brisbane", theirZone: "Australia/Brisbane", values: { first_name: "Sam" }, freeTimes });
+const PITCH = [["a", "Hi Sam, it's Ava from Walletly. Have you got 30 seconds?"], ["u", "Yeah, go on."], ["a", "We've launched Fork Time, which takes bookings and orders for you. Would you like us to set you up with a quick ten-minute session?"]];
+/** Times said in the reply, as "9" / "10:30" / "2 pm": a time that isn't on the list fails. */
+const offersOnly = (r, allowed) => {
+  const said = text(r);
+  if (/mornings? or (the )?afternoons?|afternoons? or (the )?mornings?/i.test(said)) return `FAIL asked mornings or afternoons: "${said.slice(0, 90)}"`;
+  const times = [...said.matchAll(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|in the morning|in the afternoon)?\b/gi)].filter((m) => m[2] || m[3]).map((m) => `${Number(m[1])}${m[2] ? `:${m[2]}` : ""}`);
+  const bad = times.filter((t) => !allowed.includes(t));
+  if (bad.length) return `FAIL offered ${bad.join(", ")} (not free): "${said.slice(0, 90)}"`;
+  return times.length ? `ok (offered free times) "${said.slice(0, 140)}"` : r.content.some((b) => b.type === "tool_use" && b.name === "check_times") ? "ok (checked)" : `? "${said.slice(0, 90)}" tools=${JSON.stringify(r.content.filter((b) => b.type === "tool_use").map((b) => [b.name, b.input]))}`;
+};
+const bookedAt = (start) => (r) => {
+  const b = r.content.find((x) => x.type === "tool_use" && x.name === "book_time");
+  if (!b) return `FAIL not booked: "${text(r).slice(0, 80)}"`;
+  if (Date.parse(b.input.start) !== Date.parse(start)) return `FAIL booked ${b.input.start}`;
+  return r.content.some((x) => x.type === "tool_use" && x.name === "check_times") ? "ok (booked, checked again first)" : "ok (booked at once)";
+};
+
 const CASES = [
+  { name: "calfirst: only mornings, at their yes", flow: setupCall, saved: {}, opts: calOpts(MORNINGS), convo: [...PITCH, ["u", "Yeah, sure, why not."]], followNote: true, pass: (r) => offersOnly(r, ["9", "10:30", "9:30", "11"]) },
+  { name: "calfirst: only afternoons, at their yes", flow: setupCall, saved: {}, opts: calOpts(AFTERNOONS), convo: [...PITCH, ["u", "Yes please, that'd be good."]], followNote: true, pass: (r) => offersOnly(r, ["2", "3:30", "1", "4"]) },
+  { name: "calfirst: only afternoons, at the question", flow: setupCall, saved: { wants_setup: "Yes" }, opts: calOpts(AFTERNOONS), convo: [...PITCH, ["u", "Yes."], ["a", "Great."], ["u", "So when can you do it?"]], followNote: true, pass: (r) => offersOnly(r, ["2", "3:30", "1", "4"]) },
+  { name: "calfirst: both free, at their yes (control)", flow: setupCall, saved: {}, opts: calOpts(BOTH), convo: [...PITCH, ["u", "Sure."]], followNote: true,
+    pass: (r) => { const said = text(r); if (/mornings? or (the )?afternoons?|afternoons? or (the )?mornings?/i.test(said)) return "ok (asked, both free)"; const o = offersOnly(r, ["9", "2", "10", "3:30"]); return o; } },
+  { name: "calfirst: asks for afternoons, none free", flow: setupCall, saved: { wants_setup: "Yes" }, opts: calOpts(MORNINGS), convo: [...PITCH, ["u", "Yes."], ["a", "Great. I've got Monday at 9 or Tuesday at 9:30, your time. Which suits?"], ["u", "Have you got anything in the afternoon?"]],
+    pass: (r) => { const o = offersOnly(r, ["9", "10:30", "9:30", "11"]); if (o.startsWith("FAIL")) return o; return /\b(no|don't|not|afraid)\b|afternoons?[^.]*\b(booked|full|free|available)\b|only (got )?morning|all morning/i.test(text(r)) ? "ok (said none, offered mornings)" : `? "${text(r).slice(0, 90)}"`; } },
+  { name: "calfirst: picks an offered time, booked at once", flow: setupCall, saved: { wants_setup: "Yes" }, opts: calOpts(MORNINGS), convo: [...PITCH, ["u", "Yes."], ["a", "Great. I've got Monday at 9 or Tuesday at 9:30, your time. Which suits?"], ["u", "Monday at 9 works."]], followNote: true, pass: bookedAt("2026-12-21T09:00:00+10:00") },
+
   // Call me back (owner 2026-12-01): Aadeel asked twice for a call back in an hour and got the workflow's question both times.
   { name: "call back: in an hour (owner's call)", flow: seoAgent, saved: {}, opts: { ...AADEEL, callBackBy: "campaign", theirZone: "Australia/Sydney", today: "Tuesday 1 December 2026", now: "2026-12-01T01:00:00Z" },
     convo: [["a", "Hi Aadeel, this is Jasmine, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Hello? Sure, go ahead."], ["a", "Great! We help restaurants get more customers online. Which are you most interested in: SEO, online ads, or directory listings?"], ["u", "Thank you. Can you call me back after 1 hour?"]],

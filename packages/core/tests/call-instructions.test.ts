@@ -205,3 +205,72 @@ describe("the AI note once (owner's test call 2026-12-18: said in two goodbyes, 
     expect(withoutAiNote("Thanks for your time!")).toBe("Thanks for your time!");
   });
 });
+
+describe("calendar first (owner 2026-12-18: look at the calendar before asking mornings or afternoons)", async () => {
+  const { bookNow, bookingRightAfter, partsOfDay, BOOK_NOW, BOOK_WITH_TIMES } = await import("../src/call-instructions");
+  const { lookahead } = await import("../src/workflow-run");
+  const book: Step[] = [
+    { id: "w", kind: "ask", question: "Would you like a quick set-up session?", field: "wants", answerType: "yesno" },
+    {
+      id: "b1", kind: "branch", condition: { field: "wants", op: "is_yes", value: "" },
+      yes: [
+        { id: "t", kind: "ask", question: "Do mornings or afternoons suit you better?", field: "time_of_day", answerType: "text" },
+        { id: "bk", kind: "action", action: "book", detail: "Set-up session", integration: "calcom" },
+        { id: "e1", kind: "end", outcome: "booked", text: "Booked for {booked_time}." },
+      ],
+      no: [{ id: "e2", kind: "end", outcome: "not_interested", text: "No worries." }],
+    },
+  ] as Step[];
+  const calFlow = { ...flow, steps: book };
+  const TIMES = "Free times in Brisbane time (30 minutes each), with the value to book each one in brackets:\nMonday 21 December: 9 am [2026-12-21T09:00:00+10:00], 10 am [2026-12-21T10:00:00+10:00]";
+  const calSetup = (freeTimes: string | null) => setup({ flow: calFlow, schema: dataSchema(calFlow), calendar: { provider: "calcom", name: "Cal.com" }, freeTimes });
+
+  it("books with the fetched times in hand, or checks first without them", () => {
+    expect(bookNow(null)).toBe(BOOK_NOW);
+    expect(bookNow(TIMES)).toContain(BOOK_WITH_TIMES);
+    expect(bookNow(TIMES)).toContain("[2026-12-21T09:00:00+10:00]");
+    const at = nextStep(book, { wants: "Yes", time_of_day: "Morning" });
+    expect(callInstructions(calSetup(TIMES), at)).toContain("already checked: don't call check_times");
+    expect(callInstructions(calSetup(null), at)).toContain("call check_times");
+  });
+
+  it("finds the question right before a booking, inside a branch too", () => {
+    expect(bookingRightAfter(book, "t", "calcom")).toBe(true);
+    expect(bookingRightAfter(book, "w", "calcom")).toBe(false);
+    expect(bookingRightAfter(book, "t", "gohighlevel")).toBe(false);
+  });
+
+  it("all free times in one part of the day: the question isn't shown, two real times are offered instead", () => {
+    const atTime = nextStep(book, { wants: "Yes" });
+    const out = callInstructions(calSetup(TIMES), atTime);
+    expect(out).toContain("Offer two of the free times below");
+    expect(out).toContain('field "time_of_day"');
+    expect(out).toContain("Monday 21 December: 9 am");
+    expect(out).not.toContain("Do mornings or afternoons suit you better?");
+    // One question earlier: the line that leads to it offers the times, never the question.
+    const atWants = nextStep(book, {});
+    const early = callInstructions(calSetup(TIMES), atWants, lookahead(book, {}, new Set(), atWants));
+    expect(early).toContain("- If Yes: offer two of the free times below");
+    expect(early).toContain("The calendar's free times now");
+    expect(early).not.toContain("Do mornings or afternoons suit you better?");
+  });
+
+  it("mornings and afternoons both free: the question is asked as written, the times beside it", () => {
+    const BOTH = `${TIMES}\nTuesday 22 December: 2 pm [2026-12-22T14:00:00+10:00]`;
+    expect([...partsOfDay(BOTH)].sort()).toEqual(["afternoon", "morning"]);
+    const atTime = nextStep(book, { wants: "Yes" });
+    const out = callInstructions(calSetup(BOTH), atTime);
+    expect(out).toContain('Ask: "Do mornings or afternoons suit you better?"');
+    expect(out).toContain("This question comes right before the booking");
+    const atWants = nextStep(book, {});
+    expect(callInstructions(calSetup(BOTH), atWants, lookahead(book, {}, new Set(), atWants))).toContain('say "Do mornings or afternoons suit you better?"');
+  });
+
+  it("without fetched times nothing changes", () => {
+    const atTime = nextStep(book, { wants: "Yes" });
+    const atWants = nextStep(book, {});
+    expect(callInstructions(calSetup(null), atTime)).toContain('Ask: "Do mornings or afternoons suit you better?"');
+    expect(callInstructions(calSetup(null), atTime)).not.toContain("free times below");
+    expect(callInstructions(calSetup(null), atWants, lookahead(book, {}, new Set(), atWants))).not.toContain("The calendar's free times now");
+  });
+});

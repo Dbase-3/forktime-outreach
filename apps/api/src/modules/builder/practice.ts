@@ -27,8 +27,8 @@ import type { PracticeLine, PracticeResult } from "@outreach/core/agent-build";
 import { specBrief, type AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { choiceLists, dataSchema, type SchemaField } from "@outreach/core/agent-data";
-import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, BOOK_NOW, END_CALL_TOOL, goodbyeWords, OFFER_TIMES, REACT_FIRST, TOLD_AI_ALREADY, callInstructions, callOutcomes, knownDetailsCheck, noteValue, timeNow, toldAi, withoutAiNote, type CallSetup } from "@outreach/core/call-instructions";
-import { answerFormat, askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
+import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, bookNow, thenAsk, END_CALL_TOOL, goodbyeWords, OFFER_TIMES, REACT_FIRST, TOLD_AI_ALREADY, callInstructions, callOutcomes, knownDetailsCheck, noteValue, timeNow, toldAi, withoutAiNote, type CallSetup } from "@outreach/core/call-instructions";
+import { askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
 import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
 import { integrationName, needsConnection } from "@outreach/core/connections";
@@ -387,6 +387,12 @@ class AgentSide {
       // Jev decides who's on the line, as on calls (call.js `whoByJev`), when the API has the key.
       whoByJev: whoByJev(draft, direction) && (o.jev !== undefined || jevReady()),
     };
+    // Calendar first, as on a call (call.js prefetchTimes): the free times are looked up as the call starts.
+    if (this.setup.calendar && hasLiveBookingStep(draft.steps, this.setup.calendar.provider)) {
+      this.setup.freeTimes = this.freeTimes(undefined, zone);
+      // For the judge, as check_times does: the times the agent was given.
+      this.action(`Free times in ${this.setup.calendar.name}, looked up as the call started (${zoneName(zone)} time, 30 minutes each): ${this.lastOffered.map((x) => whenLabel(x, zone)).join(", ")}`);
+    }
     this.permissionByJev = direction === "outbound" && (o.jev !== undefined || jevReady());
     this.jev = o.jev ?? jev;
     this.greeting = fill(draft.greeting, this.values);
@@ -774,8 +780,8 @@ class AgentSide {
     const message = next.kind === "action" ? messageOfStep(next.step, this.setup.flow.messages) : null;
     if (target) parts.push(`Then: ${transferNow(target)}`);
     else if (message) parts.push(`Then: ${messageNow(message)}`);
-    else if (next.kind === "action") parts.push(`Then: ${BOOK_NOW}`);
-    else if (next.kind === "ask") parts.push(`Then ask: "${next.question}" Save the answer with note, field "${next.step.field}" (${answerFormat(next.step)}). ${knownDetailsCheck(this.values)}`.trim());
+    else if (next.kind === "action") parts.push(`Then: ${bookNow(this.setup.freeTimes)}`);
+    else if (next.kind === "ask") parts.push(`${thenAsk(this.setup, next.step, next.question)} ${knownDetailsCheck(this.values)}`.trim());
     else parts.push("The workflow has no more steps. Help with anything else they need, then call end_call.");
     return parts.join(" ");
   }

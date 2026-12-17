@@ -56,6 +56,8 @@ const TIMING = {
    */
   listenFirstMs: 2000,
   listenFirstMaxMs: 7000,
+  /** Free times fetched when the call was answered are looked up again once they're this old (call.js prefetchTimes). */
+  freeTimesMs: 4 * 60_000,
   /** A phone call that isn't picked up in this long is "no answer" (the API rings for 35 s; this covers the setup). */
   ringMs: 45000,
   /** After the last words, how long before the line is closed, so they aren't cut off. */

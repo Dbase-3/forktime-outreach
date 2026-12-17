@@ -170,6 +170,44 @@ describe("booking into a connected calendar", () => {
     expect(said).toEqual(["All set, bye!"]);
   });
 
+  // Calendar first (owner 2026-12-18): the free times are fetched once the call is answered.
+  it("fetches the free times once, and check_times answers from them without asking the calendar again", async () => {
+    const { call } = calendarCall(async () => ({ ok: true }));
+    let asked = 0;
+    call.api.freeTimes = async () => (asked++, { text: "Wednesday 2 December: 9 am [2026-12-02T09:00:00.000+11:00]" });
+    await call.prefetchTimes();
+    expect(asked).toBe(1);
+    expect(call.note("wants", "yes")).toMatch(/already checked: don't call check_times[\s\S]*Wednesday 2 December: 9 am/);
+    expect(call.instructions()).toMatch(/Right now: Book a time with them now\. The calendar's free times are below/);
+    expect(await call.calendarTools().check_times.execute({}, {})).toMatch(/Wednesday 2 December: 9 am/);
+    expect(asked).toBe(1);
+    // A day they asked about is looked up.
+    await call.calendarTools().check_times.execute({ from: "2026-12-09" }, {});
+    expect(asked).toBe(2);
+  });
+
+  it("keeps no times when the calendar can't be checked, and drops them after a refused booking", async () => {
+    const { call } = calendarCall(async () => ({ ok: false, text: "It couldn't be booked (that time isn't free). Call check_times again." }));
+    call.api.freeTimes = async () => ({ text: "The calendar can't be checked right now. Say the team will confirm a time with them." });
+    await call.prefetchTimes();
+    expect(call.freeTimes).toBeNull();
+    call.api.freeTimes = async () => ({ text: "Wednesday 2 December: 9 am [2026-12-02T09:00:00.000+11:00]" });
+    call.timesFetch = null;
+    await call.prefetchTimes();
+    expect(call.freeTimes).toMatch(/9 am/);
+    call.note("wants", "yes");
+    await call.calendarTools().book_time.execute({ start: "2026-12-02T09:00:00.000+11:00", name: "Ann" }, {});
+    expect(call.freeTimes).toBeNull();
+    expect(call.timesFetch).toBeNull();
+  });
+
+  it("an agent with no booking step fetches nothing", () => {
+    const reports = [];
+    const cfg = { flow, business: "Northside", direction: "outbound", values: { agent: "Mia", business: "Northside" }, schema: dataSchema(flow), choices: {}, knowledge: { inline: [], searchable: false }, test: true, outcomes: ["other"], voice: flow.agent, greeting: flow.greeting, maxCallMinutes: 10, connected: [], calendar: null };
+    const call = new PlatformCall({ ctx: { room: {} }, api: { report: (e) => reports.push(e), freeTimes: async () => { throw new Error("asked"); } }, cfg, vad: null, log: { warn() {}, log() {} } });
+    expect(call.prefetchTimes()).toBeNull();
+  });
+
   it("a refused booking keeps the step waiting and tells the model why", async () => {
     const { call } = calendarCall(async () => ({ ok: false, text: "This calendar needs an email address to book." }));
     call.note("wants", "yes");

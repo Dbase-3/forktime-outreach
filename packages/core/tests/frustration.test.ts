@@ -39,3 +39,16 @@ describe("frustration (Forktime's rules, owner 2026-12-12)", () => {
     expect(frustrationAlert(null)).toMatch(/call_back_later/);
   });
 });
+
+// Owner's local test 2026-12-17: staff pushing back on a call we placed armed it, and the second look went ahead when
+// the owner came to the phone. Both reads are told who phoned whom on calls we place; calls to us read as before.
+describe("frustration reads on calls we place", () => {
+  const lines = [{ who: "agent", text: "Can I speak to the owner?" }, { who: "caller", text: "Why do you want them?" }];
+  it("says the assistant phoned them, and that its own asks aren't theirs", async () => {
+    const { frustrationPrompt, vetoPrompt } = await import("../src/frustration");
+    expect(frustrationPrompt(lines, "outbound")).toMatch(/The assistant phoned them[\s\S]*never theirs\./);
+    expect(vetoPrompt(lines, "I'll fetch him.", "outbound")).toMatch(/The assistant phoned them/);
+    expect(frustrationPrompt(lines)).not.toMatch(/phoned them/);
+    expect(vetoPrompt(lines, "x")).not.toMatch(/phoned them/);
+  });
+});

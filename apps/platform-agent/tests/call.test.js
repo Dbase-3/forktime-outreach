@@ -316,6 +316,23 @@ describe("who answers a phone call we placed", () => {
     expect(call.filed.summary).toMatch(/message was left/);
   });
 
+  it("after a quiet pickup the welcome went out first: the check is told what we said (2026-12-17 local call)", async () => {
+    const { lineCheckPrompt } = require("../src/line-check");
+    expect(lineCheckPrompt("Yeah, who doesn't", "Hi, it's Sara. More repeat customers?")).toMatch(/we spoke first and said:\n"Hi, it's Sara\. More repeat customers\?"\nThen we heard:\n"Yeah, who doesn't"/);
+    expect(lineCheckPrompt("Hi, you've reached Sam")).toMatch(/The first thing heard was:\n"Hi, you've reached Sam"/);
+    const { call } = phoneCall({ action: "hang_up", text: "" });
+    call.cfg.greeting = "Hi, it's Sara. More repeat customers?";
+    const heard = [];
+    call.classify = async (text, said) => (heard.push(said), "person");
+    call.welcomePending = false; // already said
+    expect(await call.screenFirstTurn(turn("Yeah, who does not want repeat customers, Sara"))).toBe(true);
+    const { call: first } = phoneCall({ action: "hang_up", text: "" });
+    first.classify = async (text, said) => (heard.push(said), "voicemail");
+    first.welcomePending = true; // they spoke first
+    await first.screenFirstTurn(turn("Hi, you've reached Sam, leave a message after the tone"));
+    expect(heard).toEqual(["Hi, it's Sara. More repeat customers?", ""]);
+  });
+
   it("browser calls and inbound calls are never checked", async () => {
     const { call } = phoneCall(null);
     call.classify = async () => { throw new Error("should not be asked"); };
@@ -773,6 +790,14 @@ describe("the wrap-up knows whether a booking went through (2026-12-04: a refuse
   it("an agent that doesn't book: nothing said about bookings", () => {
     expect(wrapUpPrompt(lines, cfg, [])).not.toMatch(/booking went through/i);
   });
+  // Owner's local test 2026-12-17: the booking failed, and the wrap-up filed the picked meeting time (Friday 5 am) as a
+  // call back on Saturday 19th. A meeting time is never a call back, and days come from the coming-days list.
+  it("a meeting time is never a call back, and days are read from the coming days", () => {
+    const text = wrapUpPrompt(lines, cfg, [], { booked: false });
+    expect(text).toMatch(/A time picked or offered for a meeting or booking is never a call back/);
+    expect(text).toMatch(/A time they picked for the meeting is not a call back\./);
+    expect(text).toMatch(/The days after it:/);
+  });
 });
 
 describe("delivery cues (Fish Audio S3 Pro only, owner 2026-12-04)", () => {
@@ -816,6 +841,43 @@ describe("Jev reads who is on the line (owner 2026-12-16: \"use Jev to smooth th
     return { call, reports, asked };
   }
   const said = (choice, p) => ({ ok: true, ms: 400, answers: { who: { choice, probabilities: { [choice]: p } } } });
+
+  // The front desk (owner 2026-12-17: staff pressed and got the whole offer): with staff, the decider's tools refuse,
+  // only the front desk's own fields can be noted, and holding for the owner brings no "are you still there?".
+  it("at the front desk, decider-side tools refuse and only its own fields are noted", async () => {
+    const { call } = jevCall(said("first", 0.99));
+    call.cfg.knowledge = { inline: [], searchable: true };
+    call.api.search = async () => ({ passages: [{ docName: "Pricing", text: "SECRET $49" }] });
+    const tools = call.tools();
+    expect(await tools.search_knowledge.execute({ question: "price" })).toMatch(/^Not with staff/);
+    expect(call.note("thirty", "Yes")).toMatch(/^Not with staff/);
+    expect(call.note("decider_name", "Raj")).toMatch(/^Saved\. You have their name \(Raj\)\. Ask when's a good time/);
+    expect(call.saved.decider_name).toBe("Raj");
+    call.values.talking_to = "Owner";
+    expect(await tools.search_knowledge.execute({ question: "price" })).toContain("SECRET $49");
+  });
+
+  it("a refused note in a reply that already asked something brings no second round", () => {
+    const { call } = jevCall(said("first", 0.99));
+    call.values.talking_to = "Owner";
+    call.replyText = "Great! Have you got 30 seconds?";
+    expect(call.note("thirty", "waiting for answer")).toBeUndefined();
+    call.replyText = "";
+    expect(call.note("thirty", "waiting for answer")).toMatch(/needs Yes or No/);
+  });
+
+  it("holding for the owner stays quiet through the quiet spells", async () => {
+    const { call } = jevCall(said("first", 0.99));
+    const nudges = [];
+    call.session = { generateReply: (o) => nudges.push(o) };
+    call.finalize = async () => (call.ended = true);
+    call.replyText = "Sure, I'll hold.";
+    expect(call.note("decider_coming", "Yes")).toBeUndefined();
+    call.replyText = "";
+    for (let i = 0; i < 5; i++) await call.onSilence();
+    expect(nudges).toEqual([]);
+    expect(call.ended).toBeFalsy();
+  });
 
   it("the same person saying it's them: switched by the code, and the reply is told not to greet again", async () => {
     const { call, reports, asked } = jevCall(said("same_0", 0.96));

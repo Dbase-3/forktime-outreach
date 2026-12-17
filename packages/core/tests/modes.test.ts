@@ -28,6 +28,9 @@ const steps: Step[] = [
   } as Step,
 ];
 const flow = { steps, modes: [staff, owner], dataFields: [], askRequired: {} };
+// Staff (a gatekeeper) first on a call we place gets the front desk (front-desk.test.ts); these check the shared
+// instructions every other first person still gets, so their first person is someone else.
+const first: AgentMode = { ...staff, kind: "custom" };
 
 describe("modes", () => {
   it("start as the first, and the workflow follows who it's talking to", () => {
@@ -52,7 +55,7 @@ describe("modes", () => {
 
   it("puts every mode in the cached part, and who it is now in This call", () => {
     const setup = {
-      flow: { name: "Prospector", agent: { name: "Ava", voiceId: "el_eryn", personality: "friendly", speed: 1, language: "English" }, prompt: "You call restaurants.", greeting: "Hi", steps, timezone: "Australia/Sydney", modes: [staff, owner] },
+      flow: { name: "Prospector", agent: { name: "Ava", voiceId: "el_eryn", personality: "friendly", speed: 1, language: "English" }, prompt: "You call restaurants.", greeting: "Hi", steps, timezone: "Australia/Sydney", modes: [first, owner] },
       values: startingValues(flow, { agent: "Ava", business: "Fork Time" }),
       schema: dataSchema(flow),
       business: "Fork Time",
@@ -75,7 +78,7 @@ describe("modes", () => {
   it("while with staff, someone new coming on is noted alone, right under Right now", () => {
     const setup = (values: Record<string, string>) =>
       ({
-        flow: { name: "Prospector", agent: { name: "Ava", voiceId: "el_eryn", personality: "friendly", speed: 1, language: "English" }, prompt: "", greeting: "Hi", steps, timezone: "Australia/Sydney", modes: [staff, owner] },
+        flow: { name: "Prospector", agent: { name: "Ava", voiceId: "el_eryn", personality: "friendly", speed: 1, language: "English" }, prompt: "", greeting: "Hi", steps, timezone: "Australia/Sydney", modes: [first, owner] },
         values: startingValues(flow, { agent: "Ava", business: "Fork Time", ...values }),
         schema: dataSchema(flow),
         business: "Fork Time",
@@ -99,7 +102,7 @@ describe("modes", () => {
   it("while with staff, every question's answers include their being the owner themselves", () => {
     const setup = (values: Record<string, string>) =>
       ({
-        flow: { name: "Prospector", agent: { name: "Ava", voiceId: "el_eryn", personality: "friendly", speed: 1, language: "English" }, prompt: "", greeting: "Hi", steps, timezone: "Australia/Sydney", modes: [staff, owner] },
+        flow: { name: "Prospector", agent: { name: "Ava", voiceId: "el_eryn", personality: "friendly", speed: 1, language: "English" }, prompt: "", greeting: "Hi", steps, timezone: "Australia/Sydney", modes: [first, owner] },
         values: startingValues(flow, { agent: "Ava", business: "Fork Time", ...values }),
         schema: dataSchema(flow),
         business: "Fork Time",

@@ -65,11 +65,22 @@ const transcript = (lines: Line[]) =>
     .join("\n");
 
 /** The side read: how unhappy the caller is with the assistant (not with their own problem). */
-export function frustrationPrompt(lines: Line[]): string {
+/**
+ * On a call we place, the other side is a business answering a cold call (owner's local test 2026-12-17: staff pushing
+ * back on the front desk, "why do you want their name?", read 0.6–0.7 and armed it; the second look then went ahead on
+ * the owner coming to the phone, reading the assistant's own "I'd like to chat with them directly" as a request for a
+ * person). Said to both reads.
+ */
+const PLACED = (direction: string) =>
+  direction === "outbound"
+    ? "\nThe assistant phoned them, so \"Caller\" here is the person who picked up. Questioning or turning down what the assistant asks (who's calling, what it's about, why it wants a name or a time), going to get someone or putting it through is how people answer a call like this, not frustration with the assistant. The assistant asking for the owner or anyone else is the assistant's request, never theirs."
+    : "";
+
+export function frustrationPrompt(lines: Line[], direction = "inbound"): string {
   return `Here is the end of a phone call between a caller and an AI phone assistant:
 
 ${transcript(lines)}
-
+${PLACED(direction)}
 How frustrated or unhappy is the caller with the ASSISTANT itself: it not understanding them, repeating itself, not answering, going in circles, or them wanting a real person? Not how upset they are about their own situation (a burst pipe, a late order), and not a polite "no thanks".
 Answer with one number from 0 to 1 (0 = fine, 0.5 = clearly annoyed with the assistant, 1 = fed up). Only the number.`;
 }
@@ -83,11 +94,12 @@ export function parseScore(reply: string): number | null {
 }
 
 /** The second look, on the turn after it armed. */
-export function vetoPrompt(lines: Line[], latest: string): string {
+export function vetoPrompt(lines: Line[], latest: string, direction = "inbound"): string {
   return `The end of a phone call between a caller and an AI phone assistant:
 
 ${transcript(lines)}
 Caller (just now): ${latest.slice(0, 400)}
+${PLACED(direction)}
 
 Two questions about the caller right now, each a number from 0 to 1:
 upset: how fed up are they with the ASSISTANT (it not understanding, repeating itself, going in circles)? Not upset about their own situation (a leak, a late order): that's 0 here.

@@ -15,6 +15,7 @@ import { describePosition, type Ahead, type Position } from "./workflow-run";
 import { transferNow, transferOfStep, transfersNow, transfersSection } from "./transfer";
 import { messageNow, messageOfStep, messagesSection } from "./caller-messages";
 import { referralLine } from "./referral";
+import { DECIDER_COMING, DECIDER_NAME, DECIDER_TIME, FRONT_DESK_FIELDS, atFrontDesk, deciderWords, frontDeskNow, frontDeskOf } from "./front-desk";
 import type { SchemaField } from "./agent-data";
 import type { Flow } from "./types";
 
@@ -264,7 +265,7 @@ export const REACTION = "a few words of your own that react to what they actuall
  *  asked again three times, "why is this agent so rigid"). A principle, no example answers: any language, any way of saying it.
  *  Shown only under Right now, and only when the answer must become Yes/No or a choice: anywhere else (the cached section,
  *  a text answer) it made the model note first and speak in a second round (the hold step: 11/12 in one round before, 0-2/12). */
-export const MEANING = "An answer can come in any form, a question back or a joke too: when what they mean is plain, that is their answer. Ask again only when you really can't tell, never the same thing in other words or to confirm what they plainly meant.";
+export const MEANING = "An answer can come in any form, a question back or a joke too: when what they mean is plain, that is their answer. A question asking to hear more (how it works, what happens next) isn't a yes yet: answer it from what you know, then ask again. Ask again only when you really can't tell, never the same thing in other words or to confirm what they plainly meant.";
 /** Put before note's "Say:" / "Then ask:" (call.js and practice.ts `advance`). */
 /** "Never two in a row": lines written with their own opener ("Oh, great. It's about…", "Sure, thanks, I'll hold.") got a
  *  reaction on top ("Good to hear. Oh, great. …", the owner's call 2026-12-16). */
@@ -402,14 +403,62 @@ function arranges(flow: Partial<Pick<Flow, "transfers" | "messages">>): string {
   return also.length ? `Besides ${also.join(" and ")}, the` : "The";
 }
 
+/**
+ * The front desk's instructions (front-desk.ts): whoever picked up before the decider, on a call we place. Only who's
+ * calling, the welcome as said and Minti's own job (the decider on the line, or their name and a good time): none of the
+ * agent's instructions, knowledge, offer or owner-side workflow, so there's nothing to give staff however they push
+ * (owner 2026-12-17). Its own short instructions, cached like the rest up to CHANGES_FROM.
+ */
+function frontDeskInstructions(setup: CallSetup, now: Date): string {
+  const { flow, values } = setup;
+  const desk = frontDeskOf(flow)!;
+  const who = deciderWords(flow);
+  const names = desk.deciders.map((m) => `"${m.name.trim()}"`).join(" or ");
+  const welcome = fill(flow.greeting || "", values).trim();
+  const tell = desk.deciders.map((m) => m.recognise.trim()).filter(Boolean).join(" ");
+  const voice = voiceById(flow.agent.voiceId);
+  const callBack = setup.callBackBy === "campaign" ? "say you'll call back then" : "say someone from the team will call back then (never that you will call yourself)";
+  const switching = setup.whoByJev
+    ? `- Who you're talking to is worked out for you from what they say: never note ${MODE_FIELD}. When ${who} comes on, your instructions change.`
+    : `- The moment they say they are ${who} themselves ("speaking", "that's me"), or someone new comes on after you were holding, note ${MODE_FIELD} as ${names}, with no words: its result gives your words to them. Someone saying they'll get them isn't them yet.`;
+  return [
+    `# On the phone
+You are speaking on a live phone call as ${values.agent}, calling from ${setup.business}. Be ${PERSONALITY[flow.agent.personality]}. ${speakLine(flow.agent.language, voice.gender, (flow.agent.alsoSpeaks ?? []).filter((l) => l && l !== flow.agent.language))}
+- One short sentence at a time, then let them talk. One question at a time.
+- Plain spoken words only: no lists, no symbols.${deliveryCues(voice.provider)}
+- If they ask, you are an AI assistant, and the call is recorded. Never claim to be a person.
+- Never say the same sentence twice on a call: when you come back to something, use other words.
+- Never promise anything after this call except a call back: no emails, information sent or anyone getting in touch. Asked to send something, say plainly this call can't, and ask for a good time to call back instead.`,
+    `# Your job
+Whoever picked up is ${desk.staff.name.trim().toLowerCase()} until they say otherwise${tell ? ` (${who}: ${tell})` : ""}. You called to speak with ${who}, and that is your only job here: get ${who} on the line or, if they aren't there or can't come, their name and a good time to reach them.
+Your welcome, already said: "${welcome}"
+- Ask for ${who}. If they go to get them, put you through or say they'll be free in a few minutes, say you'll hold and note ${DECIDER_COMING} = Yes in that same reply, then stay quiet until someone speaks.
+- ${who.charAt(0).toUpperCase() + who.slice(1)} isn't there, is busy or can't come, or they offer to take a message: ask their name, then when's a good time to reach them, one at a time, noting ${DECIDER_NAME} and ${DECIDER_TIME} as they say them (note nothing else here). Then thank them, ${callBack}, and call end_call with outcome call_back_later and that time. If they won't say, thank them and end with call_back_later and no time.
+- You have nothing to tell anyone here beyond your welcome: you don't have the details, and they're for ${who}. Asked what it's about, for details or a price, to explain it, or to leave a message, however they put it or push (even "tell me or I'll hang up"): in a few words, it's about what your welcome asked and it's for ${who}; then ask again for ${who}, or their name and a good time. Never anything more.
+- Asked if it's a sales call: yes, briefly, then the same.
+- The person who picked up is too busy to talk or asks you to call back: ask when, once, then end_call with call_back_later and that time (their time, worked out from Their time now).
+- A no ("not interested", "we're fine") ends it: thank them and end_call with not_interested, nothing more offered. Asked not to be called again (stop calling, take us off your list): end_call with do_not_call set. A wrong number: end_call with wrong_number.
+${switching}
+- Your goodbye comes from end_call's goodbye: the reply that calls end_call has no words of its own.`,
+    `${CHANGES_FROM}
+- You called them.
+- You're talking to: ${desk.staff.name.trim()}
+- ${comingDays(validZone(setup.zone) || validZone(flow.timezone) || "UTC", now)}
+  Work out any day they name ("tomorrow", "Friday") from this list, never in your head; a time with no day ("after three") is today if it's still ahead, else tomorrow, and say the day back.
+- ${timeNow(setup.theirZone || setup.zone || setup.flow.timezone || "UTC", now)}${setup.test ? "\n- This is a test call by the business owner. Act exactly as on a real call." : ""}`,
+    `Right now: ${frontDeskNow(flow, values)}`,
+  ].join("\n\n");
+}
+
 export function callInstructions(setup: CallSetup, position: Position, ahead?: Ahead | null, now = new Date()): string {
   const { flow, values, schema } = setup;
+  if (atFrontDesk(flow, values, setup.direction)) return frontDeskInstructions(setup, now);
   const persona = fill(flow.prompt, values).trim();
   const facts = Object.entries(values)
-    .filter(([k, v]) => v && !["agent", "business", MODE_FIELD].includes(k))
+    .filter(([k, v]) => v && !["agent", "business", MODE_FIELD, DECIDER_COMING].includes(k))
     .map(([k, v]) => `- ${k}: ${v}`)
     .join("\n");
-  const listen = schema.filter((f) => f.from === "listen" && f.key !== MODE_FIELD);
+  const listen = schema.filter((f) => f.from === "listen" && f.key !== MODE_FIELD && !FRONT_DESK_FIELDS.includes(f.key));
   const talkingTo = modeNow(flow, values);
   const known = knownDetails(values, position, ahead);
   // Who takes put-through calls now: their hours are in the agent's time zone.

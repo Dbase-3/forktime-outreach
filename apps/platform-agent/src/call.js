@@ -21,6 +21,7 @@ const { listenFor } = require("@outreach/core/languages");
 const { flowIn, languagesOf } = require("@outreach/core/translate");
 const { MODE_FIELD, SWITCH_NOTE, startingValues } = require("@outreach/core/modes");
 const { whoByJev, whoQuestion, whoConversation, whoOf, whoHandover } = require("@outreach/core/who-on-line");
+const { FRONT_DESK_FIELDS, DECIDER_COMING, DECIDER_NAME, DECIDER_TIME, HOLD_RESULT, atFrontDesk, frontDeskNow } = require("@outreach/core/front-desk");
 const jevClient = require("./jev");
 const { readsSpeechTags, speechTagStripper, stripSpeechTags } = require("@outreach/core/speech-tags");
 const { voiceById } = require("@outreach/core/voices");
@@ -167,6 +168,11 @@ class PlatformAgent extends voice.Agent {
 
 const Events = voice.AgentSessionEventTypes;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** What a decider-side tool says when called at the front desk. */
+const FRONT_DESK_REFUSAL = "Not with staff: that's for the person you asked for. Ask for them again, or their name and a good time to reach them.";
+/** Quiet spells (userAwayTimeoutSec each) the agent holds for the decider before it gives up. */
+const HOLD_SILENCES = 15;
+
 const NUDGES = {
   stillThere: "Nobody has spoken for a while. Ask once, in a few words, whether they are still there.",
   timeLimit: "You are out of time. Say a one-sentence goodbye and call end_call.",
@@ -264,7 +270,7 @@ class PlatformCall {
     /** Tool work still running (a booking, a CRM save): its lines are reported before the call's end. */
     this.inflight = new Set();
     /** Who answered (a phone call we placed): replaced in tests. */
-    this.classify = (text) => classifyLine({ llmModel: this.sideModel(), firstHeard: text, ChatContext: llm.ChatContext, log: this.log });
+    this.classify = (text, said = "") => classifyLine({ llmModel: this.sideModel(), firstHeard: text, said, ChatContext: llm.ChatContext, log: this.log });
     /** After call screening: still its assistant, or the person? Replaced in tests. */
     this.whoNow = (screening, heard, said) => whoAfterScreening({ llmModel: this.sideModel(), screening, heard, said, ChatContext: llm.ChatContext, log: this.log });
   }
@@ -316,7 +322,8 @@ class PlatformCall {
     if (!this.cfg.voicemail || this.lineChecked || this.ended) return true;
     this.lineChecked = true;
     const text = (message && message.textContent ? message.textContent : "").trim();
-    const kind = await this.classify(text);
+    // The welcome already went out (a quiet pickup): the check hears their words as a reply to it.
+    const kind = await this.classify(text, this.welcomePending ? "" : this.cfg.greeting);
     if (kind === "person") {
       if (!this.welcomePending) return true;
       // Their hello: the welcome answers it (the model doesn't reply to "Hello?" as well).
@@ -456,7 +463,7 @@ class PlatformCall {
   instructions() {
     // The next line for each answer, so the model can say it with the note: one model round, not two.
     this.ahead = lookahead(this.flow.steps, this.values, this.done, this.position);
-    const text = callInstructions({ ...this.cfg, flow: this.flow, whoByJev: this.whoByJev }, this.position, this.ahead);
+    const text = callInstructions({ ...this.cfg, flow: this.flow, values: this.values, whoByJev: this.whoByJev }, this.position, this.ahead);
     return this.alert ? `${text}\n\n${this.alert}` : text;
   }
 
@@ -498,6 +505,7 @@ class PlatformCall {
     if (read.kind !== "go_ahead") {
       this.saved[MODE_FIELD] = read.mode;
       this.values[MODE_FIELD] = read.mode;
+      await this.refreshTools();
       this.api.report({ type: "saved", field: MODE_FIELD, value: read.mode });
       if (this.advance(`Saved ${MODE_FIELD} = ${read.mode}.`) === undefined) {
         void this.runPending();
@@ -793,7 +801,10 @@ class PlatformCall {
   tools() {
     const { cfg } = this;
     // On a call where Jev decides who's on the line, the model can't note it (two deciders disagreed).
-    const keys = [...this.fields.keys()].filter((k) => !(this.whoByJev && k === MODE_FIELD));
+    // At the front desk, note offers only its own fields (Haiku 4.5 noted the owner side's "owner_available" with staff).
+    const desk = this.atFrontDesk();
+    this.toolsAtDesk = desk;
+    const keys = [...this.fields.keys()].filter((k) => !(this.whoByJev && k === MODE_FIELD) && (!desk || FRONT_DESK_FIELDS.includes(k) || k === MODE_FIELD));
     const tools = {
       end_call: llm.tool({
         description: END_CALL_TOOL,
@@ -861,7 +872,30 @@ class PlatformCall {
         },
       });
     }
+    // At the front desk (staff, before the decider) only note and end_call do anything: the knowledge search, booking,
+    // texts and putting through are for the decider's side, so staff get nothing from them (owner 2026-12-17).
+    for (const [name, t] of Object.entries(tools)) {
+      if (name === "end_call" || name === "note" || typeof t.execute !== "function") continue;
+      const run = t.execute;
+      t.execute = async (...args) => (this.atFrontDesk() ? FRONT_DESK_REFUSAL : run(...args));
+    }
     return tools;
+  }
+
+  /** Leaving the front desk: note gets every field back (same tool names, so nothing is added to the history). */
+  refreshTools() {
+    if (!this.agent || this.toolsAtDesk === this.atFrontDesk()) return Promise.resolve();
+    return Promise.resolve(this.agent.updateTools?.(this.tools())).catch((err) => this.log.warn(`[Call] updateTools failed: ${err.message}`));
+  }
+
+  /** Still with whoever picked up before the decider, on a call we placed (front-desk.ts). */
+  atFrontDesk() {
+    return atFrontDesk(this.flow, this.values, this.cfg.direction);
+  }
+
+  /** Staff went to get the decider and nobody has said otherwise: the agent holds without "are you still there?". */
+  holdingForDecider() {
+    return this.atFrontDesk() && this.values[DECIDER_COMING] === "Yes" && !this.values[DECIDER_NAME] && !this.values[DECIDER_TIME];
   }
 
   /** A Book step on the calendar this call books into: it waits for the caller to pick a time. */
@@ -1140,14 +1174,25 @@ class PlatformCall {
   note(field, value) {
     const def = this.fields.get(field);
     if (!def) return `There's no field "${field}".`;
+    if (this.atFrontDesk() && !FRONT_DESK_FIELDS.includes(field) && field !== MODE_FIELD) return FRONT_DESK_REFUSAL;
     const checked = noteValue(def, value);
-    if (!checked.ok) return checked.reason;
+    // A refused note in a reply that has already asked them something (Haiku 4.5 asked "Have you got 30 seconds?" and
+    // noted "waiting for answer", local test 2026-12-17): the reason would start a second round ("I'm waiting for your
+    // answer…") over their chance to answer. Nothing comes back; their answer comes next turn.
+    if (!checked.ok) return alreadyAsked(this.replyText) ? undefined : checked.reason;
     this.saved[field] = checked.value;
     this.values[field] = checked.value;
     this.api.report({ type: "saved", field, value: checked.value });
+    if (field === MODE_FIELD) this.refreshTools();
     // Who they're talking to changes which side of the workflow runs, so it moves the workflow like an answer
     // (owner's test call 2026-12-15: "Carry on where you were" after the owner came on left the staff side's
     // lines in the instructions, and the owner heard the staff line again instead of the offer).
+    // The front desk's own fields: its Right now moves on (a name, then a time, then the goodbye), nothing else does.
+    if (FRONT_DESK_FIELDS.includes(field) && this.atFrontDesk()) {
+      Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);
+      if (field === DECIDER_COMING) return this.replyText.trim() ? undefined : HOLD_RESULT;
+      return alreadyAsked(this.replyText) ? undefined : `Saved. ${frontDeskNow(this.flow, this.values)}`;
+    }
     const isWorkflowField = def.from === "step" || field === MODE_FIELD;
     // One question, then wait (owner's test call 2026-12-03: "the agent asks something and then continues speaking").
     // A tool result makes the model speak again. If this reply has already asked the caller something, a second
@@ -1249,6 +1294,12 @@ class PlatformCall {
     // Waiting for the person behind call screening: no "are you still there?" to the assistant.
     if (this.screening && this.screening.waiting) {
       if (this.silences >= 3) return this.finalize("agent_ended");
+      return;
+    }
+    // Holding while staff get the decider (owner 2026-12-17: "Are you still there?" into a hold): quiet, up to
+    // HOLD_SILENCES quiet spells (about three minutes), then the call ends.
+    if (this.holdingForDecider()) {
+      if (this.silences >= HOLD_SILENCES) return this.finalize("agent_ended");
       return;
     }
     if (this.silences >= 2) return this.finalize("agent_ended");

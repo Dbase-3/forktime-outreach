@@ -4,6 +4,7 @@
 // to their default. Pure.
 
 import { MODE_FIELD, modeField } from "./modes";
+import { FRONT_DESK_FIELDS, frontDeskFields } from "./front-desk";
 import { allSteps, removeStep } from "./flow-tree";
 import type { AnswerType, DataField, FieldType, Flow, Step } from "./types";
 
@@ -39,7 +40,8 @@ export function dataSchema(flow: Pick<Flow, "steps" | "dataFields" | "askRequire
   }
   // Who it's talking to (modes): noted by the model like any listen-for field, branched on by the workflow.
   const mode = modeField(flow);
-  const listen = [...flow.dataFields.filter((f) => f.key && f.key !== MODE_FIELD), ...(mode ? [mode] : [])];
+  // Staff first: Minti saves the decider's name and best time on every call (front-desk.ts), whatever the agent asks.
+  const listen = [...flow.dataFields.filter((f) => f.key && f.key !== MODE_FIELD && !FRONT_DESK_FIELDS.includes(f.key)), ...(mode ? [mode] : []), ...frontDeskFields(flow)];
   const extra = listen.filter((f) => !seen.has(f.key)).map((f: DataField) => ({ ...f, from: "listen" as const }));
   return [...fromSteps, ...extra];
 }

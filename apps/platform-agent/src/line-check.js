@@ -12,15 +12,25 @@ const KINDS = ["screening", "voicemail", "menu", "person"];
 /** A voicemail greeting or menu is never this short: below it we don't ask, so a person's "Hello?" isn't slowed down. */
 const MIN_WORDS = 5;
 
-function lineCheckPrompt(firstHeard) {
-  return `A phone call we placed was just answered. The first thing heard was:
+/**
+ * `said` = what we said before their first words (the welcome after a quiet pickup). Without it, "Yeah, who
+ * doesn't want repeat customers, Sara" in reply to the welcome read as call screening 8/8 (owner's local
+ * test call 2026-12-17: the welcome was said three times and he hung up).
+ */
+function lineCheckPrompt(firstHeard, said = "") {
+  const heard = said
+    ? `A phone call we placed was just answered. Nobody spoke, so we spoke first and said:
+"${said}"
+Then we heard:`
+    : "A phone call we placed was just answered. The first thing heard was:";
+  return `${heard}
 "${firstHeard}"
 
 Who said it? Answer with exactly one word:
 screening - the phone's call-screening assistant asking who is calling and why, so the person can decide to pick up (like "if you record your name and reason for calling, I'll see if this person is available", or "the person you're calling is using a screening service, go ahead and say your name and why you're calling")
 voicemail - a recording that takes a message: the person's own greeting, or the phone company's "not available" / "voice message system" recording
 menu - a recording reading out options to press, or opening hours
-person - someone who answered and is waiting for a reply: a person, or an AI or virtual receptionist that greets and asks how it can help (a greeting, however formal, that ends by asking what you need is a person, even if it says it's an AI assistant or that the call is recorded)
+person - someone who answered and is waiting for a reply: a person, or an AI or virtual receptionist that greets and asks how it can help (a greeting, however formal, that ends by asking what you need is a person, even if it says it's an AI assistant or that the call is recorded)${said ? "; anyone replying to what we said, or using our name, is a person" : ""}
 If you are not sure, answer person.`;
 }
 
@@ -79,11 +89,11 @@ async function whoAfterScreening({ llmModel, screening, heard, said = "", ChatCo
 const worthChecking = (text) => String(text || "").trim().split(/\s+/).filter(Boolean).length >= MIN_WORDS;
 
 /** Ask the model who answered. Never throws; "person" when it can't tell, can't be reached, or takes over `timeoutMs`. */
-async function classifyLine({ llmModel, firstHeard, ChatContext, timeoutMs = 4000, log = console }) {
+async function classifyLine({ llmModel, firstHeard, said = "", ChatContext, timeoutMs = 4000, log = console }) {
   if (!worthChecking(firstHeard)) return "person";
   try {
     const chatCtx = ChatContext.empty();
-    chatCtx.addMessage({ role: "user", content: lineCheckPrompt(String(firstHeard).slice(0, 600)) });
+    chatCtx.addMessage({ role: "user", content: lineCheckPrompt(String(firstHeard).slice(0, 600), String(said).slice(0, 600)) });
     const read = (async () => {
       let reply = "";
       for await (const chunk of llmModel.chat({ chatCtx })) reply += (chunk.delta && chunk.delta.content) || "";

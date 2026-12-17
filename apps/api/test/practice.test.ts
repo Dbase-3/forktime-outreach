@@ -83,6 +83,52 @@ const toolResults = (r: Req) =>
   r.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b): b is Anthropic.ToolResultBlockParam => b.type === "tool_result");
 const systemText = (r: Req) => (r.system as { text: string }[])[0].text;
 
+describe("practice calls: the front desk and Jev (owner 2026-12-17)", () => {
+  const modes = [
+    { id: "m1", kind: "gatekeeper" as const, name: "Staff", recognise: "Whoever picks up.", goal: "Ask for the owner." },
+    { id: "m2", kind: "decision_maker" as const, name: "Owner", recognise: "They say they're the owner.", goal: "The offer." },
+  ];
+  const deskDraft = () =>
+    draft({
+      prompt: "SECRET-OFFER: 90 days free.",
+      greeting: "Hi, it's {agent} from {business}. Are you after more customers?",
+      modes,
+      steps: [
+        {
+          id: "b1",
+          kind: "branch",
+          condition: { field: "talking_to", op: "any_of", value: "Owner" },
+          yes: [{ id: "q1", kind: "ask", question: "Have you got thirty seconds?", field: "thirty", answerType: "yesno" }],
+          no: [{ id: "q0", kind: "ask", question: "Can I speak to the owner?", field: "owner_reply", answerType: "text" }],
+        },
+        { id: "e1", kind: "end", outcome: "done", text: "Thanks!" },
+      ],
+    } as Partial<AgentDraft>);
+
+  it("staff get the front desk (no offer), Jev's switch moves to the owner's side with the handover, and the hold note asks for words", async () => {
+    const reads: string[] = [];
+    const jev = async (state: Record<string, unknown>) => {
+      reads.push(String(state.conversation));
+      return reads.length === 1 ? { ok: true, ms: 1, answers: { who: { choice: "first", probabilities: { first: 0.99 } } } } : { ok: true, ms: 1, answers: { who: { choice: "new_0", probabilities: { new_0: 0.9 } } } };
+    };
+    const { client, seen } = fake({
+      caller: ["Hang on, I'll get her.", "Hi, Rachel here.", "[hangs up]"],
+      agent: [[tool("note", { field: "decider_coming", value: "Yes" })], [say("Sure, I'll hold.")], [say("Hi Rachel, it's Riley from BrightRoof Solar. Have you got thirty seconds?")]],
+    });
+    const call = await runPracticeCall(client, MODELS, { draft: deskDraft(), ...base, jev });
+    const first = systemText(seen.agent[0]);
+    expect(first).not.toContain("SECRET");
+    expect(first).toContain("# Your job");
+    expect(seen.agent[0].tools?.map((t) => t.name)).toContain("note");
+    expect(JSON.parse(String(toolResults(seen.agent[1])[0].content))).toMatch(/you'll hold/);
+    expect(call.saved).toMatchObject({ decider_coming: "Yes", talking_to: "Owner" });
+    const owner = systemText(seen.agent[2]);
+    expect(owner).toContain("SECRET-OFFER");
+    expect(owner).toMatch(/Owner has just come to the phone and hasn't heard you yet/);
+    expect(reads[1]).toMatch(/Caller: Hi, Rachel here\.$/);
+  });
+});
+
 describe("practice calls: the call loop", () => {
   it("speaks the welcome first; a note advances the workflow and the next question comes from the result; the End line is spoken by the code", async () => {
     const { client, seen } = fake({

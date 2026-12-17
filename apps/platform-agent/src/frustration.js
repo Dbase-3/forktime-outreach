@@ -46,7 +46,7 @@ class FrustrationWatch {
     this.state = { ...this.state, turns: this.state.turns + 1 };
     const lines = [...c.lines, { who: "caller", text: said }];
     if (isArmed(this.state, now)) {
-      const reply = await this.ask(c.sideModel(), vetoPrompt(c.lines, said), FRUSTRATION.vetoTimeoutMs, c.log);
+      const reply = await this.ask(c.sideModel(), vetoPrompt(c.lines, said, c.cfg.direction), FRUSTRATION.vetoTimeoutMs, c.log);
       if (vetoAllows(reply)) return this.act();
       this.state = vetoed(this.state, now);
       c.log.log("[Frustration] armed, but the second look said no");
@@ -56,7 +56,7 @@ class FrustrationWatch {
   }
 
   async read(lines) {
-    const reply = await this.ask(this.call.sideModel(), frustrationPrompt(lines), 5000, this.call.log);
+    const reply = await this.ask(this.call.sideModel(), frustrationPrompt(lines, this.call.cfg.direction), 5000, this.call.log);
     this.state = addRead(this.state, parseScore(reply));
   }
 

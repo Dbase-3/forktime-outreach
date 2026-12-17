@@ -37,6 +37,12 @@ import { MESSAGE_TOOL, isEmailAddress, messageNow, messageOfStep } from "@outrea
 import { CRMS, addDays, bookingCalendarOf, dateIn, describeSlots, hasLiveBookingStep, isLiveBooking, whenLabel } from "@outreach/core/calendar";
 import { allSteps } from "@outreach/core/flow-tree";
 import type { Step } from "@outreach/core/types";
+import { DECIDER_COMING, FRONT_DESK_FIELDS, HOLD_RESULT, atFrontDesk, frontDeskNow } from "@outreach/core/front-desk";
+import { whoByJev, whoConversation, whoHandover, whoOf, whoQuestion } from "@outreach/core/who-on-line";
+import { jev, jevReady, type JevResult } from "../../common/jev";
+
+/** What a decider-side tool says at the front desk (call.js FRONT_DESK_REFUSAL). */
+const FRONT_DESK_REFUSAL = "Not with staff: that's for the person you asked for. Ask for them again, or their name and a good time to reach them.";
 
 export interface PracticeScenario {
   id: string;
@@ -306,6 +312,8 @@ interface CallOptions {
   maxTurns?: number;
   /** The integrations taken as connected (default: every one the agent names). */
   connected?: string[];
+  /** Who's-on-the-line reads (tests); default the real Jev when the API has its key. */
+  jev?: (state: Record<string, unknown>, questions: Record<string, unknown>) => Promise<JevResult>;
 }
 
 /** The agent's side of one practice call: PlatformCall (call.js) without the audio. */
@@ -331,6 +339,9 @@ class AgentSide {
   private offered = new Set<string>();
   private lastOffered: string[] = [];
   private toolCount = 0;
+  /** What the next reply must do first (a handover from readWho); cleared once the agent has replied. */
+  private alert = "";
+  private readonly jev: (state: Record<string, unknown>, questions: Record<string, unknown>) => Promise<JevResult>;
 
   constructor(
     private readonly client: Anthropic,
@@ -368,7 +379,10 @@ class AgentSide {
       theirZone: zone,
       zone,
       callBackBy: direction === "outbound" ? "campaign" : "team",
+      // Jev decides who's on the line, as on calls (call.js `whoByJev`), when the API has the key.
+      whoByJev: whoByJev(draft, direction) && (o.jev !== undefined || jevReady()),
     };
+    this.jev = o.jev ?? jev;
     this.greeting = fill(draft.greeting, this.values);
     this.outcomes = callOutcomes(draft);
     this.position = nextStep(draft.steps, this.values, this.done);
@@ -377,7 +391,33 @@ class AgentSide {
 
   instructions(): string {
     this.ahead = lookahead(this.setup.flow.steps, this.values, this.done, this.position);
-    return callInstructions(this.setup, this.position, this.ahead, this.now);
+    const text = callInstructions(this.setup, this.position, this.ahead, this.now);
+    return this.alert ? `${text}\n\n${this.alert}` : text;
+  }
+
+  /**
+   * Who's on the line, read by Jev before the agent replies (call.js `readWho`): a switch saves talking_to, walks the
+   * workflow, and the next reply is told how to greet them. False when the switch ended the call.
+   */
+  async readWho(words: string): Promise<boolean> {
+    if (!this.setup.whoByJev || this.ended || !words.trim()) return true;
+    const question = whoQuestion(this.setup.flow, this.values);
+    if (!question) return true;
+    const res = await this.jev({ conversation: whoConversation(this.lines.slice(0, -1), words) }, { who: { type: "choice", ...question } });
+    const read = whoOf(this.setup.flow, res.ok && res.answers ? res.answers.who : null);
+    if (!read) return true;
+    if (read.kind !== "go_ahead") {
+      this.saved[MODE_FIELD] = read.mode;
+      this.values[MODE_FIELD] = read.mode;
+      this.action(`Saved talking to: ${read.mode}`);
+      if (this.advance(`Saved ${MODE_FIELD} = ${read.mode}.`) === undefined) {
+        this.hangUp();
+        return false;
+      }
+    }
+    this.alert = whoHandover(read, this.setup.flow);
+    this.current = this.instructions();
+    return true;
   }
 
   /** The code speaks (the welcome, the End line, a goodbye): on the transcript and in the model's chat. */
@@ -401,12 +441,16 @@ class AgentSide {
   // ── tools (descriptions word for word from call.js) ──
 
   tools(): { defs: Anthropic.Tool[]; run: Map<string, { schema: z.ZodType; exec: (input: never) => string | undefined }> } {
-    const keys = [...this.fields.keys()];
+    // At the front desk, note offers only its own fields (call.js `tools`).
+    const desk = this.atFrontDesk();
+    const keys = [...this.fields.keys()].filter((k) => !(this.setup.whoByJev && k === MODE_FIELD) && (!desk || FRONT_DESK_FIELDS.includes(k) || k === MODE_FIELD));
     const run = new Map<string, { schema: z.ZodType; exec: (input: never) => string | undefined }>();
     const defs: Anthropic.Tool[] = [];
     const add = <S extends z.ZodType>(name: string, description: string, schema: S, exec: (input: z.infer<S>) => string | undefined) => {
       defs.push({ name, description, input_schema: inputSchema(schema) });
-      run.set(name, { schema, exec: exec as (input: never) => string | undefined });
+      // At the front desk only note and end_call do anything (call.js `tools`).
+      const guarded = name === "end_call" || name === "note" ? exec : (input: z.infer<S>) => (this.atFrontDesk() ? FRONT_DESK_REFUSAL : exec(input));
+      run.set(name, { schema, exec: guarded as (input: never) => string | undefined });
     };
     add(
       "end_call",
@@ -630,18 +674,32 @@ class AgentSide {
     return this.advance(prefix);
   }
 
+  /** Still with whoever picked up before the decider, on a call we place (core front-desk). */
+  private atFrontDesk(): boolean {
+    return atFrontDesk(this.setup.flow, this.values, this.setup.direction);
+  }
+
   /** A noted answer: check it, save it, move the workflow on, and tell the model what's next (call.js `note`). */
   note(field: string, value: string): string | undefined {
     const def = this.fields.get(field);
     if (!def) return `There's no field "${field}".`;
+    const desk = this.atFrontDesk();
+    if (desk && !FRONT_DESK_FIELDS.includes(field) && field !== MODE_FIELD) return FRONT_DESK_REFUSAL;
     const checked = noteValue(def, value);
-    if (!checked.ok) return checked.reason;
+    // As on a call (call.js `note`): a refused note in a reply that already asked something gets no second round.
+    if (!checked.ok) return /[?？؟]/.test(this.replyText) ? undefined : checked.reason;
     this.saved[field] = checked.value;
     this.values[field] = checked.value;
     this.action(`Saved ${def.label.toLowerCase() || field}: ${checked.value}`);
     // As on a real call (call.js `note`): one question, then wait. A reply that has already asked the caller
     // something gets no second round.
     const asked = /[?？؟]/.test(this.replyText);
+    // The front desk's own fields move only its Right now (call.js `note`).
+    if (desk && FRONT_DESK_FIELDS.includes(field)) {
+      this.current = this.instructions();
+      if (field === DECIDER_COMING) return this.replyText.trim() ? undefined : HOLD_RESULT;
+      return asked ? undefined : `Saved. ${frontDeskNow(this.setup.flow, this.values)}`;
+    }
     // Who they're talking to moves the workflow like an answer (call.js `note`, owner's test call 2026-12-15).
     if (def.from !== "step" && field !== MODE_FIELD) return asked ? undefined : `Saved ${field}. Carry on where you were.`;
     const ahead = this.ahead;
@@ -711,6 +769,11 @@ class AgentSide {
   async turn(): Promise<void> {
     const { defs, run } = this.tools();
     const system = this.current; // the turn's instructions: a later round in the same turn still sees these
+    // The handover is for this reply only (call.js clears its alert once the agent speaks).
+    if (this.alert) {
+      this.alert = "";
+      this.current = this.instructions();
+    }
     let answering = false; // the one reply between a booking and the closing line: no tools, then the goodbye
     for (let step = 1; ; step++) {
       const lastRound = step > MAX_TOOL_STEPS + 1 || answering;
@@ -834,6 +897,7 @@ export async function runPracticeCall(
       break;
     }
     if (!words) agent.heard("...");
+    if (!(await agent.readWho(words))) break;
     await agent.turn();
   }
   return { transcript: agent.lines, outcome: agent.filed?.outcome ?? null, saved: { ...agent.saved }, ended: agent.ended as PracticeEnd };

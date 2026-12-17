@@ -44,7 +44,7 @@ export function whoQuestion(flow: ModesFlow, values: Record<string, string>): { 
   const first = modes[0].name.trim();
   const them = names(others);
   const criteria: Record<string, string> = {
-    [WHO_FIRST]: `Still the person who picked up, and they have not said they are ${them}: they answer, ask something, go to get someone, put the call through, say that person isn't available, pass on a message, or ask to be called back.`,
+    [WHO_FIRST]: `Still the person who picked up, and they have not said they are ${them}: they answer, ask something, go to get someone, put the call through, say that person isn't available, pass on a message, offer to take it in that person's place or speak for them without being one themselves, or ask to be called back.`,
   };
   others.forEach((m, i) => {
     const name = m.name.trim();

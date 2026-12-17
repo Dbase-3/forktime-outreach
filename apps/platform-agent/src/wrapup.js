@@ -8,7 +8,7 @@
 // for (owner 2026-12-01: Aadeel hung up after asking twice, and nobody called back), and
 // "don't call me again" said before they hung up puts them on the do-not-call list, as end_call's do_not_call does.
 
-const { timeNow } = require("@outreach/core/call-instructions");
+const { comingDays, timeNow } = require("@outreach/core/call-instructions");
 
 /**
  * What the calendar did, when the agent books (2026-12-04: Cal.com refused both tries, the agent had said "let me book
@@ -19,11 +19,12 @@ function bookingNote(booking) {
   if (!booking) return "";
   return booking.booked
     ? `\nA booking went through on this call: ${booking.when || "a time was booked"}.`
-    : "\nNo booking went through on this call (the calendar took none), whatever was said about booking: the outcome must not be one that means something was booked, and the summary must not say a time was booked or scheduled.";
+    : "\nNo booking went through on this call (the calendar took none), whatever was said about booking: the outcome must not be one that means something was booked, and the summary must not say a time was booked or scheduled. A time they picked for the meeting is not a call back.";
 }
 
 function wrapUpPrompt(lines, cfg, fields, booking = null) {
   const transcript = lines.map((l) => `${l.who === "agent" ? cfg.voice.name : "Them"}: ${l.text}`).join("\n");
+  const zone = cfg.theirZone || cfg.zone || (cfg.flow && cfg.flow.timezone) || "UTC";
   const wanted = fields.map((f) => `"${f.key}": ${f.description || f.label} (${f.type}), or null`).join(", ");
   return `Below is a phone call between ${cfg.voice.name}, the AI assistant for ${cfg.business}, and ${cfg.direction === "inbound" ? "a caller" : "a person they called"}. The call is over. It may have ended early, part-way through: file it as it stands.
 
@@ -33,7 +34,10 @@ Reply with one JSON object and nothing else, however little was said:
 {"outcome": one of ${JSON.stringify(cfg.outcomes)}, "summary": two short factual sentences about who they were and what happened, "data": {${wanted}}, "call_back": null, "do_not_call": false}
 Use only what was said. If they hung up before anything was settled, the outcome is "other".${bookingNote(booking)}
 "do_not_call" is true only if they asked not to be called again, in any words (stop calling me, take me off your list, don't ring this number): they will never be called again. A plain "not interested" or "not now" is not that: false.
-If they asked to be called back, the outcome is "call_back_later". If the call ended on a call back (they asked for one, or said when you should ring again or when the person you need will be there: "she's in after 3", "maybe in 3 hours"), "call_back" is {"in_minutes": a number} for a length of time ("in an hour" = 60) or {"at": "YYYY-MM-DD HH:MM"} for a day or clock time, their time. ${timeNow(cfg.theirZone || cfg.zone || cfg.flow.timezone || "UTC")}`;
+If they asked to be called back, the outcome is "call_back_later". If the call ended on a call back (they asked for one, or said when you should ring again or when the person you need will be there: "she's in after 3", "maybe in 3 hours"), "call_back" is {"in_minutes": a number} for a length of time ("in an hour" = 60) or {"at": "YYYY-MM-DD HH:MM"} for a day or clock time, their time. A time picked or offered for a meeting or booking is never a call back, also when it didn't go through ("the team will confirm a time" isn't one either): then "call_back" is null.
+${timeNow(zone)}
+${comingDays(zone)}
+Work out any day they named from this list.`;
 }
 
 /** The useful parts of the model's reply, or null. Pure. */

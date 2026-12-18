@@ -27,7 +27,7 @@ import type { PracticeLine, PracticeResult } from "@outreach/core/agent-build";
 import { specBrief, type AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { choiceLists, dataSchema, type SchemaField } from "@outreach/core/agent-data";
-import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, bookNow, thenAsk, END_CALL_TOOL, goodbyeWords, OFFER_TIMES, REACT_FIRST, TOLD_AI_ALREADY, callInstructions, callOutcomes, knownDetailsCheck, noteValue, timeNow, toldAi, withoutAiNote, type CallSetup } from "@outreach/core/call-instructions";
+import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, bookNow, thenAsk, END_CALL_TOOL, GOODBYE_WORDS, OFFER_TIMES, REACT_FIRST, TOLD_AI_ALREADY, callInstructions, callOutcomes, knownDetailsCheck, noteValue, timeNow, toldAi, withoutAiNote, type CallSetup } from "@outreach/core/call-instructions";
 import { askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
 import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
@@ -496,7 +496,7 @@ class AgentSide {
       "end_call",
       END_CALL_TOOL,
       z.object({
-        goodbye: z.string().describe(goodbyeWords(this.setup.direction, this.values.agent, this.setup.business)),
+        goodbye: z.string().describe(GOODBYE_WORDS),
         outcome: z.enum(this.outcomes as [string, ...string[]]).describe("How the call ended."),
         summary: z.string().describe("Two short factual sentences: who you spoke to and what happened."),
         do_not_call: z.boolean().optional().describe("True only when they asked not to be called again."),

@@ -85,7 +85,7 @@ FOR EVERY LINE:
 - Only facts from the description: never invent a price, a discount, a date, a deadline, a name or a claim.
 - Placeholders: {agent} (the agent's name), {business} (the business), {first_name} (outbound only, always with a fallback: {first_name|there}), {booked_time} (a success line after a calendar booking). Nothing else in braces, and never write the business name itself: {business} says it.
 - Openings never say it is an AI or that the call is recorded: the agent says that when asked.
-- When the agent makes the call, every closing (success and notNow) ends with one short, plain sentence saying it's an AI assistant, for example "Before I go, I'm {agent}, an AI assistant for {business}." or "Just so you know, I'm an AI assistant for {business}." (it's the moment the call tells them; up to 12 more words). Closings on calls it answers don't.
+- Closings don't say it's an AI unless the description asks for that.
 - Write every line in the language the owner asks for, otherwise the language they wrote in.
 - If what they gave you already has its own opening or closing line (a call script often does), make it one of the three for that kind, word for word or only lightly smoothed, styled "Your script".
 - recommended: the index (0, 1 or 2) of the line you would use for this business and goal, and in its why say what makes it work on the phone. Every line gets a why.`;

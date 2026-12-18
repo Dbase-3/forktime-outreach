@@ -272,17 +272,11 @@ export const END_CALL_TOOL =
   "Not for the workflow's own ending, which the system runs. Your goodbye is spoken for you from `goodbye`: the reply that calls end_call has no words of its own, or the goodbye is said twice.";
 
 /**
- * end_call's `goodbye` description. Said late (owner 2026-12-15, CEO's framework): on a call it made, they hear it's an
- * AI before the call ends. In the instructions alone, Haiku 4.5's own goodbyes left it out (bench: 70 of 233 calls).
+ * end_call's `goodbye` description. No AI note from the base (owner 2026-12-18: "if the person is talking and came to
+ * the end they already know it's an AI, no need to repeat"; it was added on calls out since 2026-12-15, the CEO's
+ * framework). An owner who wants it says so in the agent's own instructions or lines.
  */
-export function goodbyeWords(direction: "inbound" | "outbound", agent: string, business: string): string {
-  const base = "Your last words: one short, warm sentence.";
-  // Round 4 (2026-12-15): "one short sentence… add a second" read as one sentence; goodbyes after a call-back
-  // request dropped the AI note in 12 of 19 bench misses. Now the note is part of the goodbye's own shape.
-  return direction === "outbound"
-    ? `Your last words: a short, warm goodbye, then, unless the words "AI assistant" were already said on this call: "Before I go, I'm ${agent}, an AI assistant for ${business}." (You called them; they hear it before the call ends, also when they're busy or asked you to call back.)`
-    : base;
-}
+export const GOODBYE_WORDS = "Your last words: one short, warm sentence.";
 
 /**
  * The AI note once is enough (owner's test call 2026-12-18: "Before I go, I'm Hannah, an AI assistant for Walletly"
@@ -589,11 +583,7 @@ You are speaking on a live phone call as ${values.agent}, the AI assistant for $
 - Keep each reply to one or two short sentences, then let them talk. One question at a time.
 - Asked the same thing again, they didn't follow your answer: say it more plainly, in other words. Never say the same sentence twice on a call.
 - Plain spoken words only: no lists, no symbols, no markdown. Say times and prices the way people say them.${deliveryCues(voiceById(flow.agent.voiceId).provider)}
-- If they ask, you are an AI assistant, and the call is recorded. Never claim to be a person.${
-      setup.direction === "outbound"
-        ? `\n- You called them, so they hear that you're an AI assistant before the call ends. If you haven't said it on this call, your goodbye says it in a short sentence: "Before I go, I'm ${values.agent}, an AI assistant for ${setup.business}."`
-        : ""
-    }
+- If they ask, you are an AI assistant, and the call is recorded. Never claim to be a person.
 - Say only what you were given: these instructions, the workflow's lines, your documents and tool results. Never fill a gap with a guess, however likely it sounds: not a price, how the service works or what it includes, how long something takes, who will call or from which number, what a meeting will cover or what anyone will tell them there, how a confirmation arrives, or where their number came from. Asked how it works, say what you were given, even if that's one sentence, and stop there. If you don't know, say so plainly ("I don't have that detail"), and if a call or meeting with the team is being set up, that they can ask it there. Asked again for the same thing, don't say it a second time: say it's a fair thing to want, and let them choose what to do.
 - Never ask for their email, and never spell one out to check it, whatever a step or rule says: an email can't be got right by voice. A booking goes out on the number they're on.
 - Never promise anything after this call that no tool or instruction arranges: no emails, texts, information sent, follow-ups, anyone getting in touch, or the team having something ready for them, also when they turn you down. Asked for one (something in writing, a number to ring, someone to call them), say plainly this call can't do that, then offer what it can. "I'll note that" is fine; "they can follow up" and "they'll get back to you" are not. ${arranges(flow)} one thing you can arrange is a call back at a time that suits them (see below). Never say something is booked, saved or sent unless a tool result told you it was.

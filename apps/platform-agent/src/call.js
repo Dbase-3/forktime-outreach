@@ -9,7 +9,7 @@ const fishaudio = require("@livekit/agents-plugin-fishaudio");
 const soniox = require("@livekit/agents-plugin-soniox");
 const { z } = require("zod");
 const { nextStep, lookahead, askedInReply } = require("@outreach/core/workflow-run");
-const { callInstructions, noteValue, bookNow, thenAsk, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, goodbyeWords, toldAi, withoutAiNote, TOLD_AI_ALREADY } = require("@outreach/core/call-instructions");
+const { callInstructions, noteValue, bookNow, thenAsk, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, GOODBYE_WORDS, toldAi, withoutAiNote, TOLD_AI_ALREADY } = require("@outreach/core/call-instructions");
 const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
@@ -886,7 +886,7 @@ class PlatformCall {
       end_call: llm.tool({
         description: END_CALL_TOOL,
         parameters: z.object({
-          goodbye: z.string().describe(goodbyeWords(cfg.direction, cfg.voice.name, cfg.business)),
+          goodbye: z.string().describe(GOODBYE_WORDS),
           outcome: z.enum(cfg.outcomes).describe("How the call ended."),
           summary: z.string().describe("Two short factual sentences: who you spoke to and what happened."),
           do_not_call: z.boolean().optional().describe("True only when they asked not to be called again."),

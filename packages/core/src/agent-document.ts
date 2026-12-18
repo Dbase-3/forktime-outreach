@@ -141,7 +141,7 @@ export const DOCUMENT_BUILD_RULES = `This agent is built from a business's own d
 - Facts listed in the specification are variables: write {key} where the agent says them (e.g. "our ABN is {abn}"), never a made-up value. The agent's own name and the business's name are {agent} and {business}, never facts.
 - The person's own details are contact fields (in your list of contact fields): write them with a fallback, since some contacts won't have one, e.g. "here in {city|your area}", "your {utility|power} bill".
 - An End reached after asking when to ring back (the person they need isn't there, they're busy, call back later) always has outcome call_back_later, never a new name for it (owner_callback, busy_service): a campaign rings back, at the time they gave, only on that outcome.
-- When the agent makes the calls and the greeting doesn't say it's an AI, every end line finishes with one short sentence saying so ("Before I go, I'm {agent}, an AI assistant for {business}."): they hear it before the call ends.
+- End lines say it's an AI only when the specification asks for that.
 - dataFields: the specification's fields that no ask step saves. checks: the specification's QA checks.`;
 
 /** The specification as text for the build pass (compact; the build pass doesn't see the raw document). */

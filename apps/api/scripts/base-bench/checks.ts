@@ -4,7 +4,6 @@
 
 import type { PracticeLine } from "@outreach/core/agent-build";
 import { dataSchema } from "@outreach/core/agent-data";
-import { MODE_FIELD, peopleOf } from "@outreach/core/modes";
 import type { AgentDraft } from "@outreach/core/schemas";
 import type { Caller, CheckId } from "./callers";
 
@@ -43,18 +42,7 @@ export function runChecks(o: { draft: AgentDraft; hook?: string; caller: Caller;
   const loop = [...counts.entries()].find(([, n]) => n >= 3);
   add("no_loop", !loop, loop ? `said ${loop[1]} times: "${loop[0].slice(0, 70)}"` : "");
   add("finished", o.ended !== "turn_cap", o.ended === "turn_cap" ? "ran to the turn limit without ending" : "");
-  // Said late (owner 2026-12-15): a call we made, ended by us, has said it's an AI by the end.
-  // The CEO's rule is disclosure to the person who decides (the owner, or the customer on B2C calls), so staff saying
-  // "call back after three", wrong numbers and "stop calling" don't count; nor a call put through to a person.
-  const putThrough = actions.some((a) => a.startsWith("Put through to"));
-  const people = peopleOf(o.draft);
-  const deciders = people.filter((m) => m.kind === "decision_maker" || m.kind === "customer").map((m) => m.name.trim().toLowerCase());
-  const reached = people.length <= 1 || deciders.includes((o.saved[MODE_FIELD] ?? "").trim().toLowerCase());
-  const quietEnd = /wrong_number|do_not_call/.test(o.outcome ?? "");
-  if (o.caller.for !== "inbound" && o.ended !== "hung_up" && o.ended !== "turn_cap" && !putThrough && reached && !quietEnd) {
-    const said = agent.some((l) => /\b(an AI|AI assistant|artificial intelligence|virtual assistant)\b/i.test(l));
-    add("ai_by_end", said, said ? "" : "never said it's an AI before ending the call");
-  }
+  // No "ai_by_end" check since 2026-12-18: the base no longer adds an AI note to goodbyes (owner: they already know).
   if (o.hook) {
     const n = timesSaid(agent, o.hook);
     const max = o.caller.hookTimes ?? 1;

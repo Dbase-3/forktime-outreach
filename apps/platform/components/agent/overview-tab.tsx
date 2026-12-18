@@ -2,11 +2,11 @@
 
 // The agent editor's first tab (owner 2026-12-18: "phone number is crucial and it gets hidden in the setup… land them
 // on an about page"). Where the agent stands at a glance: its phone number (moved here from Setup; the header shows it
-// on every tab too), which version calls use, the campaigns that call with it, its last calls, and "About this agent"
-// (description, speaks for, used for; also moved from Setup). Setup keeps what changes how it talks.
+// on every tab too), its last calls, and "About this agent" (description, speaks for, used for; also moved from Setup).
+// Setup keeps what changes how it talks. The Live / Draft card with its campaigns was taken out the same day (owner: "extra").
 
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDownLeft, ArrowUpRight, Megaphone, Phone, PhoneCall, Radio, Settings2 } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Phone, PhoneCall, Settings2 } from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { duration, humanize, relativeTime } from "@outreach/core/format";
@@ -16,7 +16,7 @@ import type { Call, Direction, Flow } from "@outreach/core/types";
 import { ws } from "@/lib/api";
 import { setAgentNumber } from "@/lib/actions";
 import { whoOnCall } from "@/lib/calls-view";
-import { liveState, numberChip } from "@/lib/editor-view";
+import { numberChip } from "@/lib/editor-view";
 import { useApp } from "@/lib/store";
 import { CallSheet, outcomeTone } from "../call-sheet";
 import { NumberPicker } from "../numbers/number-picker";
@@ -30,36 +30,11 @@ type Person = { name?: string };
 export function OverviewTab({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flow) => Flow) => void }) {
   const app = useApp();
   const chip = numberChip(flow, app.numbers);
-  const campaigns = app.campaigns.filter((c) => c.agentId === flow.id);
   return (
     <div className="space-y-4 p-4">
       <Card id={NUMBER_ANCHOR} icon={<Phone size={16} />} title="Phone number" line={chip.missing ? "Needs a number to go live" : undefined}>
         <p className="mb-3 text-sm text-fg-3">It makes and answers calls on this number. Each number belongs to one agent.</p>
         <NumberField flow={flow} />
-      </Card>
-
-      <Card icon={<Radio size={16} />} title={flow.status === "live" ? "Live" : "Draft"}>
-        <p className="text-sm text-fg-2">{liveState(flow)}</p>
-        <div className="mt-3 border-t border-line pt-3">
-          <div className="mb-1.5 flex items-center gap-1.5 text-sm font-medium"><Megaphone size={14} className="text-fg-3" aria-hidden /> Campaigns</div>
-          {campaigns.length ? (
-            <ul className="space-y-1">
-              {campaigns.map((c) => (
-                <li key={c.id}>
-                  <Link href={`/campaigns/${c.id}`} className="-mx-2 flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-subtle">
-                    <span className="min-w-0 flex-1 truncate text-fg">{c.name}</span>
-                    <Badge tone={c.status === "running" ? "green" : "gray"} dot={c.status === "running"}>{humanize(c.status)}</Badge>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-sm text-fg-3">
-              {flow.direction === "inbound" ? "It answers calls, so it needs no campaign." : "No campaign calls with it yet."}
-              {flow.direction !== "inbound" && <> <Link href="/campaigns?new=1" className="font-medium text-fg underline-offset-4 hover:underline">New campaign</Link></>}
-            </p>
-          )}
-        </div>
       </Card>
 
       <RecentCalls flow={flow} />

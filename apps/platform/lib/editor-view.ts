@@ -77,13 +77,6 @@ export function numberChip(flow: Pick<Flow, "numberId">, numbers: Pick<PhoneNumb
   return number ? { text: number.display, missing: false } : { text: "No number", missing: true };
 }
 
-/** Where the agent stands, in a line under the Overview's "Live" / "Draft" title: which version calls use, and whether edits wait for Publish. */
-export function liveState(flow: Pick<Flow, "status" | "publishedVersion" | "unpublishedChanges">): string {
-  if (flow.status !== "live") return flow.publishedVersion ? `Not taking calls. It was live as version ${flow.publishedVersion}; Go live puts it back.` : "Not live yet. Test calls use what you see here.";
-  const version = flow.publishedVersion ? `version ${flow.publishedVersion}` : "the published version";
-  return flow.unpublishedChanges ? `Calls use ${version}. Your edits since then wait for Publish changes.` : `Calls use ${version}, the same as you see here.`;
-}
-
 /** What the agent does, in a line (the Overview's "About" card when it's closed, and the agents list's wording). */
 export function aboutLine(flow: Pick<Flow, "direction" | "business">): string {
   // No time zone of its own (owner 2026-12-18): calls go by the person's clock, else the workspace's.

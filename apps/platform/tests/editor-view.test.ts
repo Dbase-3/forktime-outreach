@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { flowFromTemplate } from "@outreach/core/templates";
 import type { Flow } from "@outreach/core/types";
-import { DATA_GROUPS, SETUP_GROUPS, TOOL_GROUPS, aboutLine, dataGroups, liveState, numberChip, setupGroups, startOpen, toolCount, toolGroups } from "../lib/editor-view";
+import { DATA_GROUPS, SETUP_GROUPS, TOOL_GROUPS, aboutLine, dataGroups, numberChip, setupGroups, startOpen, toolCount, toolGroups } from "../lib/editor-view";
 
 const ZONE = "Australia/Sydney";
 const blank = (): Flow => ({ ...flowFromTemplate(null, new Date("2026-12-16T00:00:00Z"), ZONE), direction: "outbound", greeting: "Hi, this is {agent}.", prompt: "" });
@@ -39,13 +39,6 @@ describe("the Setup tab's cards", () => {
     expect(aboutLine(blank())).toBe("Makes calls"); // the workspace's own zone isn't named
     expect(SETUP_GROUPS.filter((k) => setupGroups(blank(), ctx)[k].problem)).toEqual([]);
     expect(numberChip(blank(), ctx.numbers)).toEqual({ text: "No number", missing: true });
-  });
-
-  it("says which version calls use", () => {
-    expect(liveState({ status: "draft" })).toBe("Not live yet. Test calls use what you see here.");
-    expect(liveState({ status: "draft", publishedVersion: 2 })).toMatch(/^Not taking calls\. It was live as version 2/);
-    expect(liveState({ status: "live", publishedVersion: 3 })).toBe("Calls use version 3, the same as you see here.");
-    expect(liveState({ status: "live", publishedVersion: 3, unpublishedChanges: true })).toBe("Calls use version 3. Your edits since then wait for Publish changes.");
   });
 
   it("flags a missing welcome, and a fact the agent says with no value", () => {

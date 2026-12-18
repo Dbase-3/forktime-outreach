@@ -15,6 +15,10 @@ const config: Config = {
         muted: token("muted"), // chips, segmented tracks
         line: token("line"), // hairline borders
         "line-strong": token("line-strong"),
+        canvas: token("canvas"), // behind folding cards (agent editor tabs)
+        card: token("card"), // a folding card
+        "card-head": token("card-head"), // an open card's header band
+        "card-line": token("card-line"), // a folding card's border
         fg: token("fg"), // main text, primary buttons
         "fg-2": token("fg-2"), // secondary text
         "fg-3": token("fg-3"), // muted text
@@ -35,6 +39,7 @@ const config: Config = {
         base: ["15px", "24px"],
       },
       boxShadow: {
+        card: "0 1px 2px rgb(16 16 20 / 0.06), 0 1px 1px rgb(16 16 20 / 0.03)",
         lift: "0 16px 48px -12px rgb(0 0 0 / 0.25), 0 0 0 1px rgb(var(--line))",
         pop: "0 8px 24px -8px rgb(0 0 0 / 0.18), 0 0 0 1px rgb(var(--line))",
         drawer: "-24px 0 48px -24px rgb(0 0 0 / 0.25)",

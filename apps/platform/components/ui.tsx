@@ -292,18 +292,18 @@ export function FoldCard({ id, icon, title, summary, problem, open, onToggle, ch
   const bodyId = useId();
   const line = problem ?? (open ? null : summary);
   return (
-    <section id={id} className="scroll-mt-4 rounded-xl border border-line bg-surface">
+    <section id={id} className="scroll-mt-4 rounded-xl border border-card-line bg-card shadow-card">
       <h3>
         <button
           type="button"
           aria-expanded={open}
           aria-controls={bodyId}
           onClick={onToggle}
-          className={clsx("flex w-full items-center gap-3 px-4 py-3 text-left outline-none transition-colors hover:bg-subtle focus-visible:ring-[3px] focus-visible:ring-accent/30", open ? "rounded-t-xl" : "rounded-xl")}
+          className={clsx("flex w-full items-center gap-3 px-4 py-3 text-left outline-none transition-colors hover:bg-card-head focus-visible:ring-[3px] focus-visible:ring-accent/30", open ? "rounded-t-xl bg-card-head" : "rounded-xl")}
         >
           {icon && <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-fg-2" aria-hidden>{icon}</span>}
           <span className="min-w-0 flex-1">
-            <span className="block text-sm font-medium text-fg">{title}</span>
+            <span className="block text-base font-semibold text-fg">{title}</span>
             {line && (
               <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-sm text-fg-3">
                 {problem && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden />}
@@ -314,7 +314,7 @@ export function FoldCard({ id, icon, title, summary, problem, open, onToggle, ch
           <ChevronDown size={16} className={clsx("shrink-0 text-fg-3 transition-transform motion-reduce:transition-none", !open && "-rotate-90")} aria-hidden />
         </button>
       </h3>
-      <div id={bodyId} hidden={!open} className="border-t border-line p-4">
+      <div id={bodyId} hidden={!open} className="border-t border-card-line p-4">
         {children}
       </div>
     </section>

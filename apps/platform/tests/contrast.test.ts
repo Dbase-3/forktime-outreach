@@ -26,7 +26,7 @@ function contrast(a: number[], b: number[]): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-const BACKGROUNDS = ["background", "surface", "subtle", "muted"];
+const BACKGROUNDS = ["background", "surface", "subtle", "muted", "canvas", "card", "card-head"];
 const FLOORS: Record<string, number> = { fg: 12, "fg-2": 11, "fg-3": 7, "fg-4": 4.5, accent: 4.5 };
 
 describe.each([":root", ".dark"] as const)("text contrast in %s", (selector) => {

@@ -475,8 +475,8 @@ export function AgentEditor({ id }: { id: string }) {
               bare
             />
           </div>
-          {/* The folding cards sit on the page's background so each one reads as its own group. */}
-          <div ref={setupScroll} className={clsx("min-h-0 flex-1 overflow-y-auto", (setupTab === "overview" || setupTab === "config" || setupTab === "data" || setupTab === "tools") && "bg-background")}>
+          {/* The cards sit on a tinted canvas, a clear step below them (owner 2026-12-18: they blended into the page). */}
+          <div ref={setupScroll} className={clsx("min-h-0 flex-1 overflow-y-auto", (setupTab === "overview" || setupTab === "config" || setupTab === "data" || setupTab === "tools") && "bg-canvas")}>
             <LockedFields locked={locked}>
             {setupTab === "overview" && <OverviewTab flow={flow} onEdit={edit} />}
             {setupTab === "config" && (

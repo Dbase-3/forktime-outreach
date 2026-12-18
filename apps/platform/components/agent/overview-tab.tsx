@@ -32,7 +32,7 @@ export function OverviewTab({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flo
   const chip = numberChip(flow, app.numbers);
   const campaigns = app.campaigns.filter((c) => c.agentId === flow.id);
   return (
-    <div className="space-y-3 p-4">
+    <div className="space-y-4 p-4">
       <Card id={NUMBER_ANCHOR} icon={<Phone size={16} />} title="Phone number" line={chip.missing ? "Needs a number to go live" : undefined}>
         <p className="mb-3 text-sm text-fg-3">It makes and answers calls on this number. Each number belongs to one agent.</p>
         <NumberField flow={flow} />
@@ -93,11 +93,11 @@ export function OverviewTab({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flo
 /** One card, always open, in the same build as Setup's folding cards. `line` = something to fix, with the amber dot. */
 function Card({ id, icon, title, line, action, children }: { id?: string; icon: ReactNode; title: string; line?: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section id={id} className="scroll-mt-4 rounded-xl border border-line bg-surface">
-      <div className="flex items-center gap-3 px-4 py-3">
+    <section id={id} className="scroll-mt-4 rounded-xl border border-card-line bg-card shadow-card">
+      <div className="flex items-center gap-3 rounded-t-xl bg-card-head px-4 py-3">
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-fg-2" aria-hidden>{icon}</span>
         <span className="min-w-0 flex-1">
-          <h3 className="text-sm font-medium text-fg">{title}</h3>
+          <h3 className="text-base font-semibold text-fg">{title}</h3>
           {line && (
             <span className="mt-0.5 flex items-center gap-1.5 text-sm text-fg-2">
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden />
@@ -107,7 +107,7 @@ function Card({ id, icon, title, line, action, children }: { id?: string; icon: 
         </span>
         {action}
       </div>
-      <div className="border-t border-line p-4">{children}</div>
+      <div className="border-t border-card-line p-4">{children}</div>
     </section>
   );
 }

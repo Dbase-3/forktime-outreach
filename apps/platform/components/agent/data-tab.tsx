@@ -49,7 +49,7 @@ export function DataTab({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flow) =
   const card = (group: DataGroup) => ({ summary: groups[group].summary, problem: groups[group].problem, open: folds.isOpen(group), onToggle: () => folds.toggle(group) });
 
   return (
-    <div className="space-y-3 p-4">
+    <div className="space-y-4 p-4">
       <FoldCard {...card("asked")} icon={<MessageCircleQuestion size={16} />} title="Asked in the workflow">
         <Hint>Each Ask step saves its answer here.</Hint>
         {fromSteps.length === 0 ? (

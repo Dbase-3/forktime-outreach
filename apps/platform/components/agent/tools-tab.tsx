@@ -38,7 +38,7 @@ export function ToolsTab({ flow, app, onEdit }: { flow: Flow; app: AppState; onE
   const card = (group: ToolGroup) => ({ summary: groups[group].summary, problem: groups[group].problem, open: folds.isOpen(group), onToggle: () => folds.toggle(group) });
 
   return (
-    <div className="space-y-3 p-4">
+    <div className="space-y-4 p-4">
       <FoldCard {...card("transfers")} icon={<PhoneForwarded size={16} />} title="Put calls through">
         <TransfersSection flow={flow} app={app} onEdit={onEdit} bare />
       </FoldCard>

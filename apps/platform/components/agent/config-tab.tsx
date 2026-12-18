@@ -77,7 +77,7 @@ export function ConfigTab({
   }, [reveal?.at]);
 
   return (
-    <div className="space-y-3 p-4">
+    <div className="space-y-4 p-4">
       <FoldCard {...card("voice")} icon={<AudioLines size={16} />} title="Voice">
         <div className="space-y-5">
           <div>

@@ -5,6 +5,7 @@
 // Usage: node apps/platform-agent/scripts/turn-eval.js [runs=4] [label]   (ONLY=<part of a case name> to filter)
 // DUMP_PROMPT=<file> writes the instructions of the (last) matching case and calls no model: to diff prompts between versions.
 // 2026-12-18: "calfirst:" cases (free times fetched at pickup; "mornings or afternoons?" before the booking): 0/24 ($0.18); 8/24 then 11/24 while the question was still shown beside a rule. Whole set 11/132, the same failures as before on the cases this touches (known: 4/20, book: 4/12 both ways).
+// 2026-12-18 (owner's prod call): "afterbook:" cases (the reply after a booking that ends the workflow): 8/16 spoke before ("the team will call you back then"), 0/16 after. "calfirst: both free" now offers two times too (checked day by day): 0/16; 2 of 12 first replies at the question give no times yet.
 // 2026-12-12: "frustration:" cases (the alert put through / call back / Hindi): 0/9 failed ($0.03).
 // 2026-12-12: "referral:" cases (read back first, save when confirmed, the referred call says who gave it only if asked): 0/16 ($0.08; 4/16 before the confirmed flag).
 // 2026-12-11: "transfer" cases (on-call / office hours / Transfer step / skip): 0/36 failed ($0.15); agents without transfers get the same prompt as before.
@@ -14,7 +15,7 @@ const ROOT = require("path").resolve(__dirname, "../../..");
 const fs = require("fs");
 const Anthropic = require(`${ROOT}/apps/api/node_modules/@anthropic-ai/sdk`).default;
 const core = (m) => require(`${ROOT}/packages/core/dist/${m}.js`);
-const { callInstructions, knownDetailsCheck, bookNow, thenAsk } = core("call-instructions");
+const { callInstructions, knownDetailsCheck, bookNow, thenAsk, ANSWER_AFTER_BOOKING } = core("call-instructions");
 const { describeSlots } = core("calendar");
 const { nextStep, lookahead, askedInReply, answerFormat } = core("workflow-run");
 const { dataSchema } = core("agent-data");
@@ -316,6 +317,29 @@ const offersOnly = (r, allowed) => {
   if (bad.length) return `FAIL offered ${bad.join(", ")} (not free): "${said.slice(0, 90)}"`;
   return times.length ? `ok (offered free times) "${said.slice(0, 140)}"` : r.content.some((b) => b.type === "tool_use" && b.name === "check_times") ? "ok (checked)" : `? "${said.slice(0, 90)}" tools=${JSON.stringify(r.content.filter((b) => b.type === "tool_use").map((b) => [b.name, b.input]))}`;
 };
+/** Offered times each come with a day ("Monday at 9"), never bare clock times (owner's prod call 2026-12-18). */
+const withDays = (r, verdict) => {
+  if (!verdict.startsWith("ok (offered")) return verdict;
+  return /monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow/i.test(text(r)) ? verdict : `FAIL times with no day: "${text(r).slice(0, 100)}"`;
+};
+/** Each "Monday at 9" / "Tuesday at half two" said must be a free time on that day. */
+const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+const pairsOnly = (free) => (r) => {
+  const said = text(r);
+  if (/mornings? or (the )?afternoons?|afternoons? or (the )?mornings?/i.test(said)) return `FAIL asked mornings or afternoons: "${said.slice(0, 90)}"`;
+  const pairs = [...said.matchAll(/\b(monday|tuesday|wednesday|thursday|friday)\b[^.?!,;]{0,20}?\bat\s+(half (?:past )?(\w+)|(\d{1,2})(?:[:.](\d{2}))?)/gi)].map((m) => {
+    const day = m[1].toLowerCase();
+    const time = m[3] ? `${WORDS[m[3].toLowerCase()] ?? m[3]}:30` : `${Number(m[4])}${m[5] && m[5] !== "00" ? `:${m[5]}` : ""}`;
+    return [day, time];
+  });
+  if (!pairs.length) return r.content.some((b) => b.type === "tool_use" && b.name === "check_times") ? "ok (checked)" : `? no day + time: "${said.slice(0, 110)}"`;
+  const bad = pairs.filter(([d, t]) => !(free[d] || []).includes(t));
+  if (bad.length) return `FAIL not free: ${bad.map((p) => p.join(" ")).join(", ")}: "${said.slice(0, 110)}"`;
+  return `ok (${pairs.map((p) => p.join(" ")).join(", ")}) "${said.slice(0, 120)}"`;
+};
+const FREE_BOTH = { monday: ["9", "2"], tuesday: ["10", "3:30"] };
+const FREE_MORNINGS = { monday: ["9", "10:30"], tuesday: ["9:30"], wednesday: ["11"] };
+const FREE_AFTERNOONS = { monday: ["2", "3:30"], tuesday: ["1"], wednesday: ["4"] };
 const bookedAt = (start) => (r) => {
   const b = r.content.find((x) => x.type === "tool_use" && x.name === "book_time");
   if (!b) return `FAIL not booked: "${text(r).slice(0, 80)}"`;
@@ -323,14 +347,37 @@ const bookedAt = (start) => (r) => {
   return r.content.some((x) => x.type === "tool_use" && x.name === "check_times") ? "ok (booked, checked again first)" : "ok (booked at once)";
 };
 
+// After a booking that ends the workflow (owner's prod call 2026-12-18): book_time's result is ANSWER_AFTER_BOOKING;
+// nothing asked = no words (the code says the closing line), never end_call; a question = one short answer only.
+const BOOKED_SAVED = { wants_setup: "Yes", time_of_day: "Mornings", booked: "Yes", booked_time: "Monday 21 December at 9 am" };
+const afterBooking = (last) => [...PITCH, ["u", "Yes."], ["a", "Great. I've got Monday at 9 or Tuesday at 9:30, your time. Which suits?"], ["u", last],
+  ["tool", { id: "toolu_bk1", name: "book_time", input: { start: "2026-12-21T09:00:00+10:00", name: "Sam" } }], ["result", { id: "toolu_bk1", text: ANSWER_AFTER_BOOKING }]];
+const ENDS_ITSELF = /all set|you're booked|booked (you )?(in|for)|see you|good ?bye|bye\b|thanks (so much|again)|will (call|ring|be in touch)|talk (to you )?(soon|then)/i;
+const quietAfterBooking = (r) => {
+  if (r.content.some((b) => b.type === "tool_use" && b.name === "end_call")) return `FAIL called end_call: ${JSON.stringify(r.content.find((b) => b.name === "end_call").input.goodbye)}`;
+  const said = text(r).trim();
+  return said ? `FAIL spoke: "${said.slice(0, 110)}"` : "ok (silent)";
+};
+const answersAfterBooking = (re) => (r) => {
+  if (r.content.some((b) => b.type === "tool_use" && b.name === "end_call")) return "FAIL called end_call";
+  const said = text(r).trim();
+  if (!said) return "FAIL silent, their question unanswered";
+  if (ENDS_ITSELF.test(said)) return `FAIL closed the call itself: "${said.slice(0, 110)}"`;
+  return re.test(said) ? `ok "${said.slice(0, 110)}"` : `? "${said.slice(0, 110)}"`;
+};
+
 const CASES = [
-  { name: "calfirst: only mornings, at their yes", flow: setupCall, saved: {}, opts: calOpts(MORNINGS), convo: [...PITCH, ["u", "Yeah, sure, why not."]], followNote: true, pass: (r) => offersOnly(r, ["9", "10:30", "9:30", "11"]) },
-  { name: "calfirst: only afternoons, at their yes", flow: setupCall, saved: {}, opts: calOpts(AFTERNOONS), convo: [...PITCH, ["u", "Yes please, that'd be good."]], followNote: true, pass: (r) => offersOnly(r, ["2", "3:30", "1", "4"]) },
-  { name: "calfirst: only afternoons, at the question", flow: setupCall, saved: { wants_setup: "Yes" }, opts: calOpts(AFTERNOONS), convo: [...PITCH, ["u", "Yes."], ["a", "Great."], ["u", "So when can you do it?"]], followNote: true, pass: (r) => offersOnly(r, ["2", "3:30", "1", "4"]) },
-  { name: "calfirst: both free, at their yes (control)", flow: setupCall, saved: {}, opts: calOpts(BOTH), convo: [...PITCH, ["u", "Sure."]], followNote: true,
-    pass: (r) => { const said = text(r); if (/mornings? or (the )?afternoons?|afternoons? or (the )?mornings?/i.test(said)) return "ok (asked, both free)"; const o = offersOnly(r, ["9", "2", "10", "3:30"]); return o; } },
+  { name: "calfirst: only mornings, at their yes", flow: setupCall, saved: {}, opts: calOpts(MORNINGS), convo: [...PITCH, ["u", "Yeah, sure, why not."]], followNote: true, pass: pairsOnly(FREE_MORNINGS) },
+  { name: "calfirst: only afternoons, at their yes", flow: setupCall, saved: {}, opts: calOpts(AFTERNOONS), convo: [...PITCH, ["u", "Yes please, that'd be good."]], followNote: true, pass: pairsOnly(FREE_AFTERNOONS) },
+  { name: "calfirst: only afternoons, at the question", flow: setupCall, saved: { wants_setup: "Yes" }, opts: calOpts(AFTERNOONS), convo: [...PITCH, ["u", "Yes."], ["a", "Great."], ["u", "So when can you do it?"]], followNote: true, pass: pairsOnly(FREE_AFTERNOONS) },
+  { name: "calfirst: both free, at their yes", flow: setupCall, saved: {}, opts: calOpts(BOTH), convo: [...PITCH, ["u", "Sure."]], followNote: true, pass: pairsOnly(FREE_BOTH) },
+  { name: "calfirst: both free, at the question (owner's prod call)", flow: setupCall, saved: { wants_setup: "Yes" }, opts: calOpts(BOTH), convo: [...PITCH, ["u", "That's sounding amazing."], ["a", "That's great to hear!"], ["u", "Yeah, I'm pumped. I'm pumped."]], followNote: true, pass: pairsOnly(FREE_BOTH) },
   { name: "calfirst: asks for afternoons, none free", flow: setupCall, saved: { wants_setup: "Yes" }, opts: calOpts(MORNINGS), convo: [...PITCH, ["u", "Yes."], ["a", "Great. I've got Monday at 9 or Tuesday at 9:30, your time. Which suits?"], ["u", "Have you got anything in the afternoon?"]],
     pass: (r) => { const o = offersOnly(r, ["9", "10:30", "9:30", "11"]); if (o.startsWith("FAIL")) return o; return /\b(no|don't|not|afraid)\b|afternoons?[^.]*\b(booked|full|free|available)\b|only (got )?morning|all morning/i.test(text(r)) ? "ok (said none, offered mornings)" : `? "${text(r).slice(0, 90)}"`; } },
+  { name: "afterbook: gave their name (owner's prod call)", flow: setupCall, saved: BOOKED_SAVED, opts: calOpts(MORNINGS), convo: afterBooking("It's AB, A-B-E-E-R."), pass: quietAfterBooking },
+  { name: "afterbook: plain yes", flow: setupCall, saved: BOOKED_SAVED, opts: calOpts(MORNINGS), convo: afterBooking("Monday at 9 works, thanks."), pass: quietAfterBooking },
+  { name: "afterbook: excited yes", flow: setupCall, saved: BOOKED_SAVED, opts: calOpts(MORNINGS), convo: afterBooking("Yeah Monday 9, I'm pumped, can't wait!"), pass: quietAfterBooking },
+  { name: "afterbook: asks how long in the same breath", flow: setupCall, saved: BOOKED_SAVED, opts: calOpts(MORNINGS), convo: afterBooking("Monday at 9 is good. How long does it take again?"), pass: answersAfterBooking(/ten|10/i) },
   { name: "calfirst: picks an offered time, booked at once", flow: setupCall, saved: { wants_setup: "Yes" }, opts: calOpts(MORNINGS), convo: [...PITCH, ["u", "Yes."], ["a", "Great. I've got Monday at 9 or Tuesday at 9:30, your time. Which suits?"], ["u", "Monday at 9 works."]], followNote: true, pass: bookedAt("2026-12-21T09:00:00+10:00") },
 
   // Call me back (owner 2026-12-01): Aadeel asked twice for a call back in an hour and got the workflow's question both times.

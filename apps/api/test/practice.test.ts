@@ -259,7 +259,7 @@ describe("practice calls: the call loop", () => {
         // The one reply between the booking and the closing line (no tools): here, nothing left to answer.
         (r) => {
           expect(r.tool_choice).toEqual({ type: "none" });
-          expect(String(toolResults(r).at(-1)?.content)).toMatch(/The system says the goodbye next/);
+          expect(String(toolResults(r).at(-1)?.content)).toMatch(/The system says the closing line next/);
           return [];
         },
       ],

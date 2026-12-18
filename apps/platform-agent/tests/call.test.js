@@ -47,7 +47,7 @@ describe("the workflow on a call", () => {
     const { call, reports } = makeCall();
     call.note("all_good", "yes");
     expect(call.note("wants", "yes please")).toBeUndefined();
-    expect(call.pending).toEqual({ type: "end", goodbye: "All set, bye!" });
+    expect(call.pending).toEqual({ type: "end", workflow: true, goodbye: "All set, bye!" });
     expect(call.filed.outcome).toBe("booked");
     expect(reports).toContainEqual({ type: "action", action: "booked" });
     expect(reports.find((r) => r.type === "line" && r.line.who === "action").line.text).toMatch(/test call, nothing was really done/);
@@ -138,13 +138,23 @@ describe("booking into a connected calendar", () => {
     expect(Object.keys(call.tools())).toEqual(expect.arrayContaining(["check_times", "book_time", "skip_booking"]));
   });
 
+  it("end_call after the booking doesn't replace the workflow's ending (owner's prod call 2026-12-18)", async () => {
+    const { call } = calendarCall(async () => ({ ok: true, when: "Wednesday 2 December at 9 am", text: "Booked" }));
+    call.note("wants", "yes");
+    await call.calendarTools().book_time.execute({ start: "2026-12-02T09:00:00.000+11:00", name: "Ann Lee" }, {});
+    const filed = call.filed;
+    expect(await call.tools().end_call.execute({ goodbye: "Thanks again, and I'll see you Monday!", outcome: "other", summary: "Booked." })).toBeUndefined();
+    expect(call.pending).toMatchObject({ type: "end", workflow: true, goodbye: "All set, bye!" });
+    expect(call.filed).toEqual(filed);
+  });
+
   it("a booking moves the workflow on to its ending, and is on the transcript", async () => {
     const { call, reports } = calendarCall(async (b) => ({ ok: true, when: "Wednesday 2 December at 9 am", text: "Booked", got: b }));
     call.note("wants", "yes");
     const out = await call.calendarTools().book_time.execute({ start: "2026-12-02T09:00:00.000+11:00", name: "Ann Lee" }, {});
     // One reply before the closing line (owner 2026-12-04): for anything they asked while agreeing the time.
-    expect(out).toMatch(/^Booked\. The system says the goodbye next/);
-    expect(call.pending).toEqual({ type: "end", goodbye: "All set, bye!", afterReply: true });
+    expect(out).toMatch(/^Booked\. Unless their last words asked you a question/);
+    expect(call.pending).toEqual({ type: "end", workflow: true, goodbye: "All set, bye!", afterReply: true });
     expect(reports).toContainEqual({ type: "action", action: "booked" });
     expect(reports.find((r) => r.type === "line" && r.line.who === "action").line.text).toBe("Booked in Cal.com: Wednesday 2 December at 9 am (test call, really booked)");    // {booked_time} for the confirmation line (2026-12-03: "you're all set for {appointment_time}" was said as "for.").
     expect(call.values.booked_time).toBe("Wednesday 2 December at 9 am");

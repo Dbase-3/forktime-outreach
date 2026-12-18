@@ -207,7 +207,7 @@ describe("the AI note once (owner's test call 2026-12-18: said in two goodbyes, 
 });
 
 describe("calendar first (owner 2026-12-18: look at the calendar before asking mornings or afternoons)", async () => {
-  const { bookNow, bookingRightAfter, partsOfDay, BOOK_NOW, BOOK_WITH_TIMES } = await import("../src/call-instructions");
+  const { bookNow, bookingRightAfter, partsOfDay, thenAsk, BOOK_NOW, BOOK_WITH_TIMES } = await import("../src/call-instructions");
   const { lookahead } = await import("../src/workflow-run");
   const book: Step[] = [
     { id: "w", kind: "ask", question: "Would you like a quick set-up session?", field: "wants", answerType: "yesno" },
@@ -243,27 +243,32 @@ describe("calendar first (owner 2026-12-18: look at the calendar before asking m
   it("all free times in one part of the day: the question isn't shown, two real times are offered instead", () => {
     const atTime = nextStep(book, { wants: "Yes" });
     const out = callInstructions(calSetup(TIMES), atTime);
-    expect(out).toContain("Offer two of the free times below");
+    expect(out).toContain("Name two of the free times below");
     expect(out).toContain('field "time_of_day"');
     expect(out).toContain("Monday 21 December: 9 am");
     expect(out).not.toContain("Do mornings or afternoons suit you better?");
     // One question earlier: the line that leads to it offers the times, never the question.
     const atWants = nextStep(book, {});
     const early = callInstructions(calSetup(TIMES), atWants, lookahead(book, {}, new Set(), atWants));
-    expect(early).toContain("- If Yes: offer two of the free times below");
+    expect(early).toContain("- If Yes: name two of the free times below");
     expect(early).toContain("The calendar's free times now");
     expect(early).not.toContain("Do mornings or afternoons suit you better?");
   });
 
-  it("mornings and afternoons both free: the question is asked as written, the times beside it", () => {
+  it("mornings and afternoons both free: still no question, one morning and one afternoon, each with its day", () => {
     const BOTH = `${TIMES}\nTuesday 22 December: 2 pm [2026-12-22T14:00:00+10:00]`;
     expect([...partsOfDay(BOTH)].sort()).toEqual(["afternoon", "morning"]);
     const atTime = nextStep(book, { wants: "Yes" });
     const out = callInstructions(calSetup(BOTH), atTime);
-    expect(out).toContain('Ask: "Do mornings or afternoons suit you better?"');
-    expect(out).toContain("This question comes right before the booking");
+    expect(out).toContain("Name two of the free times below, one in the morning and one in the afternoon,");
+    expect(out).toContain("never a time without its day");
+    expect(out).not.toContain("Do mornings or afternoons suit you better?");
+    expect(callInstructions(calSetup(TIMES), atTime)).not.toContain("one in the morning and one in the afternoon");
     const atWants = nextStep(book, {});
-    expect(callInstructions(calSetup(BOTH), atWants, lookahead(book, {}, new Set(), atWants))).toContain('say "Do mornings or afternoons suit you better?"');
+    const early = callInstructions(calSetup(BOTH), atWants, lookahead(book, {}, new Set(), atWants));
+    expect(early).toContain("- If Yes: name two of the free times below, one in the morning and one in the afternoon,");
+    expect(early).not.toContain("Do mornings or afternoons suit you better?");
+    expect(thenAsk({ flow: calFlow, calendar: { provider: "calcom", name: "Cal.com" }, freeTimes: BOTH }, book[1].kind === "branch" ? (book[1].yes[0] as never) : (null as never), "Do mornings or afternoons suit you better?")).toContain("one in the morning and one in the afternoon");
   });
 
   it("without fetched times nothing changes", () => {

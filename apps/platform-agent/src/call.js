@@ -469,7 +469,7 @@ class PlatformCall {
 
   /**
    * Calendar first (owner 2026-12-18): the free times, fetched once the call is answered, so the booking never waits on
-   * the calendar and the question before it is asked only about what's free (core `bookNow`, `TIMES_BEFORE_BOOKING`).
+   * the calendar and the question before it is replaced by two real times (core `bookNow`, `offerTwo`).
    * Only real times are kept (values in brackets); "isn't connected" / "can't be checked" go to check_times as before.
    */
   prefetchTimes() {
@@ -894,6 +894,13 @@ class PlatformCall {
           call_back_at: z.string().optional().describe("They asked to be called back at a day or clock time: YYYY-MM-DD HH:MM, their time (see Their time now)."),
         }),
         execute: async ({ goodbye, outcome, summary, do_not_call, call_back_in_minutes, call_back_at }) => {
+          // The workflow's own ending is already waiting (after a booking, its reply first): it stays. The owner's prod
+          // call 2026-12-18: in that reply the model called end_call with "Thanks again, and I'll see you Monday!", which
+          // was said instead of the workflow's closing line and filed over its outcome.
+          if (this.pending && this.pending.workflow) {
+            this.log.log("[Call] end_call ignored: the workflow's ending is next");
+            return undefined;
+          }
           this.filed = { outcome, summary };
           if (do_not_call) this.doNotCall = true;
           const callBack = callBackOf({ in_minutes: call_back_in_minutes, at: call_back_at });
@@ -1328,7 +1335,7 @@ class PlatformCall {
     if (next.kind === "end") {
       for (const s of this.position.say) this.done.add(s.id);
       this.filed = { outcome: next.step.outcome || "done", summary: null };
-      this.pending = { type: "end", goodbye: [...say, next.text].filter(Boolean).join(" ") };
+      this.pending = { type: "end", workflow: true, goodbye: [...say, next.text].filter(Boolean).join(" ") };
       return undefined; // the ending is spoken by the call, not the model
     }
     Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);

@@ -253,11 +253,15 @@ export function Modal({ open, onClose, title, description, children, footer, wid
     <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30 data-[state=closed]:animate-overlay-out data-[state=open]:animate-overlay-in dark:bg-black/60" />
+        {/* Centred by a see-through layer, not by `inset-0 m-auto h-fit` on the panel: Safari 18 and older sized that
+            panel from its parts' flex-basis (0 for the scrolling middle) and drew a 78 px strip (CEO, 2026-12-19).
+            Clicks pass through the layer to the overlay, so a click outside still closes it. */}
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
         <Dialog.Content
           onCloseAutoFocus={focus.onClose}
           onInteractOutside={guard ? (event) => event.preventDefault() : undefined}
           className={clsx(
-            "fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col rounded-t-2xl border border-line bg-surface shadow-lift outline-none transition-[max-width] duration-200 ease-out data-[state=open]:animate-sheet-up sm:top-0 sm:m-auto sm:h-fit sm:w-[calc(100%-2rem)] sm:rounded-xl sm:data-[state=open]:animate-pop-in motion-reduce:!animate-none motion-reduce:transition-none",
+            "pointer-events-auto flex max-h-[92dvh] w-full flex-col rounded-t-2xl border border-line bg-surface shadow-lift outline-none transition-[max-width] duration-200 ease-out data-[state=open]:animate-sheet-up sm:rounded-xl sm:data-[state=open]:animate-pop-in motion-reduce:!animate-none motion-reduce:transition-none",
             // wide: room for cards side by side with their controls (the line picker, 2026-12-05)
             wider ? "sm:max-h-[86vh] sm:max-w-2xl lg:max-w-4xl" : wide ? "sm:max-h-[86vh] sm:max-w-2xl" : "sm:max-h-[80vh] sm:max-w-lg",
           )}
@@ -269,9 +273,11 @@ export function Modal({ open, onClose, title, description, children, footer, wid
             </div>
             <Dialog.Close className="btn-icon -mr-2 -mt-1 h-8 w-8" aria-label="Close"><X size={16} /></Dialog.Close>
           </div>
-          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 pb-4">{children}</div>
+          {/* flex-auto, not flex-1: it starts at its content's height and shrinks to scroll, in every engine */}
+          <div className="scroll-thin min-h-0 flex-auto overflow-y-auto px-5 pb-4">{children}</div>
           {footer && <div className="border-t border-line px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:pb-4">{footer}</div>}
         </Dialog.Content>
+        </div>
       </Dialog.Portal>
     </Dialog.Root>
   );

@@ -75,18 +75,12 @@ export function StepEnding({ e, source, inputKey, brief }: { e: Ending; source: 
               </button>
             </div>
           )}
-          <section className="space-y-2.5">
-            <div>
-              <h4 className="text-sm font-semibold text-fg">When it goes well</h4>
-              <p className="mt-0.5 text-sm text-fg-2">Said once the call has done its job.</p>
-            </div>
+          <section className="space-y-2">
+            <h4 className="text-sm font-semibold text-fg">When it goes well <span className="font-normal text-fg-3">· said once the call has done its job</span></h4>
             <LineChoices kind="success" list={d.success} onChange={edit("success")} brief={brief} language={d.language} label="When it goes well" />
           </section>
-          <section className="space-y-2.5">
-            <div>
-              <h4 className="text-sm font-semibold text-fg">When they say no thanks</h4>
-              <p className="mt-0.5 text-sm text-fg-2">A kind goodbye keeps the door open.</p>
-            </div>
+          <section className="space-y-2">
+            <h4 className="text-sm font-semibold text-fg">When they say no thanks <span className="font-normal text-fg-3">· a kind goodbye keeps the door open</span></h4>
             <LineChoices kind="notNow" list={d.notNow} onChange={edit("notNow")} brief={brief} language={d.language} label="When they say no thanks" />
           </section>
         </>

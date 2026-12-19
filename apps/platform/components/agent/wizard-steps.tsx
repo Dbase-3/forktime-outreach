@@ -401,14 +401,18 @@ export function ScreenBooking(p: { scratch: Flow; app: AppState; onEdit: (fn: (f
           </div>
         )}
         {p.calendar && !theirOwn && (
-          <div className="mt-3 flex items-start gap-3 rounded-xl border border-line px-4 py-3">
+          <div className="mt-2 flex items-center gap-3 rounded-xl border border-line px-4 py-2.5">
             <div className="min-w-0 flex-1">
               <span className="block text-sm font-medium">Text them the booking details</span>
-              <span className="mt-0.5 block text-sm text-fg-3">
-                {p.bookingText
-                  ? `Goes by itself after every booking, e.g. “${fill((ours ?? bookingText()).body, { first_name: "Sam", business: p.scratch.business?.trim() || p.app.settings.businessName?.trim() || "your business", booked_time: "Thursday at 10 am" })}” Edit it under Texts and emails.`
-                  : "The agent never asks for an email, so people with no email on file won't get the details."}
-              </span>
+              {/* One line: the filled-in example, whole on hover. */}
+              {(() => {
+                const example = fill((ours ?? bookingText()).body, { first_name: "Sam", business: p.scratch.business?.trim() || p.app.settings.businessName?.trim() || "your business", booked_time: "Thursday at 10 am" });
+                return (
+                  <span className="block truncate text-sm text-fg-3" title={p.bookingText ? example : undefined}>
+                    {p.bookingText ? `After every booking: “${example}”` : "Off: people with no email on file won't get the details."}
+                  </span>
+                );
+              })()}
             </div>
             <Toggle checked={p.bookingText} onChange={p.onBookingText} label="Text them the booking details" />
           </div>

@@ -3,7 +3,9 @@
 // Three suggested lines to pick from (owner 2026-12-05: "the opening lines, the hook, the ending statement… that's
 // the thing that gets the attention"): each in a different style, one recommended with why; the picked one can be
 // heard in a voice, edited, or changed with Shorter / Warmer / More direct. Used by the builder's Hook & welcome and
-// Ending steps (owner 2026-12-12: the endings are a step of their own, not a screen after Review).
+// Ending steps (owner 2026-12-12: the endings are a step of their own, not a screen after Review). Compact (owner
+// 2026-12-19: "relatively larger than normal… make those compact, for uniformity"): the cards are as tight as the
+// builder's other answer rows, the "why" shows only on the picked recommended line, and the tweaks are small.
 
 import clsx from "clsx";
 import { Check, Loader2, Pause, Pencil, Play, Sparkles, Wand2 } from "lucide-react";
@@ -53,7 +55,7 @@ export function LineChoices({ kind, list, onChange, brief, language, label }: { 
 
   return (
     <div>
-      <div role="radiogroup" aria-label={label} className="space-y-2.5">
+      <div role="radiogroup" aria-label={label} className="space-y-2">
         {list.options.map((x, i) => {
           const text = list.texts[i] ?? x.text;
           const picked = list.pick === i;
@@ -74,7 +76,7 @@ export function LineChoices({ kind, list, onChange, brief, language, label }: { 
                 }
               }}
               className={clsx(
-                "cursor-pointer rounded-xl border p-3.5 outline-none transition-[border-color,background-color] focus-visible:ring-[3px] focus-visible:ring-accent/25",
+                "cursor-pointer rounded-xl border px-3.5 py-2.5 outline-none transition-[border-color,background-color] focus-visible:ring-[3px] focus-visible:ring-accent/25",
                 picked ? "choice-card choice-card-on border-accent" : "border-line hover:border-line-strong hover:bg-subtle/60",
               )}
             >
@@ -91,20 +93,20 @@ export function LineChoices({ kind, list, onChange, brief, language, label }: { 
                 <span className="ml-auto text-xs tabular-nums text-fg-3" title="About how long it takes to say">~{speakingSeconds(heard)} s</span>
                 <button
                   type="button"
-                  className="btn-icon h-8 w-8 shrink-0 rounded-full border border-line"
+                  className="btn-icon h-7 w-7 shrink-0 rounded-full border border-line"
                   aria-label={player.playing === key ? "Stop" : `Hear this line (${x.style})`}
                   onClick={(e) => {
                     e.stopPropagation();
                     void player.toggle(key, () => sayLine({ voiceId, text, agent: agentName, business, speed: DEFAULT_AGENT.speed }));
                   }}
                 >
-                  {player.loading === key ? <Loader2 size={14} className="animate-spin" /> : player.playing === key ? <Pause size={14} /> : <Play size={14} />}
+                  {player.loading === key ? <Loader2 size={13} className="animate-spin" /> : player.playing === key ? <Pause size={13} /> : <Play size={13} />}
                 </button>
               </div>
               {editing === i ? (
-                <div className="mt-2.5" onClick={(e) => e.stopPropagation()}>
+                <div className="mt-2" onClick={(e) => e.stopPropagation()}>
                   <textarea
-                    className="field min-h-[5rem] resize-y leading-relaxed sm:text-[15px]"
+                    className="field min-h-[4rem] resize-y leading-relaxed sm:text-sm"
                     value={text}
                     maxLength={400}
                     autoFocus
@@ -119,17 +121,17 @@ export function LineChoices({ kind, list, onChange, brief, language, label }: { 
                   </div>
                 </div>
               ) : (
-                <p className={clsx("mt-2 text-[15px] leading-relaxed text-fg", busy && "animate-pulse")}>{heard}</p>
+                <p className={clsx("mt-1 text-sm leading-relaxed text-fg", busy && "animate-pulse")}>{heard}</p>
               )}
-              {i === list.recommended && x.why && editing !== i && <p className="mt-1.5 text-sm leading-relaxed text-fg-2">{x.why}</p>}
+              {picked && i === list.recommended && x.why && editing !== i && <p className="mt-1 text-sm leading-snug text-fg-3">{x.why}</p>}
               {picked && editing !== i && (
-                <div className="mt-3 flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                  <button type="button" className="btn-ghost h-8 px-2.5 text-sm" onClick={() => setEditing(i)} disabled={Boolean(tweaking)}>
-                    <Pencil size={13} aria-hidden /> Edit
+                <div className="-mb-1 -ml-2 mt-1.5 flex flex-wrap items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+                  <button type="button" className="btn-ghost h-7 px-2 text-[13px]" onClick={() => setEditing(i)} disabled={Boolean(tweaking)}>
+                    <Pencil size={12} aria-hidden /> Edit
                   </button>
                   {(Object.keys(LINE_TWEAKS) as LineTweak[]).map((how) => (
-                    <button key={how} type="button" className="btn-ghost h-8 px-2.5 text-sm" onClick={() => void tweak(i, how)} disabled={Boolean(tweaking)}>
-                      {busy && tweaking?.how === how ? <Loader2 size={13} className="animate-spin" aria-hidden /> : <Wand2 size={13} aria-hidden />} {LINE_TWEAKS[how]}
+                    <button key={how} type="button" className="btn-ghost h-7 px-2 text-[13px]" onClick={() => void tweak(i, how)} disabled={Boolean(tweaking)}>
+                      {busy && tweaking?.how === how ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Wand2 size={12} aria-hidden />} {LINE_TWEAKS[how]}
                     </button>
                   ))}
                 </div>
@@ -146,14 +148,14 @@ export function LineChoices({ kind, list, onChange, brief, language, label }: { 
 /** Three cards taking shape while lines are written. */
 export function LinesWaiting({ label }: { label: string }) {
   return (
-    <div className="space-y-2.5" aria-live="polite" aria-busy>
+    <div className="space-y-2" aria-live="polite" aria-busy>
       <p className="flex items-center gap-2 text-sm text-fg-2">
         <Loader2 size={15} className="animate-spin text-accent" aria-hidden /> {label}
       </p>
       {[0, 1, 2].map((i) => (
-        <div key={i} className="rounded-xl border border-line p-3.5 motion-safe:animate-pulse" style={{ animationDelay: `${i * 150}ms` }}>
+        <div key={i} className="rounded-xl border border-line px-3.5 py-2.5 motion-safe:animate-pulse" style={{ animationDelay: `${i * 150}ms` }}>
           <div className="h-3.5 w-16 rounded bg-subtle" />
-          <div className="mt-3 h-3.5 w-full rounded bg-subtle" />
+          <div className="mt-2 h-3.5 w-full rounded bg-subtle" />
           <div className="mt-1.5 h-3.5 w-4/5 rounded bg-subtle" />
         </div>
       ))}

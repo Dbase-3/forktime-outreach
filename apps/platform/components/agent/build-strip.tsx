@@ -115,11 +115,11 @@ export function BuildStrip({ builds, agent, onRehearsal, onBuilt }: {
   // Just built, or never rehearsed: the invitation.
   return (
     <div className={shell}>
-      <div className="flex min-w-0 flex-1 items-start gap-2">
+      <div className="flex min-w-0 flex-1 basis-64 items-start gap-2">
         {state.kind === "built" ? <Sparkles size={15} className="mt-[3px] shrink-0 text-accent" aria-hidden /> : <PhoneCall size={15} className="mt-[3px] shrink-0 text-fg-3" aria-hidden />}
         <p className="min-w-0 text-sm">
-          <span className="font-medium text-fg">{state.kind === "built" ? "Your agent is built." : `Rehearse ${name} before real calls.`}</span>
-          <span className="text-fg-2"> {state.kind === "built" ? "Rehearse it before real calls: AI" : "AI"} callers ring it and Minti improves what goes wrong.</span>
+          <span className="font-medium text-fg">{state.kind === "built" ? `${name} is ready to test.` : `Rehearse ${name} before real calls.`}</span>
+          <span className="text-fg-2"> {state.kind === "built" ? "It's a draft: no real calls until you put it live. Talk to it in Preview." : "AI callers ring it and Minti improves what goes wrong."}</span>
         </p>
       </div>
       {state.kind === "built" && <button type="button" className="btn-ghost h-7 shrink-0 px-2.5 text-xs" onClick={onBuilt}>What was built</button>}

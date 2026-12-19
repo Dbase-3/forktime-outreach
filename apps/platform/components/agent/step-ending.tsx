@@ -1,6 +1,6 @@
 "use client";
 
-// Step 6 of the agent builder: how the call ends (owner 2026-12-12: "the ending on its own screen after Review is a
+// The agent builder's Ending step: how the call ends (owner 2026-12-12: "the ending on its own screen after Review is a
 // little off", so it's a step of its own). After Tools on purpose: the endings are written from everything, so the
 // success line can say the booked time when it books, or a text when one is set up. Three of each, written when the
 // step opens (the line writer's closings: not another AI use after the welcome); "Write again" when anything they
@@ -10,6 +10,7 @@ import { RefreshCw, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { suggestLines, type BuildInput } from "@/lib/actions";
 import { LineChoices, LinesWaiting, lineListOf, pickedLine, type LineList } from "./line-choices";
+import { Question } from "./wizard-steps";
 
 interface Endings {
   success: LineList;
@@ -50,10 +51,10 @@ export function StepEnding({ e, source, inputKey, brief }: { e: Ending; source: 
   const stale = d !== null && d.forKey !== inputKey;
   const edit = (k: "success" | "notNow") => (fn: (l: LineList) => LineList) => e.setEndings((cur) => (cur ? { ...cur, [k]: fn(cur[k]) } : cur));
   return (
-    <div className="space-y-6">
-      <div className="mb-1">
-        <h3 className="text-sm font-semibold text-fg">How does the call end?</h3>
-        <p className="mt-0.5 text-sm text-fg-3">Written from everything you set up, so it only mentions what really happens.</p>
+    <div className="space-y-5">
+      <div>
+        <p className="eyebrow mb-1.5">Ending</p>
+        <Question title="How does the call end?" hint="Written from everything you set up, so it only mentions what really happens." />
       </div>
       {e.writing ? (
         <LinesWaiting label="Writing how the call ends…" />

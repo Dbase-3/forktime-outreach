@@ -1,12 +1,13 @@
 "use client";
 
-// Step 4 of the agent builder: the hook and the welcome (owner 2026-12-12, from the CEO notes: "hook and opening line
-// are different… suggest hooks… no hook in the inbound call"). The hook is the offer that makes them listen (free
-// gift cards, a free audit, the first month free): hand-written ideas for the kind of business and the goal, more
-// from AI built on everything set up so far, and the owner's own words win. The welcome is written from all of it
-// (the line writer's openings, with the hook and who picks up first) and picked here, so the picker after Review only
-// the hook and who picks up first) and picked here; the endings are the Ending step (step-ending.tsx). The state lives
-// in the window (`useOpening`), so going back and forth keeps it.
+// The agent builder's Offer step (Welcome on calls in), three screens since 2026-12-19 (one question each): the result
+// they want (staff first only), the offer, and the welcome (owner 2026-12-12, from the CEO notes: "hook and opening
+// line are different… suggest hooks… no hook in the inbound call"). The offer (the hook in code) is what makes them
+// listen (free gift cards, a free audit, the first month free): hand-written ideas for the kind of business and the
+// goal, one tap each, more from AI built on everything set up so far, and the owner's own words win. It is never
+// filled in for them: the agent says it close to their words, so it has to be theirs and true. The welcome is written
+// from all of it (the line writer's openings) and picked on its own screen; the endings are the Ending step
+// (step-ending.tsx). The state lives in the window (`useOpening`), so going back and forth keeps it.
 
 import clsx from "clsx";
 import { Check, Loader2, Plus, RefreshCw, Sparkles } from "lucide-react";
@@ -16,6 +17,7 @@ import type { Flow } from "@outreach/core/types";
 import { suggestHooks, suggestLines, type BuildInput } from "@/lib/actions";
 import { ApiError } from "@/lib/api";
 import { LineChoices, LinesWaiting, lineListOf, pickedLine, type LineList } from "./line-choices";
+import { Question } from "./wizard-steps";
 
 interface Welcomes {
   list: LineList;
@@ -31,6 +33,8 @@ export interface OpeningInputs {
   goal: Goal | null;
   /** Who's called, in words ("restaurants and cafés", or what they typed). */
   who: string;
+  /** Who the call is for when staff may pick up first ("Owner or manager"); null otherwise. */
+  target: string | null;
   brief: string;
   people: string[];
   /** What the welcome is written from: the build's own input (text or document, and the setup with the hook). */
@@ -137,127 +141,142 @@ function AddRow({ label, title, hint, value, onChange, max, placeholder }: { lab
   );
 }
 
-export function StepOpening({ o, inputs }: { o: Opening; inputs: OpeningInputs }) {
-  const hooked = wantsHook(inputs.direction, inputs.goal);
+const lower = (name: string | null) => (name ? name.toLowerCase() : "");
+
+/** Staff first only: the result they want, which the welcome asks whoever picks up about before asking for the owner. */
+export function ResultScreen({ o, inputs, onEnter }: { o: Opening; inputs: OpeningInputs; onEnter: () => void }) {
+  return (
+    <div>
+      <p className="eyebrow mb-1.5">Result they want</p>
+      <Question
+        title="What result do they want?"
+        hint={`In their words, like “more repeat customers”. Whoever picks up is asked about it before it asks for the ${lower(inputs.target) || "person who decides"}, and your offer answers it.`}
+      />
+      <input
+        className="field text-[16px] sm:text-sm"
+        value={o.result}
+        maxLength={200}
+        onChange={(e) => o.setResult(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && onEnter()}
+        placeholder="e.g. more repeat customers"
+        aria-label="The result they want"
+        autoFocus
+      />
+    </div>
+  );
+}
+
+/** The offer (the hook): the box, the ideas as one-tap cards, More ideas, and pricing and proof as "+ Add" rows. */
+export function OfferScreen({ o, inputs }: { o: Opening; inputs: OpeningInputs }) {
   const ideas = [...hookIdeas(inputs.industry, inputs.direction, inputs.goal), ...o.extra];
+  return (
+    <div>
+      <p className="eyebrow mb-1.5">Primary offer</p>
+      <Question
+        title={inputs.target ? `What are you offering the ${lower(inputs.target)}?` : "What are you offering them?"}
+        hint="The one thing that makes them want to listen: an offer, a free trial, what you do for them. The agent says it close to your words, so make it true."
+      />
+      <textarea
+        className="field min-h-[4rem] text-[16px] leading-relaxed sm:text-sm"
+        value={o.hook}
+        maxLength={400}
+        onChange={(e) => o.setHook(e.target.value)}
+        placeholder={ideas[0] ? `e.g. ${ideas[0].text}` : "e.g. Your first month is free, no contract."}
+        aria-label="Primary offer"
+      />
+      {ideas.length > 0 && (
+        <ul className="stagger-in mt-3 grid gap-2 sm:grid-cols-2">
+          {ideas.map((x) => {
+            const on = o.hook.trim() === x.text;
+            return (
+              <li key={x.id}>
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => o.setHook(x.text)}
+                  className={clsx("choice-card h-full w-full rounded-xl border p-3 text-left transition-[border-color,background-color]", on ? "choice-card-on glaze-pick border-accent" : "border-line hover:border-line-strong")}
+                >
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-accent">
+                    {on && <Check size={12} strokeWidth={3} aria-hidden />} {x.label}
+                  </span>
+                  <span className="mt-1 block text-sm leading-snug text-fg-2">{x.text}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+        <button type="button" className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-fg-2 transition-colors hover:border-line-strong hover:text-fg disabled:opacity-60" onClick={() => void o.moreIdeas(inputs, ideas.map((x) => x.text))} disabled={o.thinking}>
+          {o.thinking ? <Loader2 size={14} className="animate-spin text-accent" aria-hidden /> : <Sparkles size={14} className="text-accent" aria-hidden />}
+          {o.thinking ? "Thinking…" : ideas.length ? "More ideas" : "Suggest some"}
+        </button>
+        <span className="text-xs text-fg-3">From your goal and what you told us.</span>
+      </div>
+      {o.ideasProblem && <p className="mt-2 text-sm text-rose-700 dark:text-rose-400" role="alert">{o.ideasProblem}</p>}
+      <div className="mt-4 space-y-2">
+        <AddRow
+          label="Add pricing"
+          title="Pricing"
+          hint="What to say when they ask about price. The agent says it close to your words and never adds a number to it."
+          value={o.price}
+          onChange={o.setPrice}
+          max={300}
+          placeholder="e.g. No separate charge for gift cards, and no lock-in."
+        />
+        <AddRow
+          label="Add proof to name"
+          title="Proof to name"
+          hint="A client you can name. Said once, to the person who decides, when they hesitate or ask who uses it."
+          value={o.proof}
+          onChange={o.setProof}
+          max={300}
+          placeholder="e.g. CHOW in Darwin uses it for their regulars."
+        />
+      </div>
+    </div>
+  );
+}
+
+/** The welcome: three written from everything so far, the recommended one picked, each to play, edit or tweak. */
+export function WelcomeScreen({ o, inputs }: { o: Opening; inputs: OpeningInputs }) {
+  const hooked = wantsHook(inputs.direction, inputs.goal);
   const w = o.welcomes;
   const stale = w !== null && w.forKey !== inputs.key;
-
   return (
-    <div className="space-y-7">
-      {hooked && (
-        <section>
-          <Lead title="What result do they want?" hint="In their words, like “more repeat customers”. The welcome asks about it, and your primary offer answers it." />
-          <input
-            className="field text-[16px] sm:text-sm"
-            value={o.result}
-            maxLength={200}
-            onChange={(e) => o.setResult(e.target.value)}
-            placeholder="e.g. more repeat customers"
-            aria-label="The result they want"
-          />
-        </section>
-      )}
-
-      {hooked && (
-        <section>
-          <Lead title="Primary offer" hint="The one thing that makes them want to listen: an offer, a free trial, what you do for them. The agent says it close to your words, so make it true." />
-          <textarea
-            className="field min-h-[4rem] text-[16px] leading-relaxed sm:text-sm"
-            value={o.hook}
-            maxLength={400}
-            onChange={(e) => o.setHook(e.target.value)}
-            placeholder={ideas[0] ? `e.g. ${ideas[0].text}` : "e.g. Your first month is free, no contract."}
-            aria-label="Primary offer"
-          />
-          {ideas.length > 0 && (
-            <ul className="stagger-in mt-3 grid gap-2 sm:grid-cols-2">
-              {ideas.map((x) => {
-                const on = o.hook.trim() === x.text;
-                return (
-                  <li key={x.id}>
-                    <button
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => o.setHook(x.text)}
-                      className={clsx("choice-card h-full w-full rounded-xl border p-3 text-left transition-[border-color,background-color]", on ? "choice-card-on glaze-pick border-accent" : "border-line hover:border-line-strong")}
-                    >
-                      <span className="flex items-center gap-1.5 text-xs font-medium text-accent">
-                        {on && <Check size={12} strokeWidth={3} aria-hidden />} {x.label}
-                      </span>
-                      <span className="mt-1 block text-sm leading-snug text-fg-2">{x.text}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+    <div>
+      <p className="eyebrow mb-1.5">Welcome</p>
+      <Question
+        title={inputs.direction === "inbound" ? "How should it answer?" : "What does it say first?"}
+        hint={inputs.direction === "inbound" ? "The first thing callers hear. Pick one, play it, or change the words." : hooked && o.hook.trim() ? "Written from your offer, your goal and who picks up. Pick one, play it, or change the words." : "Written from your goal and who picks up. Pick one, play it, or change the words."}
+      />
+      {o.writing ? (
+        <LinesWaiting label={`Writing three welcomes${hooked && o.hook.trim() ? " from your offer" : ""}…`} />
+      ) : !w ? (
+        <div className="space-y-3">
+          {o.writeProblem && (
+            <>
+              <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{o.writeProblem}</p>
+              <textarea className="field min-h-[4.5rem] text-[16px] leading-relaxed sm:text-sm" value={o.own} maxLength={400} onChange={(e) => o.setOwn(e.target.value)} placeholder="Hi, this is {agent} from {business}…" aria-label="Your welcome" />
+            </>
           )}
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <button type="button" className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-fg-2 transition-colors hover:border-line-strong hover:text-fg disabled:opacity-60" onClick={() => void o.moreIdeas(inputs, ideas.map((x) => x.text))} disabled={o.thinking}>
-              {o.thinking ? <Loader2 size={14} className="animate-spin text-accent" aria-hidden /> : <Sparkles size={14} className="text-accent" aria-hidden />}
-              {o.thinking ? "Thinking…" : ideas.length ? "More ideas" : "Suggest some"}
-            </button>
-            <span className="text-xs text-fg-3">From your goal and what you told us.</span>
-          </div>
-          {o.ideasProblem && <p className="mt-2 text-sm text-rose-700 dark:text-rose-400" role="alert">{o.ideasProblem}</p>}
-          <div className="mt-4 space-y-2">
-            <AddRow
-              label="Add pricing"
-              title="Pricing"
-              hint="What to say when they ask about price. The agent says it close to your words and never adds a number to it."
-              value={o.price}
-              onChange={o.setPrice}
-              max={300}
-              placeholder="e.g. No separate charge for gift cards, and no lock-in."
-            />
-            <AddRow
-              label="Add proof to name"
-              title="Proof to name"
-              hint="A client you can name. Said once, to the person who decides, when they hesitate or ask who uses it."
-              value={o.proof}
-              onChange={o.setProof}
-              max={300}
-              placeholder="e.g. CHOW in Darwin uses it for their regulars."
-            />
-          </div>
-        </section>
+          <button type="button" className="btn-secondary" onClick={() => void o.write(inputs)}>
+            <Sparkles size={15} aria-hidden /> {o.writeProblem ? "Try again" : "Write the welcome"}
+          </button>
+        </div>
+      ) : (
+        <>
+          {stale && (
+            <div className="mb-2.5 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-subtle/60 px-3 py-2">
+              <p className="min-w-0 flex-1 text-sm text-fg-2">You changed something since these were written.</p>
+              <button type="button" className="btn-ghost h-8 px-2.5 text-sm" onClick={() => void o.write(inputs)}>
+                <RefreshCw size={13} aria-hidden /> Write again
+              </button>
+            </div>
+          )}
+          <LineChoices kind="openings" list={w.list} onChange={(fn) => o.setWelcomes((cur) => (cur ? { ...cur, list: fn(cur.list) } : cur))} brief={inputs.brief} language={w.language} label="Welcomes" />
+        </>
       )}
-
-      <section>
-        <Lead
-          title="The welcome"
-          hint={inputs.direction === "inbound" ? "The first thing callers hear when it answers." : hooked ? "The first thing they hear. Written from your primary offer, your goal and who picks up." : "The first thing they hear. Written from your goal and who picks up."}
-        />
-        {o.writing ? (
-          <LinesWaiting label={`Writing three welcomes${hooked && o.hook.trim() ? " from your primary offer" : ""}…`} />
-        ) : !w ? (
-          <div className="space-y-3">
-            {o.writeProblem ? (
-              <>
-                <p className="text-sm text-rose-700 dark:text-rose-400" role="alert">{o.writeProblem}</p>
-                <textarea className="field min-h-[4.5rem] text-[16px] leading-relaxed sm:text-sm" value={o.own} maxLength={400} onChange={(e) => o.setOwn(e.target.value)} placeholder="Hi, this is {agent} from {business}…" aria-label="Your welcome" />
-              </>
-            ) : (
-              hooked && !o.hook.trim() && <p className="text-sm text-fg-3">Pick or write your primary offer first, and Minti writes the welcome around it.</p>
-            )}
-            <button type="button" className="btn-secondary" onClick={() => void o.write(inputs)}>
-              <Sparkles size={15} aria-hidden /> {o.writeProblem ? "Try again" : "Write the welcome"}
-            </button>
-          </div>
-        ) : (
-          <>
-            {stale && (
-              <div className="mb-2.5 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-subtle/60 px-3 py-2">
-                <p className="min-w-0 flex-1 text-sm text-fg-2">You changed something since these were written.</p>
-                <button type="button" className="btn-ghost h-8 px-2.5 text-sm" onClick={() => void o.write(inputs)}>
-                  <RefreshCw size={13} aria-hidden /> Write again
-                </button>
-              </div>
-            )}
-            <LineChoices kind="openings" list={w.list} onChange={(fn) => o.setWelcomes((cur) => (cur ? { ...cur, list: fn(cur.list) } : cur))} brief={inputs.brief} language={w.language} label="Welcomes" />
-          </>
-        )}
-      </section>
     </div>
   );
 }

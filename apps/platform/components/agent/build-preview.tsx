@@ -19,7 +19,7 @@ export function ScratchCard({ onPick }: { onPick: () => void }) {
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-semibold text-fg">Start from scratch</span>
-        <span className="block text-sm text-fg-3">Describe it or attach your call script. Minti builds it in about a minute.</span>
+        <span className="block text-sm text-fg-3">Answer a few quick questions, or paste your call script. Minti builds it in about a minute.</span>
       </span>
       <ChevronRight size={17} className="shrink-0 text-fg-3 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-fg" aria-hidden />
     </button>

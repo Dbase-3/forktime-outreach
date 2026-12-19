@@ -9,7 +9,7 @@ import { CampaignRunner } from "./campaign-runner";
 import { CampaignTriggers } from "./campaign-triggers";
 import { InjectModel } from "@nestjs/mongoose";
 import { campaignChanges, campaignIssues, defaultCampaign, dueDate } from "@outreach/core/campaign";
-import { campaignZone, contactZone, realCallTime, SKIP_UNKNOWN_ZONE } from "@outreach/core/dialing";
+import { campaignZone, contactZone, realCallTime, SKIP_UNKNOWN_ZONE, startInstant } from "@outreach/core/dialing";
 import { readTimezone } from "@outreach/core/timezones";
 
 /** People counted for the time zone breakdown (bigger audiences show the first this many). */
@@ -158,8 +158,13 @@ export class CampaignsController {
     }
     const saved = campaignOut(await saveVersioned(this.campaigns, { _id: current._id, workspaceId: ctx.workspaceId! }, version, { $set: { config } }, campaignOut, "That campaign"));
     // A looser limit or "Call any time" takes effect at once for people already waiting.
-    const before = current.config as { maxPerWeek?: number; anyTime?: boolean };
+    const before = current.config as { maxPerWeek?: number; anyTime?: boolean; startAt?: string | null };
     if (config.maxPerWeek !== before.maxPerWeek) await this.runner.recheckWeekly(current._id);
+    // People already lined up wait for a changed start time (runner retimeStart).
+    if (current.enrolledAt && config.mode === "once" && (config.startAt ?? null) !== (before.startAt ?? null)) {
+      const settings = await this.data.settings(ctx.workspaceId!);
+      await this.runner.retimeStart(current._id, startInstant(config.startAt, settings.timezone));
+    }
     if (Boolean(config.anyTime) !== Boolean(before.anyTime)) await this.runner.recheckHours(current._id);
     return saved;
   }

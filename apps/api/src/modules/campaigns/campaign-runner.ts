@@ -171,6 +171,19 @@ export class CampaignRunner implements OnModuleInit, OnModuleDestroy {
     await this.enrollments.updateMany({ campaignId, state: "waiting", waitReason: { $in: ["campaign_hours", "legal_hours"] }, nextAttemptAt: { $gt: now } }, { $set: { nextAttemptAt: now } });
   }
 
+  /**
+   * A paused "call everyone once" campaign's start time changed after it lined people up: everyone not tried yet waits
+   * for the new start (or is due now when it has passed, and the hours check decides). They kept the old time before
+   * (owner 2026-12-21: a start saved as 4 pm Sydney by mistake couldn't be moved). Call now and follow-ups are left alone.
+   */
+  async retimeStart(campaignId: Types.ObjectId, startAt: Date | null, now = this.now()) {
+    const future = startAt && startAt.getTime() > now.getTime();
+    await this.enrollments.updateMany(
+      { campaignId, state: "waiting", attempt: 0, callNow: { $ne: true }, source: { $in: ["campaign", null] } },
+      { $set: { nextAttemptAt: future ? startAt : now, waitReason: future ? "start_time" : "" } },
+    );
+  }
+
   /** One pass over every running campaign. Safe to call any time; one pass at a time per process, and claims are atomic across processes. */
   async tick(now = this.now()): Promise<void> {
     if (this.busy) return;

@@ -692,6 +692,13 @@ describe("campaign calling windows", () => {
     const progress = (await w.agent.get(`${w.ws}/campaigns/${c.id}/progress`).expect(200)).body;
     expect(progress.upNext[0]).toMatchObject({ zone: "Australia/Sydney", reason: "campaign_hours", at: "2037-12-13T23:00:00.000Z" }); // Monday 14th, 10 am Sydney
     expect(progress).toMatchObject({ nextAt: "2037-12-13T23:00:00.000Z", nextZone: "Australia/Sydney" });
+    // Paused and moved to midnight Monday Brisbane time: the person lined up moves too, and is rung 10 am Monday in Sydney.
+    const running = (await w.agent.get(`${w.ws}/campaigns/${c.id}`).expect(200)).body;
+    const paused = (await w.agent.post(`${w.ws}/campaigns/${c.id}/pause`).send({ version: running.version }).expect(201)).body;
+    await w.agent.patch(`${w.ws}/campaigns/${c.id}`).send({ version: paused.version, startAt: "2037-12-06T14:00:00.000Z" }).expect(200);
+    expect(await enrollments.findOne({ campaignId: new Types.ObjectId(c.id) }).lean()).toMatchObject({ waitReason: "start_time", nextAttemptAt: new Date("2037-12-06T14:00:00.000Z") });
+    const moved = (await w.agent.get(`${w.ws}/campaigns/${c.id}/progress`).expect(200)).body;
+    expect(moved.upNext[0]).toMatchObject({ reason: "campaign_hours", at: "2037-12-06T23:00:00.000Z" });
   });
 
   it("rechecks contacts held under the previous country hours while preserving trigger delays", async () => {

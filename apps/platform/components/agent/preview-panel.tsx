@@ -21,7 +21,7 @@ import { useApp } from "@/lib/store";
 
 type Mode = "voice" | "chat";
 
-export function PreviewPanel({ flow, business, contacts, onActiveStep }: { flow: Flow; business: string; contacts: Contact[]; onActiveStep: (id: string | null) => void }) {
+export function PreviewPanel({ flow, business, contacts, onActiveStep, talkNow, onTalked }: { flow: Flow; business: string; contacts: Contact[]; onActiveStep: (id: string | null) => void; /** Start the voice test now (once). */ talkNow?: boolean; onTalked?: () => void }) {
   const [mode, setMode] = useState<Mode>("voice");
   const [picked, setPicked] = useState<string | null>(null); // "" = someone new, not a contact
   // Until they pick, every test is someone new, calls out included (owner 2026-12-16: "don't select anyone from the CRM
@@ -79,7 +79,7 @@ export function PreviewPanel({ flow, business, contacts, onActiveStep }: { flow:
       </div>
 
       {mode === "voice" ? (
-        <LiveVoice key={voiceKey} flow={flow} contactId={contactId || null} onActiveStep={onActiveStep} onSaved={onSaved} />
+        <LiveVoice key={voiceKey} flow={flow} contactId={contactId || null} onActiveStep={onActiveStep} onSaved={onSaved} autoStart={talkNow} onAutoStarted={onTalked} />
       ) : (
         <ChatView state={state} onAnswer={answer} onRestart={() => setState(begin())} />
       )}

@@ -2,12 +2,14 @@
 
 // Creating an agent, live (owner 2026-12-03; one creation path 2026-12-05). The page is the build (/agents/build/<id>):
 // it can be left and come back to. It walks the creation stages (reading, understanding, building) with a ring,
-// checked every 2 s; when it's done the new agent, its campaign and knowledge are loaded and the editor opens (a
-// rehearsal link opens the editor on Rehearsal). Failed: the error and "Try again".
+// checked every 2 s; when it's done the new agent, its campaign and knowledge are loaded and the page says it's ready
+// to test (owner 2026-12-19, the CEO's mock-up): Start test call opens the editor with a voice test already started
+// (`?talk=1`), Edit agent opens it as before. A rehearsal link still opens the editor on Rehearsal at once. Failed: the
+// error and "Try again".
 
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Check, FileText, Loader2, RotateCcw, X } from "lucide-react";
+import { Check, FileText, Loader2, Phone, RotateCcw, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -88,13 +90,16 @@ export function BuildPage({ id }: { id: string }) {
   // Done: the new agent, its campaign and knowledge into the workspace (the editor reads them from there), then the
   // editor. A rehearsal's link opens the agent on Rehearsal.
   const took = useRef(false);
+  const app = useApp();
+  /** The new agent, loaded into the workspace and ready to test. */
+  const [ready, setReady] = useState<string | null>(null);
   const report = data?.status === "done" ? data.report : null;
   useEffect(() => {
     if (!data || !report?.agentId || took.current) return;
     took.current = true;
     const agentId = report.agentId;
     takeBuild(data.kind === "practice" ? { agentId, campaignId: null, knowledgeId: null } : report)
-      .then(() => router.replace(`/agents/${agentId}${data.kind === "practice" ? "?rehearsal=1" : ""}`))
+      .then(() => (data.kind === "practice" ? router.replace(`/agents/${agentId}?rehearsal=1`) : setReady(agentId)))
       .catch((err) => setProblem(err instanceof Error ? err.message : "Couldn't load the new agent. Reload the page."));
   }, [data, report, router]);
 
@@ -149,7 +154,31 @@ export function BuildPage({ id }: { id: string }) {
     );
   }
 
-  // Building, or built and opening the agent.
+  if (ready) {
+    const name = app.flows.find((f) => f.id === ready)?.name ?? "Your agent";
+    return (
+      <div className="mx-auto max-w-xl">
+        <section className="card wizard-fwd p-6 text-center sm:p-8">
+          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-fg text-background" aria-hidden>
+            <Check size={26} strokeWidth={2.5} />
+          </span>
+          <h1 className="mt-5 text-xl font-semibold tracking-[-0.02em] text-fg">{name} is ready to test</h1>
+          <p className="mx-auto mt-2 max-w-sm text-sm text-fg-2">It&apos;s a draft, so it won&apos;t make or take real calls until you put it live. Talk to it now and hear how it sounds.</p>
+          <div className="mt-6 flex flex-col-reverse items-stretch justify-center gap-2 sm:flex-row sm:items-center">
+            <button type="button" className="btn-secondary" onClick={() => router.replace(`/agents/${ready}`)}>
+              Edit agent
+            </button>
+            <button type="button" className="btn-primary" onClick={() => router.replace(`/agents/${ready}?talk=1`)}>
+              <Phone size={15} aria-hidden /> Start test call
+            </button>
+          </div>
+          <p className="mt-4 text-xs text-fg-3">The test call uses your microphone.</p>
+        </section>
+      </div>
+    );
+  }
+
+  // Building, or built and getting the agent ready.
   const percent = buildPercent(data);
   const done = data.status === "done";
   return (
@@ -162,7 +191,7 @@ export function BuildPage({ id }: { id: string }) {
           <div className="min-w-0">
             <div className="eyebrow">{source} · started {relativeTime(data.createdAt)}</div>
             <h1 className="mt-1 text-xl font-semibold tracking-[-0.02em] text-fg">{done ? "Your agent is built" : "Building your agent"}</h1>
-            <p className="mt-1 text-sm text-fg-2" role="status">{done ? "Opening it…" : `${BUILD_STAGES.find((s) => s.stage === data.status)?.label ?? "Getting started"}${data.progress ? ` · ${data.progress}` : ""}`}</p>
+            <p className="mt-1 text-sm text-fg-2" role="status">{done ? "Getting it ready…" : `${BUILD_STAGES.find((s) => s.stage === data.status)?.label ?? "Getting started"}${data.progress ? ` · ${data.progress}` : ""}`}</p>
           </div>
         </div>
         <BuildStages build={data} lastRunning={build.lastRunning} />
@@ -171,7 +200,7 @@ export function BuildPage({ id }: { id: string }) {
       <aside className="card space-y-3 p-4 text-sm text-fg-2">
         <h2 className="eyebrow">While it builds</h2>
         <p><span className="font-medium text-fg">Usually about a minute.</span> Minti reads what you gave it, then writes the agent: its welcome, instructions and workflow, a knowledge document with its answers, and a draft campaign if it makes calls.</p>
-        <p>Then it opens, ready to talk to in Preview. Rehearsal is there too: AI callers ring it and Minti improves what goes wrong.</p>
+        <p>Then you can talk to it straight away. Rehearsal is there too: AI callers ring it and Minti improves what goes wrong.</p>
       </aside>
     </div>
   );

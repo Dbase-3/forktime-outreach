@@ -80,6 +80,8 @@ export function AgentEditor({ id }: { id: string }) {
   // The editor opens on Overview (owner 2026-12-18: number, version, campaigns, last calls, about).
   const [setupTab, setSetupTab] = useState<SetupTab>("overview");
   const [mainTab, setMainTab] = useState<MainTab>("preview");
+  /** Start a voice test as Preview opens (the build page's "Start test call"); once. */
+  const [talkNow, setTalkNow] = useState(false);
   const [phoneSetup, setPhoneSetup] = useState(true); // phones show one pane: setup, or the main tab
   // A Setup card to open and scroll to, asked for from elsewhere (a go-live problem, a suggestion).
   const [reveal, setReveal] = useState<{ group: SetupGroup; anchor?: string; at: number } | null>(null);
@@ -150,14 +152,18 @@ export function AgentEditor({ id }: { id: string }) {
       setStartWith(described);
       params.delete("describe");
     }
-    // Land on Preview or Rehearsal when asked (phones open on Setup otherwise).
-    const preview = params.get("preview") === "1";
+    // Land on Preview or Rehearsal when asked (phones open on Setup otherwise). `talk=1` (the build page's "Start
+    // test call") lands on Preview with the voice test started.
+    const talk = params.get("talk") === "1";
+    const preview = params.get("preview") === "1" || talk;
     const rehearsal = params.get("rehearsal") === "1";
     if (preview || rehearsal) {
       setMainTab(rehearsal ? "rehearsal" : "preview");
       setPhoneSetup(false);
+      setTalkNow(talk);
       params.delete("preview");
       params.delete("rehearsal");
+      params.delete("talk");
     }
     if (described || preview || rehearsal) window.history.replaceState(null, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the editor opens
@@ -562,7 +568,7 @@ export function AgentEditor({ id }: { id: string }) {
 
             {/* Preview (stays mounted so a call carries on while you look at the workflow) */}
             <div className={clsx("absolute inset-0 bg-background", mainTab !== "preview" && "invisible")}>
-              <PreviewPanel flow={flow} business={businessOf(flow, app.settings.businessName)} contacts={sampleContacts.data ?? []} onActiveStep={setActiveId} />
+              <PreviewPanel flow={flow} business={businessOf(flow, app.settings.businessName)} contacts={sampleContacts.data ?? []} onActiveStep={setActiveId} talkNow={talkNow} onTalked={() => setTalkNow(false)} />
             </div>
 
             {/* Rehearsal: AI callers ring it, Minti improves what goes wrong (owner 2026-12-03) */}

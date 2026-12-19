@@ -8,7 +8,7 @@
 import clsx from "clsx";
 import { Mic, MicOff, Phone, PhoneOff, Sparkles } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { humanize } from "@outreach/core/format";
 import { PROVIDER_LABEL, voiceById } from "@outreach/core/voices";
 import type { Flow } from "@outreach/core/types";
@@ -46,7 +46,7 @@ const LABEL: Record<VoicePhase, string> = {
 };
 const ORB: Record<VoicePhase, string> = { idle: "idle", connecting: "idle", ringing: "listening", waiting: "listening", listening: "listening", thinking: "listening", speaking: "speaking", ended: "ended" };
 
-export function LiveVoice({ flow, contactId, onActiveStep, onSaved }: { flow: Flow; contactId: string | null; onActiveStep: (id: string | null) => void; onSaved: (values: Record<string, string>) => void }) {
+export function LiveVoice({ flow, contactId, onActiveStep, onSaved, autoStart, onAutoStarted }: { flow: Flow; contactId: string | null; onActiveStep: (id: string | null) => void; onSaved: (values: Record<string, string>) => void; /** Start the call as soon as it can (the build page's "Start test call"): not with the free test minutes used up. */ autoStart?: boolean; onAutoStarted?: () => void }) {
   const v = useVoiceCall(flow.id);
   const app = useApp();
   const line = app.numbers.find((n) => n.id === flow.numberId && (n.shared || n.real));
@@ -65,6 +65,16 @@ export function LiveVoice({ flow, contactId, onActiveStep, onSaved }: { flow: Fl
   const testLeft = billing ? freeTestSecondsLeft(billing) : null;
   const testsUsedUp = testLeft !== null && testLeft <= 0;
   const call = v.call;
+  // The build page's "Start test call": once billing has said whether test minutes are left. Same page (no reload)
+  // since that click, so the browser lets the agent's voice play; Safari also does while the microphone is on.
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!autoStart || autoStarted.current || !billing || v.phase !== "idle") return;
+    autoStarted.current = true;
+    onAutoStarted?.();
+    if (!testsUsedUp) void v.start(contactId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when billing is known
+  }, [autoStart, billing]);
 
   useEffect(() => {
     onActiveStep(v.phase === "idle" ? null : call?.path?.[call.path.length - 1] ?? null);

@@ -81,9 +81,12 @@ export function useCampaignProgress(c: Campaign & { version?: number }, workspac
   const started = c.status !== "draft" || Boolean(c.startedAt);
   const live = useLiveConnected();
   const q = useQuery({
-    queryKey: ["campaign-progress", workspaceId, c.id],
+    // The version too: a save, pause or resume reads it again (2026-12-21: a start time changed while paused kept
+    // showing the old times, since nothing reloads it while paused).
+    queryKey: ["campaign-progress", workspaceId, c.id, c.version ?? 0],
     queryFn: () => ws<Progress>(`/campaigns/${c.id}/progress`),
     enabled: started,
+    placeholderData: (prev) => prev, // keep the panel while the new version loads
     refetchInterval: livePoll(c.status === "running" ? 4000 : false, live),
   });
   // The engine paused or finished it: take the server's copy so the page (and the next edit) agree.

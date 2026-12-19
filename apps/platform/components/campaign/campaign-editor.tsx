@@ -5,7 +5,7 @@
 // Starting it really rings people from the Minti line (Phase 4), so Start asks
 // first; once started, the progress card shows where everyone is.
 
-import { DEFAULT_UNKNOWN_ZONE, SKIP_UNKNOWN_ZONE } from "@outreach/core/dialing";
+import { DEFAULT_UNKNOWN_ZONE, SKIP_UNKNOWN_ZONE, startZone, wallClock, zonedInstant } from "@outreach/core/dialing";
 import { zoneName } from "@outreach/core/timezones";
 import { zoneCity } from "@outreach/core/calendar";
 import { TimezoneSelect } from "../timezone-select";
@@ -104,7 +104,7 @@ export function CampaignEditor({ id }: { id: string }) {
   // holds everyone until that time. So on a draft the button says Schedule, and the confirm names the time.
   const scheduled = scheduledStart(c);
   const startsLater = c.startAt && new Date(c.startAt).getTime() > Date.now() ? c.startAt : null;
-  const startBody = startWords({ agentName: agent?.name ?? "", mode: c.mode, count, from: own ? own.display : `the Minti line${line ? ` (${line.display})` : ""}`, anyTime: c.anyTime, days: c.days, startHour: c.startHour, endHour: c.endHour, startAt: startsLater, oneZone: c.contactTimezone === false ? zoneCity(c.unknownZone && c.unknownZone !== SKIP_UNKNOWN_ZONE ? c.unknownZone : app.settings.timezone) : null });
+  const startBody = startWords({ agentName: agent?.name ?? "", mode: c.mode, count, from: own ? own.display : `the Minti line${line ? ` (${line.display})` : ""}`, anyTime: c.anyTime, days: c.days, startHour: c.startHour, endHour: c.endHour, startAt: startsLater, startZone: startZone(c, app.settings.timezone), oneZone: c.contactTimezone === false ? zoneCity(c.unknownZone && c.unknownZone !== SKIP_UNKNOWN_ZONE ? c.unknownZone : app.settings.timezone) : null });
   const startLabel = c.status === "paused" ? "Resume" : scheduled ? "Schedule" : "Start";
   // Resume says which cards were changed while it was paused (owner 2026-12-18: a running campaign is paused to edit).
   const changed = c.status === "paused" ? campaignChanges(c.ranWith, c) : [];
@@ -331,6 +331,8 @@ function WhenSection({ c, app, edit, zones }: { c: Campaign; app: AppState; edit
   };
   const t = c.trigger;
   const running = c.status === "running";
+  /** The zone the start time is typed in. */
+  const beginsIn = startZone(c, app.settings.timezone);
   return (
     <Section title="When to call">
       <LockedWhileRunning running={running}>
@@ -344,8 +346,14 @@ function WhenSection({ c, app, edit, zones }: { c: Campaign; app: AppState; edit
           <LockedWhileRunning running={running}>
           <Row label="Start">
             <Segmented<"now" | "at"> value={c.startAt ? "at" : "now"} onChange={(v) => edit((x) => ({ ...x, startAt: v === "now" ? null : new Date(Date.now() + 86400000).toISOString() }))} options={[{ value: "now", label: "When I start it" }, { value: "at", label: "At a set time" }]} />
-            {/* Saved with its zone (bug B5); shown in this browser's time. */}
-            {c.startAt && <input type="datetime-local" className="field w-auto" value={localInput(new Date(c.startAt))} onChange={(e) => e.target.value && edit((x) => ({ ...x, startAt: new Date(e.target.value).toISOString() }))} aria-label="Start at" />}
+            {/* Saved as an instant (bug B5); typed and shown in the campaign's zone, named beside it (core startZone; owner
+                2026-12-21: it was this browser's time, so 10 am typed in Pakistan was 4 pm in Sydney). */}
+            {c.startAt && (
+              <span className="flex flex-wrap items-center gap-2">
+                <input type="datetime-local" className="field w-auto" value={wallClock(new Date(c.startAt), beginsIn)} onChange={(e) => { const at = e.target.value && zonedInstant(e.target.value, beginsIn); if (at) edit((x) => ({ ...x, startAt: at.toISOString() })); }} aria-label={`Start at, ${zoneCity(beginsIn)} time`} />
+                <span className="text-sm text-fg-2">{zoneCity(beginsIn)} time</span>
+              </span>
+            )}
           </Row>
           </LockedWhileRunning>
         ) : (
@@ -722,12 +730,6 @@ function Summary({ c, app, count, issues, upcoming, called, answered }: { c: Cam
       )}
     </div>
   );
-}
-
-/** "2026-11-27T09:30" in this browser's time, for a datetime-local input (bug B5: it was UTC). */
-function localInput(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 /** Each person's own time, or one time zone for everyone (`contactTimezone` off; the zone is `unknownZone`). */

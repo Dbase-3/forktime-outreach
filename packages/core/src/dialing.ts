@@ -356,6 +356,33 @@ export function campaignZone(cfg: { contactTimezone?: boolean; unknownZone?: str
   return contactZone(person, cfg.unknownZone || workspaceZone).zone;
 }
 
+/**
+ * The time zone a "call everyone once" campaign's start time is typed and shown in (owner 2026-12-21: a start typed as
+ * 10 am in a browser in Pakistan was saved as 10 am Pakistan time, 4 pm in Sydney, past that day's 10 to 1): its one
+ * time zone, else the zone for people it can't place, else the workspace's.
+ */
+export function startZone(cfg: { unknownZone?: string }, workspaceZone: string): string {
+  return (cfg.unknownZone && cfg.unknownZone !== SKIP_UNKNOWN_ZONE && readTimezone(cfg.unknownZone)) || workspaceZone;
+}
+
+/** The wall clock of `at` in `zone` as "YYYY-MM-DDTHH:mm" (a datetime-local box's value). */
+export function wallClock(at: Date, zone: string): string {
+  const l = localTime(at, zone);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${l.date}T${pad(Math.floor(l.minutes / 60))}:${pad(l.minutes % 60)}`;
+}
+
+/**
+ * When someone waiting in a campaign will really be rung: not before their due time or now, and inside the campaign's
+ * days and hours in their zone, as the runner checks before each call (not with "Call any time" or Call now). Null: no
+ * day and hour fits. Progress showed the due time alone, e.g. the start time at 4 pm their time with hours of 10 to 1.
+ */
+export function realCallTime(o: { at: Date; now: Date; anyTime: boolean; callNow?: boolean; window: CallWindow; zone: string }): Date | null {
+  const from = o.at.getTime() > o.now.getTime() ? o.at : o.now;
+  if (o.anyTime || o.callNow) return from;
+  return nextCallTime(from, { window: o.window, zone: o.zone });
+}
+
 export function contactZone(person: { timezone?: string | null; phoneE164?: string | null }, unknown: string): { zone: string | null; from: ZoneFrom | null } {
   const r = reachOf(person.phoneE164);
   if (r.zones.length === 1) return { zone: r.zones[0], from: "number" };

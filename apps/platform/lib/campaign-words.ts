@@ -1,12 +1,17 @@
 // Plain words about a campaign for its page (tested in tests/campaign-words.test.ts).
 
+import { zoneCity } from "@outreach/core/calendar";
 import { daysWords } from "@outreach/core/campaign";
 import { hourLabel } from "@outreach/core/format";
 import type { Campaign } from "@outreach/core/types";
 
-/** A set start time as the page's summary writes it ("Tue 22 Dec, 9:30 am"), in this browser's time. */
-export function startAtWords(iso: string, locale?: string): string {
-  return new Date(iso).toLocaleString(locale, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+/**
+ * A set start time as the page's summary writes it ("Tue 22 Dec, 9:30 am"): in `zone` and named ("… Brisbane time"),
+ * the zone the start box uses (core startZone); without one, this browser's time.
+ */
+export function startAtWords(iso: string, locale?: string, zone?: string): string {
+  const t = new Date(iso).toLocaleString(locale, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", ...(zone ? { timeZone: zone } : {}) });
+  return zone ? `${t} ${zoneCity(zone)} time` : t;
 }
 
 /**
@@ -34,11 +39,13 @@ export function startWords(o: {
   endHour: number;
   /** A set start time still ahead (call everyone once). */
   startAt?: string | null;
+  /** The zone the start time is typed in (core startZone): it's said in it. */
+  startZone?: string;
   /** "One time zone" (owner 2026-12-18): its name ("Brisbane"); unset = each person's own. */
   oneZone?: string | null;
 }): string {
   const who = o.mode === "once" ? `${o.count.toLocaleString()} ${o.count === 1 ? "person" : "people"}` : "people as they become due,";
-  const starting = o.mode === "once" && o.startAt ? `, starting ${startAtWords(o.startAt)}` : "";
+  const starting = o.mode === "once" && o.startAt ? `, starting ${startAtWords(o.startAt, undefined, o.startZone)}` : "";
   const named = daysWords(o.days);
   // "Weekdays" reads as a word mid-sentence; "Mon, Wed, Fri" keeps its capitals.
   const days = o.days.length === 7 ? "every day" : `only on ${/^[A-Z][a-z]+s$/.test(named) ? named.toLowerCase() : named}`;

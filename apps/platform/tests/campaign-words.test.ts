@@ -29,6 +29,9 @@ describe("what Start will do, in a sentence", () => {
     const startAt = new Date(2026, 11, 22, 9, 30).toISOString();
     expect(startWords({ ...base, startAt })).toContain(`, starting ${startAtWords(startAt)}, only on weekdays`);
     expect(startWords({ ...base, mode: "always", startAt })).not.toContain("starting");
+    // Said in the zone the start box uses, and named (2026-12-21: 10 am typed in Pakistan was 4 pm in Sydney).
+    expect(startAtWords("2026-12-21T00:00:00.000Z", "en-GB", "Australia/Brisbane")).toBe("Mon 21 Dec, 10:00 Brisbane time");
+    expect(startWords({ ...base, startAt: "2026-12-21T00:00:00.000Z", startZone: "Australia/Brisbane" })).toContain("Brisbane time");
     const said = startAtWords(startAt, "en-GB");
     for (const part of ["Tue", "22", "Dec", "9:30"]) expect(said).toContain(part);
   });

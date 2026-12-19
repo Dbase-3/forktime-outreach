@@ -24,7 +24,9 @@ export interface Progress {
   done: number;
   skipped: number;
   results: { result: string; n: number }[];
+  /** When the next call really goes out (inside the campaign's days and hours), and in whose time. */
   nextAt: string | null;
+  nextZone?: string | null;
   upNext?: { id: string; name: string; at: string; zone: string; reason: string }[];
   called: number;
   answered: number;
@@ -63,17 +65,17 @@ function waitWords(reason: string): string {
   }
 }
 
-/** "Tue 8:00 am" at their place, and which place. */
+/** "Mon 28 Dec, 10:00 am" at their place, and which place (the date too: a wait can be a week or more). */
 function theirTime(iso: string, zone: string): string {
   try {
-    const t = new Intl.DateTimeFormat(undefined, { timeZone: zone, weekday: "short", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+    const t = new Intl.DateTimeFormat(undefined, { timeZone: zone, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
     return `${t} their time (${(zone.split("/").pop() ?? zone).replace(/_/g, " ")})`;
   } catch {
     return new Date(iso).toLocaleString();
   }
 }
 
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+const when = (iso: string, zone?: string | null) => (zone ? theirTime(iso, zone) : new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }));
 
 export function useCampaignProgress(c: Campaign & { version?: number }, workspaceId: string) {
   const started = c.status !== "draft" || Boolean(c.startedAt);
@@ -143,7 +145,7 @@ export function CampaignProgress({ p, campaignId, held = false }: { p: Progress;
       <div className="space-y-4 p-4">
         {p.waiting > 0 && p.nextAt && (
           <p className="text-sm text-fg-2">
-            {new Date(p.nextAt).getTime() <= Date.now() ? (p.status !== "running" ? "Next calls are due; it's paused." : held ? "Next calls are due, but calls are on hold." : "Next calls go out now.") : <>Next call {when(p.nextAt)}, inside calling hours.</>}
+            {new Date(p.nextAt).getTime() <= Date.now() ? (p.status !== "running" ? "Next calls are due; it's paused." : held ? "Next calls are due, but calls are on hold." : "Next calls go out now.") : <>Next call {when(p.nextAt, p.nextZone)}.</>}
           </p>
         )}
         {(p.upNext?.length ?? 0) > 0 && (

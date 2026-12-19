@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterAttempt, callBackLabel, callBackTime, canCallAt, localTime, nextCallTime, reachOf, scheduleRound, startInstant, zoneOfNumber, zonedInstant, type CallRules } from "../src/dialing";
+import { afterAttempt, callBackLabel, callBackTime, canCallAt, localTime, nextCallTime, reachOf, realCallTime, scheduleRound, startInstant, startZone, wallClock, zoneOfNumber, zonedInstant, type CallRules } from "../src/dialing";
 
 const weekdays9to6 = { days: [1, 2, 3, 4, 5], startHour: 9, endHour: 18 };
 const rulesFor = (e164: string, window = weekdays9to6): CallRules => ({ window, zone: zoneOfNumber(e164, "Australia/Sydney") });
@@ -144,5 +144,34 @@ describe("whose time a campaign calls on (owner 2026-12-18: each person's own, o
     expect(campaignZone({ contactTimezone: false, unknownZone: "America/Chicago" }, { phoneE164: "+61892000000" }, "Asia/Karachi")).toBe("America/Chicago");
     expect(campaignZone({ contactTimezone: false }, { phoneE164: "+61892000000" }, "Asia/Karachi")).toBe("Asia/Karachi");
     expect(campaignZone({ contactTimezone: false, unknownZone: "skip" }, {}, "Asia/Karachi")).toBe("Asia/Karachi");
+  });
+});
+
+describe("a campaign's start time and when people are really rung (2026-12-21)", () => {
+  it("types and shows the start time in the campaign's zone", () => {
+    expect(startZone({ unknownZone: "Australia/Brisbane" }, "Asia/Karachi")).toBe("Australia/Brisbane");
+    expect(startZone({ unknownZone: "skip" }, "Asia/Karachi")).toBe("Asia/Karachi");
+    expect(startZone({}, "Asia/Karachi")).toBe("Asia/Karachi");
+    const at = zonedInstant("2026-12-21T10:00", "Australia/Brisbane")!;
+    expect(at.toISOString()).toBe("2026-12-21T00:00:00.000Z");
+    expect(wallClock(at, "Australia/Brisbane")).toBe("2026-12-21T10:00");
+    expect(wallClock(at, "Australia/Sydney")).toBe("2026-12-21T11:00"); // summer time
+  });
+
+  it("moves a start past the day's hours to the next day and hour that fit, in their zone", () => {
+    const window = { days: [1], startHour: 10, endHour: 13 };
+    const now = new Date("2026-12-19T00:00:00Z");
+    // 10 am Monday in Karachi = 4 pm in Sydney: the next Monday, 10 am Sydney.
+    const at = zonedInstant("2026-12-21T10:00", "Asia/Karachi")!;
+    expect(wallClock(realCallTime({ at, now, anyTime: false, window, zone: "Australia/Sydney" })!, "Australia/Sydney")).toBe("2026-12-28T10:00");
+    // Midnight Monday in Brisbane: 10 am that Monday, wherever they are.
+    const early = zonedInstant("2026-12-21T00:00", "Australia/Brisbane")!;
+    expect(wallClock(realCallTime({ at: early, now, anyTime: false, window, zone: "Australia/Sydney" })!, "Australia/Sydney")).toBe("2026-12-21T10:00");
+    expect(wallClock(realCallTime({ at: early, now, anyTime: false, window, zone: "Australia/Perth" })!, "Australia/Perth")).toBe("2026-12-21T10:00");
+    // Call any time or Call now: the due time itself; already due: now.
+    expect(realCallTime({ at, now, anyTime: true, window, zone: "Australia/Sydney" })).toEqual(at);
+    expect(realCallTime({ at, now, anyTime: false, callNow: true, window, zone: "Australia/Sydney" })).toEqual(at);
+    expect(realCallTime({ at: new Date("2026-12-01T00:00:00Z"), now, anyTime: true, window, zone: "Australia/Sydney" })).toEqual(now);
+    expect(realCallTime({ at, now, anyTime: false, window: { days: [], startHour: 10, endHour: 13 }, zone: "Australia/Sydney" })).toBeNull();
   });
 });

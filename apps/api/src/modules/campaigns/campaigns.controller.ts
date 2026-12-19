@@ -9,11 +9,13 @@ import { CampaignRunner } from "./campaign-runner";
 import { CampaignTriggers } from "./campaign-triggers";
 import { InjectModel } from "@nestjs/mongoose";
 import { campaignChanges, campaignIssues, defaultCampaign, dueDate } from "@outreach/core/campaign";
-import { campaignZone, contactZone, SKIP_UNKNOWN_ZONE } from "@outreach/core/dialing";
+import { campaignZone, contactZone, realCallTime, SKIP_UNKNOWN_ZONE } from "@outreach/core/dialing";
 import { readTimezone } from "@outreach/core/timezones";
 
 /** People counted for the time zone breakdown (bigger audiences show the first this many). */
 const ZONE_COUNT_MAX = 20_000;
+/** Progress works out the real call time of this many of the soonest due, then shows the first five. */
+const SOON_LOOKED_AT = 50;
 
 /** A campaign's zone for people whose own can't be told: "skip", or a zone it can read (stored in its current spelling). */
 function withUnknownZone<T extends { unknownZone?: string }>(config: T): T {
@@ -216,17 +218,28 @@ export class CampaignsController {
       this.enrollments.aggregate<{ _id: string; n: number }>([{ $match: { campaignId: c._id, state: { $in: ["done", "skipped"] } } }, { $group: { _id: "$result", n: { $sum: 1 } } }, { $sort: { n: -1 } }]),
       this.enrollments.findOne({ campaignId: c._id, state: "waiting" }, { nextAttemptAt: 1 }).sort({ nextAttemptAt: 1 }).lean(),
       this.calls.find({ campaignId: c._id }, { transcript: 0, config: 0 }).sort({ startedAt: -1 }).limit(8).lean(),
-      this.enrollments.find({ campaignId: c._id, state: "waiting" }, { contactId: 1, nextAttemptAt: 1, waitReason: 1 }).sort({ nextAttemptAt: 1 }).limit(5).lean(),
+      this.enrollments.find({ campaignId: c._id, state: "waiting" }, { contactId: 1, nextAttemptAt: 1, waitReason: 1, callNow: 1 }).sort({ nextAttemptAt: 1 }).limit(SOON_LOOKED_AT).lean(),
       this.data.settings(ctx.workspaceId!),
     ]);
     const cfg = campaignOut(c);
     // Use the scheduling zone for window waits and the contact's local time for other waits.
     const soonPeople = await this.contacts.find({ _id: { $in: soon.map((e) => e.contactId) } }, { name: 1, phoneE164: 1, timezone: 1 }).lean();
-    const upNext = soon.map((e) => {
-      const p = soonPeople.find((x) => String(x._id) === String(e.contactId));
-      const zone = campaignZone({ ...cfg, unknownZone: cfg.unknownZone === SKIP_UNKNOWN_ZONE ? undefined : cfg.unknownZone }, { timezone: p?.timezone, phoneE164: p?.phoneE164 }, settings.timezone) ?? settings.timezone;
-      return { id: String(e._id), name: p?.name ?? "", at: e.nextAttemptAt.toISOString(), zone, reason: e.waitReason ?? "" };
-    });
+    // When each will really be rung (core realCallTime: their due time moved into the campaign's days and hours in their
+    // zone, as the runner checks before a call), soonest first. The due time alone showed a start at 4 pm their time
+    // with hours of 10 to 1 (owner 2026-12-21).
+    const now = new Date();
+    const window = { days: cfg.days, startHour: cfg.startHour, endHour: cfg.endHour };
+    const upNext = soon
+      .map((e) => {
+        const p = soonPeople.find((x) => String(x._id) === String(e.contactId));
+        const zone = campaignZone({ ...cfg, unknownZone: cfg.unknownZone === SKIP_UNKNOWN_ZONE ? undefined : cfg.unknownZone }, { timezone: p?.timezone, phoneE164: p?.phoneE164 }, settings.timezone) ?? settings.timezone;
+        const due = e.nextAttemptAt;
+        const real = realCallTime({ at: due, now, anyTime: Boolean(cfg.anyTime), callNow: Boolean(e.callNow), window, zone }) ?? due;
+        const moved = real.getTime() > Math.max(due.getTime(), now.getTime());
+        return { id: String(e._id), name: p?.name ?? "", at: real.toISOString(), zone, reason: moved ? "campaign_hours" : (e.waitReason ?? "") };
+      })
+      .sort((a, b) => a.at.localeCompare(b.at));
+    const nextAt = upNext[0]?.at ?? next?.nextAttemptAt?.toISOString() ?? null;
     const count = (k: string) => states.find((s) => s._id === k)?.n ?? 0;
     const people = await this.contacts.find({ _id: { $in: recent.flatMap((r) => (r.contactId ? [r.contactId] : [])) }, workspaceId: ctx.workspaceId }, { name: 1, phone: 1 }).lean();
     return {
@@ -238,10 +251,11 @@ export class CampaignsController {
       done: count("done"),
       skipped: count("skipped"),
       results: results.map((r) => ({ result: r._id || "done", n: r.n })),
-      nextAt: next?.nextAttemptAt?.toISOString() ?? null,
+      nextAt,
+      nextZone: upNext[0]?.zone ?? null,
       called: c.called,
       answered: c.answered,
-      upNext,
+      upNext: upNext.slice(0, 5),
       recent: recent.map((r) => ({ id: String(r._id), contact: people.find((p) => String(p._id) === String(r.contactId))?.name ?? "", startedAt: r.startedAt.toISOString(), live: Boolean(r.live), outcome: r.outcome ?? "", endReason: r.endReason ?? null, attempt: r.attempt ?? 1, durationSec: r.durationSec ?? 0 })),
     };
   }

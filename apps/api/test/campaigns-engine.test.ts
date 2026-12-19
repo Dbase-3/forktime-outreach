@@ -679,6 +679,21 @@ describe("campaign calling windows", () => {
     await ended((await calls.findOne({ campaignId: new Types.ObjectId(c.id), toNumber: mobile }).lean())!._id, "caller_hung_up", "done");
   });
 
+  it("shows when people are really rung: a start past that day's hours waits for the next day and hour that fit (2026-12-21)", async () => {
+    const { w, campaign, start, people } = await setup("realtime@example.com");
+    await workspaces.updateOne({ _id: new Types.ObjectId(w.id) }, { $set: { "settings.timezone": "Asia/Karachi" } });
+    const sydney = "+61292000000";
+    await people("R", [sydney]);
+    // Monday 10 am in Karachi = 4 pm in Sydney (summer time), after Monday's 10 to 1 there.
+    const c = await campaign({ audience: { list: "R", filter: { match: "all", rules: [] } }, contactTimezone: true, days: [1], startHour: 10, endHour: 13, startAt: "2037-12-07T05:00:00.000Z", followUps: [], writeBacks: [] });
+    await start(c);
+    runner.dialer = { place: async () => undefined };
+    await runner.tick(new Date("2037-12-06T00:00:00Z"));
+    const progress = (await w.agent.get(`${w.ws}/campaigns/${c.id}/progress`).expect(200)).body;
+    expect(progress.upNext[0]).toMatchObject({ zone: "Australia/Sydney", reason: "campaign_hours", at: "2037-12-13T23:00:00.000Z" }); // Monday 14th, 10 am Sydney
+    expect(progress).toMatchObject({ nextAt: "2037-12-13T23:00:00.000Z", nextZone: "Australia/Sydney" });
+  });
+
   it("rechecks contacts held under the previous country hours while preserving trigger delays", async () => {
     const { w, campaign, start } = await setup("legacy-hours@example.com");
     const c = await campaign({ mode: "always", trigger: { kind: "webhook" }, anyTime: true, followUps: [], writeBacks: [] });

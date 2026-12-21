@@ -5,7 +5,7 @@
 
 import { MODE_FIELD, currentMode, modeNow, modesOf, modesSection } from "./modes";
 import { voiceById } from "./voices";
-import { readsSpeechTags } from "./speech-tags";
+import { readsSpeechTags, stripSpeechTags } from "./speech-tags";
 import { LANGUAGE_INFO } from "./languages";
 import { addDays, dateIn, isLiveBooking } from "./calendar";
 import { readAnswer } from "./spoken";
@@ -316,8 +316,28 @@ export const ANSWER_AFTER_BOOKING =
   "Booked. Unless their last words asked you a question you haven't answered, your reply is empty: no words at all. The system says the closing line next (it confirms the booking and says goodbye) and ends the call, so don't thank them, confirm the time, say what happens next or who will call, or call end_call. If they did ask something, answer only that, in one short sentence, from what you know (or say plainly that you don't know).";
 
 /** Where the call is, in words: the workflow's position, or the booking it's waiting on. */
+/**
+ * The welcome ends with the question the workflow is on (owner 2026-12-22, the Walletly campaign: the welcome ends "Have
+ * you got 30 seconds?" and so does the first step, as the build makes it when the flow depends on the welcome's question).
+ * Shown as "Ask: …" beside "a reply to the welcome is not an answer", Haiku 4.5 noted Christian's "Yeah." in silence
+ * and said the pitch only in a second round (6/6 in replays, about 3 s of silence after his yes: he hung up); told the
+ * welcome asked it, it says the pitch and notes in one reply (12/12; 7/12 while this line still opened with "Save it with
+ * note", which led to a silent note). Words compared without cues, variables or case. Pure.
+ */
+export function welcomeAsked(greeting: string | undefined, position: Position): boolean {
+  if (!greeting || position.next.kind !== "ask" || position.say.length) return false;
+  const words = (t: string) => stripSpeechTags(t).replace(/\{[^}]*\}/g, " ").toLowerCase().replace(/[^\p{L}\p{N}?？؟]+/gu, " ").trim();
+  const asked = words(greeting).split(/[?？؟]/).map((q) => q.trim()).filter(Boolean);
+  const last = /[?？؟]\s*$/.test(words(greeting)) ? asked.at(-1) : undefined;
+  const q = words(position.next.question).replace(/[?？؟]/g, "").trim();
+  return Boolean(last && q && (last === q || last.endsWith(` ${q}`)));
+}
+
 function rightNow(setup: CallSetup, position: Position): string {
   const next = position.next;
+  if (next.kind === "ask" && welcomeAsked(setup.flow.greeting, position)) {
+    return `The welcome you just said ended with "${next.question}", so it has been asked: their reply to the welcome is the answer to it (field "${next.step.field}", ${answerFormat(next.step)}).`;
+  }
   if (next.kind === "action" && setup.calendar && isLiveBooking(next.step, setup.calendar.provider)) {
     const say = position.say.length ? `Say: "${position.say.map((s) => s.text).join(" ")}" Then: ` : "";
     return `${say}${bookNow(setup.freeTimes)}`;
@@ -388,7 +408,7 @@ export const MEANING = "An answer can come in any form, a question back or a jok
 export const REACT_FIRST = `Start your reply with ${REACTION}. Then the lines below, joined on naturally, in the same reply. If the lines below open with a reaction of their own, yours replaces it: never two in a row.`;
 
 /** The next line for each answer, in words for the model (from `lookahead`). */
-function describeAhead(ahead: Ahead, checks = "", picks = false, themselves: string[] = [], beforeBooking: (field?: string) => boolean = () => false, freeTimes = ""): string {
+function describeAhead(ahead: Ahead, checks = "", picks = false, themselves: string[] = [], beforeBooking: (field?: string) => boolean = () => false, freeTimes = "", askedByWelcome = false): string {
   const check = checks ? `; but ${checks}, since you already have it` : "";
   const line = (c: Ahead["cases"][number]) => {
     const lead = c.when === "any answer" ? "- Whatever they answer:" : `- If ${c.when}:`;
@@ -429,7 +449,8 @@ function describeAhead(ahead: Ahead, checks = "", picks = false, themselves: str
   const them = themselves.length
     ? [`- If they say they are ${people} themselves: note "${MODE_FIELD}" = that name alone (not "${ahead.field}"), with no words; its result gives your words to them. If they only say go ahead, ask whether you're speaking with ${people}. Anything else is an answer as usual.`]
     : [];
-  return [`Once you've asked it and they answer it, reply in one turn (a reply to anything else, like the welcome, is not an answer: then just ask it, with no note): first say the words out loud (a word to acknowledge, in place of any the line below opens with: never two in a row; then the line below in your own words, dropping any part they've already heard, like who you are), then call note with their answer to "${ahead.field}". Words first, then the note. But if your instructions say to read this answer back, this turn is only the read-back: no note, no next line until they confirm.`, ...cases.map(line), ...them, ...busy, ...(picks ? [`- ${MEANING}`] : [])].join("\n");
+  const when = askedByWelcome ? "They've been asked it, so reply to their answer in one turn: first say" : "Once you've asked it and they answer it, reply in one turn (a reply to anything else, like the welcome, is not an answer: then just ask it, with no note): first say";
+  return [`${when} the words out loud (a word to acknowledge, in place of any the line below opens with: never two in a row; then the line below in your own words, dropping any part they've already heard, like who you are), then call note with their answer to "${ahead.field}". Words first, then the note. But if your instructions say to read this answer back, this turn is only the read-back: no note, no next line until they confirm.`, ...cases.map(line), ...them, ...busy, ...(picks ? [`- ${MEANING}`] : [])].join("\n");
 }
 
 /**
@@ -583,6 +604,8 @@ export function callInstructions(setup: CallSetup, position: Position, ahead?: A
   const listen = schema.filter((f) => f.from === "listen" && f.key !== MODE_FIELD && !FRONT_DESK_FIELDS.includes(f.key));
   const talkingTo = modeNow(flow, values);
   const known = knownDetails(values, position, ahead);
+  // The welcome asked the question the workflow is on: "a reply to the welcome isn't an answer" would contradict Right now.
+  const askedByWelcome = welcomeAsked(flow.greeting, position);
   // Who takes put-through calls now: their hours are in the agent's time zone.
   const openNow = transfersNow(flow.transfers, validZone(flow.timezone) || validZone(setup.zone) || "UTC", now);
   const transferLine = openNow ? `\n${openNow}` : "";
@@ -610,7 +633,7 @@ You are speaking on a live phone call as ${values.agent}, the AI assistant for $
     `# The workflow
 The call follows a workflow that the system runs. You never pick the next step yourself.
 - When they answer the current question, save it with note. If "Right now" shows what comes after their answer, give it in that same reply: a few words to acknowledge, the next line, and the note. Otherwise call note first and wait: its result tells you what to say.
-- Only note what they told you in answer to that question. A reply to the welcome message (like "yes, now's fine") doesn't answer the current question: just ask it, with no note. Until they've answered, there's nothing to note: never note a placeholder like "waiting for answer" or "unknown".
+- Only note what they told you in answer to that question.${askedByWelcome ? "" : " A reply to the welcome message (like \"yes, now's fine\") doesn't answer the current question: just ask it, with no note."} Until they've answered, there's nothing to note: never note a placeholder like "waiting for answer" or "unknown".
 - When your instructions say to read an answer back or spell it out, do it, then stop and wait for their reply. Call note, and say the next line, once they've confirmed it.
 - Never ask a follow-up question of your own. Say each line in your own natural words, keeping its meaning, but leave out anything they've already heard on this call (if you've introduced yourself, don't do it again).
 - An answer that points at something you know is still an answer: for a phone number, "this number" or "the one you're calling" means the phone number of this call (note that number if it's listed under This call, otherwise note their words); for their name, "you know my name" or "it's on there" means the name listed under This call (note that name; if none is listed, ask for it).
@@ -642,7 +665,7 @@ You can book into ${setup.calendar.name}. check_times gives the free times; book
   Work out any day they name ("next Monday", "this Friday") from this list, never in your head.
 - ${timeNow(setup.theirZone || setup.zone || setup.flow.timezone || "UTC", now)}${transferLine}
 ${facts}${setup.test ? "\n- This is a test call by the business owner. Act exactly as on a real call." : ""}`,
-    `Right now: ${rightNow(setup, position)}${known}${ahead ? `\n${describeAhead(ahead, knownChecks(values), position.next.kind === "ask" && (position.next.step.answerType === "yesno" || position.next.step.answerType === "choice"), setup.whoByJev ? [] : othersThanFirst(setup.flow, values), beforeBookingOf(setup), setup.freeTimes ?? "")}${timesAhead(setup, ahead)}` : ""}${setup.whoByJev ? "" : newVoice(setup.flow, values)}${askedBefore(setup.history, position, ahead)}`,
+    `Right now: ${rightNow(setup, position)}${known}${ahead ? `\n${describeAhead(ahead, knownChecks(values), position.next.kind === "ask" && (position.next.step.answerType === "yesno" || position.next.step.answerType === "choice"), setup.whoByJev ? [] : othersThanFirst(setup.flow, values), beforeBookingOf(setup), setup.freeTimes ?? "", askedByWelcome)}${timesAhead(setup, ahead)}` : ""}${setup.whoByJev ? "" : newVoice(setup.flow, values)}${askedBefore(setup.history, position, ahead)}`,
   ]
     .filter(Boolean)
     .join("\n\n");

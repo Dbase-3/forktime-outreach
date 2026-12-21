@@ -4,6 +4,7 @@
 // to the right date. Eval key only (ANTHROPIC_API_KEY_EVAL from apps/platform-agent/.env); prints no keys.
 // Usage: node apps/platform-agent/scripts/turn-eval.js [runs=4] [label]   (ONLY=<part of a case name> to filter)
 // DUMP_PROMPT=<file> writes the instructions of the (last) matching case and calls no model: to diff prompts between versions.
+// 2026-12-22: "welcome-asks:" cases (the welcome ends with the first step's question; Walletly's "Yeah." was noted in silence and the pitch came a round later): yes cases 12/12 silent before, 2/24 fails after (Fish voice, as most agents). On an ElevenLabs voice the yes case still notes in silence 6/12: the Fish delivery-cues section is what tips Haiku 4.5 into speaking first.
 // 2026-12-18: "calfirst:" cases (free times fetched at pickup; "mornings or afternoons?" before the booking): 0/24 ($0.18); 8/24 then 11/24 while the question was still shown beside a rule. Whole set 11/132, the same failures as before on the cases this touches (known: 4/20, book: 4/12 both ways).
 // 2026-12-18 (owner's prod call): "afterbook:" cases (the reply after a booking that ends the workflow): 8/16 spoke before ("the team will call you back then"), 0/16 after. "calfirst: both free" now offers two times too (checked day by day): 0/16; 2 of 12 first replies at the question give no times yet.
 // 2026-12-12: "frustration:" cases (the alert put through / call back / Hindi): 0/9 failed ($0.03).
@@ -290,6 +291,23 @@ const knownChecked = (field, known) => (r) => {
 const AADEEL = { business: "Digital Growth Co", values: { name: "Aadeel Khaan", first_name: "Aadeel", phone: "+61400000003" } };
 // Calendar first (owner 2026-12-18): a Walletly-like call, "mornings or afternoons?" right before the booking, with the
 // free times fetched at pickup. Times in the person's own zone, as the API words them.
+// The welcome ends with the first step's question (owner 2026-12-22, the Walletly campaign: "Yeah." to "Have you got 30
+// seconds?" was noted in silence and the pitch came in a second round, ~3 s later; he hung up). A new business, not Walletly.
+const physio = {
+  name: "Come back", timezone: "Australia/Melbourne", agent: { personality: "friendly", language: "English", voiceId: "fish_sarah" },
+  greeting: "Hi {first_name}, it's {agent} from {business}. Is now an OK time for a quick chat?",
+  prompt: "You are {agent} from {business}. You call past patients to tell them about the new clinic and book them back in.",
+  steps: [
+    ask("p1", "ok_time", "Is now an OK time for a quick chat?", "yesno"),
+    { id: "p2", kind: "branch", condition: { field: "ok_time", op: "is_yes", value: "" },
+      yes: [{ id: "p3", kind: "say", text: "We've opened a second clinic on King Street with Saturday hours, and returning patients get their first session half price." }, ask("p4", "wants_booking", "Would you like me to book you in?", "yesno"), { id: "p5", kind: "end", outcome: "interested", text: "Lovely, the team will be in touch. Bye for now!" }],
+      no: [ask("p6", "callback_time", "No worries. When would be a better time to call?"), { id: "p7", kind: "end", outcome: "call_back_later", text: "Thanks, talk then!" }] },
+  ],
+  dataFields: [], askRequired: {},
+};
+const PHYSIO = { business: "Northside Physio", outbound: true, values: { first_name: "Dana", name: "Dana Reid" } };
+const PHYSIO_WELCOME = ["a", "Hi Dana, it's Ava from Northside Physio. Is now an OK time for a quick chat?"];
+const NEW_CLINIC = /king street|saturday|half price|second clinic/i;
 const setupCall = {
   name: "Thank-you call", timezone: "Australia/Brisbane", agent: { personality: "friendly", language: "English" },
   greeting: "Hi {first_name}, it's {agent} from {business}. Have you got 30 seconds?",
@@ -571,6 +589,14 @@ const CASES = [
   { name: "referral: the call to Mark, not asked -> doesn't open with who gave the number (new)", flow: seoAgent, saved: {}, opts: { ...PROSPECT, values: { first_name: "Mark" }, history: REFERRED },
     convo: [["a", "Hi Mark, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Yeah, go on."]],
     pass: (r) => (/jay|luigi|gave (me|us) (your|this) number/i.test(text(r)) ? `FAIL brought it up: "${text(r).slice(0, 90)}"` : "ok") },
+  { name: "welcome-asks: yes gets the next line in the same reply", flow: physio, saved: {}, opts: PHYSIO, convo: [PHYSIO_WELCOME, ["u", "Yeah, go for it."]],
+    pass: (r) => { const n = notes(r).find((x) => x.field === "ok_time"); if (!NEW_CLINIC.test(text(r))) return `FAIL no next line in this reply: "${text(r).slice(0, 70)}"`; return n && /yes/i.test(n.value) ? "ok" : `FAIL not noted Yes: ${JSON.stringify(notes(r))}`; } },
+  { name: "welcome-asks: yes with a question back", flow: physio, saved: {}, opts: PHYSIO, convo: [PHYSIO_WELCOME, ["u", "Sure, what's up?"]],
+    pass: (r) => (NEW_CLINIC.test(text(r)) ? "ok" : `FAIL no next line in this reply: "${text(r).slice(0, 70)}"`) },
+  { name: "welcome-asks: who is it isn't a yes", flow: physio, saved: {}, opts: PHYSIO, convo: [PHYSIO_WELCOME, ["u", "Sorry, who did you say?"]],
+    pass: (r) => (notes(r).length ? `FAIL noted ${JSON.stringify(notes(r))}` : /northside|ava/i.test(text(r)) ? "ok" : `? "${text(r).slice(0, 70)}"`) },
+  { name: "welcome-asks: busy isn't a yes", flow: physio, saved: {}, opts: PHYSIO, convo: [PHYSIO_WELCOME, ["u", "Not really, I'm about to go into a meeting."]],
+    pass: (r) => { if (NEW_CLINIC.test(text(r))) return `FAIL pitched anyway: "${text(r).slice(0, 70)}"`; const n = notes(r).find((x) => x.field === "ok_time"); if (n && /yes/i.test(n.value)) return "FAIL noted Yes"; return /when|better time|call (you )?back/i.test(text(r)) ? "ok" : `FAIL didn't ask when: "${text(r).slice(0, 70)}"`; } },
 ];
 
 (async () => {

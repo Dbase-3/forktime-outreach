@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CALL_BACK_RULE, END_CALL_TOOL, GOODBYE_WORDS, callBackRule, callInstructions, callOutcomes, historySection, noteValue, splitForCache, CHANGES_FROM, MEANING, type CallSetup } from "../src/call-instructions";
+import { welcomeAsked, CALL_BACK_RULE, END_CALL_TOOL, GOODBYE_WORDS, callBackRule, callInstructions, callOutcomes, historySection, noteValue, splitForCache, CHANGES_FROM, MEANING, type CallSetup } from "../src/call-instructions";
 import { dataSchema } from "../src/agent-data";
 import { nextStep } from "../src/workflow-run";
 import type { Flow, Step } from "../src/types";
@@ -274,6 +274,33 @@ describe("calendar first (owner 2026-12-18: look at the calendar before asking m
     expect(callInstructions(calSetup(null), atTime)).toContain('Ask: "Do mornings or afternoons suit you better?"');
     expect(callInstructions(calSetup(null), atTime)).not.toContain("free times below");
     expect(callInstructions(calSetup(null), atWants, lookahead(book, {}, new Set(), atWants))).not.toContain("The calendar's free times now");
+  });
+});
+
+describe("the welcome asks the step's question (Walletly campaign, 2026-12-22)", () => {
+  const steps = [
+    { id: "a1", kind: "ask", field: "good_time", question: "Have you got 30 seconds?", answerType: "yesno" },
+    { id: "s1", kind: "say", text: "We've launched Fork Time." },
+    { id: "a2", kind: "ask", field: "book", question: "Can I book you a quick session?", answerType: "yesno" },
+  ] as Step[];
+  const at = (saved: Record<string, string>) => nextStep(steps, saved, new Set(Object.keys(saved).length ? ["a1"] : []));
+  it("same question at the end of the welcome, whatever the cues, names and case", () => {
+    expect(welcomeAsked("Hi {first_name}, it's Hannah from Walletly. [friendly] Have you got 30 seconds?", at({}))).toBe(true);
+    expect(welcomeAsked("Hi, it's Hannah. Just quickly, have you got 30 seconds?", at({}))).toBe(true);
+  });
+  it("not when the welcome ends otherwise, asks something else, or a line comes first", () => {
+    expect(welcomeAsked("Have you got 30 seconds? Great.", at({}))).toBe(false);
+    expect(welcomeAsked("Hi, it's Hannah. Is now a good time?", at({}))).toBe(false);
+    expect(welcomeAsked("Hi, it's Hannah. Have you got 30 seconds?", at({ good_time: "Yes" }))).toBe(false);
+    expect(welcomeAsked(undefined, at({}))).toBe(false);
+  });
+  it("Right now says it has been asked and the welcome rule is left out", () => {
+    const flow = { name: "W", agent: { personality: "friendly", language: "English" }, prompt: "", greeting: "Hi, it's {agent}. Have you got 30 seconds?", steps, timezone: "Australia/Brisbane", dataFields: [], askRequired: {} } as unknown as Flow;
+    const setup = { flow, business: "Walletly", direction: "outbound", values: { agent: "Hannah" }, schema: dataSchema(flow), knowledge: { inline: [], searchable: false }, test: false } as unknown as CallSetup;
+    const text = callInstructions(setup, at({}));
+    expect(text).toContain(`Right now: The welcome you just said ended with "Have you got 30 seconds?", so it has been asked`);
+    expect(text).not.toContain("A reply to the welcome message");
+    expect(callInstructions({ ...setup, flow: { ...flow, greeting: "Hi, it's {agent}. Is now a good time?" } }, at({}))).toContain("A reply to the welcome message");
   });
 });
 

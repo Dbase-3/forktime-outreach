@@ -276,3 +276,23 @@ describe("calendar first (owner 2026-12-18: look at the calendar before asking m
     expect(callInstructions(calSetup(null), atWants, lookahead(book, {}, new Set(), atWants))).not.toContain("The calendar's free times now");
   });
 });
+
+describe("talked over the welcome (Walletly's first run, 2026-12-22)", () => {
+  it("only words over its start count, and say whether it stopped", async () => {
+    const { welcomeOverlap } = await import("../src/call-instructions");
+    const words = 30; // ~11.5 s: the first ~6.9 s count
+    // Jason: a second in, the welcome stopped.
+    expect(welcomeOverlap({ welcomeStartSec: 2.4, callerStartSec: 3.5, welcomeWords: words, stillPlaying: false })).toBe("cut_off");
+    // Sian: 0.6 s in, it carried on to the end.
+    expect(welcomeOverlap({ welcomeStartSec: 4.0, callerStartSec: 4.6, welcomeWords: words, stillPlaying: true })).toBe("talked_over");
+    // Already talking as it began.
+    expect(welcomeOverlap({ welcomeStartSec: 2.0, callerStartSec: 1.7, welcomeWords: words, stillPlaying: false })).toBe("cut_off");
+    // A "yes" near its end, or after it: they heard who and why.
+    expect(welcomeOverlap({ welcomeStartSec: 2.0, callerStartSec: 10.5, welcomeWords: words, stillPlaying: false })).toBeNull();
+    expect(welcomeOverlap({ welcomeStartSec: 2.0, callerStartSec: 14, welcomeWords: words, stillPlaying: false })).toBeNull();
+    // Earlier words (their hello before it) aren't over it.
+    expect(welcomeOverlap({ welcomeStartSec: 2.0, callerStartSec: 0.4, welcomeWords: words, stillPlaying: false })).toBeNull();
+    // A short welcome still gives 1.5 s.
+    expect(welcomeOverlap({ welcomeStartSec: 2.0, callerStartSec: 3.2, welcomeWords: 5, stillPlaying: true })).toBe("talked_over");
+  });
+});

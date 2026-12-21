@@ -9,7 +9,7 @@ const fishaudio = require("@livekit/agents-plugin-fishaudio");
 const soniox = require("@livekit/agents-plugin-soniox");
 const { z } = require("zod");
 const { nextStep, lookahead, askedInReply } = require("@outreach/core/workflow-run");
-const { callInstructions, noteValue, bookNow, thenAsk, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, GOODBYE_WORDS, toldAi, withoutAiNote, TOLD_AI_ALREADY } = require("@outreach/core/call-instructions");
+const { callInstructions, noteValue, bookNow, thenAsk, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, GOODBYE_WORDS, toldAi, withoutAiNote, TOLD_AI_ALREADY, welcomeOverlap } = require("@outreach/core/call-instructions");
 const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
@@ -112,6 +112,8 @@ class PlatformAgent extends voice.Agent {
     if (!(await this.call.screenFirstTurn(newMessage))) throw new voice.StopResponse();
     if (!(await this.call.whileScreening(newMessage))) throw new voice.StopResponse();
     if (!this.call.acceptCallerTurn(newMessage)) throw new voice.StopResponse();
+    // Spoke over the start of the welcome: it's said again (it stopped) or it answered them (it carried on).
+    if (this.call.checkWelcome(newMessage)) throw new voice.StopResponse();
     // Fed up with the agent (Forktime's detector): the instructions for this reply say what to do.
     await this.call.watch.onCallerTurn(newMessage && newMessage.textContent);
     // Who is on the line now (Jev, calls we place with staff first): the code switches, the reply is told who heard what.
@@ -392,7 +394,7 @@ class PlatformCall {
     // day: "Okay." was taken as a yes and the offer started, so the person never heard the welcome).
     this.onItem({ role: "user", textContent: text });
     this.log.log("[Call] the person picked up after call screening");
-    this.session.say(this.cfg.greeting, { allowInterruptions: true, addToChatCtx: true });
+    this.sayGreeting();
     return false;
   }
 
@@ -464,8 +466,44 @@ class PlatformCall {
     if (!this.welcomePending || this.ended || !this.session) return;
     this.welcomePending = false;
     this.log.log(`[Call] welcome (${why})`);
-    this.session.say(this.cfg.greeting, { allowInterruptions: true, addToChatCtx: true });
+    this.sayGreeting();
   }
+
+  /**
+   * The welcome to the person (not to a call screener). Kept so their first words can be checked against it
+   * (`checkWelcome`).
+   */
+  sayGreeting() {
+    const handle = this.session.say(this.cfg.greeting, { allowInterruptions: true, addToChatCtx: true });
+    this.welcome = { handle, startSec: null, callerStartSec: null, checked: false };
+    return handle;
+  }
+
+  /**
+   * Their first turn after the welcome began (owner 2026-12-22, decided in code with his OK, as the pickup hello and
+   * call screening are): if it started over the welcome's start, the welcome either stopped there (they didn't hear who
+   * or why: it's said again, word for word, once a call) or carried on to the end (it answered them: no reply on top
+   * of its question). Their words go on the transcript either way. True = handled, no model reply. Once per welcome.
+   */
+  checkWelcome(message) {
+    const w = this.welcome;
+    if (!w || w.checked || w.startSec == null) return false;
+    w.checked = true;
+    if (w.callerStartSec == null) return false;
+    const h = w.handle;
+    const stillPlaying = Boolean(h) && !h.interrupted && !(typeof h.done === "function" && h.done());
+    const words = String(this.cfg.greeting || "").split(/\s+/).filter(Boolean).length;
+    const kind = welcomeOverlap({ welcomeStartSec: w.startSec, callerStartSec: w.callerStartSec, welcomeWords: words, stillPlaying });
+    if (!kind || (kind === "cut_off" && this.welcomeAgain)) return false;
+    this.log.log(`[Call] they spoke over the welcome (${(w.callerStartSec - w.startSec).toFixed(1)}s in): ${kind === "cut_off" ? "it stopped, said again" : "it carried on, no reply"}`);
+    this.onItem({ role: "user", textContent: (message && message.textContent) || "" });
+    if (kind === "cut_off") {
+      this.welcomeAgain = true;
+      this.sayGreeting();
+    }
+    return true;
+  }
+
 
   /**
    * Calendar first (owner 2026-12-18): the free times, fetched once the call is answered, so the booking never waits on
@@ -653,7 +691,7 @@ class PlatformCall {
       this.after(TIMING.listenFirstMaxMs, () => this.welcomeFallback());
     } else {
       this.after(TIMING.greetingDelayMs, () => {
-        this.session.say(this.cfg.greeting, { allowInterruptions: true, addToChatCtx: true });
+        this.sayGreeting();
       });
     }
     this.after(this.cfg.maxCallMinutes * 60_000, () => this.onTimeLimit());
@@ -708,6 +746,7 @@ class PlatformCall {
 
     this.session.on(Events.ConversationItemAdded, (e) => this.onItem(e.item));
     this.session.on(Events.UserStateChanged, (e) => this.onUserState(e.newState));
+    this.session.on(Events.UserInputTranscribed, (e) => e && String(e.transcript || "").trim() && this.onWords());
     this.session.on(Events.AgentStateChanged, (e) => this.onAgentState(e.newState));
     this.session.on(Events.FunctionToolsExecuted, () => this.runPending());
     // Every call counts what it used (its cost); PLATFORM_METRICS=1 also logs where each turn's time goes: end of
@@ -736,11 +775,22 @@ class PlatformCall {
     });
   }
 
+  /**
+   * Words heard (not a cough or the line's noise): the first since the welcome began are timed from the start of the
+   * stretch of voice they came in, for checkWelcome. A stretch from before the welcome (the hello it answers) doesn't count.
+   */
+  onWords() {
+    const w = this.welcome;
+    if (!w || w.startSec == null || w.callerStartSec != null || this.segmentStartSec == null) return;
+    if (this.segmentStartSec >= w.startSec - 0.5) w.callerStartSec = this.segmentStartSec;
+  }
+
   onUserState(state) {
     if (this.userState === "speaking" && state !== "speaking") this.lastSpokeAt = Date.now();
     this.userState = state;
     if (state === "speaking") this.heardSomething = true;
     if (state === "speaking" && this.callerSpeechStart == null) this.callerSpeechStart = this.secondsIn();
+    if (state === "speaking") this.segmentStartSec = this.secondsIn(); // this stretch of their voice (onWords)
     if (state === "speaking") this.silences = 0;
     if (state === "speaking" && (this.whoByJev || this.permissionByJev)) jevClient.warm(); // the read after their words finds a warm socket
     if (state === "away") {
@@ -756,6 +806,7 @@ class PlatformCall {
     else this.clearQuietTimer();
     if (state !== "speaking") return;
     if (this.agentSpeechStart == null) this.agentSpeechStart = this.secondsIn();
+    if (this.welcome && this.welcome.startSec == null) this.welcome.startSec = this.secondsIn();
     // Anything heard before the agent spoke (a cough, an "mm") isn't the start of their next line.
     if (this.userState !== "speaking") this.callerSpeechStart = null;
   }

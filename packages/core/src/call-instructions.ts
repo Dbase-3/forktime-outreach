@@ -291,6 +291,22 @@ export function withoutAiNote(text: string): string {
 export const TOLD_AI_ALREADY = "They've already heard on this call that you're an AI assistant: don't say it again, in a goodbye or anywhere else.";
 
 /**
+ * Talked over the welcome (owner 2026-12-22, the Walletly campaign's first run): Jason said "Hello, this is Jason" a
+ * second into the welcome, it stopped there, and the reply only asked "Have you got 30 seconds?" again: he never heard
+ * who was calling or why, and hung up. Sian's "Hello?" came 0.6 s in, the welcome carried on, and the reply asked its
+ * question a second time. Whether their first words after the welcome began came over its start (before about 60% of
+ * it, at least 1.5 s: who's calling and why), and if so whether it stopped (`cut_off`: the call says it again) or
+ * carried on (`talked_over`: it answered them, no reply). Null: they spoke later. Seconds into the call; about 2.6
+ * words a second. Decided in code with the owner's OK (2026-12-22): told in the prompt, Haiku 4.5 still asked the
+ * question bare (11 of 18) and replied after a welcome that had answered them (12 of 12). Pure.
+ */
+export function welcomeOverlap(o: { welcomeStartSec: number; callerStartSec: number; welcomeWords: number; stillPlaying: boolean }): "cut_off" | "talked_over" | null {
+  const into = o.callerStartSec - o.welcomeStartSec;
+  if (into < -0.5 || into >= Math.max(1.5, (0.6 * o.welcomeWords) / 2.6)) return null;
+  return o.stillPlaying ? "talked_over" : "cut_off";
+}
+
+/**
  * Owner's prod call 2026-12-18: nothing was asked, yet the reply said "you're all set… Aadeel from the team will call you
  * then", then end_call put "I'll see you Monday!" in place of the workflow's closing line. Replayed: the earlier wording
  * ("…answer it now… Otherwise say nothing. Don't repeat the booking, don't say goodbye.") talked in 8 of 16, mostly an

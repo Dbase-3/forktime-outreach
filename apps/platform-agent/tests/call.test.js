@@ -1057,10 +1057,87 @@ describe("instructions changed while their turn is handled reach that same reply
   });
   it("PlatformAgent syncs after its checks", async () => {
     const { PlatformAgent } = require("../src/call");
-    const call = { hangingUp: false, screenFirstTurn: async () => true, whileScreening: async () => true, acceptCallerTurn: () => true, watch: { onCallerTurn: async () => undefined }, readWho: async () => true, readPermission: async () => true };
+    const call = { hangingUp: false, screenFirstTurn: async () => true, whileScreening: async () => true, acceptCallerTurn: () => true, watch: { onCallerTurn: async () => undefined }, readWho: async () => true, readPermission: async () => true, checkWelcome: () => false };
     const agent = new PlatformAgent(call, { instructions: "NEW instructions" });
     const ctx = withInstructions("OLD instructions");
     await agent.onUserTurnCompleted(ctx, { textContent: "Yeah, go ahead." });
     expect(ctx.items[0].content).toEqual(["NEW instructions"]);
+  });
+});
+
+describe("words over the start of the welcome (Walletly's first run, 2026-12-22)", () => {
+  const turn = (textContent) => ({ textContent });
+  /** A call whose welcome starts at 2 s; `t` is the call's clock, `said` every welcome said. */
+  function welcomed() {
+    const { call, reports } = makeCall();
+    call.log = { warn() {}, log() {} };
+    const clock = { t: 0 };
+    call.secondsIn = () => clock.t;
+    const said = [];
+    const handles = [];
+    call.session = { say: (text) => { said.push(text); const h = { interrupted: false, done: () => false }; handles.push(h); return h; } };
+    call.sayGreeting();
+    clock.t = 2;
+    call.onAgentState("speaking");
+    return { call, clock, said, handles, reports };
+  }
+  const heard = (reports) => reports.filter((e) => e.type === "line" && e.line.who === "caller").map((e) => e.line.text);
+
+  it("cut off a second in: the welcome is said again, once a call, and their words are on the transcript", () => {
+    const { call, clock, said, handles, reports } = welcomed();
+    clock.t = 3.1;
+    call.onUserState("speaking");
+    call.onWords();
+    handles[0].interrupted = true;
+    expect(call.checkWelcome(turn("Hello, this is Jason."))).toBe(true);
+    expect(said).toEqual([flow.greeting, flow.greeting]);
+    expect(heard(reports)).toContain("Hello, this is Jason.");
+    // Cut off again: the model replies this time (said again only once).
+    clock.t = 8;
+    call.onAgentState("speaking");
+    clock.t = 8.5;
+    call.onUserState("speaking");
+    call.onWords();
+    handles[1].interrupted = true;
+    expect(call.checkWelcome(turn("Sorry?"))).toBe(false);
+    expect(said).toHaveLength(2);
+  });
+
+  it("talked over but it carried on: no reply, nothing said again", () => {
+    const { call, clock, said, reports } = welcomed();
+    clock.t = 2.6;
+    call.onUserState("speaking");
+    call.onWords();
+    expect(call.checkWelcome(turn("Hello?"))).toBe(true);
+    expect(said).toHaveLength(1);
+    expect(heard(reports)).toContain("Hello?");
+  });
+
+  it("noise over its start then words near its end, or a later turn: an ordinary reply", () => {
+    const { call, clock, said } = welcomed();
+    clock.t = 2.5;
+    call.onUserState("speaking"); // a cough: no words
+    call.onUserState("listening");
+    clock.t = 9.5;
+    call.onUserState("speaking");
+    call.onWords(); // "yes" near the end
+    expect(call.checkWelcome(turn("Yes."))).toBe(false);
+    expect(call.checkWelcome(turn("Go on."))).toBe(false); // once per welcome
+    expect(said).toHaveLength(1);
+  });
+
+  it("the hello the welcome answers doesn't count", () => {
+    const { call } = makeCall();
+    const clock = { t: 0 };
+    call.log = { warn() {}, log() {} };
+    call.secondsIn = () => clock.t;
+    clock.t = 0.4;
+    call.onUserState("speaking"); // "Hello?" before the welcome
+    call.session = { say: () => ({ interrupted: true, done: () => true }) };
+    call.sayGreeting();
+    clock.t = 2;
+    call.onAgentState("speaking");
+    call.onWords(); // that hello's last words arriving late
+    expect(call.checkWelcome(turn("Hello?"))).toBe(false);
   });
 });

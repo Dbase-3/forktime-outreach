@@ -9,6 +9,7 @@ const fishaudio = require("@livekit/agents-plugin-fishaudio");
 const soniox = require("@livekit/agents-plugin-soniox");
 const { z } = require("zod");
 const { nextStep, lookahead, askedInReply } = require("@outreach/core/workflow-run");
+const { TEXT_FILTERS } = require("./cue-text");
 const { callInstructions, noteValue, bookNow, thenAsk, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, GOODBYE_WORDS, toldAi, withoutAiNote, TOLD_AI_ALREADY, welcomeOverlap } = require("@outreach/core/call-instructions");
 const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
@@ -741,7 +742,7 @@ class PlatformCall {
       transcriptionTimeout: VOICE.session.transcriptionTimeout,
       userAwayTimeout: VOICE.session.userAwayTimeoutSec,
       connOptions: { llmConnOptions: { maxRetry: 1, timeoutMs: VOICE.session.llmTimeoutMs }, maxUnrecoverableErrors: 50 },
-      ttsTextTransforms: ["filter_markdown", "filter_emoji"],
+      ttsTextTransforms: TEXT_FILTERS,
     });
 
     this.session.on(Events.ConversationItemAdded, (e) => this.onItem(e.item));

@@ -40,7 +40,7 @@ export function nextStep(steps: Step[], values: Record<string, string>, done: Re
     if (step.kind === "say") {
       if (!done.has(step.id)) say.push({ id: step.id, text: fill(step.text, values) });
     } else if (step.kind === "ask") {
-      if (!step.field || !answered(values, step.field)) return { say, next: { kind: "ask", step, question: fill(step.question, values) }, path };
+      if (!step.field || (!answered(values, step.field) && !done.has(step.id))) return { say, next: { kind: "ask", step, question: fill(step.question, values) }, path };
     } else if (step.kind === "branch") {
       queue.unshift(...(conditionHolds(step.condition, values, now) ? step.yes : step.no));
     } else if (step.kind === "action") {

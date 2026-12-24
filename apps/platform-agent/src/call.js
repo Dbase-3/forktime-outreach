@@ -8,9 +8,10 @@ const elevenlabs = require("@livekit/agents-plugin-elevenlabs");
 const fishaudio = require("@livekit/agents-plugin-fishaudio");
 const soniox = require("@livekit/agents-plugin-soniox");
 const { z } = require("zod");
+const { ASK_LIMIT, countAsked, givesUp, leftOut, pastNote, toLeave } = require("@outreach/core/asked");
 const { nextStep, lookahead, askedInReply } = require("@outreach/core/workflow-run");
 const { TEXT_FILTERS } = require("./cue-text");
-const { callInstructions, noteValue, bookNow, thenAsk, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, GOODBYE_WORDS, toldAi, withoutAiNote, TOLD_AI_ALREADY, welcomeOverlap } = require("@outreach/core/call-instructions");
+const { callInstructions, NOTE_VALUE, noteForTurn, noteValue, bookNow, thenAsk, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, GOODBYE_WORDS, toldAi, withoutAiNote, TOLD_AI_ALREADY, welcomeOverlap } = require("@outreach/core/call-instructions");
 const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
@@ -59,6 +60,26 @@ function settledItems(items) {
   const results = new Set(list.filter((i) => i && i.type === "function_call_output").map((i) => i.callId));
   const calls = new Set(list.filter((i) => i && i.type === "function_call").map((i) => i.callId));
   return list.filter((i) => !i || (i.type === "function_call" ? results.has(i.callId) : i.type === "function_call_output" ? calls.has(i.callId) : true));
+}
+
+/** What speech recognition is told about the call. With what the agent does in it, "I want a quote for a solar battery" stopped being heard as "a code" (the owner's test call 2026-12-24, his own audio: "code" without it, "quote" in every run with it). Pure. */
+function listeningContext(cfg) {
+  const topic = String((cfg.flow && cfg.flow.description) || "").trim().slice(0, 500);
+  return { general: [{ key: "domain", value: `A phone call with ${cfg.business}` }, ...(topic ? [{ key: "topic", value: topic }] : [])], terms: [cfg.business, cfg.voice.name, "AI assistant"].filter(Boolean) };
+}
+
+/**
+ * The conversation as one request gets it: `note` results from before their last words no longer say "Then ask: X" (the
+ * model kept obeying them), and `beside` (core `noteForTurn`) sits with those words, in the round after a note too. Copies what it changes. Pure.
+ */
+function historyFor(items, beside) {
+  const last = items.map((i) => Boolean(i && i.type === "message" && i.role === "user")).lastIndexOf(true);
+  const swap = (item, change) => Object.assign(Object.create(Object.getPrototypeOf(item)), item, change);
+  return items.map((it, i) => {
+    if (it && it.type === "function_call_output" && it.name === "note" && i < last) return swap(it, { output: pastNote(it.output || "") });
+    if (beside && i === last) return swap(it, { content: [...it.content, beside] });
+    return it;
+  });
 }
 
 /** Whether what the agent has said in this reply already asks the caller something (any script's question mark). Pure. */
@@ -190,11 +211,9 @@ class PlatformAgent extends voice.Agent {
     // caller talks again) is left out of this request: the model refuses a history with one (see settledItems).
     let ctx = chatCtx;
     try {
-      const items = settledItems(chatCtx.items);
-      if (items.length !== chatCtx.items.length) {
-        ctx = chatCtx.copy();
-        ctx.items = items;
-      }
+      const items = historyFor(settledItems(chatCtx.items), this.call.noteForTurn ? this.call.noteForTurn() : "");
+      ctx = chatCtx.copy();
+      ctx.items = items;
     } catch {
       ctx = chatCtx; // never let tidying the history stop a reply
     }
@@ -305,6 +324,8 @@ class PlatformCall {
     this.ahead = null;
     this.replyText = "";
     this.lineChecked = false;
+    /** How often each question has been asked (core `asked`). */
+    this.asked = {};
     this.doNotCall = false;
     /** What the call used of each paid service (tokens, voice characters, listening seconds): sent with `ended`. */
     this.usage = new Usage();
@@ -619,7 +640,7 @@ class PlatformCall {
       this.dropTimes();
       this.prefetchTimes();
     }
-    const base = callInstructions({ ...this.cfg, flow: this.flow, values: this.values, whoByJev: this.whoByJev, freeTimes: this.freeTimes || null }, this.position, this.ahead);
+    const base = callInstructions({ ...this.cfg, flow: this.flow, values: this.values, whoByJev: this.whoByJev, freeTimes: this.freeTimes || null, asked: this.asked, leftOut: leftOut(this.flow.steps, this.done, this.values) }, this.position, this.ahead);
     const text = this.toldAi ? `${base}\n\n${TOLD_AI_ALREADY}` : base;
     return this.alert ? `${text}\n\n${this.alert}` : text;
   }
@@ -805,7 +826,7 @@ class PlatformCall {
         ...VOICE.stt,
         languageHints: hints,
         apiKey: process.env.SONIOX_API_KEY,
-        context: { general: [{ key: "domain", value: `A phone call with ${cfg.business}` }], terms: [cfg.business, cfg.voice.name, "AI assistant"].filter(Boolean) },
+        context: listeningContext(cfg),
       }),
       tts: (() => {
         const setup = voiceSetup(cfg.voice.voiceId, cfg.voice.speed);
@@ -966,6 +987,7 @@ class PlatformCall {
       this.toldAi = true;
       if (this.agent) Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);
     }
+    if (who === "agent") this.countAsked(text);
     this.lines.push({ who, text });
     // A line is added once it's finished; its time is when it started (the agent's voice, or their voice).
     const started = who === "agent" ? this.agentSpeechStart : this.callerSpeechStart;
@@ -973,6 +995,27 @@ class PlatformCall {
     else this.callerSpeechStart = null;
     const at = started != null && started <= this.secondsIn() ? started : this.secondsIn();
     this.api.report({ type: "line", line: { who, text: text.slice(0, 4000), at: Math.round(at * 10) / 10 } });
+  }
+
+  /** What the model is told beside their last words (core `noteForTurn`). */
+  noteForTurn() {
+    if (!this.position || !this.flow) return "";
+    return noteForTurn({ ...this.cfg, flow: this.flow, values: this.values, freeTimes: this.freeTimes || null, asked: this.asked, leftOut: leftOut(this.flow.steps, this.done, this.values) }, this.position);
+  }
+
+  /** What this reply asked them, counted: one asked its two times is left behind, and the next reply is told (core `asked`). */
+  countAsked(reply) {
+    const before = this.asked;
+    const steps = this.flow.steps;
+    this.asked = countAsked(before, this.position, steps, reply);
+    if (this.asked === before) return;
+    const after = (id) => nextStep(steps, this.values, new Set([...this.done, id]));
+    const leave = toLeave(this.asked, steps, this.position, this.values, this.done, after, ({ next }) => next.kind === "ask" || (next.kind === "action" && this.isBookingStep(next.step)));
+    const { next } = this.position;
+    for (const id of leave) this.done.add(id);
+    if (leave.length) this.log.log(`[Call] asked ${ASK_LIMIT} times, going on without: ${leftOut(steps, this.done, this.values).join(", ")}`);
+    if (next.kind === "ask" && leave.includes(next.step.id)) this.advance("");
+    if (this.agent) Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);
   }
 
   setAwaitingPhone(enabled) {
@@ -1046,7 +1089,7 @@ class PlatformCall {
           "The result says what to say next, unless you've already said it (see Right now).",
         parameters: z.object({
           field: z.enum(keys).describe("Which field."),
-          value: z.string().describe("Their answer, in the field's format."),
+          value: z.string().describe(NOTE_VALUE),
         }),
         execute: async ({ field, value }) => this.note(field, value),
       });
@@ -1399,6 +1442,12 @@ class PlatformCall {
     const def = this.fields.get(field);
     if (!def) return `There's no field "${field}".`;
     if (this.atFrontDesk() && !FRONT_DESK_FIELDS.includes(field) && field !== MODE_FIELD) return FRONT_DESK_REFUSAL;
+    // Asked its two times with no clear answer: the workflow goes on without it (core `asked`).
+    if (givesUp(this.asked, this.position, field, value)) {
+      this.done.add(this.position.next.step.id);
+      this.log.log(`[Call] ${field}: no clear answer after ${ASK_LIMIT} tries, moved on`);
+      return this.advance("Fine, leave that one.");
+    }
     const checked = noteValue(def, value);
     // A refused note in a reply that has already asked them something (Haiku 4.5 asked "Have you got 30 seconds?" and
     // noted "waiting for answer", local test 2026-12-17): the reason would start a second round ("I'm waiting for your
@@ -1602,4 +1651,4 @@ class PlatformCall {
   }
 }
 
-module.exports = { PlatformCall, PlatformAgent, runAction, settledItems, spokenReply, withoutCues, saidAlready, syncInstructions };
+module.exports = { PlatformCall, PlatformAgent, historyFor, listeningContext, runAction, settledItems, spokenReply, withoutCues, saidAlready, syncInstructions };

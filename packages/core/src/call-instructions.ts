@@ -12,6 +12,7 @@ import { readAnswer } from "./spoken";
 import { fill } from "./variables";
 import { outcomesOf } from "./flow-tree";
 import { answerFormat, describePosition, type Ahead, type AskStep, type Position } from "./workflow-run";
+import { UNLESS_SAID, askedOut, askedOutNow, beforeAsking, besideTheirWords, goneOn, goneOnNow, leftOutLine, questionsSection, type Asked } from "./asked";
 import { transferNow, transferOfStep, transfersNow, transfersSection } from "./transfer";
 import { messageNow, messageOfStep, messagesSection } from "./caller-messages";
 import { referralLine } from "./referral";
@@ -48,6 +49,10 @@ export interface CallSetup {
   whoByJev?: boolean;
   /** The calendar's free times, fetched when the call was answered (check_times' own words, with the values in brackets). */
   freeTimes?: string | null;
+  /** How often each question has been asked (`asked.ts`). */
+  asked?: Asked;
+  /** Questions the call went on without (`leftOut`). */
+  leftOut?: string[];
 }
 
 /** "It's 6:05 pm on Tuesday 1 December their time": a call-back time is worked out from this. Pure. */
@@ -219,7 +224,7 @@ export function thenAsk(setup: Pick<CallSetup, "flow" | "calendar" | "freeTimes"
   if (setup.freeTimes && setup.calendar && bookingRightAfter(setup.flow.steps, step.id, setup.calendar.provider)) {
     return `Then ${offerTwo(setup.freeTimes)} Save what they pick with note, field "${step.field}" (${answerFormat(step)}). Never read out the values in brackets.\n${setup.freeTimes}`;
   }
-  return `Then ask: "${question}" Save the answer with note, field "${step.field}" (${answerFormat(step)}).`;
+  return `Then ask: "${question}" Save the answer with note, field "${step.field}" (${answerFormat(step)}). ${UNLESS_SAID}`;
 }
 
 /** What to do at the Book step: with the free times already fetched, they come along (no check_times round). */
@@ -332,16 +337,33 @@ export const ANSWER_AFTER_BOOKING =
  * note", which led to a silent note). Words compared without cues, variables or case. Pure.
  */
 export function welcomeAsked(greeting: string | undefined, position: Position): boolean {
-  if (!greeting || position.next.kind !== "ask" || position.say.length) return false;
+  return position.next.kind === "ask" && !position.say.length && endsWithQuestion(greeting, position.next.question);
+}
+
+function endsWithQuestion(greeting: string | undefined, question: string): boolean {
+  if (!greeting) return false;
   const words = (t: string) => stripSpeechTags(t).replace(/\{[^}]*\}/g, " ").toLowerCase().replace(/[^\p{L}\p{N}?？؟]+/gu, " ").trim();
   const asked = words(greeting).split(/[?？؟]/).map((q) => q.trim()).filter(Boolean);
   const last = /[?？؟]\s*$/.test(words(greeting)) ? asked.at(-1) : undefined;
-  const q = words(position.next.question).replace(/[?？؟]/g, "").trim();
+  const q = words(question).replace(/[?？؟]/g, "").trim();
   return Boolean(last && q && (last === q || last.endsWith(` ${q}`)));
+}
+
+/** What `note` is told about its value, the same on calls and in practice. (In the instructions, a line about noting makes Haiku 4.5 note a "yes" in silence: 8 → 19 of 20.) */
+export const NOTE_VALUE = "Their answer, in the field's format. A name they spelled out: exactly the letters they gave, even if you first heard it another way.";
+
+/** The note beside their last words for this moment, or "" (`besideTheirWords`). A question swapped for real times (right before a booking) isn't quoted. */
+export function noteForTurn(setup: CallSetup, position: Position): string {
+  const { next } = position;
+  const swapped = next.kind === "ask" && Boolean(setup.freeTimes && setup.calendar && bookingRightAfter(setup.flow.steps, next.step.id, setup.calendar.provider));
+  return atFrontDesk(setup.flow, setup.values, setup.direction) || (swapped && !setup.leftOut?.length) ? "" : besideTheirWords(swapped ? { leftOut: setup.leftOut } : setup, position, swapped);
 }
 
 function rightNow(setup: CallSetup, position: Position): string {
   const next = position.next;
+  const beforeBooking = next.kind === "ask" && setup.freeTimes && setup.calendar && bookingRightAfter(setup.flow.steps, next.step.id, setup.calendar.provider);
+  if (next.kind === "ask" && !beforeBooking && askedOut(setup.asked, next.step)) return askedOutNow(next.step);
+  if (next.kind === "ask" && !beforeBooking && goneOn(setup.asked, setup.flow.steps, next.step)) return goneOnNow(next.step);
   if (next.kind === "ask" && welcomeAsked(setup.flow.greeting, position)) {
     return `The welcome you just said ended with "${next.question}", so it has been asked: their reply to the welcome is the answer to it (field "${next.step.field}", ${answerFormat(next.step)}).`;
   }
@@ -365,7 +387,7 @@ function rightNow(setup: CallSetup, position: Position): string {
     const say = position.say.length ? `Say: "${position.say.map((s) => s.text).join(" ")}" Then: ` : "";
     return `${say}${messageNow(message)}`;
   }
-  return describePosition(position);
+  return next.kind === "ask" && /[?？؟]/.test(next.question) ? `${describePosition(setup.asked?.[next.step.id] ? { ...position, say: [] } : position)} ${beforeAsking(setup.asked, next.step)}` : describePosition(position);
 }
 
 export function callOutcomes(flow: Pick<Flow, "steps">): string[] {
@@ -644,7 +666,7 @@ The call follows a workflow that the system runs. You never pick the next step y
 - When your instructions say to read an answer back or spell it out, do it, then stop and wait for their reply. Call note, and say the next line, once they've confirmed it.
 - Never ask a follow-up question of your own. Say each line in your own natural words, keeping its meaning, but leave out anything they've already heard on this call (if you've introduced yourself, don't do it again).
 - An answer that points at something you know is still an answer: for a phone number, "this number" or "the one you're calling" means the phone number of this call (note that number if it's listed under This call, otherwise note their words); for their name, "you know my name" or "it's on there" means the name listed under This call (note that name; if none is listed, ask for it).
-- If they answer a question that comes later, note that too, so it isn't asked again.
+- If they answer a question that comes later, note that too, so it isn't asked again.${questionsSection(flow, setup.direction === "inbound")}
 - If they change an earlier answer, note the new answer.
 - If they ask something, answer it briefly first, then come back to the current step. That holds when the question comes with an answer ("Sure, what's new?"): note the answer, answer the question in a sentence, then say the next line. Never skip a question to get to the next line.
 - When the workflow ends, the system says the closing line and hangs up for you.
@@ -672,7 +694,7 @@ You can book into ${setup.calendar.name}. check_times gives the free times; book
   Work out any day they name ("next Monday", "this Friday") from this list, never in your head.
 - ${timeNow(setup.theirZone || setup.zone || setup.flow.timezone || "UTC", now)}${transferLine}
 ${facts}${setup.test ? "\n- This is a test call by the business owner. Act exactly as on a real call." : ""}`,
-    `Right now: ${rightNow(setup, position)}${known}${ahead ? `\n${describeAhead(ahead, knownChecks(values), position.next.kind === "ask" && (position.next.step.answerType === "yesno" || position.next.step.answerType === "choice"), setup.whoByJev ? [] : othersThanFirst(setup.flow, values), beforeBookingOf(setup), setup.freeTimes ?? "", askedByWelcome)}${timesAhead(setup, ahead)}` : ""}${setup.whoByJev ? "" : newVoice(setup.flow, values)}${askedBefore(setup.history, position, ahead)}`,
+    `Right now: ${leftOutLine(setup.leftOut)}${rightNow(setup, position)}${known}${ahead && !(position.next.kind === "ask" && (askedOut(setup.asked, position.next.step) || goneOn(setup.asked, setup.flow.steps, position.next.step))) ? `\n${describeAhead(ahead, knownChecks(values), position.next.kind === "ask" && (position.next.step.answerType === "yesno" || position.next.step.answerType === "choice"), setup.whoByJev ? [] : othersThanFirst(setup.flow, values), beforeBookingOf(setup), setup.freeTimes ?? "", askedByWelcome)}${timesAhead(setup, ahead)}` : ""}${setup.whoByJev ? "" : newVoice(setup.flow, values)}${askedBefore(setup.history, position, ahead)}`,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -684,7 +706,7 @@ export function noteValue(field: Pick<SchemaField, "type" | "label"> & { choices
   if (!raw) return { ok: false, reason: "The answer is empty. Ask again." };
   if (field.type === "yesno") {
     const v = readAnswer({ answerType: "yesno" }, raw);
-    return v === "Yes" || v === "No" ? { ok: true, value: v } : { ok: false, reason: `"${field.label}" needs Yes or No. Ask them to confirm.` };
+    return v === "Yes" || v === "No" ? { ok: true, value: v } : { ok: false, reason: `"${field.label}" needs Yes or No. If what they said plainly means one of them, note that word; ask only if it doesn't.` };
   }
   if (field.type === "choice" && field.choices?.length) {
     const v = readAnswer({ answerType: "choice", choices: field.choices }, raw);
@@ -692,7 +714,7 @@ export function noteValue(field: Pick<SchemaField, "type" | "label"> & { choices
     // Words inside exactly one choice ("manager" for "Owner or manager"): that one, not "ask which one" on the call.
     const plain = (t: string) => ` ${t.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\s+/g, " ").trim()} `;
     const inside = plain(raw).trim().length >= 5 ? field.choices.filter((c) => plain(c).includes(plain(raw))) : [];
-    return inside.length === 1 ? { ok: true, value: inside[0] } : { ok: false, reason: `"${field.label}" must be one of: ${field.choices.join(", ")}. Ask which one.` };
+    return inside.length === 1 ? { ok: true, value: inside[0] } : { ok: false, reason: `"${field.label}" must be one of: ${field.choices.join(", ")}. Note the one that fits what they said, in exactly those words; ask only if none does.` };
   }
   if (field.type === "number") {
     const v = readAnswer({ answerType: "number" }, raw.replace(/,/g, ""));

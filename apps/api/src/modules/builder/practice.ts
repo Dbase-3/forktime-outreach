@@ -28,7 +28,8 @@ import type { PracticeLine, PracticeResult } from "@outreach/core/agent-build";
 import { specBrief, type AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { choiceLists, dataSchema, type SchemaField } from "@outreach/core/agent-data";
-import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, bookNow, thenAsk, END_CALL_TOOL, GOODBYE_WORDS, NO_BOOKING_FOUND, OFFER_TIMES, REACT_FIRST, TOLD_AI_ALREADY, callInstructions, callOutcomes, knownDetailsCheck, noteValue, timeNow, toldAi, withoutAiNote, type CallSetup } from "@outreach/core/call-instructions";
+import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, bookNow, thenAsk, END_CALL_TOOL, GOODBYE_WORDS, NO_BOOKING_FOUND, OFFER_TIMES, REACT_FIRST, TOLD_AI_ALREADY, callInstructions, callOutcomes, knownDetailsCheck, NOTE_VALUE, noteForTurn, noteValue, timeNow, toldAi, withoutAiNote, type CallSetup } from "@outreach/core/call-instructions";
+import { ASK_LIMIT, countAsked, givesUp, leftOut, pastNote, toLeave } from "@outreach/core/asked";
 import { askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
 import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
@@ -404,6 +405,7 @@ class AgentSide {
 
   instructions(): string {
     this.ahead = lookahead(this.setup.flow.steps, this.values, this.done, this.position);
+    this.setup.leftOut = leftOut(this.setup.flow.steps, this.done, this.values);
     const base = callInstructions(this.setup, this.position, this.ahead, this.now);
     const text = this.toldAi ? `${base}\n\n${TOLD_AI_ALREADY}` : base;
     return this.alert ? `${text}\n\n${this.alert}` : text;
@@ -517,7 +519,7 @@ class AgentSide {
         "note",
         "Save something they actually said: the answer to the current question, a later question answered early, a changed answer, or something to listen for. Never save a question you are asking. " +
           "The result says what to say next, unless you've already said it (see Right now).",
-        z.object({ field: z.enum(keys as [string, ...string[]]).describe("Which field."), value: z.string().describe("Their answer, in the field's format.") }),
+        z.object({ field: z.enum(keys as [string, ...string[]]).describe("Which field."), value: z.string().describe(NOTE_VALUE) }),
         ({ field, value }) => this.note(field, value),
       );
     }
@@ -726,6 +728,11 @@ class AgentSide {
     if (!def) return `There's no field "${field}".`;
     const desk = this.atFrontDesk();
     if (desk && !FRONT_DESK_FIELDS.includes(field) && field !== MODE_FIELD) return FRONT_DESK_REFUSAL;
+    if (givesUp(this.setup.asked ?? {}, this.position, field, value)) {
+      this.done.add((this.position.next as { step: Step }).step.id);
+      this.action(`${def.label || field}: no clear answer after asking ${ASK_LIMIT} times, moved on`);
+      return this.advance("Fine, leave that one.");
+    }
     const checked = noteValue(def, value);
     // As on a call (call.js `note`): a refused note in a reply that already asked something gets no second round.
     if (!checked.ok) return /[?？؟]/.test(this.replyText) ? undefined : checked.reason;
@@ -806,6 +813,15 @@ class AgentSide {
 
   // ── the turn ──
 
+  /** The history as this request gets it (call.js `historyFor`): earlier note results no longer give orders, and a closed question's note sits beside their last words. */
+  private itemsNow(beside: string): Item[] {
+    const last = this.items.map((i) => i.type === "message" && i.role === "user").lastIndexOf(true);
+    const notes = new Set(this.items.flatMap((i) => (i.type === "call" && i.name === "note" ? [i.id] : [])));
+    return this.items.map((it, i) =>
+      it.type === "output" && i < last && notes.has(it.id) ? { ...it, output: pastNote(it.output) } : it.type === "message" && i === last && beside ? { ...it, text: `${it.text}\n\n${beside}` } : it,
+    );
+  }
+
   /** The agent answers what the caller just said: model rounds with tools, as the LiveKit session runs them. */
   async turn(): Promise<void> {
     const { defs, run } = this.tools();
@@ -830,7 +846,7 @@ class AgentSide {
           tools: defs,
           ...(lastRound ? { tool_choice: { type: "none" as const } } : {}),
           ...(sampled ? { temperature: 0.4 } : {}),
-          messages: toMessages(this.items),
+          messages: toMessages(this.itemsNow(answering ? "" : noteForTurn(this.setup, this.position))),
         }, this.thinking),
         sampled ? { headers: { "anthropic-version": AGENT_API_VERSION } } : undefined,
       );
@@ -869,6 +885,20 @@ class AgentSide {
       if (outputs.every((o) => o.output === undefined)) return; // nothing returned: no second round
       if (lastRound) return;
     }
+  }
+
+  /** The question the workflow is on was put to them again: the next reply is told (call.js `countAsked`). */
+  countAsked() {
+    if (this.ended) return;
+    const at = this.lines.map((l) => l.who).lastIndexOf("caller");
+    const reply = this.lines.slice(at + 1).filter((l) => l.who === "agent").map((l) => l.text).join(" ");
+    const steps = this.setup.flow.steps;
+    this.setup.asked = countAsked(this.setup.asked ?? {}, this.position, steps, reply);
+    const leave = toLeave(this.setup.asked, steps, this.position, this.values, this.done, (id) => nextStep(steps, this.values, new Set([...this.done, id]), this.now), ({ next }) => next.kind === "ask" || (next.kind === "action" && this.isBookingStep(next.step)));
+    const { next } = this.position;
+    for (const id of leave) this.done.add(id);
+    if (next.kind === "ask" && leave.includes(next.step.id)) this.advance("");
+    this.current = this.instructions();
   }
 
   /** What a tool asked for: the goodbye (or the workflow's closing line) is spoken by the code, then it hangs up. */
@@ -948,6 +978,7 @@ export async function runPracticeCall(
     if (!(await agent.readWho(words))) break;
     if (!(await agent.readPermission(words))) break;
     await agent.turn();
+    agent.countAsked();
   }
   return { transcript: agent.lines, outcome: agent.filed?.outcome ?? null, saved: { ...agent.saved }, ended: agent.ended as PracticeEnd };
 }

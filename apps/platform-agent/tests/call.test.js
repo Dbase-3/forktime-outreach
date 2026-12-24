@@ -19,7 +19,7 @@ const flow = { name: "Check", agent: { name: "Mia", voiceId: "v_mia", personalit
 function makeCall() {
   const reports = [];
   const cfg = { flow, business: "Northside", direction: "outbound", values: { agent: "Mia", business: "Northside", car_model: "Corolla" }, schema: dataSchema(flow), choices: {}, knowledge: { inline: [], searchable: false }, test: true, outcomes: ["booked", "not_now", "other"], voice: flow.agent, greeting: flow.greeting, maxCallMinutes: 10 };
-  const call = new PlatformCall({ ctx: { room: {} }, api: { report: (e) => reports.push(e) }, cfg, vad: null, log: { warn() {} } });
+  const call = new PlatformCall({ ctx: { room: {} }, api: { report: (e) => reports.push(e) }, cfg, vad: null, log: { log() {}, warn() {} } });
   call.agent = { updateInstructions() {} };
   return { call, reports };
 }
@@ -32,7 +32,7 @@ describe("the workflow on a call", () => {
 
   it("notes an answer, follows the branch and says what to ask next", () => {
     const { call, reports } = makeCall();
-    expect(call.note("all_good", "nah not really")).toBe(`Saved all_good = No. ${require("@outreach/core/call-instructions").REACT_FIRST} Then ask: "What\'s wrong?" Save the answer with note, field "problem" (their answer in a few words).`);
+    expect(call.note("all_good", "nah not really")).toBe(`Saved all_good = No. ${require("@outreach/core/call-instructions").REACT_FIRST} Then ask: "What\'s wrong?" Save the answer with note, field "problem" (their answer in a few words). ${require("@outreach/core/asked").UNLESS_SAID}`);
     expect(reports).toContainEqual({ type: "saved", field: "all_good", value: "No" });
     expect(call.done.has("hi")).toBe(true); // what it was told to say has been said
   });
@@ -821,6 +821,44 @@ describe("they asked not to be called again, then hung up (wrap-up)", () => {
 // Owner's test call 2026-12-03 ended with "I'm having a technical problem": the model refused the request twice,
 // "tool_use ids were found without tool_result blocks". He had spoken while the agent's reply (with a note call) was
 // still finishing, so the history held the call and not yet its result.
+describe("never the same question a third time (owner 2026-12-25)", () => {
+  const { historyFor, listeningContext } = require("../src/call");
+
+  it("a question a decision reads: after two tries the model is told to stop asking, and \"not clear\" moves on", () => {
+    const { call } = makeCall();
+    for (const line of ["All good so far?", "So is it all good so far?"]) call.countAsked(line);
+    expect(call.instructions()).toMatch(/"all_good" has been asked 2 times: never ask it again/);
+    expect(call.instructions()).not.toMatch(/Right now:[^\n]*All good so far/);
+    expect(call.noteForTurn()).toMatch(/all_good: asked 2 times, that's closed/);
+    call.note("all_good", "not clear");
+    expect(call.saved.all_good).toBeUndefined();
+    expect(call.done.has("q1")).toBe(true);
+  });
+
+  it("old note results give no orders, and the note sits with their last words; the real history is untouched", () => {
+    const items = [
+      { type: "function_call_output", callId: "a", name: "note", output: '"Saved all_good = No. Then ask: \\"What\'s wrong?\\""' },
+      { type: "function_call_output", callId: "b", name: "check_times", output: "Monday 9 am" },
+      { type: "message", role: "user", content: ["It rattles."] },
+    ];
+    const now = historyFor(items, "(closed)");
+    expect(now.map((i) => i.output)).toEqual(["Saved.", "Monday 9 am", undefined]);
+    expect(now[2].content).toEqual(["It rattles.", "(closed)"]);
+    expect(items[2].content).toEqual(["It rattles."]);
+    // In the round after a tool, the fresh result is whole and the note stays with their words (it was asked a third time there).
+    const after = [items[2], { type: "function_call_output", callId: "c", name: "note", output: '"Saved x = y. Then ask: z"' }];
+    const next = historyFor(after, "(closed)");
+    expect(next[1]).toBe(after[1]);
+    expect(next[0].content).toEqual(["It rattles.", "(closed)"]);
+  });
+
+  it("speech recognition is told what the agent does", () => {
+    const cfg = { business: "Northside Vets", voice: { name: "Mia" }, flow: { description: "Takes bookings and quotes." } };
+    expect(listeningContext(cfg).general).toContainEqual({ key: "topic", value: "Takes bookings and quotes." });
+    expect(listeningContext({ ...cfg, flow: {} }).general).toHaveLength(1);
+  });
+});
+
 describe("a tool call still in flight is left out of the next model request", () => {
   const { settledItems, PlatformAgent } = require("../src/call");
   const msg = (role, text) => ({ type: "message", role, content: [text] });

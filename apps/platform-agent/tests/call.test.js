@@ -355,13 +355,14 @@ describe("who answers a phone call we placed", () => {
     expect(worthChecking("Hi, you've reached Sam, leave a message after the tone")).toBe(true);
   });
 
-  it("a person: the turn goes to the model as usual, and only the first turn is checked", async () => {
+  it("a person: the turn goes to the model as usual, and only the first two turns are checked (the second beside the reply)", async () => {
     const { call } = phoneCall({ action: "hang_up", text: "" });
     let asked = 0;
     call.classify = async () => (asked++, "person");
     expect(await call.screenFirstTurn(turn("Hi, this is Sam speaking, how can I help"))).toBe(true);
     expect(await call.screenFirstTurn(turn("Hi, you've reached Sam, leave a message"))).toBe(true);
-    expect(asked).toBe(1);
+    expect(await call.screenFirstTurn(turn("And what is this about then"))).toBe(true);
+    expect(asked).toBe(2);
   });
 
   it("a voicemail: hangs up as voicemail (tried again later), the greeting kept on the transcript", async () => {
@@ -543,19 +544,61 @@ describe("call screening and voicemail messages (owner 2026-12-01)", () => {
     expect(reports.find((e) => e.type === "ended")).toMatchObject({ endReason: "caller_hung_up", outcome: "booked" });
   });
 
-  it("a voicemail with no campaign message: the model leaves a short one, and it's reported", async () => {
+  it("a voicemail with no campaign message: one is written, said word for word once, and it's reported", async () => {
     const { call } = phoneCall({ action: "leave_message", text: "" });
     call.classify = async () => "voicemail";
+    call.voicemailMessage = async () => "Hi Sam, it's Mia, an AI assistant from Northside. I rang about your Corolla. I'll try you another time.";
     const { TIMING } = require("../src/config");
     TIMING.beepWaitMs = 0;
     let ended = null;
     call.finalize = (r) => { ended = r; return Promise.resolve(); };
     await call.screenFirstTurn({ textContent: "Hi, you've reached Sam, leave a message after the tone" });
     await new Promise((r) => setTimeout(r, 10));
-    expect(call.session.replies[0].instructions).toMatch(/voicemail/);
-    expect(call.session.replies[0]).toMatchObject({ toolChoice: "none", allowInterruptions: false });
+    expect(call.session.said).toEqual([expect.stringMatching(/I rang about your Corolla/)]);
+    expect(call.session.replies).toEqual([]); // never the call's own model, mid-script
+    expect(call.hangingUp).toBe(true); // the rest of the recording gets no reply
     expect(call.messageLeft).toBe(true);
     expect(ended).toBe("voicemail");
+  });
+
+  it("no message could be written: hangs up quietly, and a later try can still leave one", async () => {
+    const { call } = phoneCall({ action: "leave_message", text: "" });
+    call.classify = async () => "voicemail";
+    call.voicemailMessage = async () => null;
+    call.finalize = () => Promise.resolve();
+    await call.screenFirstTurn({ textContent: "Hi, you've reached Sam, leave a message after the tone" });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(call.session.said).toEqual([]);
+    expect(call.messageLeft).toBeFalsy();
+    expect(call.filed.summary).toMatch(/without leaving a message/);
+  });
+
+  it("a greeting taken for a person at first: the next words are checked beside the reply (Danish voicemail 2026-12-23)", async () => {
+    const { call } = phoneCall({ action: "leave_message", text: "Hi, it's Mia." });
+    call.finalize = (r) => { call.endedWith = r; return Promise.resolve(); };
+    call.welcomePending = false;
+    const asked = [];
+    call.classify = async (text, said, min) => (asked.push([text, min]), min ? "voicemail" : "person");
+    expect(await call.screenFirstTurn({ textContent: "Dette er telefonsvareren tilhørende?" })).toBe(true);
+    expect(await call.screenFirstTurn({ textContent: "Læg venligst en besked." })).toBe(true); // nobody waits for it
+    await new Promise((r) => setTimeout(r, 10));
+    expect(asked[1]).toEqual(["Dette er telefonsvareren tilhørende? Læg venligst en besked.", 1]);
+    expect(call.session.said).toEqual(["Hi, it's Mia."]);
+    expect(call.endedWith).toBe("voicemail");
+    await call.screenFirstTurn({ textContent: "And one more thing here" });
+    expect(asked).toHaveLength(2); // once a call
+  });
+
+  it("a person's next words change nothing, and two words aren't asked about", async () => {
+    const { call } = phoneCall({ action: "leave_message", text: "" });
+    call.welcomePending = false;
+    let asked = 0;
+    call.classify = async () => (asked++, "person");
+    await call.screenFirstTurn({ textContent: "Hello?" });
+    await call.screenFirstTurn({ textContent: "Yeah, sure." });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(asked).toBe(1);
+    expect(call.hangingUp).toBe(false);
   });
 });
 

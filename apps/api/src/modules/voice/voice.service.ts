@@ -7,7 +7,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { businessOf } from "@outreach/core/variables";
 import { choiceLists, dataSchema, structuredResult } from "@outreach/core/agent-data";
-import { INLINE_KNOWLEDGE_CHARS, callOutcomes, type CallHistory, type CallSetup } from "@outreach/core/call-instructions";
+import { INLINE_KNOWLEDGE_CHARS, NO_BOOKING_FOUND, callOutcomes, type CallHistory, type CallSetup } from "@outreach/core/call-instructions";
 import { AFTER_CALL_LABELS, integrationName, needsConnection } from "@outreach/core/connections";
 import { CRMS, addDays, bookedWords, bookingCalendarOf, dateIn, describeSlots, whenLabel } from "@outreach/core/calendar";
 import { lineOf, riskyDestination } from "@outreach/core/phone-risk";
@@ -701,7 +701,7 @@ export class VoiceService {
     if (!who.phone && !who.email) return { text: "Their number is hidden, so their bookings can't be looked up on this call. Say the team will help with their booking." };
     try {
       const found = (await cal.client.upcoming(cal.eventType.id, who)).slice(0, 5);
-      if (!found.length) return { text: `No upcoming booking under ${[who.phone && "the number they're calling from", who.email && "the email on file for them"].filter(Boolean).join(" or ")}. Say the team will help if they booked another way.` };
+      if (!found.length) return { text: `No upcoming booking under ${[who.phone && "the number they're calling from", who.email && "the email on file for them"].filter(Boolean).join(" or ")}. ${NO_BOOKING_FOUND}` };
       await this.calls.updateOne({ _id: callId }, { $addToSet: { bookingRefs: { $each: found.map((b) => b.id) } } });
       return { text: `Their upcoming bookings (${zoneName(timeZone)} time), with the value for each in brackets:\n${found.map((b) => `- ${whenLabel(b.start, timeZone)} [${b.id}]`).join("\n")}` };
     } catch (err) {

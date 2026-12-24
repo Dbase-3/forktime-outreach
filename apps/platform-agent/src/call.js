@@ -15,7 +15,9 @@ const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
 const { waitForPickup } = require("./phone");
-const { classifyLine, whoAfterScreening } = require("./line-check");
+const { classifyLine, laterVoicemail, whoAfterScreening } = require("./line-check");
+const { writeVoicemail } = require("./voicemail");
+const { unspokenFilter } = require("@outreach/core/unspoken");
 
 const { VOICE, TIMING, env, voiceSetup } = require("./config");
 /** check_times' answer holds real times (a value in brackets), not "isn't connected" or "can't be checked". */
@@ -98,6 +100,51 @@ function stillInRoom(room, identity) {
   return Boolean((typeof people.get === "function" && people.get(identity)) || [...people.values()].some((p) => p.identity === identity));
 }
 
+/**
+ * A model reply without what must never be said (core `unspoken`: its thinking, a tool call written out as words). A
+ * reply that was only that, with no real tool call, is asked for once more instead of leaving a silence. Text is passed
+ * on as it comes; only a "<" that may be such a tag waits for the rest of it.
+ */
+function spokenReply(stream, { again, onAnswer = () => {}, onText = () => {}, onDropped = () => {} }) {
+  let filter = unspokenFilter();
+  let said = false;
+  let tools = false;
+  const pass = (chunk, out) => {
+    const text = typeof chunk === "string" ? chunk : chunk && chunk.delta && chunk.delta.content;
+    if (chunk && chunk.delta && chunk.delta.toolCalls && chunk.delta.toolCalls.length) tools = true;
+    if (!text) return out.enqueue(chunk);
+    onAnswer();
+    const spoken = filter.push(text);
+    if (spoken.trim()) said = true;
+    if (spoken) onText(spoken);
+    if (typeof chunk !== "string") out.enqueue(spoken === text ? chunk : { ...chunk, delta: { ...chunk.delta, content: spoken } });
+    else if (spoken) out.enqueue(spoken);
+  };
+  const finish = (out) => {
+    const rest = filter.end();
+    if (rest.trim()) said = true;
+    if (rest) {
+      onText(rest);
+      out.enqueue(rest);
+    }
+    if (filter.dropped) onDropped();
+    return filter.dropped && !said && !tools;
+  };
+  return stream.pipeThrough(
+    new TransformStream({
+      transform: pass,
+      async flush(out) {
+        if (!finish(out)) return;
+        const second = await again();
+        if (!second) return;
+        filter = unspokenFilter();
+        for await (const chunk of second) pass(chunk, out);
+        finish(out);
+      },
+    }),
+  );
+}
+
 /** The model's side of the call: a caller turn that's only part of a phone number waits for the rest. */
 class PlatformAgent extends voice.Agent {
   constructor(call, options) {
@@ -151,22 +198,17 @@ class PlatformAgent extends voice.Agent {
     } catch {
       ctx = chatCtx; // never let tidying the history stop a reply
     }
-    const stream = await voice.Agent.default.llmNode(this, ctx, toolCtx, modelSettings);
+    const ask = () => voice.Agent.default.llmNode(this, ctx, toolCtx, modelSettings);
+    const stream = await ask();
     const call = this.call;
     call.replyText = "";
     if (!stream) return stream;
-    return stream.pipeThrough(
-      new TransformStream({
-        transform(chunk, out) {
-          const text = typeof chunk === "string" ? chunk : chunk && chunk.delta && chunk.delta.content;
-          if (text) {
-            call.replyText += text;
-            call.modelFailures = 0; // the model answered: earlier failures are behind us
-          }
-          out.enqueue(chunk);
-        },
-      }),
-    );
+    return spokenReply(stream, {
+      again: ask,
+      onAnswer: () => (call.modelFailures = 0), // the model answered: earlier failures are behind us
+      onText: (text) => (call.replyText += text),
+      onDropped: () => call.log.warn("[Call] left out of a reply: the model's thinking or a written-out tool call"),
+    });
   }
 }
 
@@ -280,7 +322,9 @@ class PlatformCall {
     /** Tool work still running (a booking, a CRM save): its lines are reported before the call's end. */
     this.inflight = new Set();
     /** Who answered (a phone call we placed): replaced in tests. */
-    this.classify = (text, said = "") => classifyLine({ llmModel: this.sideModel(), firstHeard: text, said, ChatContext: llm.ChatContext, log: this.log });
+    this.classify = (text, said = "", minWords) => classifyLine({ llmModel: this.sideModel(), firstHeard: text, said, minWords, ChatContext: llm.ChatContext, log: this.log });
+    /** The voicemail message when the campaign has none: replaced in tests. */
+    this.voicemailMessage = () => writeVoicemail({ llmModel: this.sideModel(), cfg: { flow: this.flow, business: this.cfg.business, values: this.values, greeting: this.cfg.greeting }, ChatContext: llm.ChatContext, log: this.log });
     /** After call screening: still its assistant, or the person? Replaced in tests. */
     this.whoNow = (screening, heard, said) => whoAfterScreening({ llmModel: this.sideModel(), screening, heard, said, ChatContext: llm.ChatContext, log: this.log });
   }
@@ -329,9 +373,14 @@ class PlatformCall {
    * campaign says hang up); a phone menu ends the call. False = the turn isn't answered as usual.
    */
   async screenFirstTurn(message) {
-    if (!this.cfg.voicemail || this.lineChecked || this.ended) return true;
-    this.lineChecked = true;
+    if (!this.cfg.voicemail || this.ended) return true;
     const text = (message && message.textContent ? message.textContent : "").trim();
+    if (this.lineChecked) {
+      this.checkNextWords(text);
+      return true;
+    }
+    this.lineChecked = true;
+    this.firstHeard = text;
     // The welcome already went out (a quiet pickup): the check hears their words as a reply to it.
     const kind = await this.classify(text, this.welcomePending ? "" : this.cfg.greeting);
     if (kind === "person") {
@@ -348,6 +397,22 @@ class PlatformCall {
     this.onItem({ role: "user", textContent: text });
     void (kind === "screening" ? this.atScreening() : this.atRecording(kind));
     return false;
+  }
+
+  /**
+   * The words after the first ones, once a call: a voicemail greeting that didn't sound like one at first. Judged while
+   * the reply is on its way, so a person never waits for it; a voicemail stops the reply and gets the message.
+   */
+  checkNextWords(text) {
+    if (this.nextWordsChecked || this.screening) return;
+    this.nextWordsChecked = true;
+    void laterVoicemail({ before: this.firstHeard, heard: text, said: this.cfg.greeting, classify: this.classify })
+      .then((voicemail) => {
+        if (!voicemail || this.ended || this.pending || this.transferred || this.hangingUp) return;
+        this.log.log("[Call] a voicemail after all");
+        return this.atRecording("voicemail");
+      })
+      .catch((err) => this.log.warn(`[Call] next words: ${err.message}`));
   }
 
   /**
@@ -401,31 +466,41 @@ class PlatformCall {
 
   /**
    * A recording answered: a phone menu is hung up on; a voicemail gets a message after its greeting
-   * and beep (the campaign's own words, or a short one the model says in the agent's language),
+   * and beep (the campaign's own words, or a short one written for it, `voicemailMessage`),
    * unless the campaign says hang up (owner 2026-12-01: "we don't want to end the call on voicemail").
+   * From here nothing they say is answered: the rest of a recording's own words used to get a reply of the model's,
+   * a second message on the same voicemail.
    */
   async atRecording(kind) {
     if (this.session && typeof this.session.interrupt === "function") this.session.interrupt();
-    const leave = kind === "voicemail" && this.cfg.voicemail.action === "leave_message";
-    if (leave) {
-      for (let waited = 0; this.userState === "speaking" && waited < 30_000; waited += 200) await sleep(200);
-      await sleep(TIMING.beepWaitMs);
+    this.hangingUp = true;
+    let words = null;
+    if (kind === "voicemail" && this.cfg.voicemail.action === "leave_message") {
+      const writing = this.cfg.voicemail.text || this.voicemailMessage(); // written while the greeting plays out
+      await this.recordingQuiet();
+      words = await writing;
+      if (words && this.userState === "speaking") await this.recordingQuiet();
       if (this.ended) return;
-      const handle = this.cfg.voicemail.text
-        ? this.session.say(this.cfg.voicemail.text, { allowInterruptions: false, addToChatCtx: true })
-        : this.session.generateReply({
-            instructions: `You reached their voicemail. Leave a short message now, in two or three short sentences: your name, that you're an AI assistant from ${this.cfg.business}, why you called, and that you'll try them again. Don't give a phone number or ask them to call back.`,
-            toolChoice: "none",
-            allowInterruptions: false,
-          });
+    }
+    if (words) {
+      const handle = this.session.say(words, { allowInterruptions: false, addToChatCtx: true });
       await handle.waitForPlayout().catch(() => undefined);
       this.messageLeft = true;
     }
     this.filed = {
       outcome: "voicemail",
-      summary: kind === "menu" ? "A phone menu answered; there was nobody to talk to." : leave ? "A voicemail answered. The message was left." : "A voicemail answered. Hung up without leaving a message.",
+      summary: kind === "menu" ? "A phone menu answered; there was nobody to talk to." : words ? "A voicemail answered. The message was left." : "A voicemail answered. Hung up without leaving a message.",
     };
     return this.finalize("voicemail");
+  }
+
+  /** The recording has been quiet for `beepWaitMs` in one go (its greeting pauses, then its beep), 30 s at most. */
+  async recordingQuiet() {
+    const step = 200;
+    for (let quiet = 0, waited = 0; quiet < TIMING.beepWaitMs && waited < 30_000 && !this.ended; waited += step) {
+      await sleep(step);
+      quiet = this.userState === "speaking" ? 0 : quiet + step;
+    }
   }
 
   after(ms, fn) {
@@ -1272,10 +1347,10 @@ class PlatformCall {
     const changeLine = (text) => this.api.report({ type: "line", line: { who: "action", text: `${text}${cfg.test ? " (test call, really changed)" : ""}`, at: Math.round(this.secondsIn()) } });
     tools.find_booking = llm.tool({
       description: `Look up the caller's upcoming bookings in ${name}, when they want to check, move or cancel one. Say a few words first.`,
-      parameters: z.object({ email: z.string().optional().describe("The email they booked with, only if the result asked for it.") }),
-      execute: async ({ email }) => {
+      parameters: z.object({}),
+      execute: async () => {
         try {
-          return (await this.api.myBookings(email)).text;
+          return (await this.api.myBookings()).text;
         } catch (err) {
           this.log.warn(`[Call] find_booking failed: ${err.message}`);
           return "The calendar can't be checked right now. Say the team will help with their booking.";
@@ -1527,4 +1602,4 @@ class PlatformCall {
   }
 }
 
-module.exports = { PlatformCall, PlatformAgent, runAction, settledItems, withoutCues, saidAlready, syncInstructions };
+module.exports = { PlatformCall, PlatformAgent, runAction, settledItems, spokenReply, withoutCues, saidAlready, syncInstructions };

@@ -16,6 +16,7 @@
 
 import { MODE_FIELD, SWITCH_NOTE, startingValues } from "@outreach/core/modes";
 import { readsSpeechTags, stripSpeechTags, withoutSpeechTags } from "@outreach/core/speech-tags";
+import { spokenPart } from "@outreach/core/unspoken";
 import { withSaidAs } from "@outreach/core/said-as";
 import { withoutEmailAsks } from "@outreach/core/agent-data";
 import { withThinking, type ThinkingMode } from "@outreach/core/call-model";
@@ -27,7 +28,7 @@ import type { PracticeLine, PracticeResult } from "@outreach/core/agent-build";
 import { specBrief, type AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { choiceLists, dataSchema, type SchemaField } from "@outreach/core/agent-data";
-import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, bookNow, thenAsk, END_CALL_TOOL, GOODBYE_WORDS, OFFER_TIMES, REACT_FIRST, TOLD_AI_ALREADY, callInstructions, callOutcomes, knownDetailsCheck, noteValue, timeNow, toldAi, withoutAiNote, type CallSetup } from "@outreach/core/call-instructions";
+import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, bookNow, thenAsk, END_CALL_TOOL, GOODBYE_WORDS, NO_BOOKING_FOUND, OFFER_TIMES, REACT_FIRST, TOLD_AI_ALREADY, callInstructions, callOutcomes, knownDetailsCheck, noteValue, timeNow, toldAi, withoutAiNote, type CallSetup } from "@outreach/core/call-instructions";
 import { askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
 import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
@@ -570,10 +571,10 @@ class AgentSide {
     add(
       "find_booking",
       `Look up the caller's upcoming bookings in ${name}, when they want to check, move or cancel one. Say a few words first.`,
-      z.object({ email: z.string().optional().describe("The email they booked with, only if the result asked for it.") }),
+      z.object({}),
       () => {
         this.action(`Looked up their bookings in ${name}: none`);
-        return `They have no upcoming bookings in ${name}.`;
+        return `They have no upcoming bookings in ${name}. ${NO_BOOKING_FOUND}`;
       },
     );
     add(
@@ -814,6 +815,7 @@ class AgentSide {
       this.alert = "";
       this.current = this.instructions();
     }
+    let again = false; // a reply that was only thinking or a written-out tool call was asked for once more
     let answering = false; // the one reply between a booking and the closing line: no tools, then the goodbye
     for (let step = 1; ; step++) {
       const lastRound = step > MAX_TOOL_STEPS + 1 || answering;
@@ -832,7 +834,8 @@ class AgentSide {
         }, this.thinking),
         sampled ? { headers: { "anthropic-version": AGENT_API_VERSION } } : undefined,
       );
-      const text = res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("").trim();
+      const written = res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("").trim();
+      const text = spokenPart(written); // as call.js: its thinking is never said
       this.replyText = text;
       if (text) {
         this.lines.push({ who: "agent", text: stripSpeechTags(text) });
@@ -840,6 +843,10 @@ class AgentSide {
         this.noteAi(text);
       }
       const uses = res.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
+      if (written && !text && !uses.length && !again) {
+        again = true;
+        continue;
+      }
       if (answering) return this.hangUp();
       if (!uses.length) return;
       const outputs: { id: string; output: string | undefined; isError: boolean }[] = [];

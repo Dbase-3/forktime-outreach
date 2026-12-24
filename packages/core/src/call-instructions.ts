@@ -129,6 +129,13 @@ export function historySection(h: CallHistory | null | undefined): string {
 const humanizeOutcome = (o: string) => (o ? o.replace(/_/g, " ") : "no outcome");
 
 /**
+ * find_booking found nothing. It used to take an email "only if the result asked for it", so the model asked callers
+ * for one (never allowed, and only the number they're on and the email on file are ever searched).
+ */
+export const NO_BOOKING_FOUND =
+  "Say you can't see a booking under the number they're calling from. Don't ask for an email or another number: it can't be looked up any other way. If they booked it some other way, ask what they'd like changed and say you'll note it.";
+
+/**
  * The language rule (fixed-language agents, owner 2026-12-01): everything said in the agent's
  * language and its script (the voice reads exactly what it's given), even when the caller mixes in
  * English. Saved answers keep their formats (dates YYYY-MM-DD, numbers as digits).

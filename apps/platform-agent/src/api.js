@@ -158,7 +158,7 @@ function createApi({ baseUrl, key, callId, fetchImpl = fetch, log = console, tim
     /** Free times on the call's calendar, in words: { text }. */
     freeTimes: (from) => send("POST", `${base}/calendar/times`, from ? { from } : {}),
     /** The caller's upcoming bookings, in words: { text }. */
-    myBookings: (email) => send("POST", `${base}/calendar/mine`, email ? { email } : {}),
+    myBookings: () => send("POST", `${base}/calendar/mine`, {}),
     /** Move ({change:"move", id, start}) or cancel ({change:"cancel", id, reason}) one of them: { ok, text, when }. */
     changeBooking: (change) => send("POST", `${base}/calendar/change`, change),
     /** Save the caller and the answers so far to a connected CRM: { text } (what happened). */

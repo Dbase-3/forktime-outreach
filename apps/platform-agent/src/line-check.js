@@ -86,11 +86,11 @@ async function whoAfterScreening({ llmModel, screening, heard, said = "", ChatCo
 }
 
 /** Long enough to be worth asking about. Pure. */
-const worthChecking = (text) => String(text || "").trim().split(/\s+/).filter(Boolean).length >= MIN_WORDS;
+const worthChecking = (text, minWords = MIN_WORDS) => String(text || "").trim().split(/\s+/).filter(Boolean).length >= minWords;
 
 /** Ask the model who answered. Never throws; "person" when it can't tell, can't be reached, or takes over `timeoutMs`. */
-async function classifyLine({ llmModel, firstHeard, said = "", ChatContext, timeoutMs = 4000, log = console }) {
-  if (!worthChecking(firstHeard)) return "person";
+async function classifyLine({ llmModel, firstHeard, said = "", minWords = MIN_WORDS, ChatContext, timeoutMs = 4000, log = console }) {
+  if (!worthChecking(firstHeard, minWords)) return "person";
   try {
     const chatCtx = ChatContext.empty();
     chatCtx.addMessage({ role: "user", content: lineCheckPrompt(String(firstHeard).slice(0, 600), String(said).slice(0, 600)) });
@@ -107,4 +107,16 @@ async function classifyLine({ llmModel, firstHeard, said = "", ChatContext, time
   }
 }
 
-module.exports = { classifyLine, parseLineKind, lineCheckPrompt, worthChecking, whoAfterScreening, parseAfterScreening, afterScreeningPrompt };
+/**
+ * Their next words, checked beside the reply and never in front of it (no pause for a person). A greeting that starts
+ * short or odd was taken for a person and talked to: "Dette er telefonsvareren tilhørende?" then "Læg venligst en
+ * besked." (2026-12-23), "I'm sorry I put you on hold." then "…a message, and I'll get back to you. Bye." (12-21).
+ * `before` = what they said first. Fewer than 3 words tell nothing.
+ */
+const LATER_MIN_WORDS = 3;
+async function laterVoicemail({ before, heard, said, classify }) {
+  if (String(heard || "").trim().split(/\s+/).filter(Boolean).length < LATER_MIN_WORDS) return false;
+  return (await classify([before, heard].filter(Boolean).join(" "), said, 1)) === "voicemail";
+}
+
+module.exports = { laterVoicemail, classifyLine, parseLineKind, lineCheckPrompt, worthChecking, whoAfterScreening, parseAfterScreening, afterScreeningPrompt };

@@ -26,16 +26,35 @@ const CASES = [
   ["menu", "Welcome to City Dental. This call is recorded. For appointments press 1, for billing press 2, or stay on the line."],
   ["person", "Hello?"],
 ];
+// The words after the first ones (`laterVoicemail`): judged with what came before and the welcome we said.
+const W = "Hi there, it's Hannah from Walletly, just a quick thank-you call. Have you got 30 seconds?";
+const LATER = [
+  ["voicemail", W, "Dette er telefonsvareren tilhørende? Kim Jeppesen.", "Læg venligst en besked."], // real, 2026-12-23
+  ["voicemail", W, "Hello.", "We are not available now. Please call again."], // real, 12-21
+  ["voicemail", W, "Hi, it's Dave.", "Can't get to the phone, leave us a message and I'll ring you back. Cheers."],
+  ["voicemail", W, "Bonjour.", "Vous êtes bien sur la messagerie de Claire. Laissez un message après le bip."],
+  ["voicemail", W, "Ciao, sono Marco.", "Non posso rispondere, lasciate un messaggio dopo il segnale acustico."],
+  ["person", W, "Hello?", "Yeah go on then, what's it about?"],
+  ["person", W, "Hello?", "I'm just driving at the moment, can you call me back later?"],
+  ["person", W, "Hi, Kim speaking.", "He's not available right now, can I take a message?"],
+  ["person", W, "Good morning, Harbour Cafe.", "The owner isn't in, do you want to leave a message for her?"],
+  ["person", W, "Hello?", "Sorry, can you just send me a text message or an email about it?"],
+  ["person", W, "Hej, det er Kim.", "Ja, hvad drejer det sig om?"],
+  ["person", W, "Hello?", "No thanks, not interested. Bye."],
+  ["person", W, "Yeah?", "Is this a recording? Who are you?"],
+  ["person", W, "Hello?", "Sorry I missed your call earlier, I was with a customer."],
+];
 const RUNS = Number(process.argv[2] || 3);
 (async () => {
   let fails = 0, total = 0;
-  for (const [want, line] of CASES) {
-    const got = [];
-    for (let i = 0; i < RUNS; i++) {
-      const r = await client.messages.create({ model: "claude-haiku-4-5", max_tokens: 10, messages: [{ role: "user", content: lineCheckPrompt(line) }] });
-      got.push(parseLineKind(r.content.map((b) => b.text || "").join("")));
-    }
-    const bad = got.filter((g) => g !== want).length;
+  const all = [...CASES.map(([want, line]) => [want, line, lineCheckPrompt(line)]), ...LATER.map(([want, said, a, b]) => [want, `… ${b}`, lineCheckPrompt(`${a} ${b}`, said), true])];
+  const read = async (content) => parseLineKind((await client.messages.create({ model: "claude-haiku-4-5", max_tokens: 10, messages: [{ role: "user", content }] })).content.map((b) => b.text || "").join(""));
+  const results = [];
+  for (let i = 0; i < all.length; i += 6) results.push(...(await Promise.all(all.slice(i, i + 6).map(([, , prompt]) => Promise.all(Array.from({ length: RUNS }, () => read(prompt)))))));
+  for (const [n, [want, line, , later]] of all.entries()) {
+    const got = results[n];
+    // Later words only ever act on "voicemail"; anything else carries on as a person.
+    const bad = got.filter((g) => (later ? (g === "voicemail") !== (want === "voicemail") : g !== want)).length;
     fails += bad; total += RUNS;
     console.log(`${bad ? "FAIL" : "ok  "} want ${want.padEnd(9)} got ${got.join(",").padEnd(30)} ${line.slice(0, 70)}`);
   }

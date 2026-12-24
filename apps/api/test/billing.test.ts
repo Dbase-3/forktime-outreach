@@ -23,6 +23,8 @@ const subs = new Map<string, unknown>();
 const cards = new Set<string>();
 const declined = new Set<string>();
 const charges: Record<string, unknown>[] = [];
+/** Runs while a card is being charged (the payment has started, the minutes aren't in yet). */
+let whileCharging: (() => Promise<void>) | null = null;
 const now = Math.floor(Date.now() / 1000);
 
 const fakeStripe = {
@@ -55,6 +57,9 @@ const fakeStripe = {
   paymentIntents: {
     create: async (o: Record<string, unknown>, opts: { idempotencyKey: string }) => {
       charges.push({ ...o, key: opts.idempotencyKey });
+      const during = whileCharging;
+      whileCharging = null;
+      await during?.();
       if (declined.has(o.customer as string)) throw Object.assign(new Error("Your card was declined."), { statusCode: 402, type: "StripeCardError" });
       return { id: `pi_auto_${charges.length}`, status: "succeeded" };
     },
@@ -396,6 +401,30 @@ describe("minute packs and auto top-up (owner 2026-12-11)", () => {
     await billing.creditPack(wsId, "p20", "pi_after");
     await billing.settleTopups(wsId);
     expect((await agent.get(`${ws}/billing`)).body.topupSeconds).toBe(140 * 60);
+  });
+
+  it("a call ending while the card is being charged doesn't charge it again (2026-12-25)", async () => {
+    const { agent, ws, id, wsId } = await paying("twice@example.com");
+    cards.add(`cus_${id}`);
+    await agent.put(`${ws}/billing/auto-recharge`).send({ pack: "p20" }).expect(200);
+    await phoneCall(wsId, 240);
+    let second: unknown = "not run";
+    whileCharging = async () => void (second = await billing.maybeRecharge(wsId));
+    expect(await billing.maybeRecharge(wsId)).toBe("charged");
+    expect(second).toBeNull();
+    expect(charges.filter((c) => c.customer === `cus_${id}`)).toHaveLength(1);
+    expect((await agent.get(`${ws}/billing`)).body.topupSeconds).toBe(140 * 60);
+
+    // The next time minutes run low it tops up again: the first one let go.
+    const again = () => workspaces.updateOne({ _id: wsId }, { $set: { "billing.topupSeconds": 0 } });
+    await again();
+    expect(await billing.maybeRecharge(wsId)).toBe("charged");
+    // One left behind by a server that stopped mid-way holds it for ten minutes, not for good.
+    await again();
+    await workspaces.updateOne({ _id: wsId }, { $set: { "billing.recharging": new Date(Date.now() - 60_000) } });
+    expect(await billing.maybeRecharge(wsId)).toBeNull();
+    await workspaces.updateOne({ _id: wsId }, { $set: { "billing.recharging": new Date(Date.now() - 11 * 60_000) } });
+    expect(await billing.maybeRecharge(wsId)).toBe("charged");
   });
 
   it("auto top-up needs a card, buys its pack once when under 25 minutes, and turns off when the card is refused", async () => {

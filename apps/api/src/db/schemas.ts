@@ -90,6 +90,8 @@ export const WorkspaceSchema = new Schema(
       autoRechargeFailed: { at: Date, message: String },
       /** Auto top-ups today (AUTO_RECHARGES_PER_DAY at most). */
       recharges: { day: String, count: Number },
+      /** Since when an auto top-up is being charged; unset once its minutes are in (one at a time per workspace). */
+      recharging: Date,
     },
   },
   opts,

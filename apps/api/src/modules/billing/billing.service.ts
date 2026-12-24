@@ -26,6 +26,9 @@ type Prices = { plan: Stripe.Price; extraNumber: Stripe.Price };
 // "upgrade": the web app opens the upgrade sheet with this message (owner 2026-12-03).
 const payment = (message: string) => new ApiError(402, "upgrade", message);
 
+/** An auto top-up still "being charged" after this was left behind by a server that stopped. */
+const RECHARGE_STUCK_MS = 10 * 60_000;
+
 @Injectable()
 export class BillingService {
   private readonly log = new Logger(BillingService.name);
@@ -454,11 +457,27 @@ export class BillingService {
 
   /**
    * Auto top-up: when it's on and fewer than 25 minutes are left, charge the saved card for its pack and add the
-   * minutes. Claimed atomically (two calls ending together charge once) and at most AUTO_RECHARGES_PER_DAY a day.
+   * minutes. One at a time (`billing.recharging`): a call that ended while the card was being charged saw the minutes
+   * still low and charged again (2026-12-25), so what's left is read again once it's this one's turn. At most
+   * AUTO_RECHARGES_PER_DAY a day.
    * A refused card turns it off and says why on Plan and usage.
    */
   async maybeRecharge(ws: Types.ObjectId): Promise<"charged" | "failed" | null> {
-    if (!this.on) return null;
+    if (!this.on || !autoRechargeDue(await this.info(ws))) return null;
+    const since = new Date();
+    const turn = await this.workspaces.updateOne(
+      { _id: ws, $or: [{ "billing.recharging": null }, { "billing.recharging": { $lt: new Date(since.getTime() - RECHARGE_STUCK_MS) } }] },
+      { $set: { "billing.recharging": since } },
+    );
+    if (!turn.modifiedCount) return null;
+    try {
+      return await this.recharge(ws);
+    } finally {
+      await this.workspaces.updateOne({ _id: ws, "billing.recharging": since }, { $unset: { "billing.recharging": "" } });
+    }
+  }
+
+  private async recharge(ws: Types.ObjectId): Promise<"charged" | "failed" | null> {
     const info = await this.info(ws);
     if (!autoRechargeDue(info)) return null;
     const pack = packOf(info.autoRecharge)!;

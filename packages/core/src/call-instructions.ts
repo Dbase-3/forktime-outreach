@@ -133,7 +133,7 @@ const humanizeOutcome = (o: string) => (o ? o.replace(/_/g, " ") : "no outcome")
  * for one (never allowed, and only the number they're on and the email on file are ever searched).
  */
 export const NO_BOOKING_FOUND =
-  "Say you can't see a booking under the number they're calling from. Don't ask for an email or another number: it can't be looked up any other way. If they booked it some other way, ask what they'd like changed and say you'll note it.";
+  "Say you can't see a booking under the number they're calling from, ask what they'd like changed, and say you'll note it. That number is the only thing that can be searched: not another number, a name or an email. So don't ask which one they booked with, and never offer to check another.";
 
 /**
  * The language rule (fixed-language agents, owner 2026-12-01): everything said in the agent's

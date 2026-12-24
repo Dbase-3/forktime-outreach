@@ -109,8 +109,8 @@ async function classifyLine({ llmModel, firstHeard, said = "", minWords = MIN_WO
 
 /**
  * Their next words, checked beside the reply and never in front of it (no pause for a person). A greeting that starts
- * short or odd was taken for a person and talked to: "Dette er telefonsvareren tilhørende?" then "Læg venligst en
- * besked." (2026-12-23), "I'm sorry I put you on hold." then "…a message, and I'll get back to you. Bye." (12-21).
+ * short was taken for a person and talked to: "Dette er telefonsvareren tilhørende?" then "Læg venligst en besked."
+ * (2026-12-23). One the speech recognition garbles ("They sent a message, and I'll get back to you.") still reads as a person.
  * `before` = what they said first. Fewer than 3 words tell nothing.
  */
 const LATER_MIN_WORDS = 3;

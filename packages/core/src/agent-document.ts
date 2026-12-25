@@ -171,10 +171,10 @@ export const CANT_DO_YET = "WHAT A CALL CAN'T DO YET: put the caller through to 
 /** The "can't do yet" line for what's still missing (an agent set up with people to put through or messages to send can do those). */
 export function cantDoLine(missing: { transfer: boolean; text: boolean; email: boolean } = { transfer: true, text: true, email: true }, inbound = false): string {
   // On a call we answer nothing rings them back at a set time: a message is what it can do.
-  if (missing.transfer && missing.text && missing.email) return inbound ? CANT_DO_YET.replace("(a call back at a time that suits)", "(take a message and pass it on)") : CANT_DO_YET;
+  if (missing.transfer && missing.text && missing.email) return inbound ? CANT_DO_YET.replace("(a call back at a time that suits), never that the team will get in touch or follow up", "(take a message, which the team gets), and never when they'll get back to them") : CANT_DO_YET;
   const what = [missing.transfer && "put the caller through to a person", missing.text && "send a text", missing.email && "send an email"].filter(Boolean) as string[];
   if (!what.length) return "";
-  return `WHAT THIS CALL CAN'T DO: ${what.join(", or ")}. Where a reply below offers that, leave the offer out: say what this call can do instead, never that the team will get in touch.`;
+  return `WHAT THIS CALL CAN'T DO: ${what.join(", or ")}. Where a reply below offers that, leave the offer out: say what this call can do instead, never ${inbound ? "when the team will get back to them" : "that the team will get in touch"}.`;
 }
 
 /**

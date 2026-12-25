@@ -50,7 +50,7 @@ describe("one detail at a time, never over and over", () => {
     expect(now(m)).toMatch(/end the call now, .*end_call with outcome call_back_later.*Don't ask .* again/);
   });
   it("what's saved is skipped; all saved = finish", () => {
-    expect(now(callBack)).toMatch(/take a message for the team.*then ask their name\./i);
+    expect(now(callBack)).toMatch(/take a message so the team can ring you.*nothing about when.*then ask their name\./i);
     expect(now({ kind: "call_back", tries: { name: 1 } }, { caller_name: "Priya" })).toMatch(/Then ask what it's about\./);
     expect(now({ kind: "call_back", tries: { name: 1 } }, { caller_name: "Priya", call_about: "a crown", call_back_number: "this one" })).toMatch(/^End the call now/);
   });
@@ -126,7 +126,7 @@ describe("the instructions in a moment: one job, nothing of the agent's", () => 
     expect(text).not.toMatch(/000/);
   });
   it("a call back never promises a time; a change never says it's done", () => {
-    expect(callInstructions(setup(callBack), at)).toMatch(/can't see when from here/);
+    expect(callInstructions(setup(callBack), at)).toMatch(/can't see when they'll ring/);
     expect(callInstructions(setup({ kind: "change", tries: {} }), at)).toMatch(/nothing has been changed/);
   });
   it("out of a moment the agent's own instructions are back", () => {

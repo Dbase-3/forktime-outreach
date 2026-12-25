@@ -20,7 +20,8 @@ describe("every builder is told the same thing about promises, the AI note and c
     expect(LINES_CHECK_SYSTEM).toMatch(/No line says it is an AI, unless/);
   });
   it("the call guide of an agent that answers offers a message, not a call back at a set time", () => {
-    expect(cantDoLine(undefined, true)).toMatch(/take a message and pass it on/);
+    expect(cantDoLine(undefined, true)).toMatch(/take a message, which the team gets/);
+    expect(cantDoLine(undefined, true)).not.toMatch(/never that the team will get in touch/); // the message is emailed to the business
     expect(cantDoLine(undefined, true)).not.toMatch(/a call back at a time that suits/);
     expect(cantDoLine()).toBe(CANT_DO_YET);
   });

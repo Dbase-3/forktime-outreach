@@ -1,14 +1,14 @@
 // The agent builder's screens (owner 2026-12-19, after the CEO's "Minti steps" mock-up: "it should go in a flow"):
 // one question per screen, grouped under the step bar's five steps. Which screens show depends on the answers so far:
 // the "who picks up" question only when calls go out to businesses that have staff in front of the owner, the result
-// question only with staff first, the offer only where a hook fits, and the script box only once its link is used.
+// question only with staff first, the questions about the business only when it answers calls, the offer only where a hook fits, and the script box only once its link is used.
 // Pure: create-agent-modal.tsx holds the state.
 
 import { simplestPeople, startingPeople, type Industry } from "@outreach/core/agent-setup";
 import type { AgentMode, Flow } from "@outreach/core/types";
 
 export type GroupId = "calls" | "approach" | "tools" | "ending" | "review";
-export type ScreenId = "direction" | "business" | "pickup" | "goal" | "script" | "result" | "offer" | "welcome" | "booking" | "ending" | "review";
+export type ScreenId = "direction" | "business" | "pickup" | "goal" | "script" | "answers" | "result" | "offer" | "welcome" | "booking" | "ending" | "review";
 
 export interface Screen {
   id: ScreenId;
@@ -54,6 +54,8 @@ export function builderScreens(s: { direction: Flow["direction"]; industry: Indu
     ...(asksPickUp ? [{ id: "pickup", group: "calls" } as const] : []),
     { id: "goal", group: "calls" },
     ...(s.script ? [{ id: "script", group: "calls" } as const] : []),
+    // What callers ask about the business (owner 2026-12-25): only for an agent that answers calls.
+    ...(s.direction !== "outbound" ? [{ id: "answers", group: "calls" } as const] : []),
     ...(s.hooked && asksPickUp && s.staffFirst ? [{ id: "result", group: "approach" } as const] : []),
     ...(s.hooked ? [{ id: "offer", group: "approach" } as const] : []),
     { id: "welcome", group: "approach" },

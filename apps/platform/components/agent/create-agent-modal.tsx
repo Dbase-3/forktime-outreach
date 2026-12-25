@@ -7,6 +7,7 @@
 //   1. Calls: call type → who it calls (B2B) or their own business (B2C) → who picks up (staff first or the owner;
 //      calls out to businesses) → the goal. A choice moves on by itself. "Paste a script" (a link, owner 2026-12-19:
 //      "keep the box as a link") adds the old "What should it do?" box here: a sentence, a script or a document.
+//      An agent that answers calls is then asked what callers usually ask (step-answers.tsx).
 //   2. Offer (Welcome on calls in): the result they want (staff first) → the offer → the welcome (step-opening.tsx)
 //   3. Tools: a calendar to book into, then "More call tools" (people to put through to, texts and emails, notes)
 //   4. Ending: how the call ends, when it goes well and when they say no thanks (step-ending.tsx)
@@ -24,6 +25,7 @@ import { isBookingCalendar } from "@outreach/core/calendar";
 import { BOOKING_TEXT_ID, bookingText, confirmsBookingsByText } from "@outreach/core/caller-messages";
 import { integrationName } from "@outreach/core/connections";
 import { peopleOf } from "@outreach/core/modes";
+import { answerShown, businessKind, ownerQuestions } from "@outreach/core/owner-answers";
 import { randomAgentName } from "@outreach/core/numbers";
 import { flowFromTemplate } from "@outreach/core/templates";
 import type { Flow } from "@outreach/core/types";
@@ -33,6 +35,7 @@ import { builderGroups, builderScreens, firstOf, peopleFor, pickUpChoice, type G
 import { useApp } from "@/lib/store";
 import { Modal } from "../ui";
 import { ApiError } from "@/lib/api";
+import { ScreenAnswers, answerLines, useAnswers } from "./step-answers";
 import { StepEnding, useEnding } from "./step-ending";
 import { OfferScreen, ResultScreen, WelcomeScreen, useOpening, type OpeningInputs } from "./step-opening";
 import { AUDIENCES, AudiencePick, DIRECTIONS, ScreenBooking, ScreenBusiness, ScreenDirection, ScreenGoal, ScreenPickup, StepBar, StepJob, StepReview } from "./wizard-steps";
@@ -78,6 +81,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   const [scratch, setScratch] = useState<Flow>(blankFlow);
   const opening = useOpening();
   const ending = useEnding();
+  const answers = useAnswers();
   const [calendar, setCalendar] = useState("");
   const [bookingTextOff, setBookingTextOff] = useState(false);
   const [notes, setNotes] = useState("");
@@ -110,6 +114,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
     setReturnTo(null);
     opening.reset();
     ending.reset();
+    answers.reset();
     setBrief("");
     setFile(null);
     setScratch(blankFlow());
@@ -131,6 +136,8 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   const industry: Industry | null = !b2c ? picked : direction !== "inbound" ? "customers" : ownInfo ? ownInfo.industry : null;
   const industryText = !b2c ? pickedText : industry === "other" ? ownWords : "";
   const pickUp = pickUpChoice(industry, direction);
+  const questions = ownerQuestions(direction, businessKind(industry, b2c ? own : null));
+  const answered = answers.answersTo(questions);
 
   // Who it talks to follows the answers: staff first then the owner, or the one person (the full list is in the
   // editor's Setup). A goal that no longer fits is cleared, and AI hook ideas made for the old business are dropped.
@@ -262,6 +269,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
       messages: scratch.messages ?? [],
       ...(calendar ? { calendar } : {}),
       ...(notes.trim() ? { notes: notes.trim() } : {}),
+      ...(answered.length ? { answers: answered } : {}),
     };
   };
 
@@ -283,11 +291,14 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
   };
 
   /** What the endings depend on: everything before them, Tools included. */
-  const endingKey = JSON.stringify([openingInputs.key, opening.greeting, calendar, scratch.transfers ?? [], scratch.messages ?? [], notes.trim()]);
+  const endingKey = JSON.stringify([openingInputs.key, opening.greeting, calendar, scratch.transfers ?? [], scratch.messages ?? [], notes.trim(), answered]);
 
   // The welcome is written the first time its screen opens; the endings the first time theirs does.
   useEffect(() => {
     if (screen === "welcome" && !opening.welcomes && !opening.writing && !opening.writeProblem) void opening.write(openingInputs);
+    // Only when there's something to read: a script, or a document every agent answers from.
+    if (screen === "answers" && (typed || file || app.knowledge.some((d) => d.availableToAll && d.status === "ready")))
+      void answers.check({ text: typed, ...(file ? { file } : {}) }, questions, JSON.stringify([typed, file?.name ?? "", file?.size ?? 0, questions.map((q) => q.id)]));
     if (screen === "ending" && !ending.endings && !ending.writing && !ending.problem) void ending.write(sourceNow(), endingKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on arriving at the screen
   }, [screen]);
@@ -359,6 +370,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
       ].filter(Boolean).join("\n"),
     },
     { step: "script", label: "Script", value: [file?.name, typed.slice(0, 220) + (typed.length > 220 ? "…" : "")].filter(Boolean).join("\n") || "None: built from your answers" },
+    ...(questions.length ? [{ step: "answers", label: "Your answers", value: answerLines(answered, answerShown).join("\n") || "None: it passes those questions on to you" }] : []),
     {
       step: "approach",
       label: hooked ? "Offer" : "Welcome",
@@ -509,6 +521,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
         />
       )}
       {screen === "script" && <StepJob brief={brief} file={file} examples={examples} fileBad={fileBad} tooLong={tooLong} onBrief={setBrief} onFile={setFile} attachNow={attach && !file && !visited.has("goal")} />}
+      {screen === "answers" && <ScreenAnswers a={answers} questions={questions} />}
       {screen === "result" && <ResultScreen o={opening} inputs={openingInputs} onEnter={next} />}
       {screen === "offer" && <OfferScreen o={opening} inputs={openingInputs} />}
       {screen === "welcome" && <WelcomeScreen o={opening} inputs={openingInputs} />}
@@ -517,7 +530,7 @@ export function CreateAgentModal({ open, onClose, attach }: { open: boolean; onC
       {screen === "review" && (
         <StepReview
           rows={reviewRows}
-          onEdit={(id) => (id === "script" ? openScript() : toGroup(id as GroupId))}
+          onEdit={(id) => (id === "script" ? openScript() : id === "answers" ? go(screens.findIndex((x) => x.id === "answers")) : toGroup(id as GroupId))}
         />
       )}
       {error && (

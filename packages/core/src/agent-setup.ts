@@ -8,6 +8,7 @@
 
 import { z } from "zod";
 import { MODE_FIELD, modesOf, newMode, peopleOf } from "./modes";
+import { OwnerAnswerSchema, answersBrief } from "./owner-answers";
 import { AgentModeSchema, CallerMessageSchema, TransferTargetSchema } from "./schemas";
 import type { AgentMode, CallerMessage, Flow, ModeKind, Step, TransferTarget } from "./types";
 
@@ -37,6 +38,7 @@ export const OWN_BUSINESSES = [
   { id: "salon", label: "Salon or spa", industry: "other", words: "a salon or spa" },
   { id: "fitness", label: "Gym or fitness", industry: "other", words: "a gym or fitness studio" },
   { id: "trades", label: "Trades or home services", industry: "trades", words: "a trade or home-service business" },
+  { id: "office", label: "Law firm or office", industry: "other", words: "a law firm or professional office" },
   { id: "other", label: "Something else", industry: "other", words: "" },
 ] as const satisfies readonly { id: string; label: string; industry: Industry; words: string }[];
 export type OwnBusiness = (typeof OWN_BUSINESSES)[number]["id"];
@@ -339,6 +341,8 @@ export const BuildSetupSchema = z.object({
   /** The calendar it books into (an integration id), if one is connected and picked. */
   calendar: line(40).optional(),
   notes: line(2000).optional(),
+  /** What they answered about the business (calls in): owner-answers.ts, on the agent as business facts. */
+  answers: z.array(OwnerAnswerSchema).max(20).optional(),
 });
 export type BuildSetup = z.infer<typeof BuildSetupSchema>;
 
@@ -482,6 +486,8 @@ export function setupBrief(s: BuildSetup): string {
   if (sent.length) out.push("", "Texts and emails it can send the caller:", ...sent.map((m) => `- "${m.name}" (${m.channel}): when ${m.when}`));
   if (after.length) out.push("", `Sent by itself after every booking: ${after.map((m) => `"${m.name}" (${m.channel})`).join(", ")}.`);
   if (s.calendar) out.push("", `It books into the calendar: ${s.calendar}.`);
+  const answers = answersBrief(s.answers);
+  if (answers) out.push("", answers);
   if (s.notes?.trim()) out.push("", "The owner's notes:", s.notes.trim());
   return out.join("\n");
 }

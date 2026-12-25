@@ -1164,11 +1164,11 @@ class PlatformCall {
         execute: async ({ question }) => {
           try {
             const { passages } = await this.api.search(question);
-            if (!passages.length) return "Nothing about that in the documents. Say the team will follow up.";
+            if (!passages.length) return "Nothing about that in the documents. Say plainly you don't have that detail.";
             return passages.map((p) => `[${p.docName}${p.heading ? ` · ${p.heading}` : ""}] ${p.text}`).join("\n\n");
           } catch (err) {
             this.log.warn(`[Call] search failed: ${err.message}`);
-            return "The documents can't be searched right now. Say the team will follow up.";
+            return "The documents can't be searched right now. Say plainly you don't have that detail.";
           }
         },
       });

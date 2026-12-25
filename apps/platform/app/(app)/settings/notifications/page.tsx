@@ -112,10 +112,10 @@ export default function NotificationSettings() {
         </div>
       </SettingsCard>
 
-      <SettingsCard title="Call-back requests" description="When a caller asks to be called back, so somebody does.">
-        <SettingRow label="Email me when a caller asks to be called back" description="Campaign calls book the call-back themselves. When the email after each call is on for that call, the request is at the top of it instead.">
+      <SettingsCard title="Messages and call-backs" description="When a caller leaves something for you, so somebody answers it.">
+        <SettingRow label="Email me when a caller leaves a message or asks for a call back" description="Who rang, their number and what they need. Calls that already send the email above don't send this one too. Campaign calls book their own call-backs.">
           <div className="flex justify-end">
-            <Toggle checked={prefs.callBacks} onChange={(v) => !locked && void save({ ...prefs, callBacks: v })} label="Call-back emails" disabled={locked} />
+            <Toggle checked={prefs.callBacks} onChange={(v) => !locked && void save({ ...prefs, callBacks: v })} label="Message and call-back emails" disabled={locked} />
           </div>
         </SettingRow>
       </SettingsCard>

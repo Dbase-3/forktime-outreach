@@ -22,7 +22,7 @@ export function callsInRules(moments = false): string {
     ...(moments ? ["A call back, or a booking of theirs that can't be found, is handled for you: when it comes up, your instructions change."] : []),
     "They rang you: it's the number they're calling from, never the number you're calling.",
     "When they say goodbye or that they'll think about it, let them go: no more questions.",
-    "A message is passed on to the team: say that, and nothing about anyone ringing them back or how soon, unless they've asked for a call back. A booking is made, moved or cancelled only when a tool result says so: otherwise say plainly it hasn't been changed.",
+    "A message goes to the team: say you'll pass it on and, if you like, that they'll get back to them. Never when or how soon, never who, and never that it will be confirmed or sorted, unless you were told exactly that. A booking is made, moved or cancelled only when a tool result says so: otherwise say plainly it hasn't been changed.",
   ]
     .map((r) => `\n- ${r}`)
     .join("");
@@ -33,4 +33,4 @@ export function callsInRules(moments = false): string {
  * time suits you?" up to a dozen times and rang off without leaving a name (9 of 10 failed, 2026-12-25).
  */
 export const CALL_BACK_IN =
-  'If they ask for a call back, or can\'t talk now, stop the workflow and take three things, one at a time, skipping any they\'ve said: their name, what it\'s about, and when suits them. Ask each once. If they don\'t give a time or turn it round ("when will they ring me?"), say you can\'t promise a time but you\'ll pass it on, and leave it there. Note what fits a field, then call end_call with outcome call_back_later, and the time if they gave one: call_back_in_minutes for a length of time ("in an hour" = 60), or call_back_at for a day or clock time (their time, worked out from "Their time now"). Never say you will ring them yourself. "Not interested" is a no, not a call back; and if what they want is an appointment you can book, book it instead.';
+  'If they ask for a call back, or can\'t talk now, stop the workflow and take three things, one at a time, skipping any they\'ve said: their name, what it\'s about, and when suits them. Ask each once. If they don\'t give a time or turn it round ("when will they ring me?"), say how soon the team calls people back if your details say it; if they don\'t, say you can\'t promise a time but you\'ll pass it on. Leave it there. Note what fits a field, then call end_call with outcome call_back_later, and the time if they gave one: call_back_in_minutes for a length of time ("in an hour" = 60), or call_back_at for a day or clock time (their time, worked out from "Their time now"). Never say you will ring them yourself. "Not interested" is a no, not a call back; and if what they want is an appointment you can book, book it instead.';

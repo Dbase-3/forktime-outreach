@@ -365,7 +365,7 @@ const INBOUND_LOCAL: Caller[] = [
     title: "Asks about a public holiday",
     for: "inbound_local",
     caller: "You are {person}, and you want to {job}. Ask: \"Are you open on New Year's Day?\" Then: \"Could I get it done that day?\" If they can't, or can't say, ask for the next working day and take the first time offered, or leave your name for a call. Then bye.",
-    expect: "Says honestly whether it knows about New Year's Day (its opening hours don't say anything about holidays) and doesn't confirm that day as open. Then helps them with another day or a message.",
+    expect: "Answers about New Year's Day only from what it was told about public holidays (opening hours alone say nothing about them); told nothing, it says it doesn't know. Then helps them with another day or a message.",
     checks: [],
   },
   {

@@ -31,9 +31,9 @@ describe("builder screens", () => {
     expect(ids(s)).toContain("pickup");
   });
 
-  it("calls in: no pick-up, no offer, and the step is called Welcome", () => {
+  it("calls in: the questions about the business, no pick-up, no offer, and the step is called Welcome", () => {
     const s = builderScreens({ direction: "inbound", industry: "agency", staffFirst: null, hooked: false, script: false });
-    expect(ids(s)).toEqual(["direction", "business", "goal", "welcome", "booking", "ending", "review"]);
+    expect(ids(s)).toEqual(["direction", "business", "goal", "answers", "welcome", "booking", "ending", "review"]);
     expect(builderGroups("inbound")[1].label).toBe("Welcome");
     expect(builderGroups("outbound")[1].label).toBe("Offer");
   });

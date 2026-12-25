@@ -100,10 +100,11 @@ export const NO_EMAIL_ASKS =
  * What a built agent's own lines and rules must not do to the base (owner 2026-12-25: "we want to make our base agent
  * strong"). Five answering agents built from one-line descriptions all promised "they'll get back to you soon" at the
  * end, carried a "not interested" goodbye for people who had rung them, and one asked callers whether their address was
- * in its service area. Told to every builder (create, Write with AI, Change with AI), like NO_EMAIL_ASKS.
+ * in its service area. A message left on a call that came in is emailed to the business since then (left-message.ts), so
+ * there "the team will get back to you" is fair to say, never with a time. Told to every builder (create, Write with AI, Change with AI), like NO_EMAIL_ASKS.
  */
 export const HONEST_LINES =
-  "Every line and rule is true when it's said: after a message, that it's noted and will be passed on. Never that someone will call back, get back to them, be in touch or sort it out, and never \"soon\", unless the owner's own description says so (then only what it says). No line or rule has the agent say it's an AI unless the owner asks for that; asked, it always says so.";
+  "Every line and rule is true when it's said: after a message, that it's noted and will be passed on (on calls the agent answers, also that the team will get back to them: the message is emailed to the business). Never when or how soon (\"soon\", \"shortly\", \"today\"), never that it will be confirmed or sorted out, unless the owner's own description says so (then only what it says). No line or rule has the agent say it's an AI unless the owner asks for that; asked, it always says so.";
 
 export const CALLS_IN_BUILD =
   `On calls the agent answers, the caller rang the business:

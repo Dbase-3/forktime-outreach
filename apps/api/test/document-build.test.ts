@@ -236,6 +236,19 @@ describe("creating an agent: one path for typed text and documents (owner 2026-1
     expect(buildMessages.at(-1)).not.toMatch(/word for word/);
     expect(((await agents.findById(b2.report!.agentId).lean()) as unknown as { draft: { greeting: string } }).draft.greeting).toBe(draft.greeting);
   });
+
+  it("the owner's answers about the business are facts on the agent, word for word, and told to whatever writes it (2026-12-25)", async () => {
+    const { agent, ws } = await withWorkspace(app, "doc-answers@example.com");
+    readTexts.length = buildMessages.length = 0;
+    const setup = { direction: "inbound", industry: "trades", answers: [{ id: "public_holidays", pick: "no" }, { id: "areas_covered", text: "Mesa and Tempe" }, { id: "calls_people_back" }] };
+    const b = await finished(agent as never, ws, (await agent.post(`${ws}/agents/from-document`).send({ text: doc, setup }).expect(202)).body.buildId);
+    const a = (await agents.findById(b.report!.agentId).lean()) as unknown as { draft: Record<string, any> };
+    expect(a.draft.facts.slice(0, 2)).toEqual([{ key: "public_holidays", label: "Public holidays", value: "Closed on public holidays." }, { key: "areas_covered", label: "Areas covered", value: "Mesa and Tempe" }]);
+    expect(a.draft.facts.map((f: { key: string }) => f.key)).not.toContain("calls_people_back"); // skipped
+    expect(String((await knowledge.findById(b.report!.knowledgeId).lean())!.content)).toMatch(/Public holidays: \{public_holidays\}/); // read on every call
+    expect(readTexts[0]).toMatch(/Areas covered: Mesa and Tempe/);
+    expect(buildMessages[0]).toMatch(/Areas covered: Mesa and Tempe/);
+  });
 });
 
 describe("the report's list of fixes", () => {

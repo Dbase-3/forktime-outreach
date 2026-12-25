@@ -19,6 +19,16 @@ export interface Email {
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
 
+/** Label and value rows (a call's details, what the caller said). */
+const table = (items: [string, string][]) =>
+  `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px;border-top:1px solid ${C.line};">${items
+    .map(
+      ([k, v]) =>
+        `<tr><td style="padding:8px 12px 8px 0;border-bottom:1px solid ${C.line};font-family:${SANS};font-size:13px;line-height:20px;color:${C.fg3};vertical-align:top;width:38%;">${esc(k)}</td><td style="padding:8px 0;border-bottom:1px solid ${C.line};font-family:${SANS};font-size:14px;line-height:20px;color:${C.fg};vertical-align:top;">${esc(v)}</td></tr>`,
+    )
+    .join("")}</table>`;
+const heading = (s: string) => `<p style="margin:0 0 8px;font-family:${MONO};font-size:11px;line-height:16px;font-weight:500;letter-spacing:0.08em;text-transform:uppercase;color:${C.fg4};">${esc(s)}</p>`;
+
 function layout(o: { appUrl: string; preheader: string; label: string; title: string; body: string; to: string }): string {
   const logo = `${o.appUrl.replace(/\/$/, "")}/email/minti-logo.png`;
   return `<!doctype html>
@@ -151,6 +161,24 @@ export function callBackEmail(o: { to: string; workspace: string; agent: string;
   };
 }
 
+/** A caller left a message (or a request the agent couldn't settle): who, their number, what it's about, what it noted (owner 2026-12-25). */
+export function leftMessageEmail(o: { to: string; workspace: string; agent: string; who: string; number: string | null; summary: string; answers: { label: string; value: string }[]; callUrl: string; appUrl: string }): Email {
+  const lines = [`${o.who} rang and left a message with ${o.agent}.`, o.number ? `Their number: ${o.number}` : "Their number was hidden.", o.summary].filter(Boolean);
+  const body = [
+    ...lines.map((l) => p(esc(l))),
+    o.answers.length ? heading("What they said") + table(o.answers.map((a) => [a.label, a.value])) : "",
+    `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px;"><tr>
+      <td style="background:${C.fg};border-radius:10px;"><a href="${esc(o.callUrl)}" style="display:inline-block;padding:12px 20px;font-family:${SANS};font-size:14px;line-height:20px;font-weight:500;color:#ffffff;text-decoration:none;">Open the call</a></td>
+    </tr></table>`,
+    small(`${esc(o.agent)} may have told them you&rsquo;ll get back to them. Change who gets these emails in Settings &rarr; Notifications.`),
+  ].join("\n");
+  return {
+    subject: `${o.workspace}: message from ${o.who}`,
+    html: layout({ appUrl: o.appUrl, preheader: o.summary || `${o.who} left a message.`, label: "Message", title: `Message from ${o.who}`, body, to: o.to }),
+    text: `${[...lines, ...o.answers.map((a) => `${a.label}: ${a.value}`)].join("\n\n")}\n\nThe call: ${o.callUrl}\n\nMinti · AI phone agents that answer and call for your business.`,
+  };
+}
+
 /** A member wants to go live, but only owners and admins can pay (owner 2026-12-03: free plan). */
 export function upgradeAskEmail(o: { to: string; workspace: string; by: string; what: string; appUrl: string }): Email {
   const url = `${o.appUrl.replace(/\/$/, "")}/settings/billing`;
@@ -215,14 +243,6 @@ export function callSummaryEmail(o: {
     ["Number", o.number ?? "Hidden"],
     ["Outcome", o.outcome || "No outcome"],
   ];
-  const table = (items: [string, string][]) =>
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px;border-top:1px solid ${C.line};">${items
-      .map(
-        ([k, v]) =>
-          `<tr><td style="padding:8px 12px 8px 0;border-bottom:1px solid ${C.line};font-family:${SANS};font-size:13px;line-height:20px;color:${C.fg3};vertical-align:top;width:38%;">${esc(k)}</td><td style="padding:8px 0;border-bottom:1px solid ${C.line};font-family:${SANS};font-size:14px;line-height:20px;color:${C.fg};vertical-align:top;">${esc(v)}</td></tr>`,
-      )
-      .join("")}</table>`;
-  const heading = (s: string) => `<p style="margin:0 0 8px;font-family:${MONO};font-size:11px;line-height:16px;font-weight:500;letter-spacing:0.08em;text-transform:uppercase;color:${C.fg4};">${esc(s)}</p>`;
   const body = [
     ...o.notes.map((n) => p(esc(n), `font-weight:600;color:${C.fg};`)),
     p(esc(o.summary || "No summary for this call.")),

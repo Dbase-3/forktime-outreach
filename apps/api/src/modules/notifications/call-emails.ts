@@ -1,12 +1,11 @@
 // The summary email after a call (owner 2026-12-11, AppSumo build step 4). Which calls (Settings →
 // Notifications: calls to your numbers, every answered call, or off), to whom (chosen addresses, else the
 // owners and admins), at most CALL_EMAILS_PER_DAY a day. Test calls never send one; "Send me a sample"
-// sends the latest call (or a made-up one) to whoever asked. A call-back request rides in the summary
-// when the call gets one; otherwise CallBackNotice sends its own email as before.
+// sends the latest call (or a made-up one) to whoever asked. A call-back request or a message rides in the
+// summary when the call gets one; otherwise CallBackNotice sends its own email.
 
 import { Injectable, Logger, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
-import { dataSchema } from "@outreach/core/agent-data";
 import { personOf } from "@outreach/core/crm";
 import { callBackLabel, contactZone } from "@outreach/core/dialing";
 import { humanize } from "@outreach/core/format";
@@ -16,9 +15,8 @@ import type { Types } from "mongoose";
 import type { M, Row } from "../../db/models";
 import { Mailer } from "../auth/mailer";
 import { theirNumber, VoiceService } from "../voice/voice.service";
-
-/** The workspace's calendar day in its zone, "YYYY-MM-DD". */
-const dayIn = (zone: string, at = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+import { claimCallEmail } from "./daily-cap";
+import { savedAnswers } from "./saved-answers";
 
 @Injectable()
 export class CallEmails implements OnModuleInit {
@@ -64,7 +62,7 @@ export class CallEmails implements OnModuleInit {
     const prefs = notificationsOf(w.notifications as Partial<NotificationPrefs> | undefined);
     if (!wantsSummary(prefs, call)) return 0;
     const zone = w.settings?.timezone || "UTC";
-    if (!(await this.claim(call.workspaceId, zone))) {
+    if (!(await claimCallEmail(this.workspaces, call.workspaceId, zone))) {
       this.log.warn(`call ${String(callId)}: no summary email, ${CALL_EMAILS_PER_DAY} sent today already`);
       return 0;
     }
@@ -82,15 +80,6 @@ export class CallEmails implements OnModuleInit {
     if (!call) return { sent: false, callId: null };
     const n = await this.mailer.sendCallSummary([to], { ...(await this.content(call, w.name as string, w.settings?.timezone || "UTC")), sample: true });
     return { sent: n > 0, callId: String(call._id) };
-  }
-
-  /** One more summary today, if under the day's limit (atomic). */
-  private async claim(ws: Types.ObjectId, zone: string): Promise<boolean> {
-    const day = dayIn(zone);
-    const fresh = await this.workspaces.updateOne({ _id: ws, "callEmailsSent.day": { $ne: day } }, { $set: { callEmailsSent: { day, count: 1 } } });
-    if (fresh.modifiedCount) return true;
-    const more = await this.workspaces.updateOne({ _id: ws, "callEmailsSent.day": day, "callEmailsSent.count": { $lt: CALL_EMAILS_PER_DAY } }, { $inc: { "callEmailsSent.count": 1 } });
-    return more.modifiedCount > 0;
   }
 
   private async content(call: Row<"Call">, workspace: string, wsZone: string) {
@@ -112,11 +101,7 @@ export class CallEmails implements OnModuleInit {
     }
     const transfer = call.transfer as { name?: string } | null | undefined;
     if (transfer?.name) notes.push(`Put through to ${transfer.name}.`);
-    const fields = draft ? dataSchema(draft) : [];
-    const answers = Object.entries(saved)
-      .filter(([, v]) => v !== "" && v !== null && v !== undefined)
-      .slice(0, 30)
-      .map(([k, v]) => ({ label: fields.find((f) => f.key === k)?.label ?? humanize(k), value: String(v).slice(0, 500) }));
+    const answers = savedAnswers(saved, draft);
     return {
       callId: String(call._id),
       workspace,

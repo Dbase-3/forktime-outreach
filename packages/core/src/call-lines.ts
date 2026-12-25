@@ -115,7 +115,7 @@ export const LINES_CHECK_SYSTEM = `You check lines written for a phone agent, be
 Rules for every line:
 1. Sounds like a real, friendly person on the phone: no hype words (amazing, exciting, exclusive, incredible), no exclamation marks, no "How are you today?", nothing stiff or salesy.
 2. States no fact that isn't in the owner's description: no invented price, discount, date, deadline, person's name or claim.
-3. Promises nothing after the call (an email, a text, a call back, someone getting in touch) unless the description says it happens.
+3. Promises nothing after the call (an email, a text, a call back, someone getting in touch) unless the description says it happens. On calls the agent answers, "I'll pass that on and the team will get back to you" is fine; when or how soon is not.
 4. Uses no braces other than {agent}, {business}, {first_name|…} (with a fallback) and {booked_time}, and never writes the business name itself.
 5. No line says it is an AI, unless the owner's description asks for that, and an opening never mentions recording.
 Rules by kind:

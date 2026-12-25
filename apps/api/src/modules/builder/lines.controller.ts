@@ -1,6 +1,7 @@
 // Before a build (owner 2026-12-05): suggestions for the opening and the two closings, and hearing a line in a voice.
 //   POST /w/:ws/agent-lines        { brief, only? } | { text } | multipart `file` (a call-script document, `brief` = notes) → suggestions
 //                                  (`only`: "openings" (the builder's welcome) or "closings" (after Review, not an AI use))
+//   POST /w/:ws/agent-lines/known  { text, ask } or multipart → { known } (questions the script already answers)
 //   POST /w/:ws/agent-lines/tweak  { brief, kind, text, how } → { text }
 //   POST /w/:ws/agent-lines/hooks  { who, direction, goal?, brief, people, have, round } → { hooks } (honest only)
 //   POST /w/:ws/agent-lines/say    { voiceId, text, agent?, business?, speed? } → audio/mpeg
@@ -19,14 +20,27 @@ import type { RequestContext } from "../../common/request";
 import { parse } from "../../common/zod";
 import { FileProblem, UPLOADABLE, readFileText } from "../knowledge/read-file";
 import { BillingService } from "../billing/billing.service";
+import { KnownAnswers } from "./known-answers";
 import { LineWriter } from "./line-writer";
 import { LineVoice, SAY_MAX_CHARS } from "./line-voice";
 
 const MAX_UPLOAD = 15 * 1024 * 1024;
 
+/** An uploaded script's words; 422 when it can't be read. */
+async function fileText(file: Express.Multer.File): Promise<string> {
+  const name = Buffer.from(file.originalname, "latin1").toString("utf8").slice(0, 200);
+  if (!UPLOADABLE.test(name) && !/\.doc$/i.test(name)) throw unprocessable("That kind of file can't be read. Use Word (.docx), PDF or a text file.");
+  try {
+    return (await readFileText(name, file.buffer)).text;
+  } catch (err) {
+    if (err instanceof FileProblem) throw unprocessable(err.message);
+    throw err;
+  }
+}
+
 @Controller("w/:ws/agent-lines")
 export class LinesController {
-  constructor(private readonly writer: LineWriter, private readonly voice: LineVoice, private readonly billing: BillingService) {}
+  constructor(private readonly writer: LineWriter, private readonly voice: LineVoice, private readonly billing: BillingService, private readonly known: KnownAnswers) {}
 
   @Post()
   @HttpCode(200)
@@ -35,14 +49,7 @@ export class LinesController {
     let text: string;
     const only = parse(z.object({ only: z.enum(["openings", "closings"]).optional() }).passthrough(), body ?? {}).only;
     if (file) {
-      const name = Buffer.from(file.originalname, "latin1").toString("utf8").slice(0, 200);
-      if (!UPLOADABLE.test(name) && !/\.doc$/i.test(name)) throw unprocessable("That kind of file can't be read. Use Word (.docx), PDF or a text file.");
-      try {
-        text = (await readFileText(name, file.buffer)).text;
-      } catch (err) {
-        if (err instanceof FileProblem) throw unprocessable(err.message);
-        throw err;
-      }
+      text = await fileText(file);
       const notes = (body as { brief?: unknown } | null)?.brief;
       if (typeof notes === "string" && notes.trim()) text = `${text}\n\nAlso from the owner:\n${notes.trim().slice(0, BRIEF_MAX)}`;
     } else {
@@ -53,6 +60,16 @@ export class LinesController {
     // One AI use on the free plan, like any AI writing; the endings after the builder's welcome are the same use.
     if (only !== "closings") await this.billing.useAi(ctx.workspaceId!);
     return this.writer.suggest(ctx.workspaceId!, text, only);
+  }
+
+  /** Which of the builder's questions the script or a document every agent reads already answers: { text, ask } or multipart → { known }. Small: not an AI use. */
+  @Post("known")
+  @HttpCode(200)
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: MAX_UPLOAD, files: 1 } }))
+  async already(@Ctx() ctx: RequestContext, @UploadedFile() file: Express.Multer.File | undefined, @Body() body: unknown) {
+    const input = parse(z.object({ text: z.string().max(DOCUMENT_MAX_CHARS).default(""), ask: z.string().max(600) }), body ?? {});
+    const script = [file ? await fileText(file) : "", input.text].filter(Boolean).join("\n\n");
+    return { known: await this.known.read(ctx.workspaceId!, script, input.ask.split(",")) };
   }
 
   /** More hook ideas for the builder's Hook & welcome step. Small: not counted as an AI use. */

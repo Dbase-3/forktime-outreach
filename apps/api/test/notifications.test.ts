@@ -121,6 +121,40 @@ describe("summary emails (Settings → Notifications)", () => {
     expect(summary).toHaveBeenCalledTimes(2);
   });
 
+  describe("a caller's message is emailed (owner 2026-12-25)", () => {
+    // No Jev key in tests: what the call noted decides (core left-message.ts; Jev's own read is measured on the bench).
+    const said = [{ who: "agent", text: "Hi, how can I help?" }, { who: "caller", text: "Tell the owner the gate's broken." }];
+
+    it("who, the number, what they said and the call; sent once per call, under the shared daily cap", async () => {
+      const { ws, id, agentIds, agent } = await workspace("messages@example.com");
+      await agent.put(`${ws}/notifications`).send({ callEmails: "off", callBacks: true, recipients: [] }).expect(200);
+      const message = jest.spyOn(app.get(Mailer), "sendLeftMessage").mockResolvedValue(1);
+      const callBack = jest.spyOn(app.get(Mailer), "sendCallBack").mockResolvedValue(1);
+      const callId = await ended(id, agentIds[0], { outcome: "message_taken", transcript: said, saved: { name: "Sam Lee", issue: "The gate is broken" } });
+      expect(callBack).not.toHaveBeenCalled();
+      expect(message).toHaveBeenCalledTimes(1);
+      expect(message.mock.calls[0][0]).toEqual(["messages@example.com"]);
+      expect(message.mock.calls[0][1]).toMatchObject({ callId, who: "Sam Lee", number: "+61412345678", summary: "Sam's tap is leaking.", answers: expect.arrayContaining([expect.objectContaining({ value: "The gate is broken" })]) });
+    });
+
+    it("nothing for a booking, a call that noted nothing, a call out, a test call, a campaign, or with the switch off", async () => {
+      const { ws, id, agentIds, agent } = await workspace("no-messages@example.com");
+      const message = jest.spyOn(app.get(Mailer), "sendLeftMessage").mockResolvedValue(1);
+      await agent.put(`${ws}/notifications`).send({ callEmails: "off", callBacks: true, recipients: [] }).expect(200);
+      await ended(id, agentIds[0], { outcome: "booked", transcript: said, saved: { name: "Sam", booked: "Yes", booked_time: "Friday at 9 am" } });
+      await ended(id, agentIds[0], { outcome: "other", transcript: said, saved: {} });
+      await ended(id, agentIds[0], { outcome: "other", transcript: said, direction: "outbound" });
+      await ended(id, agentIds[0], { outcome: "other", transcript: said, test: true });
+      await ended(id, agentIds[0], { outcome: "other", transcript: said, campaignId: new Types.ObjectId() });
+      await agent.put(`${ws}/notifications`).send({ callEmails: "off", callBacks: false, recipients: [] }).expect(200);
+      await ended(id, agentIds[0], { outcome: "message_taken", transcript: said });
+      // The summary email already carries it.
+      await agent.put(`${ws}/notifications`).send({ callEmails: "calls_in", callBacks: true, recipients: [] }).expect(200);
+      await ended(id, agentIds[0], { outcome: "message_taken", transcript: said });
+      expect(message).not.toHaveBeenCalled();
+    });
+  });
+
   it("a call-back request rides in the summary; with summaries off, the call-back email still goes (unless that's off too)", async () => {
     const { agent, ws, id, agentIds } = await workspace("callbacks@example.com");
     const summary = jest.spyOn(app.get(Mailer), "sendCallSummary").mockResolvedValue(1);

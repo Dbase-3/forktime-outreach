@@ -145,7 +145,7 @@ export function countMoment(m: Moment, saved: Record<string, string>, fields: st
 }
 
 /** What they're told when they ask when they'll be rung, unless the business says something about it. */
-const CANT_SAY_WHEN = "I can't see when from here, sorry.";
+const CANT_SAY_WHEN = "They'll get your message, but I can't see when they'll ring, sorry.";
 
 /** Told this often to ring for help and still not going: the call ends, so their phone is free for it. */
 const TOLD_ENOUGH = 4;
@@ -169,7 +169,7 @@ export function momentNow(m: Moment, saved: Record<string, string>, fields: stri
     ? ""
     : m.kind === "change"
       ? "say you can't see a booking under the number they're calling from, so nothing has been changed; then "
-      : "say, in the language you're speaking, \"Of course, I'll take a message for the team.\" and nothing about anyone ringing them; then ";
+      : "say, in the language you're speaking, \"Of course, I'll take a message so the team can ring you.\" and nothing about when; then ";
   const ask = (s: Slot) => (s === "number" && m.needsNumber ? "the best number to ring them on (theirs is hidden)" : ASK[s]);
   const doNext = (s: Slot | null) => (s ? `${first}ask ${ask(s)}` : finish);
   const upper = (t: string) => t.replace(/^./, (c) => c.toUpperCase());
@@ -193,7 +193,7 @@ Someone on this call may be in danger. Nothing else matters now: get them to the
   if (kind === "call_back") {
     return `# Your job
 They want someone from ${business} to ring them, and don't want to go through it now. That's your only job: who they are, what it's about and the number to ring, for the team. A time they'd like, if they say one, goes in the note too. Note only what they said; what they haven't said, you don't note.${own}
-- You take a message; the team reads it after the call. Asked when or whether they'll be rung: what the business says about that below, if anything. If it says nothing: "${CANT_SAY_WHEN} I'll make sure they get your message." Asked again: the same in fewer, other words.
+- You take a message; the team reads it after the call. Asked when or whether they'll be rung: what the business says about that below, if anything. If it says nothing: "${CANT_SAY_WHEN}" Asked again: the same in fewer, other words.
 - Offer nothing else: no booking, no times. A question the business answers below: answer it in a few words. Any other: say you'll add it to the message.
 - One question in a reply, and never one they've left unanswered twice.`;
   }
@@ -201,7 +201,7 @@ They want someone from ${business} to ring them, and don't want to go through it
 They want to change a booking they already have. The calendar was checked just now under the number they're calling from, and there's no booking there. It can't be looked up any other way: not by name, email or another number.
 - Your only job is a note for the team: who they are, and what they'd like changed.${own}
 - Note the change once they've said what they'd like instead (a new day or time, or to cancel it).
-- Asked to look under a name or another number: you can only look under the number they're calling from, and there's nothing there. Never offer times, never make a new booking, and never say it's moved, cancelled or sorted, or that anyone will sort it out or get back to them.
+- Asked to look under a name or another number: you can only look under the number they're calling from, and there's nothing there. Never offer times, never make a new booking, and never say it's moved, cancelled or sorted, or that it will be.
 - Asked what happens next: until someone from the business changes it, the booking stays as it is; you'll pass the note on. One question in a reply.`;
 }
 

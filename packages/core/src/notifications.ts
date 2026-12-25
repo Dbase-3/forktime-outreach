@@ -9,7 +9,7 @@ export type CallEmails = "off" | "calls_in" | "all";
 
 export interface NotificationPrefs {
   callEmails: CallEmails;
-  /** "Please call them back" when a caller asks for it on a call no campaign made. */
+  /** On a call no campaign made: "Please call them back" when a caller asks for it, and any message a caller leaves. */
   callBacks: boolean;
   /** Who gets them; empty = the workspace's owners and admins. */
   recipients: string[];
@@ -17,7 +17,7 @@ export interface NotificationPrefs {
 
 export const DEFAULT_NOTIFICATIONS: NotificationPrefs = { callEmails: "off", callBacks: true, recipients: [] }; // off until a workspace turns it on (owner 2026-12-11)
 export const RECIPIENTS_MAX = 10;
-/** Summary emails a workspace sends in a day (a big campaign on "every call" would flood an inbox). */
+/** Summary and message emails a workspace sends in a day (a big campaign on "every call" would flood an inbox). */
 export const CALL_EMAILS_PER_DAY = 200;
 export const WEBHOOKS_MAX = 10;
 

@@ -124,6 +124,17 @@ export async function suggestLines(source: LinesSource, only?: LinesOnly): Promi
   return ws<LineSuggestions>("/agent-lines", { body: { brief: briefOf(source), ...(only ? { only } : {}) } });
 }
 
+/** Which of the builder's questions about the business the script (or a document every agent reads) already answers. */
+export async function knownAnswers(source: BuildInput, ask: string[]): Promise<string[]> {
+  const typed = { text: source.text, ask: ask.join(",") };
+  if (!source.file) return (await ws<{ known: string[] }>("/agent-lines/known", { body: typed })).known;
+  const form = new FormData();
+  form.append("file", source.file);
+  form.append("text", typed.text);
+  form.append("ask", typed.ask);
+  return (await ws<{ known: string[] }>("/agent-lines/known", { body: form })).known;
+}
+
 /** More hook ideas from everything set up so far (the builder's Hook & welcome step). */
 export async function suggestHooks(o: { who: string; direction: Flow["direction"]; goal: Goal | null; brief: string; people: string[]; have: string[]; round: number }): Promise<Suggestion[]> {
   return (await ws<{ hooks: Suggestion[] }>("/agent-lines/hooks", { body: o })).hooks;

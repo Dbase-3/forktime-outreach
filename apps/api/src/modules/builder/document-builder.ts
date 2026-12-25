@@ -17,6 +17,7 @@ import { builderContext } from "@outreach/core/agent-builder";
 import { BUILD_AI_USES, BUILD_MIN_CHARS, REHEARSALS_PER_AGENT_PER_DAY, REHEARSAL_AI_USES, REHEARSAL_ROUNDS, goodToGo, type AgentBuildOut, type BuildReport, type BuildStage, type FillIn, type PracticeResult } from "@outreach/core/agent-build";
 import { AgentDraft as DraftShape, DRAFT_SYSTEM, applyDraft, draftUserMessage, fieldKey } from "@outreach/core/agent-draft";
 import { applySetup, cantDoWith, setupBrief, setupRules, type BuildSetup } from "@outreach/core/agent-setup";
+import { ownerFacts } from "@outreach/core/owner-answers";
 import type { AgentMode, CallerMessage, TransferTarget } from "@outreach/core/types";
 import { frontDeskOf } from "@outreach/core/front-desk";
 import { DOCUMENT_BUILD_RULES, SpecData, SpecTalk, UNDERSTAND_PART, campaignRulesOf, campaignSummary, cleanSpec, UNDERSTAND_SYSTEM, guideText, insteadOf, notSupportedOf, specBrief, withFactKeys, type AgentSpecT } from "@outreach/core/agent-document";
@@ -253,7 +254,10 @@ export class DocumentBuilder implements OnModuleInit {
     // Fact keys in their final form, and every mention of a fact in a line written as {key}.
     // The step-by-step builder's answers (owner 2026-12-12) are read with the text, and win where they differ.
     const setup = (b.setup as BuildSetup | null) ?? null;
-    const spec = withFactKeys(await this.understand(`${(b as { text?: string | null }).text ?? ""}${setup ? `\n${setupBrief(setup)}` : ""}`), factKey);
+    const read = await this.understand(`${(b as { text?: string | null }).text ?? ""}${setup ? `\n${setupBrief(setup)}` : ""}`);
+    // The owner's answers about the business are facts as they gave them, ahead of anything read from the text.
+    const answered = ownerFacts(setup?.answers).map((f) => ({ ...f, why: "when they ask" }));
+    const spec = withFactKeys({ ...read, facts: [...answered, ...read.facts] }, factKey);
     await this.builds.updateOne({ _id: b._id }, { $set: { spec }, $unset: { text: 1 } });
 
     await this.stage(b._id, "building");

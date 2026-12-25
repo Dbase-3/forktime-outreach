@@ -128,10 +128,10 @@ export function AudiencePick({ onPick }: { onPick: (a: Audience) => void }) {
 
 // ---- Calls: one question a screen (owner 2026-12-19). The CEO's campaign-sheet names stay as each screen's label. ----
 
-const chip = (on: boolean) => clsx("rounded-full border px-3 py-1.5 text-sm transition-colors", on ? "glaze-pick border-accent text-fg" : "border-line bg-surface text-fg-2 hover:border-line-strong hover:text-fg");
+export const chip = (on: boolean) => clsx("rounded-full border px-3 py-1.5 text-sm transition-colors", on ? "glaze-pick border-accent text-fg" : "border-line bg-surface text-fg-2 hover:border-line-strong hover:text-fg");
 
 /** A screen's small label above its question: the campaign sheet's name for it ("Call type", "Primary outcome"). */
-function Eyebrow({ children }: { children: ReactNode }) {
+export function Eyebrow({ children }: { children: ReactNode }) {
   return <p className="eyebrow mb-1.5">{children}</p>;
 }
 

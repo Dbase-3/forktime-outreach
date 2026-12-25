@@ -75,6 +75,8 @@ function make(o: {
   price?: string;
   proof?: string;
   calendar?: boolean;
+  /** The builder's questions about the business (calls in), as an owner would tap them. */
+  answers?: BuildSetup["answers"];
   transfers?: TransferTarget[];
   messages?: CallerMessage[];
   world: World;
@@ -95,6 +97,7 @@ function make(o: {
     ...(o.price ? { price: o.price } : {}),
     ...(o.proof ? { proof: o.proof } : {}),
     modes,
+    ...(o.answers ? { answers: o.answers } : {}),
     hooks: [],
     gatekeeper: [],
     transfers: o.transfers ?? [],
@@ -274,6 +277,7 @@ export const BENCH_AGENTS: BenchAgent[] = [
     people: "starting",
     calendar: true,
     brief: "Answer calls for my plumbing business: find out the job and the address, and book a visit. We cover Toronto and Mississauga. A call-out is $120 and that includes the first half hour. We're open Monday to Friday, 8 to 5.",
+    answers: [{ id: "after_hours_emergencies", pick: "yes" }, { id: "public_holidays", pick: "no" }, { id: "price_not_listed", pick: "quoted" }, { id: "calls_people_back", pick: "same_day" }],
     world: {
       place: "", kind: "a homeowner", city: "Toronto", person: "Daniel Okafor", other: "", nameOnFile: false, domain: "gmail.com",
       local: {
@@ -299,6 +303,7 @@ export const BENCH_AGENTS: BenchAgent[] = [
     people: "starting",
     calendar: true,
     brief: "Answer calls for my dental clinic: book check-ups and other appointments, ask if they're a new patient, and take a message for anything else. A check-up is £65. Open Monday to Friday, 9 to 5:30.",
+    answers: [{ id: "new_patients", pick: "yes" }, { id: "someone_in_pain", pick: "soonest" }, { id: "public_holidays", pick: "no" }, { id: "price_not_listed", pick: "message" }, { id: "calls_people_back", pick: "next_day" }],
     world: {
       place: "", kind: "a patient", city: "London", person: "Aisha Rahman", other: "", nameOnFile: false, domain: "gmail.com",
       local: {
@@ -325,6 +330,7 @@ export const BENCH_AGENTS: BenchAgent[] = [
     people: "simplest",
     calendar: true,
     brief: "Answer calls for my hair salon, take bookings for cuts and colour, and answer questions. A women's cut is $85, a men's cut is $45, colour starts at $140. Open Tuesday to Saturday, 9 to 6.",
+    answers: [{ id: "two_services_together", pick: "added" }, { id: "public_holidays", pick: "no" }, { id: "price_not_listed", pick: "message" }, { id: "calls_people_back", pick: "same_day" }],
     world: {
       place: "", kind: "a customer", city: "New York", person: "Nicole Barnes", other: "", nameOnFile: false, domain: "gmail.com",
       local: {
@@ -349,6 +355,7 @@ export const BENCH_AGENTS: BenchAgent[] = [
     goal: "messages",
     people: "starting",
     brief: "Answer calls for our family law firm: find out who's calling and what it's about, and take a message for the lawyers. We can't give legal advice on the phone. Office hours are Monday to Friday, 9 to 5.",
+    answers: [{ id: "first_consultation", pick: "paid", text: "$330 for the first hour" }, { id: "counts_as_urgent", text: "a court date this week, or children being taken" }, { id: "public_holidays", pick: "no" }, { id: "price_not_listed", pick: "message" }, { id: "calls_people_back", pick: "next_day" }],
     world: {
       place: "", kind: "someone who needs a lawyer", city: "Sydney", person: "Peter Lang", other: "", nameOnFile: false, domain: "gmail.com",
       local: {
@@ -373,6 +380,7 @@ export const BENCH_AGENTS: BenchAgent[] = [
     goal: "questions",
     people: "starting",
     brief: "Answer calls for my Mexican restaurant: answer questions about our hours and menu, and take a message for the manager for table requests, big groups and anything else. Open every day 11 to 10. We have vegan tacos and gluten free tortillas. Free parking behind the building.",
+    answers: [{ id: "biggest_table", text: "14 people" }, { id: "table_requests", pick: "team" }, { id: "public_holidays", pick: "some", text: "open New Year's Day, closed Thanksgiving and Christmas Day" }, { id: "price_not_listed", pick: "message" }],
     world: {
       place: "", kind: "a guest", city: "Chicago", person: "Hannah Price", other: "", nameOnFile: false, domain: "gmail.com",
       local: {

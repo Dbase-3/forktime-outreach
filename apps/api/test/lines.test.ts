@@ -42,6 +42,31 @@ afterAll(async () => {
   delete process.env.FISH_API_KEY;
 });
 
+describe("which of the builder's questions the script already answers (2026-12-25)", () => {
+  afterEach(() => {
+    delete process.env.TYPESAFE_API_KEY;
+    jest.restoreAllMocks();
+  });
+  it("reads the script and the documents every agent uses; without an answer it asks them all", async () => {
+    const { agent, ws } = await withWorkspace(app, "known@example.com");
+    const ask = "areas_covered,public_holidays,not_a_question";
+    expect((await agent.post(`${ws}/agent-lines/known`).send({ text: "We cover Mesa.", ask }).expect(200)).body).toEqual({ known: [] }); // no Jev key
+    process.env.TYPESAFE_API_KEY = "ts-test-not-real";
+    await agent.post(`${ws}/knowledge`).send({ kind: "text", name: "Website", content: "Closed on public holidays.", availableToAll: true });
+    const sent: { state: { text: string }; questions: Record<string, unknown> }[] = [];
+    jest.spyOn(global, "fetch").mockImplementation(async (_u, init) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ answers: { areas_covered: { choice: "says", probabilities: { says: 0.9 } }, public_holidays: { choice: "says", probabilities: { says: 0.5 } } } }), { status: 200 });
+    });
+    expect((await agent.post(`${ws}/agent-lines/known`).send({ text: "We cover Mesa.", ask }).expect(200)).body).toEqual({ known: ["areas_covered"] });
+    expect(sent[0].state.text).toMatch(/We cover Mesa\.[\s\S]*Closed on public holidays\./);
+    expect(Object.keys(sent[0].questions)).toEqual(["areas_covered", "public_holidays"]);
+    // An uploaded script is read the same way.
+    expect((await agent.post(`${ws}/agent-lines/known`).field("ask", ask).attach("file", Buffer.from("We cover Tempe."), "script.txt").expect(200)).body).toEqual({ known: ["areas_covered"] });
+    expect(sent[1].state.text).toMatch(/We cover Tempe\./);
+  });
+});
+
 describe("suggested lines before a build (owner 2026-12-05)", () => {
   it("writes openings and closings at once, checks every line, and rewrites only the ones that break a rule", async () => {
     const { agent, ws } = await withWorkspace(app, "lines@example.com", { name: "Walletly" });

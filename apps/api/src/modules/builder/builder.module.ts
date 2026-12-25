@@ -7,8 +7,9 @@ import { DocumentController } from "./document.controller";
 import { BillingModule } from "../billing/billing.module";
 import { LinesController } from "./lines.controller";
 import { LineVoice } from "./line-voice";
+import { KnownAnswers } from "./known-answers";
 import { LineWriter } from "./line-writer";
 import { SaidAsModule } from "./said-as";
 
-@Module({ imports: [BillingModule, SaidAsModule], controllers: [BuilderController, TranslateController, DocumentController, LinesController], providers: [BuilderService, Translator, DocumentBuilder, LineWriter, LineVoice] })
+@Module({ imports: [BillingModule, SaidAsModule], controllers: [BuilderController, TranslateController, DocumentController, LinesController], providers: [BuilderService, Translator, DocumentBuilder, LineWriter, LineVoice, KnownAnswers] })
 export class BuilderModule {}

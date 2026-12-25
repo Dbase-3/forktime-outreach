@@ -193,9 +193,11 @@ export function hybridClient(o: { api: Anthropic; agentModel: string; callerMode
           // The agent thinks as practice sets it (core call-model, as calls: low). BENCH_AGENT_THINKING=off|low|on overrides.
           const mode = process.env.BENCH_AGENT_THINKING;
           const withThinking = mode ? thinkingFor({ ...params, thinking: undefined, output_config: undefined }, thinkingMode(mode)) : params;
-          const res = await api.messages.create(withThinking as Anthropic.MessageCreateParamsNonStreaming, opts);
+          // BENCH_AGENT_BODY=<json>: request fields for a model practice doesn't know yet (its thinking, effort, max_tokens).
+          const body = { ...withThinking, ...(process.env.BENCH_AGENT_BODY ? JSON.parse(process.env.BENCH_AGENT_BODY) : {}) };
+          const res = await api.messages.create(body as Anthropic.MessageCreateParamsNonStreaming, opts);
           // BENCH_CAPTURE=<file>: every agent request and its reply, one JSON line each, to replay a turn with new wording.
-          if (process.env.BENCH_CAPTURE) fs.appendFileSync(process.env.BENCH_CAPTURE, `${JSON.stringify({ params: withThinking, reply: res.content })}\n`);
+          if (process.env.BENCH_CAPTURE) fs.appendFileSync(process.env.BENCH_CAPTURE, `${JSON.stringify({ params: body, reply: res.content })}\n`);
           track(res.usage);
           return res;
         }

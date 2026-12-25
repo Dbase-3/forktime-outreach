@@ -396,9 +396,14 @@ describe("real numbers (owner 2026-12-02)", () => {
       const call = await calls.findById((await ring()).callId).lean();
       expect(call).toMatchObject({ workspaceId: new Types.ObjectId(cube.id), agentId: new Types.ObjectId(cube.flow.id), toNumber: LINE, fromNumber: "+15125550000", direction: "inbound", test: false });
       expect([await onTrunk(), (await cube.shown()).outboundOnly, (await other.shown()).outboundOnly]).toEqual([true, undefined, true]);
+      // The workspace is Australian, the line Canadian: a caller's number is read by the line, with or without its country code.
+      await workspaces.updateOne({ _id: new Types.ObjectId(cube.id) }, { $set: { "settings.timezone": "Australia/Brisbane" } });
+      const reads = async (from: string) => (await calls.findById((await signedPost("/runtime/inbound", { to: LINE, from, room }).expect(200)).body.callId).lean())!.fromNumber;
+      expect([await reads("2042592432"), await reads("6465551234"), await reads("61412555019"), await reads("anonymous")]).toEqual(["+12042592432", "+16465551234", "+61412555019", undefined]);
       // It's still the shared line: not counted or billed as bought.
       expect((await cube.shown()).real).toBeUndefined();
     } finally {
+      await calls.updateMany({ toNumber: LINE, live: true }, { $set: { live: false } }); // they'd fill the platform's call limit for the next tests
       delete env.MINTI_LINE_ANSWERED_BY;
     }
     expect(await onTrunk()).toBe(false);

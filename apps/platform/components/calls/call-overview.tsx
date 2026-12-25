@@ -10,7 +10,7 @@ import type { ReactNode } from "react";
 import { businessOf } from "@outreach/core/variables";
 import { CALL_ACTIONS, END_REASONS, callerMoodLines, flowPath, moodLevel, moodStats } from "@outreach/core/call-review";
 import { duration, humanize } from "@outreach/core/format";
-import { displayNumber } from "@outreach/core/phone";
+import { displayNumber, unclearNumber } from "@outreach/core/phone";
 import type { AppState, Call, Contact } from "@outreach/core/types";
 import { fill } from "@outreach/core/practice";
 import { tryLabel } from "@/lib/calls-view";
@@ -57,7 +57,7 @@ export function CallOverview({ call, app, contact }: { call: Call; app: AppState
         </Fact>
         <Fact label="Length">{call.live ? "In progress" : duration(call.durationSec)}</Fact>
         <Fact label="How it ended">{call.live ? "Still on the call" : call.endReason ? END_REASONS[call.endReason] : "—"}</Fact>
-        <Fact label="Number"><span className="font-mono">{call.theirNumber ? displayNumber(call.theirNumber) : (contact?.phone ?? (call.test ? "None (browser)" : "Hidden"))}</span></Fact>
+        <Fact label="Number"><span className="font-mono">{call.theirNumber ? displayNumber(call.theirNumber) : (contact?.phone ?? (call.theirNumberRaw ? unclearNumber(call.theirNumberRaw) : call.test ? "None (browser)" : "Hidden"))}</span></Fact>
         <Fact label="When">{whenText(call.startedAt)}</Fact>
         <Fact label="Agent">
           {flow ? <Link href={`/agents/${flow.id}`} className="text-accent hover:underline">{flow.name}</Link> : "Deleted agent"}

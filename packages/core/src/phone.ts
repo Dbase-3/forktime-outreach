@@ -55,3 +55,15 @@ export function localNumber(e164: string): string {
 export function displayNumber(e164: string): string {
   return parsePhoneNumberFromString(e164)?.formatInternational() ?? e164;
 }
+
+/** What phone networks send for a hidden number: the words ANONYMOUS, RESTRICTED, UNAVAILABLE, UNKNOWN, BLOCKED typed on a keypad. */
+const HIDDEN_ON_KEYPAD = new Set(["266696687", "7378742833", "86282452253", "8656696", "2562533"]);
+
+/** The digits of a caller's number that couldn't be read as a real one, for the team to see; null for a hidden number. Never dial, text or book on it. */
+export function unreadDigits(raw: string): string | null {
+  const digits = raw.replace(/\D/g, "");
+  return digits.length >= 7 && digits.length <= 15 && !HIDDEN_ON_KEYPAD.has(digits) ? digits : null;
+}
+
+/** How a number that couldn't be read is shown. */
+export const unclearNumber = (digits: string) => `Unclear number: ${digits}`;

@@ -66,6 +66,10 @@ describe("whoOnCall", () => {
     expect(whoOnCall({ direction: "inbound", theirNumber: "+61412555019" }, null, show)).toBe("shown +61412555019");
     expect(whoOnCall({ direction: "outbound", theirNumber: "+14375550100" }, "  ", show)).toBe("shown +14375550100");
   });
+  it("shows the digits of a number that couldn't be read", () => {
+    expect(whoOnCall({ direction: "inbound", theirNumberRaw: "20425924" }, null, show)).toBe("Unclear number: 20425924");
+    expect(whoOnCall({ direction: "inbound", theirNumberRaw: "20425924" }, "Mia Chen", show)).toBe("Mia Chen");
+  });
   it("says why there's no number", () => {
     expect(whoOnCall({ direction: "outbound", test: true }, null, show)).toBe("Test in the browser");
     expect(whoOnCall({ direction: "inbound" }, undefined, show)).toBe("Hidden number");

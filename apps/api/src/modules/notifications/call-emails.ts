@@ -11,6 +11,7 @@ import { personOf } from "@outreach/core/crm";
 import { callBackLabel, contactZone } from "@outreach/core/dialing";
 import { humanize } from "@outreach/core/format";
 import { CALL_EMAILS_PER_DAY, callTimeLabel, durationLabel, notificationsOf, wantsSummary, type NotificationPrefs } from "@outreach/core/notifications";
+import { unclearNumber } from "@outreach/core/phone";
 import type { Types } from "mongoose";
 import type { M, Row } from "../../db/models";
 import { Mailer } from "../auth/mailer";
@@ -101,7 +102,8 @@ export class CallEmails implements OnModuleInit {
     const saved = (call.saved ?? {}) as Record<string, string>;
     const theirs = theirNumber(call);
     const person = personOf({ contact, saved, fromNumber: theirs });
-    const who = person.name || (theirs ? theirs : "A caller with a hidden number");
+    const unclear = !theirs && call.fromRaw ? unclearNumber(call.fromRaw) : null;
+    const who = person.name ? (unclear ? `${person.name} (${unclear.toLowerCase()})` : person.name) : theirs || unclear || "A caller with a hidden number";
     const notes: string[] = [];
     if (call.outcome === "call_back_later") {
       const zone = contactZone({ timezone: contact?.timezone, phoneE164: theirs }, wsZone).zone ?? wsZone; // core: their number first

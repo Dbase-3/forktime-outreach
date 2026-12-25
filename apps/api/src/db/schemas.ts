@@ -491,6 +491,8 @@ export const CallSchema = new Schema(
     testerEmail: { type: String, select: false },
     direction: { type: String, enum: ["inbound", "outbound"], required: true },
     fromNumber: String,
+    /** Calls to us: the caller's digits when they couldn't be read as a number (then there's no `fromNumber`). Only ever shown. */
+    fromRaw: String,
     toNumber: String,
     /** The LiveKit room, when it isn't pf-<callId>: a call to a bought number is in the room LiveKit made for it (lisna-in-…). */
     maxMinutes: Number, // a free-plan test call stops at what's left of the free test minutes

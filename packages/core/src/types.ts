@@ -364,6 +364,8 @@ export interface Call {
   direction: "inbound" | "outbound";
   /** The other side's number (E.164): who called in, or who we rang. Absent for browser test calls and hidden numbers. */
   theirNumber?: string;
+  /** A caller's number that couldn't be read, as it came in (digits only): shown to the team, never dialled. */
+  theirNumberRaw?: string;
   startedAt: string;
   durationSec: number;
   outcome: string;

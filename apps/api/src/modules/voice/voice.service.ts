@@ -21,7 +21,7 @@ import { addToDoNotCall } from "../../common/opt-out";
 import { KnowledgeIndex } from "../../common/knowledge-index";
 import { LiveEvents } from "../../common/live-events";
 import { ApiError, conflict, notFound, unprocessable } from "../../common/errors";
-import { countryOfZone, dncSet, toE164 } from "@outreach/core/phone";
+import { countryOfZone, dncSet, toE164, unreadDigits } from "@outreach/core/phone";
 import { SKIP_UNKNOWN_ZONE, callBackLabel, callBackTime, contactZone } from "@outreach/core/dialing";
 import { readsSpeechTags, withoutSpeechTags } from "@outreach/core/speech-tags";
 import { withSaidAs } from "@outreach/core/said-as";
@@ -258,14 +258,15 @@ export class VoiceService {
     // number of the called line's country first, then as international (2026-12-25: "2042592432" on the Canadian line
     // of an Australian workspace was taken for a hidden number, so nothing could be booked).
     const digits = o.from.replace(/[^\d+]/g, "");
-    const from = (digits && !digits.startsWith("+") ? toE164(digits, num.country as Parameters<typeof toE164>[1]) ?? toE164(`+${digits}`, "US") : null) ?? toE164(o.from, countryOfZone(settings.timezone)); // null: a hidden number
+    const from = (digits && !digits.startsWith("+") ? toE164(digits, num.country as Parameters<typeof toE164>[1]) ?? toE164(`+${digits}`, "US") : null) ?? toE164(o.from, countryOfZone(settings.timezone)); // null: hidden, or not a number we can read
+    const fromRaw = from ? null : unreadDigits(o.from);
     const contact = from ? await this.contacts.findOne({ workspaceId: ws, phoneE164: from, deletedAt: null }, { _id: 1 }).lean() : null;
     const now = new Date();
-    const call = await this.calls.create({ workspaceId: ws, agentId: agent._id, agentVersionId: agent.publishedVersionId, ...(agent.publishedN ? { agentVersionN: agent.publishedN } : {}), contactId: contact?._id ?? null, direction: "inbound", ...(from ? { fromNumber: from } : {}), toNumber: num.e164, room: o.room, startedAt: now, answeredAt: now, live: true, test: false });
+    const call = await this.calls.create({ workspaceId: ws, agentId: agent._id, agentVersionId: agent.publishedVersionId, ...(agent.publishedN ? { agentVersionN: agent.publishedN } : {}), contactId: contact?._id ?? null, direction: "inbound", ...(from ? { fromNumber: from } : {}), ...(fromRaw ? { fromRaw } : {}), toNumber: num.e164, room: o.room, startedAt: now, answeredAt: now, live: true, test: false });
     const callId = String(call._id);
     await this.record(callId, o.room);
     this.live.emit(ws, { type: "call", id: callId });
-    this.log.log(`call ${callId}: ${from ? `${from.slice(0, -4)}••••` : "a hidden number"} called ${num.e164}`);
+    this.log.log(`call ${callId}: ${from ? `${from.slice(0, -4)}••••` : fromRaw ? `a number we couldn't read (${fromRaw.length} digits)` : "a hidden number"} called ${num.e164}`);
     return { callId };
   }
 

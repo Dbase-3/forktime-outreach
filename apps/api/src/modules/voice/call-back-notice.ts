@@ -6,6 +6,7 @@ import { Injectable, Logger, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { callBackLabel, contactZone } from "@outreach/core/dialing";
 import { notificationsOf, wantsSummary, type NotificationPrefs } from "@outreach/core/notifications";
+import { unclearNumber } from "@outreach/core/phone";
 import type { Types } from "mongoose";
 import type { M } from "../../db/models";
 import { Mailer } from "../auth/mailer";
@@ -52,7 +53,7 @@ export class CallBackNotice implements OnModuleInit {
     const n = await this.mailer.sendCallBack(emails, {
       workspace: w.name as string,
       agent: draft.agent?.name || draft.name || "Your agent",
-      who: contact?.name || theirs || "A caller",
+      who: contact?.name || theirs || (call.fromRaw ? unclearNumber(call.fromRaw) : "A caller"),
       number: theirs ?? null,
       when: call.callBackAt ? `${callBackLabel(new Date(call.callBackAt), zone)} their time` : null,
       summary: call.summary ?? "",

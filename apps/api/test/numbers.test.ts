@@ -400,6 +400,13 @@ describe("real numbers (owner 2026-12-02)", () => {
       await workspaces.updateOne({ _id: new Types.ObjectId(cube.id) }, { $set: { "settings.timezone": "Australia/Brisbane" } });
       const reads = async (from: string) => (await calls.findById((await signedPost("/runtime/inbound", { to: LINE, from, room }).expect(200)).body.callId).lean())!.fromNumber;
       expect([await reads("2042592432"), await reads("6465551234"), await reads("61412555019"), await reads("anonymous")]).toEqual(["+12042592432", "+16465551234", "+61412555019", undefined]);
+      // Digits nobody can read are kept apart, for the team to see and search; a hidden number keeps none.
+      const odd = (await signedPost("/runtime/inbound", { to: LINE, from: "30425924", room }).expect(200)).body.callId as string;
+      const setup = `/runtime/calls/${odd}`;
+      expect((await request(app.getHttpServer()).get(setup).set("x-runtime-signature", signRuntime(KEY, "GET", setup, "")).expect(200)).body.values.phone).toBe("");
+      const found = (await cube.agent.post(`${cube.ws}/calls/query`).send({ search: "30425924" }).expect(201)).body.rows as { id: string; theirNumber?: string; theirNumberRaw?: string }[];
+      expect(found.map((c) => [c.id, c.theirNumber, c.theirNumberRaw])).toEqual([[odd, undefined, "30425924"]]);
+      for (const from of ["anonymous", "+266696687", ""]) expect((await calls.findById((await signedPost("/runtime/inbound", { to: LINE, from, room }).expect(200)).body.callId).lean())!.fromRaw).toBeUndefined();
       // It's still the shared line: not counted or billed as bought.
       expect((await cube.shown()).real).toBeUndefined();
     } finally {

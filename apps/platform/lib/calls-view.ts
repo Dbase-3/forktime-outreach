@@ -1,5 +1,7 @@
 // Small wording rules for the Calls page and the call drawer (review 2026-12-16). Pure, so they're tested.
 
+import { unclearNumber } from "@outreach/core/phone";
+
 const DAY = 86_400_000;
 
 /** 2 → "2nd", 3 → "3rd", 11 → "11th", 21 → "21st". */
@@ -43,12 +45,13 @@ export function exactWhen(iso: string, now = new Date(), locale?: string): strin
  * `show` formats a number for the screen (`displayNumber` from core phone).
  */
 export function whoOnCall(
-  call: { direction: "inbound" | "outbound"; theirNumber?: string; test?: boolean },
+  call: { direction: "inbound" | "outbound"; theirNumber?: string; theirNumberRaw?: string; test?: boolean },
   contactName: string | null | undefined,
   show: (e164: string) => string,
 ): string {
   if (contactName?.trim()) return contactName.trim();
   if (call.theirNumber) return show(call.theirNumber);
+  if (call.theirNumberRaw) return unclearNumber(call.theirNumberRaw);
   if (call.test) return "Test in the browser";
   return call.direction === "inbound" ? "Hidden number" : "Unknown number";
 }

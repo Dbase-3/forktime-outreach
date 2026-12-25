@@ -51,6 +51,7 @@ export class CallsController {
         digits.length >= 6
           ? [
               { direction: "inbound", fromNumber: { $regex: digits } },
+              { direction: "inbound", fromRaw: { $regex: digits } },
               { direction: { $ne: "inbound" }, toNumber: { $regex: digits } },
             ]
           : [];

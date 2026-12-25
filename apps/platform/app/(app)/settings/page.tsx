@@ -93,7 +93,7 @@ function NumbersCard() {
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line bg-subtle text-fg-3"><Phone size={13} aria-hidden /></span>
                 <span className="min-w-0 flex-1">
                   <span className="block font-mono text-sm">{n.display}</span>
-                  <span className="block text-xs text-fg-3">{n.shared ? "Shared Minti line · it can ring people, but calls to it aren't answered" : n.kind === "tollfree" ? "Toll-free" : n.kind === "mobile" ? "Mobile" : "Local"}</span>
+                  <span className="block text-xs text-fg-3">{n.shared ? `Shared Minti line · ${n.outboundOnly ? "it can ring people, but calls to it aren't answered" : "makes and answers calls"}` : n.kind === "tollfree" ? "Toll-free" : n.kind === "mobile" ? "Mobile" : "Local"}</span>
                 </span>
                 {owner ? (
                   <Link href={`/agents/${owner.id}`} className="truncate text-sm text-fg-2 hover:text-fg">{owner.name}</Link>

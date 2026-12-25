@@ -6,6 +6,7 @@ import type { INestApplication } from "@nestjs/common";
 import { getModelToken } from "@nestjs/mongoose";
 import { Types, type Model } from "mongoose";
 import request from "supertest";
+import { ENV } from "../src/config/env";
 import { signRuntime } from "../src/common/runtime-signature";
 import { BillingService } from "../src/modules/billing/billing.service";
 import { CampaignRunner } from "../src/modules/campaigns/campaign-runner";
@@ -359,6 +360,48 @@ describe("real numbers (owner 2026-12-02)", () => {
     await workspaces.updateOne({ _id: new Types.ObjectId(w.id) }, { $set: { "billing.status": "canceled" } });
     (app.get(BillingService) as unknown as { cache: Map<string, unknown> }).cache.clear();
     expect((await signedPost("/runtime/inbound", { to: "+12125550141", from: "", room }).expect(200)).body).toEqual({ refuse: "billing" });
+  });
+
+  it("the Minti line is answered only by the workspace named to answer it (owner 2026-12-25)", async () => {
+    const LINE = "+14375633151";
+    const env = app.get(ENV) as { MINTI_LINE_ANSWERED_BY?: string };
+    const room = "lisna-in-_+15125550000_line";
+    const holds = async (email: string) => {
+      const w = await withWorkspace(app, email, { sample: true });
+      await workspaces.updateOne({ _id: new Types.ObjectId(w.id) }, { $set: { "billing.exempt": true } });
+      (app.get(BillingService) as unknown as { cache: Map<string, unknown> }).cache.clear();
+      await w.agent.get(`${w.ws}/bootstrap`).expect(200);
+      const n = (await numbers.findOne({ workspaceId: new Types.ObjectId(w.id), e164: LINE }).lean()) as { _id: Types.ObjectId };
+      const flow = ((await w.agent.get(`${w.ws}/agents`)).body as { id: string }[])[0];
+      await agents.updateOne({ _id: new Types.ObjectId(flow.id) }, { $set: { numberId: n._id, status: "draft" } });
+      const publish = async () => w.agent.post(`${w.ws}/agents/${flow.id}/publish`).send({ version: (await w.agent.get(`${w.ws}/agents`)).body.find((f: { id: string }) => f.id === flow.id).version }).expect(201);
+      const shown = async () => (await w.agent.get(`${w.ws}/numbers`)).body.find((x: { e164: string }) => x.e164 === LINE);
+      return { ...w, flow, publish, shown };
+    };
+    const cube = await holds("line-cube@example.com");
+    const other = await holds("line-other@example.com");
+    await other.publish();
+    const ring = async () => (await signedPost("/runtime/inbound", { to: LINE, from: "15125550000", room }).expect(200)).body;
+    const onTrunk = async () => {
+      await app.get(InboundLine).sync();
+      return [...sip.trunks.values()].some((x) => x.numbers.includes(LINE));
+    };
+    // Nobody named: as before, outbound only.
+    expect([await ring(), await onTrunk(), (await cube.shown()).outboundOnly]).toEqual([{ refuse: "unknown_number" }, false, true]);
+    env.MINTI_LINE_ANSWERED_BY = cube.id;
+    try {
+      // Named, but its agent is a draft: the other workspace's live agent still doesn't get the call.
+      expect(await ring()).toEqual({ refuse: "no_agent" });
+      await cube.publish();
+      const call = await calls.findById((await ring()).callId).lean();
+      expect(call).toMatchObject({ workspaceId: new Types.ObjectId(cube.id), agentId: new Types.ObjectId(cube.flow.id), toNumber: LINE, fromNumber: "+15125550000", direction: "inbound", test: false });
+      expect([await onTrunk(), (await cube.shown()).outboundOnly, (await other.shown()).outboundOnly]).toEqual([true, undefined, true]);
+      // It's still the shared line: not counted or billed as bought.
+      expect((await cube.shown()).real).toBeUndefined();
+    } finally {
+      delete env.MINTI_LINE_ANSWERED_BY;
+    }
+    expect(await onTrunk()).toBe(false);
   });
 
   it("campaigns call from the agent's own number once it has one", async () => {

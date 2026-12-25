@@ -237,7 +237,10 @@ export class VoiceService {
     // first, so an Australian or UK number isn't misread with a US default (review 2026-12-02).
     const toDigits = o.to.replace(/[^\d+]/g, "");
     const to = (toDigits && !toDigits.startsWith("+") ? toE164(`+${toDigits}`, "US") : null) ?? toE164(o.to, "US");
-    const num = to ? await this.numbers.findOne({ e164: to, provider: "telnyx", status: "active", shared: { $ne: true } }).lean() : null;
+    // Every workspace that has the Minti line has its own copy: only the one named to answer it takes its calls.
+    const line = to && to === this.env.MINTI_LINE ? this.env.MINTI_LINE_ANSWERED_BY : undefined;
+    const holder = line ? { shared: true, workspaceId: new Types.ObjectId(line) } : { shared: { $ne: true } };
+    const num = to ? await this.numbers.findOne({ e164: to, provider: "telnyx", status: "active", ...holder }).lean() : null;
     if (!num) return { refuse: "unknown_number" };
     const ws = num.workspaceId as Types.ObjectId;
     const agent = await this.agents.findOne({ workspaceId: ws, numberId: num._id, deletedAt: null }).lean();

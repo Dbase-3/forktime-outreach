@@ -46,7 +46,7 @@ export class NumbersController {
   @Get()
   async list(@Ctx() ctx: RequestContext) {
     await this.line.ensure(ctx.workspaceId!);
-    return (await this.numbers.find({ workspaceId: ctx.workspaceId }).sort({ createdAt: 1 }).lean()).map(numberOut);
+    return (await this.numbers.find({ workspaceId: ctx.workspaceId }).sort({ createdAt: 1 }).lean()).map((n) => numberOut(n, this.env.MINTI_LINE_ANSWERED_BY));
   }
 
   /** Candidates first, then only those are checked against the database (no full scan). */

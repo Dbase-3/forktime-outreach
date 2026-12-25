@@ -1,6 +1,7 @@
 // Calls TO Minti's bought numbers (owner 2026-12-02): Minti has its own LiveKit inbound trunk ("lisna")
 // and dispatch rule, like the childcare and outreach products, so its calls never reach Forktime's agent
-// and Forktime's never reach Minti's. The trunk lists exactly the numbers Minti has bought; the rule sends
+// and Forktime's never reach Minti's. The trunk lists exactly the numbers Minti has bought
+// (and the Minti line while MINTI_LINE_ANSWERED_BY names who answers it); the rule sends
 // those calls to PLATFORM_AGENT_NAME with {kind: "platform", inbound: true}, and the agent asks the API
 // which call it is (/runtime/inbound).
 //
@@ -39,7 +40,7 @@ export class InboundLine {
     return Boolean(this.env.LIVEKIT_URL && this.env.LIVEKIT_API_KEY && this.env.LIVEKIT_API_SECRET);
   }
 
-  /** Make the trunk list exactly the bought numbers. One at a time: an update replaces the whole list. */
+  /** Make the trunk list exactly the numbers that take calls. One at a time: an update replaces the whole list. */
   sync(): Promise<void> {
     const turn = this.chain.then(() => this.doSync());
     this.chain = turn.catch(() => undefined);
@@ -48,7 +49,9 @@ export class InboundLine {
 
   private async doSync(): Promise<void> {
     if (!this.ready) return;
-    const want = [...new Set((await this.numbers.find({ provider: "telnyx", status: "active", shared: { $ne: true } }, { e164: 1 }).lean()).map((n) => n.e164))].sort();
+    const bought = (await this.numbers.find({ provider: "telnyx", status: "active", shared: { $ne: true } }, { e164: 1 }).lean()).map((n) => n.e164);
+    const line = this.env.MINTI_LINE_ANSWERED_BY && this.env.MINTI_LINE;
+    const want = [...new Set(line ? [...bought, line] : bought)].sort();
     const row = await this.state.findOne({ key: STATE_KEY }).lean();
     const st = (row?.value ?? {}) as State;
     const sip = this.sipFactory();

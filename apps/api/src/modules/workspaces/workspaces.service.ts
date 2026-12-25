@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Types } from "mongoose";
 import type { SettingsSchema } from "@outreach/core/schemas";
@@ -9,6 +9,7 @@ const INVITES_PER_DAY = 30;
 import { agentOut, campaignOut, fieldOut, integrationOut, knowledgeOut, numberOut, sourceOut } from "../../common/serialize";
 import type { M, Row } from "../../db/models";
 import type { Role } from "../../db/schemas";
+import { ENV, type Env } from "../../config/env";
 import { Mailer } from "../auth/mailer";
 import { SharedLine } from "../numbers/shared-line.service";
 import { SampleService } from "./sample.service";
@@ -33,6 +34,7 @@ export class WorkspacesService {
     @InjectModel("Call") private readonly calls: M<"Call">,
     private readonly sample: SampleService,
     private readonly mailer: Mailer,
+    @Inject(ENV) private readonly env: Env,
     private readonly line: SharedLine,
   ) {}
 
@@ -82,7 +84,7 @@ export class WorkspacesService {
     return {
       workspace,
       flows: agents.map(agentOut),
-      numbers: numbers.map(numberOut),
+      numbers: numbers.map((n) => numberOut(n, this.env.MINTI_LINE_ANSWERED_BY)),
       knowledge: knowledge.map((k) => knowledgeOut(k as Row<"Knowledge">)),
       fieldDefs: fields.map(fieldOut),
       sources: sources.map(sourceOut),

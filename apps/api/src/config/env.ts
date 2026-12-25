@@ -83,6 +83,11 @@ const EnvSchema = z.object({
    * Unset: no phone calls. E.164.
    */
   MINTI_LINE: z.string().regex(/^\+[1-9]\d{7,14}$/).optional(),
+  /**
+   * The workspace whose live agent answers calls TO the Minti line (owner 2026-12-25: Cube Automation's trial).
+   * Unset: nobody answers it. The number must also be on TELNYX_CONNECTION_ID at Telnyx.
+   */
+  MINTI_LINE_ANSWERED_BY: z.string().regex(/^[a-f0-9]{24}$/).optional(),
   /** The LiveKit outbound SIP trunk that carries MINTI_LINE (it must list the number). */
   MINTI_OUTBOUND_TRUNK: z.string().optional(),
   /** Phone calls ringing or talking at once across the whole platform. */

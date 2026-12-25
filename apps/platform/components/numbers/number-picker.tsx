@@ -31,7 +31,7 @@ const countryName = (code: string) => {
 };
 
 export function describeNumber(n: PhoneNumber): string {
-  if (n.shared) return "Minti line · makes calls, doesn't take them";
+  if (n.shared) return n.outboundOnly ? "Minti line · makes calls, doesn't take them" : "Minti line · makes and answers calls";
   if (n.sample) return "Sample number · can't call";
   return `${KIND_LABEL[n.kind]} · ${countryName(n.country)}${n.real ? " · makes and answers calls" : ""}`;
 }
@@ -41,7 +41,7 @@ export function describeNumber(n: PhoneNumber): string {
  * (review 2026-12-16: "Minti line" and "Sample number" were never explained). Null for an ordinary number.
  */
 export function numberNote(n: PhoneNumber): { label: string; text: string } | null {
-  if (n.shared) return { label: "Minti line", text: "A shared number for trying calls out. It can ring people, but calls to it aren't answered." };
+  if (n.shared) return { label: "Minti line", text: `A shared number for trying calls out. ${n.outboundOnly ? "It can ring people, but calls to it aren't answered." : "It can ring people, and a live agent here answers calls to it."}` };
   if (n.sample) return { label: "Sample number", text: "A placeholder from before real numbers. It can't make or take calls." };
   return null;
 }
@@ -114,6 +114,8 @@ export function NumberPicker({
         <p className="text-xs text-fg-3">
           {current?.real
             ? "It calls from this number, and answers calls to it."
+            : current?.shared && !current.outboundOnly
+              ? "It calls from the Minti line, and answers calls to it once it's live."
             : current?.shared
               ? <>It calls from the Minti line. Calls to the Minti line aren&apos;t answered: get your own number on {numbersLink} for that.</>
               : current?.sample

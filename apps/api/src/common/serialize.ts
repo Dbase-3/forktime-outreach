@@ -51,7 +51,8 @@ export function knowledgeOut(k: Row<"Knowledge">, withContent = false): Versione
   };
 }
 
-export function numberOut(n: Row<"PhoneNumber">): PhoneNumber {
+/** `lineAnsweredBy`: the workspace whose agent answers the Minti line (env MINTI_LINE_ANSWERED_BY); anywhere else it only calls out. */
+export function numberOut(n: Row<"PhoneNumber">, lineAnsweredBy?: string): PhoneNumber {
   return {
     id: String(n._id),
     e164: n.e164,
@@ -60,7 +61,7 @@ export function numberOut(n: Row<"PhoneNumber">): PhoneNumber {
     kind: n.kind as PhoneNumber["kind"],
     area: n.area ?? undefined,
     addedAt: iso(n.createdAt),
-    ...(n.shared ? { shared: true, outboundOnly: true } : {}),
+    ...(n.shared ? { shared: true, ...(String(n.workspaceId) === lineAnsweredBy ? {} : { outboundOnly: true }) } : {}),
     ...(n.provider === "fake" ? { sample: true } : {}),
     ...(n.provider === "telnyx" && !n.shared ? { real: true } : {}),
   };

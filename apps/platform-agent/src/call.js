@@ -822,7 +822,7 @@ class PlatformCall {
     }
     this.session = new voice.AgentSession({
       vad: this.vad,
-      stt: speechToText({ languages: hints, context: listeningContext(cfg), log: this.log }),
+      stt: speechToText({ languages: hints, context: listeningContext(cfg), log: this.log, onBackup: (err) => this.api.report({ type: "backup_hearing", status: err?.statusCode, why: err?.message }) }),
       tts: (() => {
         const setup = voiceSetup(cfg.voice.voiceId, cfg.voice.speed);
         return setup.provider === "fish" ? new fishaudio.TTS(setup.options) : new elevenlabs.TTS(setup.options);

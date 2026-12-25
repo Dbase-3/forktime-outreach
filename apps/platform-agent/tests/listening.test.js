@@ -34,7 +34,8 @@ const eleven = (text) => server((ws) => {
 
 async function hear(soniox, backup, { until, languages = ["en"] }) {
   const log = { warn: vi.fn() };
-  const ear = speechToText({ languages, log, keys: { soniox: "s", elevenlabs: "e" }, urls: { soniox: soniox.url, elevenlabs: backup.url.replace("ws:", "http:") } });
+  const onBackup = vi.fn();
+  const ear = speechToText({ languages, log, onBackup, keys: { soniox: "s", elevenlabs: "e" }, urls: { soniox: soniox.url, elevenlabs: backup.url.replace("ws:", "http:") } });
   ear.on("error", () => {});
   const stream = ear.stream();
   const lines = [];
@@ -44,7 +45,7 @@ async function hear(soniox, backup, { until, languages = ["en"] }) {
   clearInterval(audio);
   stream.close();
   await reading;
-  return { lines, warnings: log.warn.mock.calls.flat() };
+  return { lines, warnings: log.warn.mock.calls.flat(), stopped: onBackup.mock.calls.map(([e]) => [e?.statusCode, e?.message]) };
 }
 
 describe("speech recognition: Soniox, then Scribe v3 Live (owner 2026-12-25)", () => {
@@ -53,7 +54,8 @@ describe("speech recognition: Soniox, then Scribe v3 Live (owner 2026-12-25)", (
   it("hears the caller through ElevenLabs when Soniox is out of credit", async () => {
     const soniox = await server((ws) => ws.once("message", () => ws.send(JSON.stringify(OUT_OF_CREDIT))));
     const backup = await eleven("A quote for a solar battery.");
-    const { lines, warnings } = await hear(soniox, backup, { until: 1 });
+    const { lines, warnings, stopped } = await hear(soniox, backup, { until: 1 });
+    expect(stopped).toEqual([[402, expect.stringContaining("balance exhausted")]]);
     expect(lines).toEqual(["A quote for a solar battery."]);
     expect(warnings[0]).toMatch(/Soniox stopped working, switching to ElevenLabs/);
     const q = backup.asked[0].searchParams;
@@ -79,7 +81,7 @@ describe("speech recognition: Soniox, then Scribe v3 Live (owner 2026-12-25)", (
   it("never calls ElevenLabs while Soniox works", async () => {
     const soniox = await server((ws) => { let sent = false; ws.on("message", (_, binary) => { if (binary && !sent) { sent = true; ws.send(sonioxLine("Hello there.")); } }); });
     const backup = await eleven("nothing");
-    const { lines, warnings } = await hear(soniox, backup, { until: 1 });
-    expect([lines, warnings, backup.asked.length]).toEqual([["Hello there."], [], 0]);
+    const { lines, warnings, stopped } = await hear(soniox, backup, { until: 1 });
+    expect([lines, warnings, stopped, backup.asked.length]).toEqual([["Hello there."], [], [], 0]);
   });
 });

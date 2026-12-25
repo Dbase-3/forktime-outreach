@@ -43,9 +43,9 @@ function connectV3(url, { headers, signal } = {}) {
 
 /**
  * The call's speech recognition. `languages` = the codes it listens for, the agent's own first; `context` = what the
- * call is about (Soniox only). With no ElevenLabs key it's Soniox alone. `urls` points the tests at local servers.
+ * call is about (Soniox only). `onBackup(err)` hears that Soniox stopped, and why. With no ElevenLabs key it's Soniox alone. `urls` points the tests at local servers.
  */
-function speechToText({ languages, context, log = console, keys = {}, urls = {} }) {
+function speechToText({ languages, context, onBackup, log = console, keys = {}, urls = {} }) {
   const sonioxKey = keys.soniox || process.env.SONIOX_API_KEY;
   const elevenKey = keys.elevenlabs || process.env.ELEVENLABS_API_KEY;
   const first = new soniox.STT({ ...VOICE.stt, languageHints: languages, apiKey: sonioxKey, context, ...(urls.soniox ? { baseUrl: urls.soniox } : {}) });
@@ -63,9 +63,13 @@ function speechToText({ languages, context, log = console, keys = {}, urls = {} 
   });
   // No second try on the same service: the caller is talking, and the other one is ready in under a second.
   const both = new stt.FallbackAdapter({ sttInstances: [first, backup], maxRetryPerSTT: 0, retryIntervalMs: 500 });
+  // The adapter says that one stopped, not why.
+  let why;
+  first.on("error", (e) => { why = e?.error || e; });
   both.on("stt_availability_changed", ({ stt: which, available }) => {
     const name = which === first ? "Soniox" : "ElevenLabs";
     log.warn(available ? `[Listening] ${name} is back` : `[Listening] 🚨 ${name} stopped working, switching to ${which === first ? "ElevenLabs" : "Soniox"}`);
+    if (!available && which === first) onBackup?.(why);
   });
   return both;
 }

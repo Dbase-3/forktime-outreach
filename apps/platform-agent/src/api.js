@@ -23,7 +23,7 @@ const RETRY = { batchWaits: [400, 1200, 3000], endedWaits: [500, 1000, 2000, 400
  * a limit refuses the whole batch, `ended` included (a call-back asked for in 3 months = 129,600 minutes
  * lost the end of a call).
  */
-const LIMITS = { text: 4000, at: 36000, field: 64, value: 500, pathSteps: 500, stepId: 64, action: 40, outcome: 64, summary: 2000, durationSec: 36000, callBackMinutes: 60 * 24 * 60, callBackAt: 40 };
+const LIMITS = { text: 4000, at: 36000, field: 64, value: 500, pathSteps: 500, stepId: 64, action: 40, outcome: 64, summary: 2000, durationSec: 36000, callBackMinutes: 60 * 24 * 60, callBackAt: 40, why: 300 };
 
 const clampNumber = (n, min, max) => (Number.isFinite(n) ? Math.min(Math.max(n, min), max) : min);
 const cut = (s, max) => String(s ?? "").slice(0, max);
@@ -46,6 +46,8 @@ function fitEvent(e) {
       return { type: "step", path: (Array.isArray(e.path) ? e.path : []).slice(0, LIMITS.pathSteps).map((id) => cut(id, LIMITS.stepId)) };
     case "action":
       return { type: "action", action: cut(e.action, LIMITS.action) };
+    case "backup_hearing":
+      return { type: "backup_hearing", why: cut(e.why, LIMITS.why), ...(Number.isInteger(e.status) && e.status > 0 ? { status: e.status } : {}) };
     case "ended": {
       const out = { ...e, outcome: cut(e.outcome, LIMITS.outcome) || "other", summary: cut(e.summary, LIMITS.summary), durationSec: clampNumber(Number(e.durationSec), 0, LIMITS.durationSec) };
       delete out.callBack;

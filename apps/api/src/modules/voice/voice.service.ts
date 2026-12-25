@@ -38,6 +38,7 @@ import { ConnectionsService } from "../integrations/connections.service";
 import { ProviderError } from "../integrations/providers";
 import { CalendarSetupError } from "../integrations/calcom";
 import { LiveKitService } from "./livekit.service";
+import { SonioxAlert } from "./soniox-alert";
 import { BillingService } from "../billing/billing.service";
 
 /** What the agent gets for a call: everything to run it, nothing else of the workspace. */
@@ -78,6 +79,8 @@ const Event = z.discriminatedUnion("type", [
   z.object({ type: z.literal("saved"), field: z.string().max(64), value: z.string().max(500) }),
   z.object({ type: z.literal("step"), path: z.array(z.string().max(64)).max(500) }),
   z.object({ type: z.literal("action"), action: z.string().max(40) }),
+  /** Soniox stopped on this call and ElevenLabs is hearing it: Soniox's status and words. Emails the team. */
+  z.object({ type: z.literal("backup_hearing"), status: z.number().int().optional(), why: z.string().max(300).default("") }),
   z.object({
     type: z.literal("ended"),
     outcome: z.string().max(64),
@@ -172,6 +175,7 @@ export class VoiceService {
     private readonly line: SharedLine,
     private readonly live: LiveEvents,
     private readonly billing: BillingService,
+    private readonly sonioxAlert: SonioxAlert,
     @Inject(ENV) private readonly env: Env,
   ) {}
 
@@ -561,6 +565,7 @@ export class VoiceService {
       else if (e.type === "saved") await this.calls.updateOne({ _id: callId }, { $set: { [`saved.${e.field.replace(/[.$]/g, "_")}`]: e.value } });
       else if (e.type === "step") await this.calls.updateOne({ _id: callId }, { $set: { path: e.path } });
       else if (e.type === "action") await this.calls.updateOne({ _id: callId }, { $addToSet: { actions: e.action } });
+      else if (e.type === "backup_hearing") void this.sonioxAlert.stopped(e);
       else if (e.type === "ended") {
         const done = await this.calls.findById(callId, { saved: 1 }).lean();
         let draft = call.config as AgentDraft | undefined;

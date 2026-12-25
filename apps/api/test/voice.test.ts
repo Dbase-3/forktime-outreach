@@ -6,6 +6,8 @@ import { signRuntime } from "../src/common/runtime-signature";
 import { startApp, withWorkspace } from "./helpers";
 import { VoiceService } from "../src/modules/voice/voice.service";
 import { LiveKitService } from "../src/modules/voice/livekit.service";
+import { SonioxAlert } from "../src/modules/voice/soniox-alert";
+import { Mailer } from "../src/modules/auth/mailer";
 import { SharedLine } from "../src/modules/numbers/shared-line.service";
 
 const KEY = "k".repeat(40);
@@ -68,6 +70,26 @@ describe("the agent's door (/runtime)", () => {
     // A body changed after signing fails.
     const ev = signed("POST", `${path}/events`, { events: [{ type: "answered" }] });
     await request(app.getHttpServer()).post(`${path}/events`).set("content-type", "application/json").set("x-runtime-signature", ev.sig).send(JSON.stringify({ events: [{ type: "answered" }, { type: "answered" }] })).expect(401);
+  });
+
+  it("emails the team when Soniox stops, once per reason however many calls report it", async () => {
+    const note = jest.spyOn(app.get(Mailer), "sendTeamNote").mockResolvedValue(undefined);
+    // What the agent really sends, trimmed by its own fitEvent.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { fitEvent } = require("../../platform-agent/src/api.js") as { fitEvent: (e: object) => object };
+    const report = async (status: number | undefined, why: string) => {
+      const { callId } = await liveCall();
+      await signed("POST", `/runtime/calls/${callId}/events`, { events: [fitEvent({ type: "backup_hearing", status, why }), { type: "answered" }] }).req.expect(200);
+    };
+    await Promise.all([report(402, "Organization balance exhausted."), report(402, "Organization balance exhausted.")]);
+    await report(-1, "x".repeat(900));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(note.mock.calls.map(([subject]) => subject)).toEqual(["Minti: Soniox is out of credit, ElevenLabs is hearing calls", "Minti: Soniox stopped, ElevenLabs is hearing calls"]);
+    expect(note.mock.calls[0][1]).toMatch(/top up Soniox[\s\S]*balance exhausted/);
+    // Still down 6 hours later: said again.
+    await app.get(SonioxAlert).stopped({ status: 402, why: "" }, Date.now() + 6 * 60 * 60_000 + 60_000);
+    expect(note).toHaveBeenCalledTimes(3);
+    note.mockRestore();
   });
 
   it("accepts the signature the voice agent makes (apps/platform-agent/src/api.js)", async () => {

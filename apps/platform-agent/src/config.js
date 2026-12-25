@@ -13,6 +13,8 @@ const { CALL_MODEL, thinkingMode } = require("@outreach/core/call-model");
 const VOICE = {
   // Everything below matches the outreach agent (apps/agent/src/config.js, owner 2026-11-27).
   stt: { model: "stt-rt-v6", languageHintsStrict: true, sampleRate: 16000, maxEndpointDelayMs: 800, enableSpeakerDiarization: false, enableLanguageIdentification: true },
+  // Scribe v3 Live, when Soniox stops (listening.js): a line ends after this much quiet.
+  sttBackup: { vadSilenceThresholdSecs: 0.5, vadThreshold: 0.5, minSpeechDurationMs: 100, minSilenceDurationMs: 200 },
   tts: {
     encoding: "pcm_16000",
     natural: { model: "eleven_v4_turbo", voiceSettings: { stability: 0.6 } },

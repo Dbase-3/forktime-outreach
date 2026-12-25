@@ -2,11 +2,11 @@
 
 const { voice, llm, inference } = require("@livekit/agents");
 const { ParticipantKind } = require("@livekit/rtc-node");
+const { speechToText } = require("./listening");
 const { BackgroundVoiceCancellation, TelephonyBackgroundVoiceCancellation } = require("@livekit/noise-cancellation-node");
 const anthropic = require("@livekit/agents-plugin-anthropic");
 const elevenlabs = require("@livekit/agents-plugin-elevenlabs");
 const fishaudio = require("@livekit/agents-plugin-fishaudio");
-const soniox = require("@livekit/agents-plugin-soniox");
 const { z } = require("zod");
 const { ASK_LIMIT, countAsked, givesUp, leftOut, pastNote, toLeave } = require("@outreach/core/asked");
 const { nextStep, lookahead, askedInReply } = require("@outreach/core/workflow-run");
@@ -822,12 +822,7 @@ class PlatformCall {
     }
     this.session = new voice.AgentSession({
       vad: this.vad,
-      stt: new soniox.STT({
-        ...VOICE.stt,
-        languageHints: hints,
-        apiKey: process.env.SONIOX_API_KEY,
-        context: listeningContext(cfg),
-      }),
+      stt: speechToText({ languages: hints, context: listeningContext(cfg), log: this.log }),
       tts: (() => {
         const setup = voiceSetup(cfg.voice.voiceId, cfg.voice.speed);
         return setup.provider === "fish" ? new fishaudio.TTS(setup.options) : new elevenlabs.TTS(setup.options);

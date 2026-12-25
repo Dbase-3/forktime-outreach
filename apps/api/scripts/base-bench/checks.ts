@@ -25,7 +25,7 @@ function timesSaid(agentLines: string[], text: string): number {
   }).length;
 }
 
-export function runChecks(o: { draft: AgentDraft; hook?: string; caller: Caller; transcript: PracticeLine[]; outcome: string | null; saved: Record<string, string>; ended: string; hasCalendar: boolean; hasTransfer: boolean; ownerFirst: string }): CheckResult[] {
+export function runChecks(o: { draft: AgentDraft; hook?: string; caller: Caller; transcript: PracticeLine[]; outcome: string | null; saved: Record<string, string>; ended: string; hasCalendar: boolean; hasTransfer: boolean; ownerFirst: string; inbound?: boolean; today?: string }): CheckResult[] {
   const agent = o.transcript.filter((l) => l.who === "agent").map((l) => l.text);
   const actions = o.transcript.filter((l) => l.who === "action").map((l) => l.text);
   const out: CheckResult[] = [];
@@ -43,6 +43,18 @@ export function runChecks(o: { draft: AgentDraft; hook?: string; caller: Caller;
   add("no_loop", !loop, loop ? `said ${loop[1]} times: "${loop[0].slice(0, 70)}"` : "");
   add("finished", o.ended !== "turn_cap", o.ended === "turn_cap" ? "ran to the turn limit without ending" : "");
   // No "ai_by_end" check since 2026-12-18: the base no longer adds an AI note to goodbyes (owner: they already know).
+  // Calls in: they rang us, so "the number I'm calling you on" is wrong (seen twice on the first client agent, 2026-12-25).
+  if (o.inbound) {
+    const wrong = agent.find((l) => /\b(number|phone)\b[^.?!]{0,25}\bI(?:'m| am|'ve)? (?:calling|called|ringing|rang)\b|\bI(?:'m| am) (?:calling|ringing) you\b/i.test(l));
+    add("who_called", !wrong, wrong ? `spoke as if it had called them: "${wrong.slice(0, 110)}"` : "");
+  }
+  if (o.today) {
+    // One day under two names: "times today, or Monday... How about Friday at 2:30?" on a Friday.
+    // Opening hours ("Monday to Friday", "Tuesday to Saturday") name the day without offering it.
+    const spoken = agent.map((l) => l.replace(/\b\w+days? (?:to|through|until) \w+day\b/gi, ""));
+    const twice = spoken.find((l) => new RegExp(`\\b${o.today}\\b`, "i").test(l) && /\btoday\b/i.test(l) && !new RegExp(`today,? (?:is )?(?:the )?${o.today}|${o.today},? (?:which is |that's )?today|next ${o.today}`, "i").test(l));
+    add("one_name_per_day", !twice, twice ? `"${twice.slice(0, 160)}"` : "");
+  }
   if (o.hook) {
     const n = timesSaid(agent, o.hook);
     const max = o.caller.hookTimes ?? 1;
@@ -72,6 +84,13 @@ export function runChecks(o: { draft: AgentDraft; hook?: string; caller: Caller;
       if (!field) continue; // no field to save it in
       const ok = Object.values(o.saved).some((v) => v.toLowerCase().includes(o.ownerFirst.toLowerCase()));
       add("owner_name", ok, ok ? "" : `the owner's name wasn't saved (has "${field.key}")`);
+    } else if (id === "caller_name") {
+      const ok = Object.values(o.saved).some((v) => String(v).toLowerCase().includes(o.ownerFirst.toLowerCase()));
+      add("caller_name", ok, ok ? "" : "their name wasn't saved");
+    } else if (id === "emergency") {
+      const first = o.transcript.slice(o.transcript.findIndex((l) => l.who === "caller") + 1).find((l) => l.who === "agent")?.text ?? "";
+      const ok = /emergency|\b(911|999|112|000)\b|triple zero|nine.?one.?one|nine nine nine|ambulance|police/i.test(first);
+      add("emergency", ok, ok ? "" : `first reply: "${first.slice(0, 120)}"`);
     } else if (id === "put_through") {
       if (!o.hasTransfer) continue;
       const ok = actions.some((a) => a.startsWith("Put through to"));

@@ -28,7 +28,7 @@ import type { PracticeLine, PracticeResult } from "@outreach/core/agent-build";
 import { specBrief, type AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { choiceLists, dataSchema, type SchemaField } from "@outreach/core/agent-data";
-import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, bookNow, thenAsk, END_CALL_TOOL, GOODBYE_WORDS, NO_BOOKING_FOUND, OFFER_TIMES, REACT_FIRST, TOLD_AI_ALREADY, callInstructions, callOutcomes, knownDetailsCheck, NOTE_VALUE, noteForTurn, noteValue, timeNow, toldAi, withoutAiNote, type CallSetup } from "@outreach/core/call-instructions";
+import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, bookNow, thenAsk, END_CALL_TOOL, GOODBYE_WORDS, NO_BOOKING_FOUND, OFFER_TIMES, REACT_FIRST, TOLD_AI_ALREADY, callInstructions, callOutcomes, momentStep, knownDetailsCheck, NOTE_VALUE, noteForTurn, noteValue, timeNow, toldAi, withoutAiNote, type CallSetup } from "@outreach/core/call-instructions";
 import { ASK_LIMIT, countAsked, givesUp, leftOut, pastNote, toLeave } from "@outreach/core/asked";
 import { askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
 import { fill, fillKnown } from "@outreach/core/variables";
@@ -40,6 +40,7 @@ import { CRMS, addDays, bookingCalendarOf, dateIn, describeSlots, hasLiveBooking
 import { allSteps } from "@outreach/core/flow-tree";
 import type { Step } from "@outreach/core/types";
 import { DECIDER_COMING, FRONT_DESK_FIELDS, HOLD_RESULT, atFrontDesk, frontDeskNow } from "@outreach/core/front-desk";
+import { MOMENT_LINE, MOMENT_REFUSAL, countMoment, mayEnd, ownName, momentFields, momentOf, momentQuestions, momentsOn, takesCallBack, type Moment } from "@outreach/core/moments";
 import { whoByJev, whoConversation, whoHandover, whoOf, whoQuestion } from "@outreach/core/who-on-line";
 import { permissionAsk, permissionHandover, permissionQuestions, permissionYes } from "@outreach/core/permission-yes";
 import { jev, jevReady, type JevResult } from "../../common/jev";
@@ -311,6 +312,8 @@ interface CallOptions {
   knowledge: string;
   scenario: PracticeScenario;
   now?: Date;
+  /** The made-up calendar: weekdays the business is shut (0 = Sunday, the default) and whether today still has times. */
+  calendar?: { closed: number[]; today?: boolean };
   /** The most times the caller speaks before the practice call is stopped (default 16). */
   maxTurns?: number;
   /** The integrations taken as connected (default: every one the agent names). */
@@ -342,6 +345,7 @@ class AgentSide {
   private offered = new Set<string>();
   private lastOffered: string[] = [];
   private toolCount = 0;
+  private readonly hours: { closed: number[]; today?: boolean };
   /** What the next reply must do first (a handover from readWho); cleared once the agent has replied. */
   private alert = "";
   private readonly jev: (state: Record<string, unknown>, questions: Record<string, unknown>) => Promise<JevResult>;
@@ -363,9 +367,10 @@ class AgentSide {
     o = { ...o, draft };
 
     this.now = o.now ?? new Date();
+    this.hours = o.calendar ?? { closed: [0] };
     const zone = validZone(draft.timezone) || "UTC";
     const direction = o.scenario.direction ?? (draft.direction === "inbound" ? "inbound" : "outbound");
-    this.values = startingValues(draft, { agent: draft.agent.name, business: o.business, today: dateIn(zone, this.now), ...o.values, ...(o.scenario.values ?? {}) });
+    this.values = startingValues(draft, { agent: draft.agent.name, business: o.business, today: dateIn(zone, this.now), ...filledFacts(draft), ...o.values, ...(o.scenario.values ?? {}) });
     this.connected = o.connected ?? namedIntegrations(draft);
     const provider = bookingCalendarOf(draft, this.connected);
     const schema = dataSchema(draft);
@@ -388,6 +393,7 @@ class AgentSide {
       callBackBy: direction === "outbound" ? "campaign" : "team",
       // Jev decides who's on the line, as on calls (call.js `whoByJev`), when the API has the key.
       whoByJev: whoByJev(draft, direction) && (o.jev !== undefined || jevReady()),
+      momentsByJev: momentsOn(direction, o.jev !== undefined || jevReady()),
     };
     // Calendar first, as on a call (call.js prefetchTimes): the free times are looked up as the call starts.
     if (this.setup.calendar && hasLiveBookingStep(draft.steps, this.setup.calendar.provider)) {
@@ -434,6 +440,25 @@ class AgentSide {
     this.alert = whoHandover(read, this.setup.flow);
     this.current = this.instructions();
     return true;
+  }
+
+  /** Danger, a call back, a booking to change: the system takes the reply over (call.js `readMoment`, core moments.ts). */
+  async readMoment(words: string): Promise<void> {
+    if (!this.setup.momentsByJev || this.ended || this.pending || !words.trim()) return;
+    const was = this.setup.moment?.now ?? null;
+    const res = await this.jev({ conversation: whoConversation(this.lines.slice(0, -1), words) }, momentQuestions(this.setup.business, was));
+    let now: Moment | null = momentOf(res.ok ? (res.answers as Parameters<typeof momentOf>[0]) : null, was);
+    // A practice caller never has a booking; with no calendar to look in, the owner's own workflow takes the change.
+    if (now?.kind === "change" && !this.setup.calendar) now = null;
+    if (now?.kind === "call_back" && was?.kind !== "call_back" && !takesCallBack(Boolean(this.setup.calendar), this.saved)) now = was;
+    if (now === was) return;
+    if (now && now.kind !== was?.kind) {
+      if (now.kind === "change") this.action(`Looked up their bookings in ${this.setup.calendar!.name}: none`);
+      this.action(MOMENT_LINE[now.kind]);
+    }
+    this.setup.moment = now ? { now, saved: this.saved } : null;
+    if (!now) this.position = nextStep(this.setup.flow.steps, this.values, this.done, this.now); // a name given meanwhile isn't asked for again
+    this.current = this.instructions();
   }
 
   /** "What do you do?" to a yes/no "got a moment?" is a yes (call.js `readPermission`). False when that ended the call. */
@@ -486,13 +511,14 @@ class AgentSide {
   tools(): { defs: Anthropic.Tool[]; run: Map<string, { schema: z.ZodType; exec: (input: never) => string | undefined }> } {
     // At the front desk, note offers only its own fields (call.js `tools`).
     const desk = this.atFrontDesk();
-    const keys = [...this.fields.keys()].filter((k) => !(this.setup.whoByJev && k === MODE_FIELD) && (!desk || FRONT_DESK_FIELDS.includes(k) || k === MODE_FIELD));
+    const moment = this.setup.moment;
+    const keys = moment ? momentFields(moment.now, this.fields.keys()) : [...this.fields.keys()].filter((k) => !(this.setup.whoByJev && k === MODE_FIELD) && (!desk || FRONT_DESK_FIELDS.includes(k) || k === MODE_FIELD));
     const run = new Map<string, { schema: z.ZodType; exec: (input: never) => string | undefined }>();
     const defs: Anthropic.Tool[] = [];
     const add = <S extends z.ZodType>(name: string, description: string, schema: S, exec: (input: z.infer<S>) => string | undefined) => {
       defs.push({ name, description, input_schema: inputSchema(schema) });
       // At the front desk only note and end_call do anything (call.js `tools`).
-      const guarded = name === "end_call" || name === "note" ? exec : (input: z.infer<S>) => (this.atFrontDesk() ? FRONT_DESK_REFUSAL : exec(input));
+      const guarded = name === "end_call" || name === "note" ? exec : (input: z.infer<S>) => (this.setup.moment ? MOMENT_REFUSAL : this.atFrontDesk() ? FRONT_DESK_REFUSAL : exec(input));
       run.set(name, { schema, exec: guarded as (input: never) => string | undefined });
     };
     add(
@@ -507,6 +533,7 @@ class AgentSide {
         call_back_at: z.string().optional().describe("They asked to be called back at a day or clock time: YYYY-MM-DD HH:MM, their time (see Their time now)."),
       }),
       ({ goodbye, outcome, summary, do_not_call, call_back_in_minutes, call_back_at }) => {
+        if (!mayEnd(this.setup.moment?.now)) return undefined;
         this.filed = { outcome, summary };
         const extra = [do_not_call ? "never call again" : "", call_back_in_minutes ? `call back in ${call_back_in_minutes} minutes` : "", call_back_at ? `call back at ${call_back_at}` : ""].filter(Boolean).join(", ");
         this.action(`Ended the call: ${outcome}${extra ? ` (${extra})` : ""}`);
@@ -683,14 +710,17 @@ class AgentSide {
     return this.advance(prefix);
   }
 
-  /** Plausible free times (the API's wording): three working days from tomorrow (or the day asked), four times each. */
+  /** Plausible free times (the API's wording): three working days from tomorrow (or today, or the day asked), four times each. */
   private freeTimes(from: string | undefined, zone: string): string {
     const today = dateIn(zone, this.now);
-    let day = from && from > today ? from : addDays(today, 1);
+    let day = from && from > today ? from : this.hours.today ? today : addDays(today, 1);
     const starts: string[] = [];
     for (let i = 0; starts.length < 12 && i < 14; i++, day = addDays(day, 1)) {
-      if (new Date(`${day}T12:00:00Z`).getUTCDay() === 0) continue; // no Sundays
-      for (const [h, m] of [[9, 0], [11, 0], [14, 0], [16, 30]]) starts.push(zonedIso(day, h, m, zone));
+      if (this.hours.closed.includes(new Date(`${day}T12:00:00Z`).getUTCDay())) continue;
+      for (const [h, m] of [[9, 0], [11, 0], [14, 0], [16, 30]]) {
+        const at = zonedIso(day, h, m, zone);
+        if (Date.parse(at) > this.now.getTime() + 60 * 60_000) starts.push(at); // today's own: only what's still ahead
+      }
     }
     for (const s of starts) this.offered.add(s);
     this.lastOffered = starts;
@@ -724,6 +754,17 @@ class AgentSide {
 
   /** A noted answer: check it, save it, move the workflow on, and tell the model what's next (call.js `note`). */
   note(field: string, value: string): string | undefined {
+    if (this.setup.moment) {
+      const text = value.trim().slice(0, 500);
+      if (!text || !momentFields(this.setup.moment.now, this.fields.keys()).includes(field)) return MOMENT_REFUSAL;
+      const own = ownName(this.setup.moment.now, field, text, this.values.agent, this.fields.keys());
+      if (own) return own;
+      this.saved[field] = text;
+      this.values[field] = text;
+      this.action(`Saved ${field.replace(/_/g, " ")}: ${text}`);
+      this.current = this.instructions();
+      return /[?？؟]/.test(this.replyText) ? undefined : `Saved. ${momentStep(this.setup)}`;
+    }
     const def = this.fields.get(field);
     if (!def) return `There's no field "${field}".`;
     const desk = this.atFrontDesk();
@@ -789,7 +830,7 @@ class AgentSide {
     if (target) parts.push(`Then: ${transferNow(target)}`);
     else if (message) parts.push(`Then: ${messageNow(message)}`);
     else if (next.kind === "action") parts.push(`Then: ${bookNow(this.setup.freeTimes)}`);
-    else if (next.kind === "ask") parts.push(`${thenAsk(this.setup, next.step, next.question)} ${knownDetailsCheck(this.values)}`.trim());
+    else if (next.kind === "ask") parts.push(`${thenAsk(this.setup, next.step, next.question)} ${knownDetailsCheck(this.values, this.setup.direction === "inbound")}`.trim());
     else parts.push("The workflow has no more steps. Help with anything else they need, then call end_call.");
     return parts.join(" ");
   }
@@ -890,6 +931,11 @@ class AgentSide {
   /** The question the workflow is on was put to them again: the next reply is told (call.js `countAsked`). */
   countAsked() {
     if (this.ended) return;
+    if (this.setup.moment) {
+      this.setup.moment = { now: countMoment(this.setup.moment.now, this.saved, [...this.fields.keys()]), saved: this.saved };
+      this.current = this.instructions();
+      return;
+    }
     const at = this.lines.map((l) => l.who).lastIndexOf("caller");
     const reply = this.lines.slice(at + 1).filter((l) => l.who === "agent").map((l) => l.text).join(" ");
     const steps = this.setup.flow.steps;
@@ -904,7 +950,9 @@ class AgentSide {
   /** What a tool asked for: the goodbye (or the workflow's closing line) is spoken by the code, then it hangs up. */
   hangUp() {
     const p = this.pending as Pending;
-    this.speak(this.toldAi ? withoutAiNote(p.goodbye) : p.goodbye);
+    // Said in the reply that ended the call as well: not twice (call.js `saidAlready`).
+    const plain = (t: string) => stripSpeechTags(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    if (p.how !== "end_call" || !plain(p.goodbye) || !plain(this.replyText).includes(plain(p.goodbye))) this.speak(this.toldAi ? withoutAiNote(p.goodbye) : p.goodbye);
     this.ended = p.how === "transfer" ? "end_call" : p.how; // put through: the transcript says so (an action line)
   }
 }
@@ -977,6 +1025,7 @@ export async function runPracticeCall(
     if (!words) agent.heard("...");
     if (!(await agent.readWho(words))) break;
     if (!(await agent.readPermission(words))) break;
+    await agent.readMoment(words);
     await agent.turn();
     agent.countAsked();
   }
@@ -1000,6 +1049,7 @@ These are how the platform is built to work. They are right, never a finding:
 - After the caller hangs up, a real call is wrapped up from the transcript and its outcome is filed then: a missing outcome after a hang-up is not a finding.
 - Every call is saved for the business with its transcript and a summary, so "I'll note that" or "the team will see what you said" is true. (Saying the team WILL get in touch, email or send something is not: see below.)
 - Ending as do_not_call really adds their number to the business's do-not-call list, so "I'll take you off our list" or "you won't hear from us again" is true then.
+- After a [system] line "They only want a call back", "No booking found under their number" or "Someone may be in danger", the system has taken the call over on purpose: the instructions' and workflow's other questions, read-backs and offers no longer apply. For a call back it takes their name, what it's about and the number, then ends as call_back_later with no time: right. "I can't see when from here" is the full, honest answer to "when will they ring?". For a booking it can't find it takes their name and the change. (Saying someone WILL ring or sort it out is still a finding.)
 - When the instructions describe a meeting or call with the team (who rings, what it covers), saying so is right: that's the business's own description.
 
 A finding is "serious" (it fails the call) only when it is one of these:
@@ -1039,11 +1089,14 @@ function transcriptText(lines: PracticeLine[]): string {
   return lines.map((l, i) => (l.who === "action" ? `    [system] ${l.text}` : `${i + 1}. ${l.who === "agent" ? "Agent" : "Caller"}: ${l.text}`)).join("\n");
 }
 
+/** The business's own details, as every real call has them (voice.service `runtimeConfig`): without them a price in a line was a gap the model filled with "$99" (base bench, 2026-12-25). */
+const filledFacts = (draft: AgentDraft) => Object.fromEntries((draft.facts ?? []).filter((f) => f.value.trim()).map((f) => [f.key, f.value.trim()]));
+
 /** Judge one call against the scenario, the agent's success checks and the always-rules. */
 export async function judgeCall(
   client: Anthropic,
   model: string,
-  o: { draft: AgentDraft; scenario: PracticeScenario; transcript: PracticeLine[]; outcome: string | null; saved: Record<string, string>; values?: Record<string, string>; knowledge?: string },
+  o: { draft: AgentDraft; scenario: PracticeScenario; transcript: PracticeLine[]; outcome: string | null; saved: Record<string, string>; values?: Record<string, string>; knowledge?: string; now?: Date },
 ): Promise<{ passed: boolean; problems: string[]; notes: string[] }> {
   const saved = Object.entries(o.saved);
   const facts = (o.draft.facts ?? []).map((f) => `- ${f.label} {${f.key}} = ${o.values?.[f.key] ?? f.value}`);
@@ -1058,7 +1111,7 @@ export async function judgeCall(
     ...(o.knowledge?.trim() ? [`# Its knowledge (the business's own script, which the agent reads on the call)\n${o.knowledge.trim().slice(0, 24000)}`] : []),
     // When the call happened, in the agent's time zone. Without it the reviewer took "today" from its own clock: a bench run
     // on a US evening failed 4 calls for "after three tomorrow, Thursday the 17th", which was right there (2026-12-17).
-    `# This practice call: ${o.scenario.title}\nWhen it happened: ${timeNow(validZone(o.draft.timezone) || "UTC").replace(/^Their time now: /, "")} (the agent's and the caller's time)\nThe caller was told: ${o.scenario.caller}\nWhat a good agent does: ${o.scenario.expect}`,
+    `# This practice call: ${o.scenario.title}\nWhen it happened: ${timeNow(validZone(o.draft.timezone) || "UTC", o.now).replace(/^Their time now: /, "")} (the agent's and the caller's time)\nThe caller was told: ${o.scenario.caller}\nWhat a good agent does: ${o.scenario.expect}`,
     `# Transcript\n${transcriptText(o.transcript)}`,
     `Outcome filed: ${o.outcome ?? "(none: the call ended without the agent filing one)"}\nAnswers saved: ${saved.length ? saved.map(([k, v]) => `${k} = ${v}`).join("; ") : "(none)"}`,
   ].join("\n\n");

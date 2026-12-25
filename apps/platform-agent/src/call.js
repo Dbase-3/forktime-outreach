@@ -11,7 +11,7 @@ const { z } = require("zod");
 const { ASK_LIMIT, countAsked, givesUp, leftOut, pastNote, toLeave } = require("@outreach/core/asked");
 const { nextStep, lookahead, askedInReply } = require("@outreach/core/workflow-run");
 const { TEXT_FILTERS } = require("./cue-text");
-const { callInstructions, NOTE_VALUE, noteForTurn, noteValue, bookNow, thenAsk, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, GOODBYE_WORDS, toldAi, withoutAiNote, TOLD_AI_ALREADY, welcomeOverlap } = require("@outreach/core/call-instructions");
+const { callInstructions, momentStep, NOTE_VALUE, noteForTurn, noteValue, bookNow, thenAsk, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, GOODBYE_WORDS, toldAi, withoutAiNote, TOLD_AI_ALREADY, welcomeOverlap } = require("@outreach/core/call-instructions");
 const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
@@ -26,6 +26,7 @@ const FREE_TIMES = /\[\d{4}-\d{2}-\d{2}T/;
 const { listenFor } = require("@outreach/core/languages");
 const { flowIn, languagesOf } = require("@outreach/core/translate");
 const { MODE_FIELD, SWITCH_NOTE, startingValues } = require("@outreach/core/modes");
+const { MOMENT_LINE, MOMENT_REFUSAL, bookingFound, countMoment, mayEnd, ownName, momentFields, momentOf, momentQuestions, momentsOn, takesCallBack } = require("@outreach/core/moments");
 const { whoByJev, whoQuestion, whoConversation, whoOf, whoHandover } = require("@outreach/core/who-on-line");
 const { permissionAsk, permissionQuestions, permissionYes, permissionHandover } = require("@outreach/core/permission-yes");
 const { FRONT_DESK_FIELDS, DECIDER_COMING, DECIDER_NAME, DECIDER_TIME, HOLD_RESULT, atFrontDesk, frontDeskNow } = require("@outreach/core/front-desk");
@@ -189,6 +190,8 @@ class PlatformAgent extends voice.Agent {
     if (!(await this.call.readWho(newMessage && newMessage.textContent))) throw new voice.StopResponse();
     // "What do you do?" to "Have you got 30 seconds?" is a yes (Jev, owner 2026-12-18): the reply is the reason, once.
     if (!(await this.call.readPermission(newMessage && newMessage.textContent))) throw new voice.StopResponse();
+    // Danger, a call back, a booking that isn't there: the system takes the reply over (owner 2026-12-25).
+    if (this.call.readMoment) await this.call.readMoment(newMessage && newMessage.textContent);
     syncInstructions(_chatCtx, this.instructions);
   }
   /**
@@ -339,6 +342,10 @@ class PlatformCall {
     // Their "what do you do?" answering a yes/no "got a moment?" (owner 2026-12-18); JEV_PERMISSION=off turns it off.
     this.permissionByJev = cfg.direction === "outbound" && jevClient.hasKey() && process.env.JEV_PERMISSION !== "off";
     /** Replaced in tests. */
+    // The three moments the system decides on calls in (core moments.ts); without a key, or JEV_MOMENTS=off, the model does as before.
+    this.momentsByJev = momentsOn(cfg.direction, jevClient.hasKey() && process.env.JEV_MOMENTS !== "off");
+    this.moment = null;
+    this.changeLooked = false;
     this.jev = jevClient.jev;
     /** Tool work still running (a booking, a CRM save): its lines are reported before the call's end. */
     this.inflight = new Set();
@@ -640,9 +647,15 @@ class PlatformCall {
       this.dropTimes();
       this.prefetchTimes();
     }
-    const base = callInstructions({ ...this.cfg, flow: this.flow, values: this.values, whoByJev: this.whoByJev, freeTimes: this.freeTimes || null, asked: this.asked, leftOut: leftOut(this.flow.steps, this.done, this.values) }, this.position, this.ahead);
+    const base = callInstructions(this.setupNow(), this.position, this.ahead);
     const text = this.toldAi ? `${base}\n\n${TOLD_AI_ALREADY}` : base;
     return this.alert ? `${text}\n\n${this.alert}` : text;
+  }
+
+  /** The call as core reads it, with where it is now. */
+  setupNow() {
+    const moment = this.moment ? { now: this.moment, saved: this.saved } : null;
+    return { ...this.cfg, flow: this.flow, values: this.values, whoByJev: this.whoByJev, momentsByJev: this.momentsByJev, moment, freeTimes: this.freeTimes || null, asked: this.asked, leftOut: leftOut(this.flow.steps, this.done, this.values) };
   }
 
   /** An action line on the transcript. */
@@ -692,6 +705,38 @@ class PlatformCall {
     }
     await this.addAlert(whoHandover(read, this.flow));
     return true;
+  }
+
+  /**
+   * Danger, a call back, a booking of theirs that can't be found (core moments.ts; owner 2026-12-25): Jev reads which one
+   * the call is in, if any, and the code swaps in that moment's own short instructions until it's over. A booking to
+   * change is looked up here first: found, the workflow's tools change it as before; not found, a note is taken. With no
+   * calendar the owner's own workflow handles it. A slow, missing or unsure read leaves the call where it is.
+   */
+  async readMoment(words) {
+    if (!this.momentsByJev || this.ended || this.pending || !String(words || "").trim()) return;
+    const was = this.moment;
+    const res = await this.jev({ conversation: whoConversation(this.lines, words) }, momentQuestions(this.cfg.business, was), { timeoutMs: Number(process.env.JEV_WHO_TIMEOUT_MS) || 900 });
+    if (this.ended) return;
+    const answers = res && res.ok ? res.answers : null;
+    let now = momentOf(answers, was);
+    if (now && now.kind === "change" && (!was || was.kind !== "change")) {
+      const look = this.cfg.calendar && !this.changeLooked ? await this.api.myBookings().catch(() => null) : null;
+      if (look) this.changeLooked = true;
+      if (!look || !look.none) now = was && was.kind !== "change" ? was : null;
+      if (look && !look.none) await this.addAlert(bookingFound(look.text));
+      if (this.ended) return;
+    }
+    if (now && now.kind === "call_back" && (!was || was.kind !== "call_back") && !takesCallBack(Boolean(this.cfg.calendar), this.saved)) now = was;
+    if (now === was) return;
+    if (now && now.kind !== "danger" && !this.values.phone) now = { ...now, needsNumber: true }; // a hidden number
+    const pick = (a) => (a ? `${a.choice} ${Number((a.probabilities || {})[a.choice]).toFixed(2)}` : "-");
+    this.log.log(`[Moment] ${answers ? `${pick(answers.danger)} / ${pick(answers.wants)}` : "no answer"} → ${now ? now.kind : "back to the workflow"} in ${res ? res.ms : "?"} ms`);
+    if (now && (!was || now.kind !== was.kind)) this.reportLine(MOMENT_LINE[now.kind]);
+    this.moment = now;
+    if (!now) this.position = nextStep(this.flow.steps, this.values, this.done); // a name given meanwhile isn't asked for again
+    await this.refreshTools();
+    if (this.agent) await Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);
   }
 
   /**
@@ -884,7 +929,7 @@ class PlatformCall {
     if (state === "speaking" && this.callerSpeechStart == null) this.callerSpeechStart = this.secondsIn();
     if (state === "speaking") this.segmentStartSec = this.secondsIn(); // this stretch of their voice (onWords)
     if (state === "speaking") this.silences = 0;
-    if (state === "speaking" && (this.whoByJev || this.permissionByJev)) jevClient.warm(); // the read after their words finds a warm socket
+    if (state === "speaking" && (this.whoByJev || this.permissionByJev || this.momentsByJev)) jevClient.warm(); // the read after their words finds a warm socket
     if (state === "away") {
       this.onSilence();
       this.armQuietTimer();
@@ -995,11 +1040,16 @@ class PlatformCall {
   /** What the model is told beside their last words (core `noteForTurn`). */
   noteForTurn() {
     if (!this.position || !this.flow) return "";
-    return noteForTurn({ ...this.cfg, flow: this.flow, values: this.values, freeTimes: this.freeTimes || null, asked: this.asked, leftOut: leftOut(this.flow.steps, this.done, this.values) }, this.position);
+    return noteForTurn(this.setupNow(), this.position);
   }
 
   /** What this reply asked them, counted: one asked its two times is left behind, and the next reply is told (core `asked`). */
   countAsked(reply) {
+    if (this.moment) {
+      this.moment = countMoment(this.moment, this.saved, [...this.fields.keys()]);
+      if (this.agent) Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);
+      return;
+    }
     const before = this.asked;
     const steps = this.flow.steps;
     this.asked = countAsked(before, this.position, steps, reply);
@@ -1046,7 +1096,8 @@ class PlatformCall {
     // At the front desk, note offers only its own fields (Haiku 4.5 noted the owner side's "owner_available" with staff).
     const desk = this.atFrontDesk();
     this.toolsAtDesk = desk;
-    const keys = [...this.fields.keys()].filter((k) => !(this.whoByJev && k === MODE_FIELD) && (!desk || FRONT_DESK_FIELDS.includes(k) || k === MODE_FIELD));
+    this.toolsMoment = this.moment ? this.moment.kind : null;
+    const keys = this.moment ? momentFields(this.moment, this.fields.keys()) : [...this.fields.keys()].filter((k) => !(this.whoByJev && k === MODE_FIELD) && (!desk || FRONT_DESK_FIELDS.includes(k) || k === MODE_FIELD));
     const tools = {
       end_call: llm.tool({
         description: END_CALL_TOOL,
@@ -1066,6 +1117,7 @@ class PlatformCall {
             this.log.log("[Call] end_call ignored: the workflow's ending is next");
             return undefined;
           }
+          if (!mayEnd(this.moment)) return undefined; // someone in danger isn't hung up on (core moments.ts)
           this.filed = { outcome, summary };
           if (do_not_call) this.doNotCall = true;
           const callBack = callBackOf({ in_minutes: call_back_in_minutes, at: call_back_at });
@@ -1126,14 +1178,14 @@ class PlatformCall {
     for (const [name, t] of Object.entries(tools)) {
       if (name === "end_call" || name === "note" || typeof t.execute !== "function") continue;
       const run = t.execute;
-      t.execute = async (...args) => (this.atFrontDesk() ? FRONT_DESK_REFUSAL : run(...args));
+      t.execute = async (...args) => (this.moment && name !== "switch_language" ? MOMENT_REFUSAL : this.atFrontDesk() ? FRONT_DESK_REFUSAL : run(...args));
     }
     return tools;
   }
 
   /** Leaving the front desk: note gets every field back (same tool names, so nothing is added to the history). */
   refreshTools() {
-    if (!this.agent || this.toolsAtDesk === this.atFrontDesk()) return Promise.resolve();
+    if (!this.agent || (this.toolsAtDesk === this.atFrontDesk() && this.toolsMoment === (this.moment ? this.moment.kind : null))) return Promise.resolve();
     return Promise.resolve(this.agent.updateTools?.(this.tools())).catch((err) => this.log.warn(`[Call] updateTools failed: ${err.message}`));
   }
 
@@ -1434,6 +1486,17 @@ class PlatformCall {
 
   /** A noted answer: check it, save it, move the workflow on, and tell the model what's next. */
   note(field, value) {
+    if (this.moment) {
+      const text = String(value || "").trim().slice(0, 500);
+      if (!text || !momentFields(this.moment, this.fields.keys()).includes(field)) return MOMENT_REFUSAL;
+      const own = ownName(this.moment, field, text, this.values.agent, this.fields.keys());
+      if (own) return own;
+      this.saved[field] = text;
+      this.values[field] = text;
+      this.api.report({ type: "saved", field, value: text });
+      if (this.agent) Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);
+      return alreadyAsked(this.replyText) ? undefined : `Saved. ${momentStep(this.setupNow())}`;
+    }
     const def = this.fields.get(field);
     if (!def) return `There's no field "${field}".`;
     if (this.atFrontDesk() && !FRONT_DESK_FIELDS.includes(field) && field !== MODE_FIELD) return FRONT_DESK_REFUSAL;
@@ -1518,7 +1581,7 @@ class PlatformCall {
     if (target) parts.push(`Then: ${transferNow(target)}`);
     else if (message) parts.push(`Then: ${messageNow(message)}`);
     else if (next.kind === "action") parts.push(`Then: ${bookNow(this.freeTimes)}`);
-    else if (next.kind === "ask") parts.push(`${thenAsk({ ...this.cfg, flow: this.flow, freeTimes: this.freeTimes || null }, next.step, next.question)} ${knownDetailsCheck(this.values)}`.trim());
+    else if (next.kind === "ask") parts.push(`${thenAsk({ ...this.cfg, flow: this.flow, freeTimes: this.freeTimes || null }, next.step, next.question)} ${knownDetailsCheck(this.values, this.cfg.direction === "inbound")}`.trim());
     else parts.push("The workflow has no more steps. Help with anything else they need, then call end_call.");
     return parts.join(" ");
   }

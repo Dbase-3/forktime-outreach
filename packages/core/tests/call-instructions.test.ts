@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { welcomeAsked, CALL_BACK_RULE, END_CALL_TOOL, GOODBYE_WORDS, callBackRule, callInstructions, callOutcomes, historySection, noteValue, splitForCache, CHANGES_FROM, MEANING, type CallSetup } from "../src/call-instructions";
+import { CALL_BACK_IN, DANGER_FIRST, NOT_TOLD } from "../src/calls-in";
+import { knownDetailsCheck, welcomeAsked, CALL_BACK_RULE, END_CALL_TOOL, GOODBYE_WORDS, callBackRule, callInstructions, callOutcomes, historySection, noteValue, splitForCache, CHANGES_FROM, MEANING, type CallSetup } from "../src/call-instructions";
 import { dataSchema } from "../src/agent-data";
 import { nextStep } from "../src/workflow-run";
 import type { Flow, Step } from "../src/types";
@@ -75,7 +76,7 @@ describe("callInstructions", () => {
     expect(text).toMatch(/- If they're busy right now, even with a "no thanks" .*that's none of these, so no note: ask when's a better time/);
     const noEnd = { ...ahead, cases: ahead.cases.filter((c) => c.then.kind !== "end") };
     expect(callInstructions(setup(), nextStep(steps, { first_name: "Sam" }), noEnd)).not.toMatch(/If they're busy right now/);
-    expect(callInstructions(setup(), nextStep(steps, {}))).toMatch(/Busy right now is this, not a no, even said with "no thanks"/);
+    expect(callInstructions(setup({ direction: "outbound" }), nextStep(steps, {}))).toMatch(/Busy right now is this, not a no, even said with "no thanks"/);
   });
 
   it("an answer is what they mean: one line when every answer leads to it, and the meaning rule only where it must become Yes/No or a choice (owner 2026-12-16)", () => {
@@ -130,15 +131,33 @@ describe("who calls back when they ask (review 2026-12-02: only campaign calls b
   it("a campaign call keeps the rule word for word: \"I'll call you back\"", () => {
     expect(CALL_BACK_RULE).toBe(OLD_RULE);
     expect(callBackRule("campaign")).toBe(OLD_RULE);
-    expect(callInstructions(setup({ callBackBy: "campaign" }), nextStep(steps, {}))).toContain(OLD_RULE);
+    expect(callInstructions(setup({ direction: "outbound", callBackBy: "campaign" }), nextStep(steps, {}))).toContain(OLD_RULE);
   });
-  it("any other call (and a setup without the field): the team calls back, never \"I\"", () => {
-    for (const s of [setup({ callBackBy: "team" }), setup()]) {
+  it("a test call out (and a setup without the field): the team calls back, never \"I\"", () => {
+    for (const s of [setup({ direction: "outbound", callBackBy: "team" }), setup({ direction: "outbound" })]) {
       const text = callInstructions(s, nextStep(steps, {}));
       expect(text).not.toContain(OLD_RULE);
       expect(text).toMatch(/someone from the team will call them back then \("Sure, I'll have the team call you back around 3:15"\): never say you will call them yourself\. Then call end_call with outcome call_back_later and the time/);
     }
     expect(callBackRule()).toBe(callBackRule("team"));
+  });
+});
+
+describe("calls that come in: the base's own rules (owner 2026-12-25)", () => {
+  const text = (over: Partial<CallSetup>) => callInstructions(setup(over), nextStep(steps, {}));
+  it("danger first, nothing guessed, and a call back takes a name and a reason", () => {
+    const t = text({ direction: "inbound" });
+    for (const rule of [DANGER_FIRST, NOT_TOLD, CALL_BACK_IN]) expect(t).toContain(rule);
+    expect(t).not.toContain(callBackRule("team"));
+  });
+  it("calls out are told none of it (extra lines there make a yes to the welcome a silent note)", () => {
+    const t = text({ direction: "outbound" });
+    for (const rule of [DANGER_FIRST, NOT_TOLD, CALL_BACK_IN]) expect(t).not.toContain(rule);
+  });
+  it("says who rang whom when it checks their number", () => {
+    const values = { phone: "+61412555019" };
+    expect(knownDetailsCheck(values, true)).toContain("Is the number you're calling from the best one");
+    expect(knownDetailsCheck(values)).toContain("Is the number I'm calling the best one");
   });
 });
 

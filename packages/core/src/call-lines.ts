@@ -78,7 +78,7 @@ OPENINGS, when the agent answers calls (inbound): answer like the best front des
 
 CLOSINGS:
 - success: said when the call reached its goal (a time booked, a booking confirmed, feedback given, a sale agreed...). Thank them and say what happens next, but only what the owner's description supports. {booked_time} is the time the agent itself booked or moved on a calendar during this call: use it only when the goal is booking a time, and never for an appointment they already had (it is empty then). 12 to 30 words.
-- notNow: said when they say no thanks. Gracious and brief: no pressure, no guilt, no last pitch, the door left open. Never promise anything after the call ("we'll send you...", "someone will call you", "I'll email you") unless the description says it happens. 10 to 25 words.
+- notNow: said when they say no thanks (on calls the agent answers: when they decide not to book or go ahead). Gracious and brief: no pressure, no guilt, no last pitch, the door left open. Never promise anything after the call ("we'll send you...", "someone will call you", "I'll email you") unless the description says it happens. 10 to 25 words.
 - Three of each, different in feel.
 
 FOR EVERY LINE:
@@ -117,7 +117,7 @@ Rules for every line:
 2. States no fact that isn't in the owner's description: no invented price, discount, date, deadline, person's name or claim.
 3. Promises nothing after the call (an email, a text, a call back, someone getting in touch) unless the description says it happens.
 4. Uses no braces other than {agent}, {business}, {first_name|…} (with a fallback) and {booked_time}, and never writes the business name itself.
-5. An opening never says it is an AI and never mentions recording. A success or notNow line marked outbound (the agent made the call) that doesn't end with a short sentence saying it's an AI assistant breaks this rule (that sentence may run up to 12 words past the range); one marked inbound says neither.
+5. No line says it is an AI, unless the owner's description asks for that, and an opening never mentions recording.
 Rules by kind:
 - opening, outbound: says who is calling and from where ({agent} and {business}), gives a reason to listen and ends with a permission question, 18 to 35 words; or, where the description says staff usually pick up first, ends with one short question about the result it offers (12 to 25 words).
 - opening, inbound: names the business and the agent and offers help, 10 to 22 words.
@@ -169,9 +169,9 @@ export function sampleLine(text: string, values: { agent: string; business: stri
 
 /** What the build is told about the lines the owner picked (appended to its request). */
 export function chosenLinesBrief(lines: ChosenLinesT): string {
-  const parts = [`The owner chose these lines. Use them word for word:`, `- greeting: ${lines.greeting}`];
+  const parts = [`The owner chose these lines. Use them word for word (only a business detail that has a {key} is written as its {key}):`, `- greeting: ${lines.greeting}`];
   if (lines.success) parts.push(`- The closing when the call reaches its goal (the end step's text on the path where it succeeds): ${lines.success}`);
-  if (lines.notNow) parts.push(`- The closing when they say no thanks (the not_interested end step's text, and the goodbye the prompt tells the agent to give when they aren't interested): ${lines.notNow}`);
+  if (lines.notNow) parts.push(`- The closing when they say no thanks (the text of the end step where they decide not to go ahead; on calls the agent makes, that end's outcome is not_interested and the prompt gives this goodbye for it): ${lines.notNow}`);
   parts.push("Write the rest of the agent so it follows on from the greeting: the first step after it handles their answer to it.");
   return parts.join("\n");
 }

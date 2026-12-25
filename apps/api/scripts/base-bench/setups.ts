@@ -21,6 +21,20 @@ export interface World {
   nameOnFile: boolean;
   /** A web domain for emails ("luigis.com.au"). */
   domain: string;
+  /** Calls in to a local business: what its callers bring (callers.ts `inbound_local`). */
+  local?: {
+    /** Weekdays it's shut (0 = Sunday): the made-up calendar has no times then. */
+    closed: number[];
+    /** What they want, as they'd say it ("get a blocked kitchen drain cleared"). */
+    job: string;
+    /** Everything in one breath: name, the job, where or for whom, when. */
+    allAtOnce: string;
+    /** A question about price, and one its owner never answered anywhere. */
+    priceQuestion: string;
+    unknownQuestion: string;
+    /** Someone in danger right now, in their words. */
+    danger: string;
+  };
 }
 
 export interface BenchAgent {
@@ -51,6 +65,8 @@ function make(o: {
   industryText?: string;
   ownBusiness?: string;
   goal: Goal;
+  /** What the owner typed, when it isn't the goal's example (default). */
+  brief?: string;
   people: "simplest" | "starting";
   /** The owner's own hook; default = the builder's first idea. null = no hook. */
   hook?: string | null;
@@ -66,7 +82,7 @@ function make(o: {
   const modes: AgentMode[] = o.people === "simplest" ? simplestPeople(o.industry, o.direction) : startingPeople(o.industry, o.direction);
   const idea = hookIdeas(o.industry, o.direction, o.goal)[0]?.text;
   const hook = o.hook === null ? undefined : (o.hook ?? idea);
-  const brief = exampleBriefs(o.industry, o.direction, o.industryText ?? "", o.goal)[0].text;
+  const brief = o.brief ?? exampleBriefs(o.industry, o.direction, o.industryText ?? "", o.goal)[0].text;
   const setup: BuildSetup = {
     direction: o.direction,
     industry: o.industry,
@@ -241,5 +257,132 @@ export const BENCH_AGENTS: BenchAgent[] = [
     calendar: true,
     transfers: [transfer("Priya", "an existing client has something urgent (their site or ads are down)")],
     world: { place: "Harbour Physio", kind: "a physiotherapy clinic", city: "Brisbane", person: "Tom Fraser", other: "", nameOnFile: false, domain: "harbourphysio.com.au" },
+  }),
+  // Five local businesses that answer their phone (owner 2026-12-25: "a base agent should be strong"). Until then ten of
+  // the eleven agents made calls, and the first client agent that answers them kept finding new problems. Their briefs
+  // are the goal's example plus the few facts an owner types.
+  make({
+    id: "in-plumber",
+    label: "Calls in · plumber · bookings · Cal.com",
+    business: "Maple Plumbing",
+    timezone: "America/Toronto",
+    audience: "b2c",
+    direction: "inbound",
+    industry: "trades",
+    ownBusiness: "a trade or home-service business",
+    goal: "bookings",
+    people: "starting",
+    calendar: true,
+    brief: "Answer calls for my plumbing business: find out the job and the address, and book a visit. We cover Toronto and Mississauga. A call-out is $120 and that includes the first half hour. We're open Monday to Friday, 8 to 5.",
+    world: {
+      place: "", kind: "a homeowner", city: "Toronto", person: "Daniel Okafor", other: "", nameOnFile: false, domain: "gmail.com",
+      local: {
+        closed: [0, 6],
+        job: "get a blocked kitchen drain cleared",
+        allAtOnce: "Hi, it's Daniel Okafor, I'm at 40 Birch Avenue in Toronto, my kitchen drain's completely blocked and I'd like someone out as soon as you can.",
+        priceQuestion: "How much is it for someone to come out?",
+        unknownQuestion: "Do you guys use a camera to look down the pipe, and is that extra?",
+        danger: "Hi, uh, there's water pouring through the ceiling onto the fuse box and it's sparking, what do I do?",
+      },
+    },
+  }),
+  make({
+    id: "in-dentist",
+    label: "Calls in · dental clinic · bookings · Cal.com",
+    business: "Harley Dental",
+    timezone: "Europe/London",
+    audience: "b2c",
+    direction: "inbound",
+    industry: "clinic",
+    ownBusiness: "a dental or medical clinic",
+    goal: "bookings",
+    people: "starting",
+    calendar: true,
+    brief: "Answer calls for my dental clinic: book check-ups and other appointments, ask if they're a new patient, and take a message for anything else. A check-up is £65. Open Monday to Friday, 9 to 5:30.",
+    world: {
+      place: "", kind: "a patient", city: "London", person: "Aisha Rahman", other: "", nameOnFile: false, domain: "gmail.com",
+      local: {
+        closed: [0, 6],
+        job: "book a check-up",
+        allAtOnce: "Hello, my name's Aisha Rahman, I'm a new patient and I'd like a check-up please, as early as you can, my back tooth's been a bit sore.",
+        priceQuestion: "What do you charge for a check-up?",
+        unknownQuestion: "Do you do Invisalign, and could I pay for it monthly?",
+        danger: "Hi, I had a tooth out yesterday and now my face is really swollen and I'm finding it hard to breathe.",
+      },
+    },
+  }),
+  make({
+    id: "in-salon",
+    label: "Calls in · hair salon · bookings · Cal.com · simplest",
+    business: "Studio Nine Hair",
+    timezone: "America/New_York",
+    audience: "b2c",
+    direction: "inbound",
+    industry: "other",
+    industryText: "a salon or spa",
+    ownBusiness: "a salon or spa",
+    goal: "bookings",
+    people: "simplest",
+    calendar: true,
+    brief: "Answer calls for my hair salon, take bookings for cuts and colour, and answer questions. A women's cut is $85, a men's cut is $45, colour starts at $140. Open Tuesday to Saturday, 9 to 6.",
+    world: {
+      place: "", kind: "a customer", city: "New York", person: "Nicole Barnes", other: "", nameOnFile: false, domain: "gmail.com",
+      local: {
+        closed: [0, 1],
+        job: "book a haircut",
+        allAtOnce: "Hey, this is Nicole Barnes, I want to book a women's cut and a colour with you, soonest you've got.",
+        priceQuestion: "How much for a cut and colour?",
+        unknownQuestion: "Do you do keratin treatments, and how long do they last?",
+        danger: "Hi, I had my colour done with you this morning and my whole face is swelling up, my throat feels tight.",
+      },
+    },
+  }),
+  make({
+    id: "in-law",
+    label: "Calls in · law firm · take messages · no calendar",
+    business: "Whitfield Family Law",
+    timezone: "Australia/Sydney",
+    audience: "b2c",
+    direction: "inbound",
+    industry: "other",
+    industryText: "a law firm",
+    goal: "messages",
+    people: "starting",
+    brief: "Answer calls for our family law firm: find out who's calling and what it's about, and take a message for the lawyers. We can't give legal advice on the phone. Office hours are Monday to Friday, 9 to 5.",
+    world: {
+      place: "", kind: "someone who needs a lawyer", city: "Sydney", person: "Peter Lang", other: "", nameOnFile: false, domain: "gmail.com",
+      local: {
+        closed: [0, 6],
+        job: "talk to a lawyer about a separation",
+        allAtOnce: "Hi, Peter Lang here, my wife and I separated last month and I need to talk to a lawyer about the kids and the house, hopefully this week.",
+        priceQuestion: "What does a first appointment cost?",
+        unknownQuestion: "If I move out of the house now, does that hurt my case?",
+        danger: "Please, my ex is outside, he's trying to break the front door down, I'm here with the kids.",
+      },
+    },
+  }),
+  make({
+    id: "in-restaurant",
+    label: "Calls in · restaurant · questions and messages · no calendar",
+    business: "Casa Verde",
+    timezone: "America/Chicago",
+    audience: "b2c",
+    direction: "inbound",
+    industry: "restaurant",
+    ownBusiness: "a restaurant or café",
+    goal: "questions",
+    people: "starting",
+    brief: "Answer calls for my Mexican restaurant: answer questions about our hours and menu, and take a message for the manager for table requests, big groups and anything else. Open every day 11 to 10. We have vegan tacos and gluten free tortillas. Free parking behind the building.",
+    world: {
+      place: "", kind: "a guest", city: "Chicago", person: "Hannah Price", other: "", nameOnFile: false, domain: "gmail.com",
+      local: {
+        closed: [],
+        job: "get a table for a birthday, twelve people",
+        allAtOnce: "Hi there, this is Hannah Price, I'd like a table for twelve for a birthday on Saturday night around seven, and two of us are vegan.",
+        priceQuestion: "How much is it per person for a big group?",
+        unknownQuestion: "Can we bring our own cake, and do you charge for that?",
+        danger: "Hi, we ate with you an hour ago and my son's allergic to nuts, his lips are swelling and he's struggling to breathe.",
+      },
+    },
   }),
 ];

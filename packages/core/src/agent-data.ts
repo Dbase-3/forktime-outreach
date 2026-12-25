@@ -96,6 +96,22 @@ export function structuredResult(schema: SchemaField[], saved: Record<string, st
 export const NO_EMAIL_ASKS =
   "Never ask for an email on a call, in any step, line or rule: nobody can get an email address right by voice. A booking goes out on the number they're on and any email already on file, so don't add an ask step, a field to capture or a read-back for an email.";
 
+/**
+ * What a built agent's own lines and rules must not do to the base (owner 2026-12-25: "we want to make our base agent
+ * strong"). Five answering agents built from one-line descriptions all promised "they'll get back to you soon" at the
+ * end, carried a "not interested" goodbye for people who had rung them, and one asked callers whether their address was
+ * in its service area. Told to every builder (create, Write with AI, Change with AI), like NO_EMAIL_ASKS.
+ */
+export const HONEST_LINES =
+  "Every line and rule is true when it's said: after a message, that it's noted and will be passed on. Never that someone will call back, get back to them, be in touch or sort it out, and never \"soon\", unless the owner's own description says so (then only what it says). No line or rule has the agent say it's an AI unless the owner asks for that; asked, it always says so.";
+
+export const CALLS_IN_BUILD =
+  `On calls the agent answers, the caller rang the business:
+   - No rule, step or goodbye for "not interested" or "stop calling": those belong to calls the agent makes. Someone who decides not to go ahead gets a short, warm goodbye.
+   - Handled for every agent already, so no step or rule about them: someone in danger, someone who only wants a call back, and a caller who wants to move, change or cancel a booking they have on a connected calendar (never the book action for that: it would make a second booking).
+   - Ask for a detail, never for a judgement the business makes: the address, not whether it's inside the service area. What the business covers goes in a rule.
+   - Everything the business needs for a booking is asked before the book action, nothing after it.`;
+
 const EMAIL_KEY = /(^|_)e_?mails?($|_)/i;
 
 /** The Ask steps that save an email: the field is an email field, or named as one. Structural only, never the question's words. */

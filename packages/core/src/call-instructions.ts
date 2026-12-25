@@ -3,6 +3,9 @@
 // call, the workflow protocol and where the call is now, and the knowledge it
 // answers from. Pure, so the API, the agent and tests build the same text.
 
+import { CALL_BACK_IN, callsInRules } from "./calls-in";
+import { emergencyIn, momentJob, momentNow, type Moment } from "./moments";
+import { countryOfZone } from "./phone";
 import { MODE_FIELD, currentMode, modeNow, modesOf, modesSection } from "./modes";
 import { voiceById } from "./voices";
 import { readsSpeechTags, stripSpeechTags } from "./speech-tags";
@@ -49,6 +52,10 @@ export interface CallSetup {
   whoByJev?: boolean;
   /** The calendar's free times, fetched when the call was answered (check_times' own words, with the values in brackets). */
   freeTimes?: string | null;
+  /** Jev reads the moments the system takes over on calls in (`moments.ts`). */
+  momentsByJev?: boolean;
+  /** The moment the call is in now, with this call's answers so far (values can hold the contact's own name). */
+  moment?: { now: Moment; saved: Record<string, string> } | null;
   /** How often each question has been asked (`asked.ts`). */
   asked?: Asked;
   /** Questions the call went on without (`leftOut`). */
@@ -354,6 +361,8 @@ export const NOTE_VALUE = "Their answer, in the field's format. A name they spel
 
 /** The note beside their last words for this moment, or "" (`besideTheirWords`). A question swapped for real times (right before a booking) isn't quoted. */
 export function noteForTurn(setup: CallSetup, position: Position): string {
+  // Beside their words is where Haiku 4.5 obeys "don't ask that again" (asked.ts): the one step to take now.
+  if (setup.moment) return `(Note from the system, not said by them. Do only this now: ${momentStep(setup)})`;
   const { next } = position;
   const swapped = next.kind === "ask" && Boolean(setup.freeTimes && setup.calendar && bookingRightAfter(setup.flow.steps, next.step.id, setup.calendar.provider));
   return atFrontDesk(setup.flow, setup.values, setup.direction) || (swapped && !setup.leftOut?.length) ? "" : besideTheirWords(swapped ? { leftOut: setup.leftOut } : setup, position, swapped);
@@ -499,9 +508,9 @@ function askedBefore(history: CallHistory | null | undefined, position: Position
 }
 
 /** The contact's own details a question might ask for, as the call already has them. */
-const KNOWN_DETAILS: { key: string; label: string; check: (v: string) => string }[] = [
+const KNOWN_DETAILS: { key: string; label: string; check: (v: string, inbound: boolean) => string }[] = [
   { key: "name", label: "name", check: (v) => `a question for their name becomes "I have you as ${v}, is that right?"` },
-  { key: "phone", label: "phone number", check: () => `a question for their phone number becomes "Is the number I'm calling the best one to reach you on?"` },
+  { key: "phone", label: "phone number", check: (_, inbound) => `a question for their phone number becomes "Is the number ${inbound ? "you're calling from" : "I'm calling"} the best one to reach you on?"` },
 ];
 
 /**
@@ -510,9 +519,9 @@ const KNOWN_DETAILS: { key: string; label: string; check: (v: string) => string 
  * 2026-12-02: 16 of 20 still asked "Can I take your name?" of someone greeted by name; owner's
  * Hindi test call, where Aadeel hung up on it).
  */
-function knownDetails(values: Record<string, string>, position: Position, ahead?: Ahead | null): string {
+function knownDetails(values: Record<string, string>, position: Position, ahead: Ahead | null | undefined, inbound: boolean): string {
   const asking = position.next.kind === "ask" || (ahead?.cases ?? []).some((c) => c.then.kind === "ask");
-  const check = asking ? knownDetailsCheck(values) : "";
+  const check = asking ? knownDetailsCheck(values, inbound) : "";
   return check ? `\n${check}` : "";
 }
 
@@ -521,14 +530,14 @@ function knownDetails(values: Record<string, string>, position: Position, ahead?
  * next, not the instructions). "" when the call has none of their details.
  */
 /** "a question for their name becomes …; …" for the details this call has, or "". */
-function knownChecks(values: Record<string, string>): string {
-  return KNOWN_DETAILS.filter((d) => values[d.key]?.trim()).map((d) => d.check(values[d.key].trim())).join("; ");
+function knownChecks(values: Record<string, string>, inbound: boolean): string {
+  return KNOWN_DETAILS.filter((d) => values[d.key]?.trim()).map((d) => d.check(values[d.key].trim(), inbound)).join("; ");
 }
 
-export function knownDetailsCheck(values: Record<string, string>): string {
+export function knownDetailsCheck(values: Record<string, string>, inbound = false): string {
   const have = KNOWN_DETAILS.filter((d) => values[d.key]?.trim());
   if (!have.length) return "";
-  return `You already have their ${have.map((d) => `${d.label} (${values[d.key].trim()})`).join(", ")}. So whatever line you say next, never ask for one of those as if you didn't know: ${have.map((d) => d.check(values[d.key].trim())).join("; ")}. Say that instead of the question, in your own words and language, then stop and wait for their reply (if you've just said it, say nothing more). Once they confirm, note that value; if they correct it, note what they say. Other questions are asked as written.`;
+  return `You already have their ${have.map((d) => `${d.label} (${values[d.key].trim()})`).join(", ")}. So whatever line you say next, never ask for one of those as if you didn't know: ${have.map((d) => d.check(values[d.key].trim(), inbound)).join("; ")}. Say that instead of the question, in your own words and language, then stop and wait for their reply (if you've just said it, say nothing more). Once they confirm, note that value; if they correct it, note what they say. Other questions are asked as written.`;
 }
 
 /**
@@ -622,9 +631,43 @@ ${switching}
   ].join("\n\n");
 }
 
+/** Right now in a moment the system has taken over (also note's result there). */
+export function momentStep(setup: CallSetup): string {
+  const zone = validZone(setup.zone) || validZone(setup.flow.timezone);
+  // A zone that isn't a place (UTC) says nothing about which emergency number is theirs.
+  const country = zone?.includes("/") && !zone.startsWith("Etc/") ? countryOfZone(zone) : null;
+  return setup.moment ? momentNow(setup.moment.now, setup.moment.saved, setup.schema.map((f) => f.key), emergencyIn(country)) : "";
+}
+
+/** A moment's own short instructions (moments.ts), like the front desk's: one job, nothing of the agent's to pull it away. */
+function momentInstructions(setup: CallSetup, now: Date): string {
+  const { flow, values, moment } = setup;
+  const voice = voiceById(flow.agent.voiceId);
+  const got = Object.entries(moment!.saved).filter(([, v]) => v?.trim());
+  return [
+    `# On the phone
+You are speaking on a live phone call as ${values.agent}, the AI assistant for ${setup.business}. They rang you. Be ${moment!.now.kind === "danger" ? "calm and quick" : PERSONALITY[flow.agent.personality]}. ${speakLine(flow.agent.language, voice.gender, (flow.agent.alsoSpeaks ?? []).filter((l) => l && l !== flow.agent.language))}
+- One or two short sentences, then let them talk. Plain spoken words only.${moment!.now.kind === "danger" ? "" : deliveryCues(voice.provider)}
+- If they ask, you are an AI assistant, and the call is recorded.
+- Never say the same sentence twice on a call. Never ask for an email.
+- Your goodbye comes from end_call's goodbye: the reply that calls end_call has no words of its own.`,
+    momentJob(moment!.now.kind, setup.business, values.agent),
+    // The business's own words ("we ring back within the hour") win over "I can't see when".
+    moment!.now.kind !== "danger" && setup.knowledge.inline.length
+      ? `# What the business says (only to answer what they ask; none of it is something to do now)\n${setup.knowledge.inline.map((d) => `<document name="${d.name}">\n${d.text}\n</document>`).join("\n")}`
+      : "",
+    `${CHANGES_FROM}
+- ${comingDays(validZone(setup.zone) || validZone(flow.timezone) || "UTC", now)}
+- ${timeNow(setup.theirZone || setup.zone || flow.timezone || "UTC", now)}${got.length ? `\n- Told on this call: ${got.map(([k, v]) => `${k} = ${v}`).join("; ")}` : ""}`,
+    `Right now: ${momentStep(setup)}`,
+  ].filter(Boolean).join("\n\n");
+}
+
 export function callInstructions(setup: CallSetup, position: Position, ahead?: Ahead | null, now = new Date()): string {
   const { flow, values, schema } = setup;
+  if (setup.moment) return momentInstructions(setup, now);
   if (atFrontDesk(flow, values, setup.direction)) return frontDeskInstructions(setup, now);
+  const inbound = setup.direction === "inbound";
   const persona = fill(flow.prompt, values).trim();
   const facts = Object.entries(values)
     .filter(([k, v]) => v && !["agent", "business", MODE_FIELD, DECIDER_COMING].includes(k))
@@ -632,7 +675,7 @@ export function callInstructions(setup: CallSetup, position: Position, ahead?: A
     .join("\n");
   const listen = schema.filter((f) => f.from === "listen" && f.key !== MODE_FIELD && !FRONT_DESK_FIELDS.includes(f.key));
   const talkingTo = modeNow(flow, values);
-  const known = knownDetails(values, position, ahead);
+  const known = knownDetails(values, position, ahead, inbound);
   // The welcome asked the question the workflow is on: "a reply to the welcome isn't an answer" would contradict Right now.
   const askedByWelcome = welcomeAsked(flow.greeting, position);
   // Who takes put-through calls now: their hours are in the agent's time zone.
@@ -656,7 +699,7 @@ You are speaking on a live phone call as ${values.agent}, the AI assistant for $
 - Never ask for their email, and never spell one out to check it, whatever a step or rule says: an email can't be got right by voice. A booking goes out on the number they're on.
 - Never promise anything after this call that no tool or instruction arranges: no emails, texts, information sent, follow-ups, anyone getting in touch, or the team having something ready for them, also when they turn you down. Asked for one (something in writing, a number to ring, someone to call them), say plainly this call can't do that, then offer what it can. "I'll note that" is fine; "they can follow up" and "they'll get back to you" are not. ${arranges(flow)} one thing you can arrange is a call back at a time that suits them (see below). Never say something is booked, saved or sent unless a tool result told you it was.
 - Answer what they ask honestly, even when it's awkward ("Is this a sales call?" Yes, it is), then carry on.
-- ${callBackRule(setup.callBackBy === "campaign" ? "campaign" : "team")}`,
+- ${inbound ? CALL_BACK_IN : callBackRule(setup.callBackBy === "campaign" ? "campaign" : "team")}${inbound ? callsInRules(setup.momentsByJev) : ""}`,
     modesSection(flow, setup.whoByJev),
     historySection(setup.history),
     `# The workflow
@@ -694,7 +737,7 @@ You can book into ${setup.calendar.name}. check_times gives the free times; book
   Work out any day they name ("next Monday", "this Friday") from this list, never in your head.
 - ${timeNow(setup.theirZone || setup.zone || setup.flow.timezone || "UTC", now)}${transferLine}
 ${facts}${setup.test ? "\n- This is a test call by the business owner. Act exactly as on a real call." : ""}`,
-    `Right now: ${leftOutLine(setup.leftOut)}${rightNow(setup, position)}${known}${ahead && !(position.next.kind === "ask" && (askedOut(setup.asked, position.next.step) || goneOn(setup.asked, setup.flow.steps, position.next.step))) ? `\n${describeAhead(ahead, knownChecks(values), position.next.kind === "ask" && (position.next.step.answerType === "yesno" || position.next.step.answerType === "choice"), setup.whoByJev ? [] : othersThanFirst(setup.flow, values), beforeBookingOf(setup), setup.freeTimes ?? "", askedByWelcome)}${timesAhead(setup, ahead)}` : ""}${setup.whoByJev ? "" : newVoice(setup.flow, values)}${askedBefore(setup.history, position, ahead)}`,
+    `Right now: ${leftOutLine(setup.leftOut)}${rightNow(setup, position)}${known}${ahead && !(position.next.kind === "ask" && (askedOut(setup.asked, position.next.step) || goneOn(setup.asked, setup.flow.steps, position.next.step))) ? `\n${describeAhead(ahead, knownChecks(values, setup.direction === "inbound"), position.next.kind === "ask" && (position.next.step.answerType === "yesno" || position.next.step.answerType === "choice"), setup.whoByJev ? [] : othersThanFirst(setup.flow, values), beforeBookingOf(setup), setup.freeTimes ?? "", askedByWelcome)}${timesAhead(setup, ahead)}` : ""}${setup.whoByJev ? "" : newVoice(setup.flow, values)}${askedBefore(setup.history, position, ahead)}`,
   ]
     .filter(Boolean)
     .join("\n\n");

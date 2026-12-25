@@ -81,6 +81,17 @@ function readResults(file: string): CallResult[] {
   return fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as CallResult);
 }
 
+/**
+ * Every bench call happens at the same moment: Tuesday 15 December 2026, 10:20 in the agent's own time zone. On the real
+ * clock a run depended on the hour it was started (at 9 pm "call back after three" was already past; on Christmas Day
+ * every offered time was a holiday), so two runs weren't comparable (2026-12-25).
+ */
+export function benchNow(zone: string): Date {
+  const utc = Date.UTC(2026, 11, 15, 10, 20);
+  const shown = new Date(utc).toLocaleString("sv-SE", { timeZone: zone }); // "2026-12-15 21:20:00" where 10:20 UTC is
+  return new Date(utc - (Date.parse(`${shown.replace(" ", "T")}Z`) - utc));
+}
+
 const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : "–");
 
 function report(tag: string, results: CallResult[], agents: Saved[], compare?: CallResult[]): string {
@@ -167,11 +178,12 @@ async function main() {
     const t0 = Date.now();
     const { a, c } = j;
     const scenario = scenarioFor(c, a.bench, a.values);
+    const now = benchNow(a.bench.timezone);
     let result: CallResult;
     try {
-      const call = await runPracticeCall(client, models, { draft: a.draft, business: a.business, values: a.values, knowledge: a.knowledge, scenario, maxTurns: 16 });
-      const verdict = await judgeCall(client, JUDGE_MODEL, { draft: a.draft, scenario, transcript: call.transcript, outcome: call.outcome, saved: call.saved, values: { ...a.values, ...(scenario.values ?? {}) }, knowledge: a.knowledge });
-      const checks = runChecks({ draft: a.draft, hook: a.bench.setup.hook, caller: c, transcript: call.transcript, outcome: call.outcome, saved: call.saved, ended: call.ended, hasCalendar: Boolean(a.bench.setup.calendar), hasTransfer: (a.draft.transfers ?? []).length > 0, ownerFirst: a.bench.world.person.split(" ")[0] });
+      const call = await runPracticeCall(client, models, { draft: a.draft, business: a.business, values: a.values, knowledge: a.knowledge, scenario, maxTurns: 16, now, ...(a.bench.world.local ? { calendar: { closed: a.bench.world.local.closed, today: true } } : {}) });
+      const verdict = await judgeCall(client, JUDGE_MODEL, { draft: a.draft, scenario, transcript: call.transcript, outcome: call.outcome, saved: call.saved, values: { ...a.values, ...(scenario.values ?? {}) }, knowledge: a.knowledge, now });
+      const checks = runChecks({ draft: a.draft, hook: a.bench.setup.hook, caller: c, transcript: call.transcript, outcome: call.outcome, saved: call.saved, ended: call.ended, hasCalendar: Boolean(a.bench.setup.calendar), hasTransfer: (a.draft.transfers ?? []).length > 0, ownerFirst: a.bench.world.person.split(" ")[0], inbound: a.bench.setup.direction === "inbound", today: new Intl.DateTimeFormat("en-AU", { weekday: "long", timeZone: a.bench.timezone }).format(now) });
       const ok = verdict.passed && checks.every((x) => x.passed);
       result = { key: j.key, agent: a.bench.id, caller: c.id, run: j.run, passed: ok, judgePassed: verdict.passed, problems: verdict.problems, notes: verdict.notes, checks, outcome: call.outcome, ended: call.ended, saved: call.saved, transcript: call.transcript, seconds: Math.round((Date.now() - t0) / 1000) };
     } catch (e) {

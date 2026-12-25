@@ -698,7 +698,7 @@ export class VoiceService {
   }
 
   /** The caller's upcoming bookings (matched on their phone or email), each with the value to move or cancel it. */
-  async myBookings(callId: Types.ObjectId, body: unknown): Promise<{ text: string }> {
+  async myBookings(callId: Types.ObjectId, body: unknown): Promise<{ text: string; none?: boolean }> {
     const { email } = parse(z.object({ email: z.string().trim().email().max(200).optional().or(z.literal("")) }), body ?? {});
     const { call, timeZone, cal } = await this.bookingContext(callId);
     if (!cal) return { text: "The calendar isn't connected. Say the team will help with their booking." };
@@ -712,7 +712,7 @@ export class VoiceService {
     if (!who.phone && !who.email) return { text: "Their number is hidden, so their bookings can't be looked up on this call. Say the team will help with their booking." };
     try {
       const found = (await cal.client.upcoming(cal.eventType.id, who)).slice(0, 5);
-      if (!found.length) return { text: `No upcoming booking under ${[who.phone && "the number they're calling from", who.email && "the email on file for them"].filter(Boolean).join(" or ")}. ${NO_BOOKING_FOUND}` };
+      if (!found.length) return { text: `No upcoming booking under ${[who.phone && "the number they're calling from", who.email && "the email on file for them"].filter(Boolean).join(" or ")}. ${NO_BOOKING_FOUND}`, none: true };
       await this.calls.updateOne({ _id: callId }, { $addToSet: { bookingRefs: { $each: found.map((b) => b.id) } } });
       return { text: `Their upcoming bookings (${zoneName(timeZone)} time), with the value for each in brackets:\n${found.map((b) => `- ${whenLabel(b.start, timeZone)} [${b.id}]`).join("\n")}` };
     } catch (err) {

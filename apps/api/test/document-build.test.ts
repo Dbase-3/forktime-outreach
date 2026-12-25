@@ -226,7 +226,7 @@ describe("creating an agent: one path for typed text and documents (owner 2026-1
     const b = await finished(agent as never, ws, res.body.buildId);
     expect(b.status).toBe("done");
     // The build model is told the lines; the greeting is put in exactly whatever it wrote.
-    expect(buildMessages.at(-1)).toMatch(/Use them word for word:\n- greeting: Hi \{first_name\|there\}, it's \{agent\} from \{business\}\. Got thirty seconds\?/);
+    expect(buildMessages.at(-1)).toMatch(/Use them word for word \(only a business detail that has a \{key\} is written as its \{key\}\):\n- greeting: Hi \{first_name\|there\}, it's \{agent\} from \{business\}\. Got thirty seconds\?/);
     expect(buildMessages.at(-1)).toMatch(/No worries at all, thanks for your time\./);
     const a = (await agents.findById(b.report!.agentId).lean()) as unknown as { draft: { greeting: string } };
     expect(a.draft.greeting).toBe(lines.greeting);

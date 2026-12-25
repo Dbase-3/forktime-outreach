@@ -7,7 +7,7 @@
 
 import { z } from "zod";
 import { LANGUAGES } from "./languages";
-import { NO_EMAIL_ASKS } from "./agent-data";
+import { HONEST_LINES, NO_EMAIL_ASKS } from "./agent-data";
 
 const FIELD_TYPES = ["text", "number", "date", "yesno", "choice", "phone", "email"] as const;
 
@@ -136,12 +136,12 @@ export const DOCUMENT_BUILD_RULES = `This agent is built from a business's own d
 - steps: follow the document's flow, stage by stage, with its branches (gatekeeper, not a good time, not interested, the main path). 6 to 20 steps. Keep the document's wording for the lines. Spoken lines short: no line over about 40 words; split a long pitch into a short say and a question.
 - Booking on a calendar: one book action (it offers the free times itself). No question about the day, the time or the part of the day (mornings or afternoons) before it: the book action offers real free times, and asking first can promise what the calendar doesn't have. Keep such a question only when the document scripts it word for word (the call then asks it only about what's free). It saves "booked" (yesno) when it finishes, so put a branch right after it on booked: is_yes → any questions that need a picked time, then the confirmation end line (the time is {booked_time}, filled in by the booking: "you're all set for {booked_time}"); is_no → a short, warm end line that doesn't claim a booking (and any fallback the document gives, like an email or a call-back). Never put "you're booked" where a call could arrive without a booking. ${NO_EMAIL_ASKS}
 - prompt: the persona, the goal, and the rules, under 350 words. Objection replies and reference material are NOT in the prompt: they're in a knowledge document the agent can read ("Call guide"); tell it to use that guide for objections and questions, answer once briefly, then return to the flow.
-- Calls can't be put through to a person or send texts yet. Where the document transfers the call (to the on-call person, a manager, sales), build its fallback instead: take what that person needs, say it's flagged as urgent and they'll call back (with the document's call-back time if it gives one), and end. No transfer or text step, no question asking whether it may text them, and no line like "I'll put you through", "I'll text you" or "I'll email that to you": the agent must never promise what the call can't do. (Asking for an email for a calendar booking is fine: the booking sends its own confirmation.)
+- Calls can't be put through to a person or send texts yet. Where the document transfers the call (to the on-call person, a manager, sales), build its fallback instead: take what that person needs, say it's noted as urgent and passed on (and that they'll call back only if the document says so, with its call-back time if it gives one), and end. No transfer or text step, no question asking whether it may text them, and no line like "I'll put you through", "I'll text you" or "I'll email that to you": the agent must never promise what the call can't do. (Asking for an email for a calendar booking is fine: the booking sends its own confirmation.)
 - Never a web address or link in a line the agent says: a link read out on a phone call can't be used. Booking happens on the call through the book action; when they don't book, the line after it says a warm goodbye (or offers to call back), never "book at our link".
 - Facts listed in the specification are variables: write {key} where the agent says them (e.g. "our ABN is {abn}"), never a made-up value. The agent's own name and the business's name are {agent} and {business}, never facts.
 - The person's own details are contact fields (in your list of contact fields): write them with a fallback, since some contacts won't have one, e.g. "here in {city|your area}", "your {utility|power} bill".
 - An End reached after asking when to ring back (the person they need isn't there, they're busy, call back later) always has outcome call_back_later, never a new name for it (owner_callback, busy_service): a campaign rings back, at the time they gave, only on that outcome.
-- End lines say it's an AI only when the specification asks for that.
+- ${HONEST_LINES}
 - dataFields: the specification's fields that no ask step saves. checks: the specification's QA checks.`;
 
 /** The specification as text for the build pass (compact; the build pass doesn't see the raw document). */
@@ -169,8 +169,9 @@ export function specBrief(spec: AgentSpecT): string {
 export const CANT_DO_YET = "WHAT A CALL CAN'T DO YET: put the caller through to a person, send a text, or send an email (a calendar booking sends its own confirmation). Where a reply below offers one of those, leave that offer out: say plainly this call can't do that and what it can do instead (a call back at a time that suits), never that the team will get in touch or follow up.";
 
 /** The "can't do yet" line for what's still missing (an agent set up with people to put through or messages to send can do those). */
-export function cantDoLine(missing: { transfer: boolean; text: boolean; email: boolean } = { transfer: true, text: true, email: true }): string {
-  if (missing.transfer && missing.text && missing.email) return CANT_DO_YET;
+export function cantDoLine(missing: { transfer: boolean; text: boolean; email: boolean } = { transfer: true, text: true, email: true }, inbound = false): string {
+  // On a call we answer nothing rings them back at a set time: a message is what it can do.
+  if (missing.transfer && missing.text && missing.email) return inbound ? CANT_DO_YET.replace("(a call back at a time that suits)", "(take a message and pass it on)") : CANT_DO_YET;
   const what = [missing.transfer && "put the caller through to a person", missing.text && "send a text", missing.email && "send an email"].filter(Boolean) as string[];
   if (!what.length) return "";
   return `WHAT THIS CALL CAN'T DO: ${what.join(", or ")}. Where a reply below offers that, leave the offer out: say what this call can do instead, never that the team will get in touch.`;
@@ -183,7 +184,7 @@ export function cantDoLine(missing: { transfer: boolean; text: boolean; email: b
  */
 export function guideText(spec: AgentSpecT, missing?: { transfer: boolean; text: boolean; email: boolean }, opts: { frontDesk?: boolean } = {}): string {
   const parts = [`${spec.company || "The business"}: call guide for ${spec.name}`, "", `What the calls are for: ${spec.goal}`];
-  const cant = cantDoLine(missing);
+  const cant = cantDoLine(missing, spec.direction === "inbound");
   if (cant) parts.push("", cant);
   const objections = opts.frontDesk ? spec.objections.filter((o) => o.who !== "staff") : spec.objections;
   if (objections.length) parts.push("", "OBJECTIONS AND QUESTIONS: answer once, briefly, then go back to the call.", ...objections.map((o) => `When they say: ${o.when}\nReply: ${o.answer}`));

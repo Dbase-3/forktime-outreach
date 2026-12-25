@@ -8,7 +8,7 @@ import { ACTION_LABELS } from "./action-labels";
 import { AFTER_CALL_LABELS, integrationName } from "./connections";
 import { AVAILABLE_INTEGRATIONS } from "./integrations";
 import { peopleOf } from "./modes";
-import { NO_EMAIL_ASKS } from "./agent-data";
+import { CALLS_IN_BUILD, HONEST_LINES, NO_EMAIL_ASKS } from "./agent-data";
 
 /** What Change with AI may set as an integration: the available tools, plus a webhook to the owner's own URL. */
 export const BUILDER_INTEGRATION_IDS: [string, ...string[]] = ["webhook", ...AVAILABLE_INTEGRATIONS.map((i) => i.id)];
@@ -31,6 +31,8 @@ Where each kind of request goes:
 - Different people it may reach or hear from, each handled differently ("staff answer first, then the owner", "customers and suppliers call"): set_modes, the first being who it assumes until it knows. The call notes who it's talking to in talking_to by itself; the workflow handles each with a Decide on talking_to (op any_of, the mode's name) at the top, one side per mode. Never an Ask for who they are. Only one kind of person ("we only ever speak to the owner"): set_modes with that one; no Decide on talking_to.
 
 Rules:
+- In lines and rules you write: ${HONEST_LINES}
+- ${CALLS_IN_BUILD}
 - Every workflow path ends with an End step. Put new steps before the End on that path.
 - Lines in steps are spoken on a phone: short, plain, one question at a time. Variables in braces like {first_name} are filled in on the call.
 - Field keys are lower_case_with_underscores. A decision can only test a field asked earlier on that path, or one the contact already has.

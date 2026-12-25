@@ -134,7 +134,7 @@ export const PLAYBOOKS: Record<Industry, Playbook> = {
     answering: "a dental or medical clinic",
     example: {
       outbound: "Call dental clinics, ask for the practice manager, explain our service in a sentence, and book a short demo with the ones who are interested.",
-      inbound: "Answer calls for my dental clinic: book check-ups, move appointments, and flag anyone in pain so we call them back first.",
+      inbound: "Answer calls for my dental clinic: book check-ups, move appointments, and note anyone in pain as urgent.",
     },
     people: {
       outbound: [
@@ -187,7 +187,7 @@ export const PLAYBOOKS: Record<Industry, Playbook> = {
     answering: "a trade or home-service business",
     example: {
       outbound: "Call tradies on my list, check they're the owner, ask how they handle calls while they're on a job, and book a quick call with the ones who are interested.",
-      inbound: "Answer calls for my plumbing business: take quote requests with the address and the job, flag emergencies for a call back straight away, and answer questions about our service area.",
+      inbound: "Answer calls for my plumbing business: take quote requests with the address and the job, note emergencies as urgent, and answer questions about our service area.",
     },
     people: {
       outbound: [

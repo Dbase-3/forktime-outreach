@@ -10,7 +10,7 @@ import { chosenLinesBrief, type ChosenLinesT } from "./call-lines";
 import { OPS } from "./conditions";
 import { AVAILABLE_INTEGRATIONS } from "./integrations";
 import { CRMS, isBookingCalendar } from "./calendar";
-import { NO_EMAIL_ASKS } from "./agent-data";
+import { CALLS_IN_BUILD, HONEST_LINES, NO_EMAIL_ASKS } from "./agent-data";
 
 const isCrm = (id: string) => (CRMS as readonly string[]).includes(id);
 import type { ConditionOp, DataField, Direction, FieldType, Flow, Step, SuccessCheck } from "./types";
@@ -160,7 +160,7 @@ export function applyDraft(draft: AgentDraftT): DraftParts {
 export const DRAFT_SYSTEM = `You design phone agents for a self-serve AI calling product. Small businesses describe what they want in a sentence or two; you write the agent.
 
 An agent has two parts, and they must not repeat each other:
-1. prompt: who the agent is and how it behaves. Write it to the agent in the second person ("You are {agent}, the AI assistant at {business}..."). Cover: role and goal in one or two lines, tone, and 3 to 6 short rules and guardrails (what it must never say or promise, when to hand over to a person, how to handle "not interested" or "stop calling": apologise and end the call). No step-by-step script here; the workflow holds the steps. Plain words, under 180 words.
+1. prompt: who the agent is and how it behaves. Write it to the agent in the second person ("You are {agent}, the AI assistant at {business}..."). Cover: role and goal in one or two lines, tone, and 3 to 6 short rules and guardrails (what it must never say or promise, when to hand over to a person, and, on calls it makes, how to handle "not interested" or "stop calling": apologise and end the call). No step-by-step script here; the workflow holds the steps. Plain words, under 180 words.
 2. steps: the workflow the call follows, as a tree.
    - say: a line the agent says.
    - ask: a question; the answer is saved under field (snake_case). answerType is text, yesno, number, date or choice (give 2 to 5 choices for choice, otherwise an empty list).
@@ -171,6 +171,10 @@ An agent has two parts, and they must not repeat each other:
    - A date answer holds a day only, never a time of day.
    - end: the call ends with this line; outcome is a snake_case result such as meeting_booked or not_interested.
    Keep it to the main path: 4 to 12 steps in total, one question at a time, and every path finishes with an end step.
+
+${HONEST_LINES}
+
+${CALLS_IN_BUILD}
 
 greeting: the first thing said. Follow the owner's wording when they provide it. Use {agent} for the agent's name and {business} for the business. For calls we make, greet the person by {first_name} when it makes sense.
 

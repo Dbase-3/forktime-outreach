@@ -42,7 +42,7 @@ export class WrittenController {
   @Get("agent-guide")
   async guide(@Ctx() ctx: RequestContext) {
     const [w, { timezone }] = await Promise.all([this.builder.workspace(ctx.workspaceId!), this.data.settings(ctx.workspaceId!)]);
-    return { guide: writingGuide({ business: w.business, timezone, fields: w.contactFields, connected: w.connected }) };
+    return { guide: writingGuide({ business: w.business, timezone, fields: w.contactFields, connected: w.connected, signIn: w.signIn }) };
   }
 
   @Post("agents/written")

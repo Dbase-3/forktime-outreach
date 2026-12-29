@@ -67,6 +67,15 @@ export const KEYED_INTEGRATIONS = INTEGRATIONS.filter((i) => i.apiKey || i.oauth
  * offered by Change with AI, or counted as connected.
  */
 export const AVAILABLE_INTEGRATIONS = INTEGRATIONS.filter((i) => i.apiKey || i.oauth);
+/**
+ * The ones this workspace can really connect: a sign-in calendar needs its app set up on the server (`signIn` = those
+ * that have one), unless it's connected already. Whatever tells an AI which tools there are reads this one: Claude was
+ * told of an Outlook the Integrations page doesn't offer (2026-12-30).
+ */
+export const integrationsFor = (connected: Iterable<string> = [], signIn: Iterable<string> = []) => {
+  const open = new Set([...connected, ...signIn]);
+  return AVAILABLE_INTEGRATIONS.filter((i) => !i.oauth || open.has(i.id));
+};
 export const isAvailable = (id: string) => AVAILABLE_INTEGRATIONS.some((i) => i.id === id);
 
 export function integrationInfo(id: string): IntegrationInfo | undefined {

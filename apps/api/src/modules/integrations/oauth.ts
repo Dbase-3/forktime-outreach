@@ -42,6 +42,9 @@ export function oauthApp(env: Env, provider: OAuthProvider): OAuthApp | null {
   return id && secret ? { clientId: id, clientSecret: secret } : null;
 }
 
+/** The calendars this server can connect by signing in. */
+export const signInReady = (env: Env) => OAUTH_PROVIDERS.filter((p) => oauthApp(env, p));
+
 /** Where the provider sends the owner back: through the web app's /api/v1 proxy, so it's the app's own address. */
 export function redirectUri(env: Env): string {
   return env.OAUTH_REDIRECT_URL || `${env.APP_URL.replace(/\/+$/, "")}/api/v1/integrations/oauth/callback`;

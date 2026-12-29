@@ -6,7 +6,7 @@ import { LANGUAGE_INFO, textsLanguage } from "./languages";
 import { voiceById, voiceLabel } from "./voices";
 import { ACTION_LABELS } from "./action-labels";
 import { AFTER_CALL_LABELS, integrationName } from "./connections";
-import { AVAILABLE_INTEGRATIONS } from "./integrations";
+import { AVAILABLE_INTEGRATIONS, integrationsFor } from "./integrations";
 import { peopleOf } from "./modes";
 import { CALLS_IN_BUILD, HONEST_LINES, NO_EMAIL_ASKS } from "./agent-data";
 
@@ -59,6 +59,8 @@ export interface BuilderWorkspace {
   business: string;
   contactFields: { key: string; label: string; type: string }[];
   connected: string[];
+  /** Sign-in calendars this server can connect. */
+  signIn?: string[];
   knowledge: { id: string; name: string; availableToAll: boolean }[];
 }
 
@@ -94,6 +96,6 @@ export function builderContext(agent: EditableAgent, ws: BuilderWorkspace): stri
     `Contact fields (usable as {key} and in decisions): first_name, name, phone${ws.contactFields.length ? `, ${ws.contactFields.map((f) => `${f.key} (${f.type})`).join(", ")}` : ""}`,
     `Knowledge library: ${ws.knowledge.map((k) => `[${k.id}] ${k.name}${k.availableToAll ? " (every agent)" : ""}`).join("; ") || "empty"}`,
     `Voices: ${VOICES.map((x) => `${x.id} ${x.name} (${x.gender}, ${x.accent})`).join("; ")}`,
-    `Integrations (id: name, connected or not): ${AVAILABLE_INTEGRATIONS.map((i) => `${i.id}: ${i.name}${connected.has(i.id) ? " (connected)" : " (not connected)"}`).join("; ")}; webhook: Webhook (any URL)`,
+    `Integrations (id: name, connected or not): ${integrationsFor(ws.connected, ws.signIn).map((i) => `${i.id}: ${i.name}${connected.has(i.id) ? " (connected)" : " (not connected)"}`).join("; ")}; webhook: Webhook (any URL)`,
   ].join("\n");
 }

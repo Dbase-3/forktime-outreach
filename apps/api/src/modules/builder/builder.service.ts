@@ -16,6 +16,7 @@ import { z } from "zod";
 import { ApiError, notFound, tooMany, unprocessable } from "../../common/errors";
 import { USABLE, WorkspaceData } from "../../common/workspace-data";
 import { ENV, type Env } from "../../config/env";
+import { signInReady } from "../integrations/oauth";
 import { textsLanguage } from "@outreach/core/languages";
 import { EDITS, type Editable } from "./edits";
 import { Translator } from "./translator";
@@ -147,6 +148,7 @@ export class BuilderService {
       business: settings.businessName,
       contactFields: defs.map((d) => ({ key: d.key, label: d.label, type: d.type })),
       connected: connected.map((c) => c.providerId),
+      signIn: signInReady(this.env),
       knowledge: docs.map((d) => ({ id: String(d._id), name: d.name, availableToAll: Boolean(d.availableToAll) })),
     };
   }

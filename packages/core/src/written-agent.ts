@@ -11,7 +11,7 @@ import { BUILDER_INTEGRATION_IDS } from "./agent-builder";
 import { bookingText } from "./caller-messages";
 import { OPS } from "./conditions";
 import { newId } from "./flow-tree";
-import { AVAILABLE_INTEGRATIONS } from "./integrations";
+import { integrationsFor } from "./integrations";
 import { LANGUAGES } from "./languages";
 import { MODE_FIELD } from "./modes";
 import type { AgentDraft as Draft } from "./schemas";
@@ -117,6 +117,8 @@ export interface GuideWorkspace {
   timezone: string;
   fields: { key: string; label: string; type: string }[];
   connected: string[];
+  /** Sign-in calendars this server can connect. */
+  signIn?: string[];
 }
 
 const voiceLine = (v: Voice) => `${v.id}: ${v.name}, ${v.gender}, ${v.accent}, ${v.languages.join("/")}${v.multilingual ? " and more" : ""}, ${v.tone.toLowerCase()}`;
@@ -152,7 +154,7 @@ Read what the answer says is left to fix and fix it with change_agent. Business 
 Business ({business}): ${ws.business || "not named yet"}
 Time zone, for every agent here: ${ws.timezone}. If the business you're writing for is somewhere else, its hours and "today" would be wrong, so say so and offer set_time_zone.
 Contact fields, as {key|fallback}: first_name, name, phone${ws.fields.map((f) => `, ${f.key} (${f.label}, ${f.type})`).join("")}
-Tools: ${AVAILABLE_INTEGRATIONS.map((i) => `${i.id} (${i.name}, ${have.has(i.id) ? "connected" : "not connected: the agent can use it, and can't go live until they connect it"})`).join("; ")}; webhook (their own URL)
+Tools: ${integrationsFor(ws.connected, ws.signIn).map((i) => `${i.id} (${i.name}, ${have.has(i.id) ? "connected" : "not connected: the agent can use it, and can't go live until they connect it"})`).join("; ")}; webhook (their own URL)
 Voices, by voiceId (leave it out for the usual one; pick one that speaks the language, and the accent of the people called):
 ${PICKABLE_VOICES.map(voiceLine).join("\n")}`;
 }

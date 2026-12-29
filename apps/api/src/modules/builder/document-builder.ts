@@ -36,6 +36,7 @@ import { ApiError, conflict, notFound, tooMany, unprocessable } from "../../comm
 import { KnowledgeIndex } from "../../common/knowledge-index";
 import { WorkspaceData } from "../../common/workspace-data";
 import { ENV, type Env } from "../../config/env";
+import { signInReady } from "../integrations/oauth";
 import type { M, Row } from "../../db/models";
 import { BillingService } from "../billing/billing.service";
 import { JobsService } from "../jobs/jobs.service";
@@ -380,7 +381,7 @@ export class DocumentBuilder implements OnModuleInit {
         { type: "text", text: DRAFT_SYSTEM, cache_control: { type: "ephemeral" } },
         { type: "text", text: `${DOCUMENT_BUILD_RULES}${setup ? setupRules(setup) : ""}` },
       ],
-      messages: [{ role: "user", content: draftUserMessage({ mode: "agent", brief: setup ? `${brief}\n${setupBrief(setup)}` : brief, business: settings.businessName, fields: defs.map((d) => ({ key: d.key, label: d.label, type: d.type })), connected, language: spec.language, lines }) }],
+      messages: [{ role: "user", content: draftUserMessage({ mode: "agent", brief: setup ? `${brief}\n${setupBrief(setup)}` : brief, business: settings.businessName, fields: defs.map((d) => ({ key: d.key, label: d.label, type: d.type })), connected, signIn: signInReady(this.env), language: spec.language, lines }) }],
       output_config: { effort: "medium", format: betaZodOutputFormat(DraftShape) },
     });
     if (res.stop_reason === "refusal" || !res.parsed_output) throw unprocessable("The agent couldn't be built from that document. Try again.");

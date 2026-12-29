@@ -58,6 +58,7 @@ import { ChangeWithAi } from "./change-with-ai";
 import { StepPanel, TabBar } from "./editor-parts";
 import { useSaidAs } from "./said-as";
 import { saidAsFor, staleSaidAs } from "@outreach/core/said-as";
+import { useSignInReady } from "../integrations";
 import { LockedFields } from "./locked-fields";
 import { BuiltSheet } from "./readiness";
 import { RehearsalPanel } from "./rehearsal";
@@ -75,6 +76,7 @@ function saveFlow(id: string, fn: (flow: Flow) => Flow): void {
 
 export function AgentEditor({ id }: { id: string }) {
   const app = useApp();
+  const signIn = useSignInReady();
   const router = useRouter();
   const flow = app.flows.find((f) => f.id === id);
   // The editor opens on Overview (owner 2026-12-18: number, version, campaigns, last calls, about).
@@ -275,7 +277,7 @@ export function AgentEditor({ id }: { id: string }) {
   /** A blank agent, written whole from what the owner described. Returns a problem to show, or null. */
   const writeAgent = async (brief: string): Promise<string | null> => {
     if (locked) return BUILDING_MESSAGE;
-    const draft = await writer.writeAgent({ brief, business: app.settings.businessName, fields: draftFields(app), connected: app.integrations.filter((i) => i.connected).map((i) => i.id), language: flow.agent.language });
+    const draft = await writer.writeAgent({ brief, business: app.settings.businessName, fields: draftFields(app), connected: app.integrations.filter((i) => i.connected).map((i) => i.id), signIn: signIn ?? [], language: flow.agent.language });
     if (!draft) return writer.lastError() ?? "Couldn't write the agent. Try describing it differently.";
     setSelectedId(null);
     setDrawn((n) => n + 1);
@@ -302,6 +304,7 @@ export function AgentEditor({ id }: { id: string }) {
       business: businessOf(flow, app.settings.businessName),
       fields: draftFields(app),
       connected: app.integrations.filter((i) => i.connected).map((i) => i.id),
+      signIn: signIn ?? [],
       agent: { name: flow.agent.name, prompt: flow.prompt, greeting: flow.greeting, direction: flow.direction },
       language: flow.agent.language,
     });

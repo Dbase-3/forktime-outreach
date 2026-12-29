@@ -14,6 +14,9 @@ describe("an agent written by the person's own assistant", () => {
     for (const rule of [HONEST_LINES, CALLS_IN_BUILD, NO_EMAIL_ASKS]) expect(g).toContain(rule);
     expect(g).toMatch(/Harbour Dental[\s\S]*city \(City, text\)[\s\S]*calcom \([^)]*connected/);
     expect(g).toMatch(/every agent here: Asia\/Karachi/);
+    // Only calendars this server can connect are named: Outlook needs its own sign-in app.
+    expect(g).not.toMatch(/outlook|google_calendar/i);
+    expect(writingGuide({ business: "", timezone: "UTC", fields: [], connected: [], signIn: ["google_calendar"] })).toMatch(/google_calendar \([^)]*not connected/);
     expect(g).not.toMatch(/ElevenLabs|Fish Audio|Soniox|Anthropic/);
   });
   it("is an agent Minti accepts, with only the essentials given", () => {

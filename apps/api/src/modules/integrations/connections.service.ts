@@ -16,7 +16,7 @@ import type { M } from "../../db/models";
 import { CalCom } from "./calcom";
 import { Ghl } from "./ghl";
 import { GoogleCalendar } from "./google-calendar";
-import { OAUTH_PROVIDERS, type OAuthProvider, OAuthToken, authorizeUrl, exchangeCode, isOAuthProvider, oauthApp, readState, redirectUri, signState } from "./oauth";
+import { OAUTH_PROVIDERS, type OAuthProvider, OAuthToken, authorizeUrl, exchangeCode, isOAuthProvider, oauthApp, readState, redirectUri, signInReady, signState } from "./oauth";
 import { Outlook } from "./outlook";
 import { Twenty } from "./twenty";
 import { type Bookable, type CalendarClient, type CrmClient, ProviderError } from "./providers";
@@ -121,7 +121,7 @@ export class ConnectionsService {
 
   /** The sign-in calendars this server can offer (its OAuth app keys are set). */
   oauthReady(): OAuthProvider[] {
-    return OAUTH_PROVIDERS.filter((p) => oauthApp(this.env, p));
+    return signInReady(this.env);
   }
 
   /** Where the owner signs in to connect this calendar. */

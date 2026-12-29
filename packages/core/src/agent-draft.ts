@@ -8,7 +8,7 @@ import { z } from "zod";
 import { newId } from "./flow-tree";
 import { chosenLinesBrief, type ChosenLinesT } from "./call-lines";
 import { OPS } from "./conditions";
-import { AVAILABLE_INTEGRATIONS } from "./integrations";
+import { AVAILABLE_INTEGRATIONS, integrationsFor } from "./integrations";
 import { CRMS, isBookingCalendar } from "./calendar";
 import { CALLS_IN_BUILD, HONEST_LINES, NO_EMAIL_ASKS } from "./agent-data";
 
@@ -199,6 +199,8 @@ export interface DraftRequest {
   fields: { key: string; label: string; type: string }[];
   /** Ids of the tools the workspace has connected (the list of tools is the available ones). */
   connected?: string[];
+  /** Sign-in calendars this server can connect. */
+  signIn?: string[];
   /** Workflow mode: the agent as it is now. */
   agent?: { name: string; prompt: string; greeting: string; direction: Direction };
   /** The language the agent speaks now (its lines are written in it). */
@@ -210,7 +212,7 @@ export interface DraftRequest {
 export function draftUserMessage(req: DraftRequest): string {
   const fields = req.fields.length ? req.fields.map((f) => `- {${f.key}}: ${f.label} (${f.type})`).join("\n") : "(none)";
   const have = new Set(req.connected ?? []);
-  const tools = AVAILABLE_INTEGRATIONS.map((i) => `- ${i.id}: ${i.name} (${[isCrm(i.id) ? "CRM" : "", isBookingCalendar(i.id) ? "calendar" : ""].filter(Boolean).join(" and ")}${have.has(i.id) ? ", connected" : ", not connected yet"})`).join("\n");
+  const tools = integrationsFor(req.connected, req.signIn).map((i) => `- ${i.id}: ${i.name} (${[isCrm(i.id) ? "CRM" : "", isBookingCalendar(i.id) ? "calendar" : ""].filter(Boolean).join(" and ")}${have.has(i.id) ? ", connected" : ", not connected yet"})`).join("\n");
   const lang = req.language || "English";
   const script = LANGUAGE_INFO[lang]?.script;
   const head = `Business: ${req.business || "(not named)"}\nThe agent's language now: ${lang}${script ? ` (lines written in ${script})` : ""}\n\nContact fields you may use:\n- {first_name}: First name (text)\n${fields}\n\nTools (for an action's integration):\n${tools}\n- webhook: their own URL`;

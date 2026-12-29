@@ -6,7 +6,7 @@ import { PLAN_LINK, connectLink, minutesLink, numberLink } from "@outreach/core/
 import { MINUTE_PACKS, PLAN, money, onFreePlan, stageOf, type BillingInfo } from "@outreach/core/billing";
 import { BOOKING_CALENDARS, CRMS, bookingWithoutCalendar } from "@outreach/core/calendar";
 import { missingIntegrations } from "@outreach/core/connections";
-import { AVAILABLE_INTEGRATIONS } from "@outreach/core/integrations";
+import { integrationsFor } from "@outreach/core/integrations";
 import { KIND_LABEL, allCountries, nextNumberIs, type Offer } from "@outreach/core/numbers";
 import { countryOfZone } from "@outreach/core/phone";
 import { z } from "zod";
@@ -29,7 +29,7 @@ export const LINK_TOOLS: Tool[] = [
       const connected = b.integrations.filter((i) => i.connected);
       const ids = connected.map((i) => i.id);
       return {
-        integrations: AVAILABLE_INTEGRATIONS.filter((i) => !i.oauth || providers.includes(i.id) || ids.includes(i.id)).map((i) => {
+        integrations: integrationsFor(ids, providers).map((i) => {
           const has = connected.find((c) => c.id === i.id);
           const waiting = b.flows.filter((f) => missingIntegrations(f, ids).some((m) => m.integration === i.id)).map((f) => f.name);
           return {

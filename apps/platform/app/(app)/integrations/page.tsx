@@ -9,7 +9,7 @@ import { Search } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AVAILABLE_INTEGRATIONS, CATEGORIES, type IntegrationCategory } from "@outreach/core/integrations";
+import { AVAILABLE_INTEGRATIONS, CATEGORIES, integrationsFor, type IntegrationCategory } from "@outreach/core/integrations";
 import { takeFromAddress } from "@/lib/from-link";
 import { useApp, useCanManage } from "@/lib/store";
 import { ConnectSheet, IntegrationLogo, useSignInReady } from "@/components/integrations";
@@ -41,7 +41,7 @@ export default function IntegrationsPage() {
   }, [router]);
   // Sign-in calendars this server isn't set up for aren't offered (a connected one always shows).
   const ready = useSignInReady();
-  const catalog = AVAILABLE_INTEGRATIONS.filter((i) => !i.oauth || (ready ?? []).includes(i.id) || integrations.some((c) => c.id === i.id && c.connected));
+  const catalog = integrationsFor(integrations.filter((c) => c.connected).map((c) => c.id), ready ?? []);
   const connected = (id: string) => integrations.find((i) => i.id === id && i.connected);
   const q = query.trim().toLowerCase();
   const inFilter = (f: Filter) => (i: (typeof catalog)[number]) => (f === "all" ? true : f === "connected" ? Boolean(connected(i.id)) : i.category === f);

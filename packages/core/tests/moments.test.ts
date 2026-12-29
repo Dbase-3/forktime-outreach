@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countMoment, emergencyIn, mayEnd, ownName, takesCallBack, momentFields, momentNow, momentOf, momentQuestions, momentsOn, slotField, type Moment } from "../src/moments";
+import { countMoment, emergencyIn, filedAs, mayEnd, ownName, takesCallBack, momentFields, momentNow, momentOf, momentQuestions, momentsOn, slotField, type Moment } from "../src/moments";
 import { callInstructions, noteForTurn, type CallSetup } from "../src/call-instructions";
 import { dataSchema } from "../src/agent-data";
 import { nextStep } from "../src/workflow-run";
@@ -63,6 +63,12 @@ describe("one detail at a time, never over and over", () => {
 
 it("someone in danger isn't hung up on until they're getting help", () => {
   expect([mayEnd(null), mayEnd(callBack), mayEnd({ kind: "danger", tries: {} }), mayEnd({ kind: "danger", tries: {}, going: true })]).toEqual([true, true, false, true]);
+});
+
+it("a call that ends with someone in danger is filed as an emergency; one that went on is filed as it ended", () => {
+  const danger: Moment = { kind: "danger", tries: {} };
+  expect([filedAs(danger, "other"), filedAs({ ...danger, going: true }, null)]).toEqual(["emergency", "emergency"]);
+  expect([filedAs(null, "booked"), filedAs(callBack, "call_back_later"), filedAs(null, null)]).toEqual(["booked", "call_back_later", null]);
 });
 
 it("a hidden number is asked for", () => {

@@ -98,6 +98,31 @@ describe("what each switch opens", () => {
   });
 });
 
+describe("the business's time zone", () => {
+  it("is the workspace's: the guide and every agent say it, and Claude can set it", async () => {
+    const { agent, ws, id } = await withWorkspace(app, "zone@a.com");
+    const use = await assistant(agent, ws, ["build"]);
+    await model("Workspace").updateOne({ _id: id }, { $set: { "settings.timezone": "Asia/Karachi" } });
+    expect((await use("get_writing_guide")).data.guide).toMatch(/every agent here: Asia\/Karachi/);
+    const { id: agent_id } = (await use("create_agent", ROOFER)).data;
+    const before = (await agent.get(ws).expect(200)).body.settings;
+    for (const time_zone of ["Brisbane time", "UTC", "GMT+10"]) expect((await use("set_time_zone", { time_zone })).error).toBe(true);
+    expect((await use("set_time_zone", { time_zone: "australia/brisbane" })).data).toMatchObject({ time_zone: "Australia/Brisbane", was: "Asia/Karachi" });
+    expect((await agent.get(ws).expect(200)).body.settings).toEqual({ ...before, timezone: "Australia/Brisbane" });
+    expect((await use("get_agent", { agent_id })).data.time_zone).toBe("Australia/Brisbane");
+  });
+
+  it("with an agent live, callers would hear it: that takes the other switch", async () => {
+    const { agent, ws, id } = await withWorkspace(app, "zone-live@a.com");
+    const use = await assistant(agent, ws, ["build"]);
+    const { id: agent_id } = (await use("create_agent", ROOFER)).data;
+    await model("Agent").updateOne({ _id: agent_id }, { $set: { status: "live" } });
+    const was = (await agent.get(ws).expect(200)).body.settings.timezone;
+    expect((await use("set_time_zone", { time_zone: "Europe/Copenhagen" })).text).toMatch(/real callers hear/);
+    expect((await model("Workspace").findById(id).lean()).settings.timezone).toBe(was);
+  });
+});
+
 describe("writing an agent", () => {
   it("makes a draft from one piece: workflow, call guide, person to put through to, fields, and says what's left", async () => {
     const { agent, ws, id } = await withWorkspace(app, "roof@a.com");

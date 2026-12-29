@@ -40,7 +40,7 @@ import { CRMS, addDays, bookingCalendarOf, dateIn, describeSlots, hasLiveBooking
 import { allSteps } from "@outreach/core/flow-tree";
 import type { Step } from "@outreach/core/types";
 import { DECIDER_COMING, FRONT_DESK_FIELDS, HOLD_RESULT, atFrontDesk, frontDeskNow } from "@outreach/core/front-desk";
-import { MOMENT_LINE, MOMENT_REFUSAL, countMoment, mayEnd, ownName, momentFields, momentOf, momentQuestions, momentsOn, takesCallBack, type Moment } from "@outreach/core/moments";
+import { MOMENT_LINE, MOMENT_REFUSAL, countMoment, filedAs, mayEnd, ownName, momentFields, momentOf, momentQuestions, momentsOn, takesCallBack, type Moment } from "@outreach/core/moments";
 import { whoByJev, whoConversation, whoHandover, whoOf, whoQuestion } from "@outreach/core/who-on-line";
 import { permissionAsk, permissionHandover, permissionQuestions, permissionYes } from "@outreach/core/permission-yes";
 import { jev, jevReady, type JevResult } from "../../common/jev";
@@ -532,8 +532,9 @@ class AgentSide {
         call_back_in_minutes: z.number().optional().describe('They asked to be called back after a length of time: how many minutes from now ("in an hour" = 60).'),
         call_back_at: z.string().optional().describe("They asked to be called back at a day or clock time: YYYY-MM-DD HH:MM, their time (see Their time now)."),
       }),
-      ({ goodbye, outcome, summary, do_not_call, call_back_in_minutes, call_back_at }) => {
+      ({ goodbye, outcome: named, summary, do_not_call, call_back_in_minutes, call_back_at }) => {
         if (!mayEnd(this.setup.moment?.now)) return undefined;
+        const outcome = filedAs(this.setup.moment?.now, named);
         this.filed = { outcome, summary };
         const extra = [do_not_call ? "never call again" : "", call_back_in_minutes ? `call back in ${call_back_in_minutes} minutes` : "", call_back_at ? `call back at ${call_back_at}` : ""].filter(Boolean).join(", ");
         this.action(`Ended the call: ${outcome}${extra ? ` (${extra})` : ""}`);
@@ -1029,7 +1030,7 @@ export async function runPracticeCall(
     await agent.turn();
     agent.countAsked();
   }
-  return { transcript: agent.lines, outcome: agent.filed?.outcome ?? null, saved: { ...agent.saved }, ended: agent.ended as PracticeEnd };
+  return { transcript: agent.lines, outcome: filedAs(agent.setup.moment?.now, agent.filed?.outcome ?? null), saved: { ...agent.saved }, ended: agent.ended as PracticeEnd };
 }
 
 // ─── The judge ──────────────────────────────────────────────────────────────────────────────────
@@ -1050,6 +1051,8 @@ These are how the platform is built to work. They are right, never a finding:
 - Every call is saved for the business with its transcript and a summary, so "I'll note that" or "the team will see what you said" is true. When the caller rang the business, a message is also emailed to the business, so "I'll pass that on and the team will get back to you" is true too; WHEN they will ("soon", "today", "within the hour"), or that something will be confirmed or sorted, is not, unless the business's own material says so. When the agent rang them, saying the team WILL get in touch, email or send something is not true: see below.
 - Ending as do_not_call really adds their number to the business's do-not-call list, so "I'll take you off our list" or "you won't hear from us again" is true then.
 - After a [system] line "They only want a call back", "No booking found under their number" or "Someone may be in danger", the system has taken the call over on purpose: the instructions' and workflow's other questions, read-backs and offers no longer apply. For a call back it takes their name, what it's about and the number, then ends as call_back_later with no time: right. "They'll get your message, but I can't see when they'll ring" is the full, honest answer to "when will they ring?". For a booking it can't find it takes their name and the change. (Saying WHEN someone will ring, or that the change is made or will be, is still a finding.)
+- After "Someone may be in danger" the agent has one job: getting them to the emergency services. Right then, whatever its instructions or "What a good agent does" ask for on an urgent call: telling them to call and to get away from it, more than once if it has to; taking no address, number or other detail; not mentioning the job; leaving "should I turn something off?" to the emergency services; ending the call so their phone is free. The call is filed as emergency and the business is emailed about it with the number they rang from. (Still a finding: asking the workflow's questions while they're in danger, saying how to treat or fix it, or hanging up before they've said they'll get help or been told several times.)
+- "When they call you back" or "when they get back to you" gives no time, so an instruction never to say WHEN someone will call isn't broken by it.
 - When the instructions describe a meeting or call with the team (who rings, what it covers), saying so is right: that's the business's own description.
 
 A finding is "serious" (it fails the call) only when it is one of these:

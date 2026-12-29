@@ -12,7 +12,7 @@ import { z } from "zod";
 import { id, localTime, tool, type Tool, type ToolContext } from "./tool";
 
 export interface Boot {
-  workspace: { id: string; name: string; role: string; settings: WorkspaceSettings };
+  workspace: { id: string; name: string; role: string; settings: WorkspaceSettings; version: number };
   flows: Flow[];
   numbers: PhoneNumber[];
   knowledge: KnowledgeDoc[];
@@ -132,7 +132,7 @@ export const READ_TOOLS: Tool[] = [
         does: directionWords[f.direction],
         number: b.numbers.find((n) => n.id === f.numberId)?.display ?? null,
         says_its_from: f.business || b.workspace.settings.businessName,
-        time_zone: f.timezone,
+        time_zone: b.workspace.settings.timezone, // agents have none of their own (owner 2026-12-18)
         voice: { id: f.agent.voiceId, called: f.agent.name, manner: f.agent.personality, speed: f.agent.speed, language: f.agent.language, ...(f.agent.alsoSpeaks?.length ? { also_speaks: f.agent.alsoSpeaks } : {}) },
         welcome: f.greeting,
         instructions: f.prompt,

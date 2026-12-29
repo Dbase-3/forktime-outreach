@@ -3,6 +3,7 @@
 // change what real callers hear.
 
 import type { AgentBuildOut } from "@outreach/core/agent-build";
+import { readTimezone } from "@outreach/core/timezones";
 import type { Flow, KnowledgeDoc } from "@outreach/core/types";
 import { WrittenAgent } from "@outreach/core/written-agent";
 import { z } from "zod";
@@ -19,6 +20,11 @@ interface Check {
   better: { stepId?: string; message: string }[];
   blank: { key: string; label: string }[];
   changes: string[] | null;
+}
+/** The time zone of a place, or null: an offset or UTC says nothing about where a business is. */
+function placeZone(raw: string): string | null {
+  const zone = readTimezone(raw);
+  return zone?.includes("/") && !zone.startsWith("Etc/") ? zone : null;
 }
 const agentId = id("From list_agents");
 const version = z.number().int().describe("The version you last read. If it has moved on, nothing is changed");
@@ -65,6 +71,27 @@ export const AGENT_TOOLS: Tool[] = [
     input: z.strictObject({}),
     reads: true,
     run: async (_a, t) => t.api("GET", "/agent-guide"),
+  }),
+  tool({
+    name: "set_time_zone",
+    title: "Set the business's time zone",
+    description: "The workspace's clock, and so every agent's: what they call today, whether it's open now, the times they offer, and the days and hours campaigns call people whose own time zone isn't known. Agents have none of their own. When the business is somewhere else, tell the person it changes for the whole workspace, and set it on their yes.",
+    input: z.strictObject({ time_zone: z.string().max(64).describe("Of the business's city, like Australia/Brisbane") }),
+    reads: false,
+    needs: "build",
+    replaces: true,
+    run: async ({ time_zone }, t) => {
+      const zone = placeZone(time_zone);
+      if (!zone) throw new ToolError("That isn't a time zone. Give one with its region and city, like Australia/Brisbane.");
+      const b = await boot(t);
+      const { settings, version: v } = b.workspace;
+      if (settings.timezone !== zone) {
+        // Live agents speak by it from their next call.
+        if (b.flows.some((f) => f.status === "live")) mustBeAllowed("publish", t);
+        await t.api("PATCH", "/settings", { version: v, settings: { ...settings, timezone: zone } });
+      }
+      return { time_zone: zone, was: settings.timezone, time_there_now: localTime(new Date(), zone) };
+    },
   }),
   tool({
     name: "check_agent",

@@ -114,6 +114,7 @@ const askedIn = (steps: Step[]): string[] => steps.flatMap((s) => (s.kind === "a
 
 export interface GuideWorkspace {
   business: string;
+  timezone: string;
   fields: { key: string; label: string; type: string }[];
   connected: string[];
 }
@@ -125,6 +126,7 @@ export function writingGuide(ws: GuideWorkspace): string {
   const have = new Set(ws.connected);
   return `# Before you write
 Know these first, from the person, their website or a document they give you: which business it speaks for, whether it makes or answers calls, who is on the other end, what every call is for and what counts as success, and what they'll ask it. Ask for what's missing in one short message. What the business says about itself is theirs to say: use it as they put it. Never add a price, number, result or promise of your own; a detail nobody gave you is a fact with an empty value, which they fill in.
+When it takes messages, ask too whether the team rings people back, and how soon if they want that said. Then the rules and the lines say the same thing. Not told: "the team will get back to you" is true (they're emailed every message), so the goodbye says it and no rule forbids it or has the agent doubt it; only WHEN stays unsaid. A rule against something one of its own lines says makes every call wrong.
 
 # How an agent is written
 ${DRAFT_SYSTEM}
@@ -148,6 +150,7 @@ Read what the answer says is left to fix and fix it with change_agent. Business 
 
 # This workspace
 Business ({business}): ${ws.business || "not named yet"}
+Time zone, for every agent here: ${ws.timezone}. If the business you're writing for is somewhere else, its hours and "today" would be wrong, so say so and offer set_time_zone.
 Contact fields, as {key|fallback}: first_name, name, phone${ws.fields.map((f) => `, ${f.key} (${f.label}, ${f.type})`).join("")}
 Tools: ${AVAILABLE_INTEGRATIONS.map((i) => `${i.id} (${i.name}, ${have.has(i.id) ? "connected" : "not connected: the agent can use it, and can't go live until they connect it"})`).join("; ")}; webhook (their own URL)
 Voices, by voiceId (leave it out for the usual one; pick one that speaks the language, and the accent of the people called):

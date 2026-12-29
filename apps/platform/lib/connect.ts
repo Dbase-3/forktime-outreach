@@ -31,6 +31,7 @@ const DID: Record<string, string> = {
   get_campaign: "Read a campaign",
   get_results: "Looked at results",
   get_writing_guide: "Read how agents are written",
+  set_time_zone: "Set the time zone",
   check_agent: "Checked an agent",
   create_agent: "Made an agent",
   change_agent: "Changed an agent's draft",

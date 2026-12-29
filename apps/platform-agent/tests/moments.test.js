@@ -36,6 +36,19 @@ describe("the system takes three moments over", () => {
     expect(JSON.stringify(reports)).toMatch(/Someone may be in danger/);
   });
 
+  it("a call that ends in danger is filed as an emergency, whatever ending the model named; one that went on isn't", async () => {
+    const filed = async (...turns) => {
+      const { call, reports, say } = made();
+      for (const t of turns) await say(...t);
+      call.filed = { outcome: "other", summary: "They smelled gas." };
+      await call.closeCall("agent_ended");
+      return reports.find((r) => r.type === "ended");
+    };
+    const gas = ["I can smell gas in the kitchen", read("now", "other")];
+    expect(await filed(gas, ["Okay, calling them", read("going", "other")])).toMatchObject({ outcome: "emergency", summary: "They smelled gas." });
+    expect(await filed(gas, ["Oh no, it was the bin. Can you fix my tap?", read("no", "other")])).toMatchObject({ outcome: "other" });
+  });
+
   it("a call back: the name goes under the agent's own question and isn't asked for again afterwards", async () => {
     const { call, reports, say } = made();
     await say("Can someone call me back?", read("no", "call_back"));

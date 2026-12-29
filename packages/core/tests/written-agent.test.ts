@@ -10,9 +10,10 @@ const make = (more: object = {}) => writtenAgent(WrittenAgent.parse({ ...base, .
 
 describe("an agent written by the person's own assistant", () => {
   it("the guide carries the rules every builder is told, and the workspace's own things", () => {
-    const g = writingGuide({ business: "Harbour Dental", fields: [{ key: "city", label: "City", type: "text" }], connected: ["calcom"] });
+    const g = writingGuide({ business: "Harbour Dental", timezone: "Asia/Karachi", fields: [{ key: "city", label: "City", type: "text" }], connected: ["calcom"] });
     for (const rule of [HONEST_LINES, CALLS_IN_BUILD, NO_EMAIL_ASKS]) expect(g).toContain(rule);
     expect(g).toMatch(/Harbour Dental[\s\S]*city \(City, text\)[\s\S]*calcom \([^)]*connected/);
+    expect(g).toMatch(/every agent here: Asia\/Karachi/);
     expect(g).not.toMatch(/ElevenLabs|Fish Audio|Soniox|Anthropic/);
   });
   it("is an agent Minti accepts, with only the essentials given", () => {

@@ -21,7 +21,7 @@ export function outcomeTone(outcome: string): Tone {
   if (outcome === "no_answer" || outcome === "in_progress") return "gray";
   if (/booked|set|promise|transferred|given/.test(outcome)) return "green";
   if (/not_now|needs|message/.test(outcome)) return "amber";
-  if (/not_interested|wrong|failed/.test(outcome)) return "red";
+  if (/not_interested|wrong|failed|emergency/.test(outcome)) return "red";
   return "gray";
 }
 

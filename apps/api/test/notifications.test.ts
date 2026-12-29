@@ -5,7 +5,9 @@ import type { INestApplication } from "@nestjs/common";
 import { getModelToken } from "@nestjs/mongoose";
 import { Types, type Model } from "mongoose";
 import request from "supertest";
+import { leftMessageEmail } from "../src/modules/auth/emails";
 import { Mailer } from "../src/modules/auth/mailer";
+import * as dailyCap from "../src/modules/notifications/daily-cap";
 import { WebhookSender, webhookSignature } from "../src/modules/notifications/webhook-sender";
 import { VoiceService } from "../src/modules/voice/voice.service";
 import { startApp, withWorkspace } from "./helpers";
@@ -135,6 +137,33 @@ describe("summary emails (Settings → Notifications)", () => {
       expect(message).toHaveBeenCalledTimes(1);
       expect(message.mock.calls[0][0]).toEqual(["messages@example.com"]);
       expect(message.mock.calls[0][1]).toMatchObject({ callId, who: "Sam Lee", number: "+61412345678", summary: "Sam's tap is leaking.", answers: expect.arrayContaining([expect.objectContaining({ value: "The gate is broken" })]) });
+    });
+
+    it("someone in danger: emailed though nothing was taken, never dropped by the day's limit, and said in the summary when that's on", async () => {
+      const { ws, id, agentIds, agent } = await workspace("danger@example.com");
+      const message = jest.spyOn(app.get(Mailer), "sendLeftMessage").mockResolvedValue(1);
+      const summary = jest.spyOn(app.get(Mailer), "sendCallSummary").mockResolvedValue(1);
+      await agent.put(`${ws}/notifications`).send({ callEmails: "off", callBacks: true, recipients: [] }).expect(200);
+      const cap = jest.spyOn(dailyCap, "claimCallEmail").mockResolvedValue(false);
+      const callId = await ended(id, agentIds[0], { outcome: "emergency", transcript: said, saved: {} });
+      expect(message).toHaveBeenCalledTimes(1);
+      expect(message.mock.calls[0][1]).toMatchObject({ callId, emergency: true, number: "+61412345678" });
+      await ended(id, agentIds[0], { outcome: "emergency", transcript: said, test: true });
+      await agent.put(`${ws}/notifications`).send({ callEmails: "calls_in", callBacks: true, recipients: [] }).expect(200);
+      await ended(id, agentIds[0], { outcome: "emergency", transcript: said });
+      expect(message).toHaveBeenCalledTimes(1);
+      expect(summary).toHaveBeenCalledTimes(1);
+      expect(summary.mock.calls[0][1].notes.join(" ")).toMatch(/may be in danger/);
+      cap.mockRestore();
+    });
+
+    it("the emergency email says so, and never that you'll get back to them", () => {
+      const o = { to: "a@b.com", workspace: "Northside", agent: "Ava", who: "+61412345678", number: "+61412345678", summary: "They smelled gas.", answers: [], callUrl: "https://x/c", appUrl: "https://x" };
+      const e = leftMessageEmail({ ...o, emergency: true });
+      expect(e.subject).toBe("Northside: emergency call from +61412345678");
+      expect(e.text).toMatch(/may be in danger[\s\S]*They smelled gas/);
+      expect(e.html).not.toMatch(/get back to them/);
+      expect(leftMessageEmail(o).subject).toBe("Northside: message from +61412345678");
     });
 
     it("nothing for a booking, a call that noted nothing, a call out, a test call, a campaign, or with the switch off", async () => {

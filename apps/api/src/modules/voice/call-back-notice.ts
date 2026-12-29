@@ -2,13 +2,15 @@
 // inbound call the agent says the team will call back, and the workspace's owners and admins get an email
 // with who, the number and when. Since 2026-12-25 a call that came in and left a message emails them too (owner: "yes…
 // add the message email"): before, only a call-back request did, and a message sat in Calls until somebody looked.
-// Whether one was left is Jev's read of the finished call (core left-message.ts). Test calls (Preview) send nothing.
+// Someone in danger is emailed too (2026-12-29): they were told to ring for help and nothing was taken, so nobody knew.
+// Whether a message was left is Jev's read of the finished call (core left-message.ts). Test calls (Preview) send nothing.
 // Listens to VoiceService's ended calls.
 
 import { Injectable, Logger, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { callBackLabel, contactZone } from "@outreach/core/dialing";
 import { personOf } from "@outreach/core/crm";
+import { EMERGENCY_OUTCOME } from "@outreach/core/moments";
 import { MESSAGE_QUESTION, isMessage, looksLikeMessage, messageTranscript } from "@outreach/core/left-message";
 import { CALL_EMAILS_PER_DAY, notificationsOf, wantsSummary, type NotificationPrefs } from "@outreach/core/notifications";
 import type { TranscriptLine } from "@outreach/core/types";
@@ -40,11 +42,12 @@ export class CallBackNotice implements OnModuleInit {
     this.voice.onEnded(async (callId) => void (await this.afterCall(callId)));
   }
 
-  /** Emails the owners and admins when a non-campaign call ended with a call-back request or a message for them. Returns how many went. */
+  /** Emails the owners and admins when a non-campaign call ended with a call-back request, a message for them or an emergency. Returns how many went. */
   async afterCall(callId: Types.ObjectId): Promise<number> {
     const call = await this.calls.findById(callId).lean();
     if (!call || call.campaignId || call.test) return 0;
     const callBack = call.outcome === "call_back_later";
+    const emergency = call.direction === "inbound" && call.outcome === EMERGENCY_OUTCOME;
     if (!callBack && (call.direction !== "inbound" || !call.transcript?.length)) return 0;
     const w = await this.workspaces.findById(call.workspaceId, { name: 1, "settings.timezone": 1, notifications: 1 }).lean();
     if (!w) return 0;
@@ -52,7 +55,7 @@ export class CallBackNotice implements OnModuleInit {
     const prefs = notificationsOf(w.notifications as Partial<NotificationPrefs> | undefined);
     if (!prefs.callBacks || wantsSummary(prefs, call)) return 0;
     const saved = (call.saved ?? {}) as Record<string, string>;
-    if (!callBack && !(await this.leftMessage(call, saved))) return 0;
+    if (!callBack && !emergency && !(await this.leftMessage(call, saved))) return 0;
 
     const wsZone = w.settings?.timezone || "UTC";
     const theirs = theirNumber(call);
@@ -78,12 +81,13 @@ export class CallBackNotice implements OnModuleInit {
       this.log.log(`call ${String(callId)}: call-back request emailed to ${n} of ${emails.length}`);
       return n;
     }
-    if (!(await claimCallEmail(this.workspaces, call.workspaceId, wsZone))) {
+    // Someone in danger is never the email the day's limit drops.
+    if (!emergency && !(await claimCallEmail(this.workspaces, call.workspaceId, wsZone))) {
       this.log.warn(`call ${String(callId)}: no message email, ${CALL_EMAILS_PER_DAY} sent today already`);
       return 0;
     }
-    const n = await this.mailer.sendLeftMessage(emails, { ...about, callId: String(call._id), answers: savedAnswers(saved, await this.voice.draftOf(call)) });
-    this.log.log(`call ${String(callId)}: message emailed to ${n} of ${emails.length}`);
+    const n = await this.mailer.sendLeftMessage(emails, { ...about, emergency, callId: String(call._id), answers: savedAnswers(saved, await this.voice.draftOf(call)) });
+    this.log.log(`call ${String(callId)}: ${emergency ? "emergency" : "message"} emailed to ${n} of ${emails.length}`);
     return n;
   }
 

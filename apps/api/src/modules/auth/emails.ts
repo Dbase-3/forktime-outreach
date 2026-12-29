@@ -161,20 +161,23 @@ export function callBackEmail(o: { to: string; workspace: string; agent: string;
   };
 }
 
-/** A caller left a message (or a request the agent couldn't settle): who, their number, what it's about, what it noted (owner 2026-12-25). */
-export function leftMessageEmail(o: { to: string; workspace: string; agent: string; who: string; number: string | null; summary: string; answers: { label: string; value: string }[]; callUrl: string; appUrl: string }): Email {
-  const lines = [`${o.who} rang and left a message with ${o.agent}.`, o.number ? `Their number: ${o.number}` : "Their number was hidden.", o.summary].filter(Boolean);
+/**
+ * A caller left a message (or a request the agent couldn't settle): who, their number, what it's about, what it noted
+ * (owner 2026-12-25). `emergency`: someone in danger, told to ring for help; nothing was asked of them.
+ */
+export function leftMessageEmail(o: { to: string; workspace: string; agent: string; who: string; number: string | null; summary: string; answers: { label: string; value: string }[]; emergency?: boolean; callUrl: string; appUrl: string }): Email {
+  const lines = [o.emergency ? `${o.who} rang and may be in danger. ${o.agent} told them to call the emergency services, so not all their details were taken.` : `${o.who} rang and left a message with ${o.agent}.`, o.number ? `Their number: ${o.number}` : "Their number was hidden.", o.summary].filter(Boolean);
   const body = [
     ...lines.map((l) => p(esc(l))),
     o.answers.length ? heading("What they said") + table(o.answers.map((a) => [a.label, a.value])) : "",
     `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px;"><tr>
       <td style="background:${C.fg};border-radius:10px;"><a href="${esc(o.callUrl)}" style="display:inline-block;padding:12px 20px;font-family:${SANS};font-size:14px;line-height:20px;font-weight:500;color:#ffffff;text-decoration:none;">Open the call</a></td>
     </tr></table>`,
-    small(`${esc(o.agent)} may have told them you&rsquo;ll get back to them. Change who gets these emails in Settings &rarr; Notifications.`),
+    small(`${o.emergency ? "" : `${esc(o.agent)} may have told them you&rsquo;ll get back to them. `}Change who gets these emails in Settings &rarr; Notifications.`),
   ].join("\n");
   return {
-    subject: `${o.workspace}: message from ${o.who}`,
-    html: layout({ appUrl: o.appUrl, preheader: o.summary || `${o.who} left a message.`, label: "Message", title: `Message from ${o.who}`, body, to: o.to }),
+    subject: `${o.workspace}: ${o.emergency ? "emergency call" : "message"} from ${o.who}`,
+    html: layout({ appUrl: o.appUrl, preheader: o.summary || lines[0], label: o.emergency ? "Emergency" : "Message", title: o.emergency ? "Please check on this caller" : `Message from ${o.who}`, body, to: o.to }),
     text: `${[...lines, ...o.answers.map((a) => `${a.label}: ${a.value}`)].join("\n\n")}\n\nThe call: ${o.callUrl}\n\nMinti · AI phone agents that answer and call for your business.`,
   };
 }

@@ -26,7 +26,7 @@ const FREE_TIMES = /\[\d{4}-\d{2}-\d{2}T/;
 const { listenFor } = require("@outreach/core/languages");
 const { flowIn, languagesOf } = require("@outreach/core/translate");
 const { MODE_FIELD, SWITCH_NOTE, startingValues } = require("@outreach/core/modes");
-const { MOMENT_LINE, MOMENT_REFUSAL, bookingFound, countMoment, mayEnd, ownName, momentFields, momentOf, momentQuestions, momentsOn, takesCallBack } = require("@outreach/core/moments");
+const { MOMENT_LINE, MOMENT_REFUSAL, bookingFound, countMoment, filedAs, mayEnd, ownName, momentFields, momentOf, momentQuestions, momentsOn, takesCallBack } = require("@outreach/core/moments");
 const { whoByJev, whoQuestion, whoConversation, whoOf, whoHandover } = require("@outreach/core/who-on-line");
 const { permissionAsk, permissionQuestions, permissionYes, permissionHandover } = require("@outreach/core/permission-yes");
 const { FRONT_DESK_FIELDS, DECIDER_COMING, DECIDER_NAME, DECIDER_TIME, HOLD_RESULT, atFrontDesk, frontDeskNow } = require("@outreach/core/front-desk");
@@ -1699,6 +1699,7 @@ class PlatformCall {
       filed = { outcome: "no_answer", summary: "Their phone's call screening answered; the agent said who was calling, but they didn't pick up." };
     }
     filed = filed || { outcome: lines.some((l) => l.who === "caller") ? "other" : "no_answer", summary: "" };
+    filed = { ...filed, outcome: filedAs(this.moment, filed.outcome) }; // someone in danger: never lost among "other" (core moments.ts)
     const delivered = this.api.report({ type: "ended", outcome: filed.outcome, summary: filed.summary || "", endReason, durationSec: this.secondsIn(), ...(this.doNotCall ? { doNotCall: true } : {}), ...(this.messageLeft ? { messageLeft: true } : {}), ...(this.callBack && filed.outcome === "call_back_later" ? { callBack: this.callBack } : {}), ...(this.watch.state.reads.length ? { frustration: frustrationSummary(this.watch.state) } : {}), ...this.usageEvent() });
     // The caller is let go at once; the end keeps being sent (up to a minute while the API restarts). The job's
     // shutdown callback waits on this same promise (finalize), so the process stays until it's delivered.

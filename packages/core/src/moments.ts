@@ -147,13 +147,18 @@ export function countMoment(m: Moment, saved: Record<string, string>, fields: st
 /** What they're told when they ask when they'll be rung, unless the business says something about it. */
 const CANT_SAY_WHEN = "They'll get your message, but I can't see when they'll ring, sorry.";
 
+/** How a call that ended with someone in danger is filed, whatever ending the model named: the business is emailed about it. */
+export const EMERGENCY_OUTCOME = "emergency";
+/** The outcome a call is filed under. Someone who turned out to be safe, and went on with the call, keeps the call's own. */
+export const filedAs = <T extends string | null>(m: Moment | null | undefined, outcome: T): T | typeof EMERGENCY_OUTCOME => (m?.kind === "danger" ? EMERGENCY_OUTCOME : outcome);
+
 /** Told this often to ring for help and still not going: the call ends, so their phone is free for it. */
 const TOLD_ENOUGH = 4;
 
 /** The one thing to do now, under "Right now", beside their last words and in note's result. */
 export function momentNow(m: Moment, saved: Record<string, string>, fields: string[], emergency: string): string {
   if (m.kind === "danger") {
-    if (m.going) return "They're getting help. Let them go at once: call end_call with outcome other, its goodbye a few calm words telling them to go and get help.";
+    if (m.going) return "They're getting help. Let them go at once: call end_call with outcome other, its goodbye a few calm words telling them to go and get help. If their last words ask something, the goodbye answers it first: the emergency services will tell them what to do.";
     if ((m.told ?? 0) >= TOLD_ENOUGH) return `They've been told several times. Call end_call with outcome other: its goodbye says you're letting them go so their phone is free to call ${emergency}.`;
     if (m.told) return `Answer what they've just said, honestly and in a few words: nobody from the business can make this safe, only ${emergency} can, and once it's safe they can ring back about the rest. Then ask them to make that call now. New words, not the ones you've used.`;
     return `Your whole reply, with nothing before it: tell them to call ${emergency} now, and to get away from it first if it could hurt them where they are. One or two short, calm sentences.`;

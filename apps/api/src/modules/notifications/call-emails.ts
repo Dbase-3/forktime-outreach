@@ -7,6 +7,7 @@
 import { Injectable, Logger, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { personOf } from "@outreach/core/crm";
+import { EMERGENCY_OUTCOME } from "@outreach/core/moments";
 import { callBackLabel, contactZone } from "@outreach/core/dialing";
 import { humanize } from "@outreach/core/format";
 import { CALL_EMAILS_PER_DAY, callTimeLabel, durationLabel, notificationsOf, wantsSummary, type NotificationPrefs } from "@outreach/core/notifications";
@@ -62,7 +63,8 @@ export class CallEmails implements OnModuleInit {
     const prefs = notificationsOf(w.notifications as Partial<NotificationPrefs> | undefined);
     if (!wantsSummary(prefs, call)) return 0;
     const zone = w.settings?.timezone || "UTC";
-    if (!(await claimCallEmail(this.workspaces, call.workspaceId, zone))) {
+    // Someone in danger is never the email the day's limit drops.
+    if (call.outcome !== EMERGENCY_OUTCOME && !(await claimCallEmail(this.workspaces, call.workspaceId, zone))) {
       this.log.warn(`call ${String(callId)}: no summary email, ${CALL_EMAILS_PER_DAY} sent today already`);
       return 0;
     }
@@ -99,6 +101,7 @@ export class CallEmails implements OnModuleInit {
       const when = call.callBackAt ? `around ${callBackLabel(new Date(call.callBackAt), zone)} their time` : "(they didn't say when)";
       notes.push(call.campaignId ? `Asked to be called back ${when}. The campaign will call them.` : `Asked to be called back ${when}. Please call them.`);
     }
+    if (call.outcome === EMERGENCY_OUTCOME) notes.push("They may be in danger. They were told to call the emergency services, so not all their details were taken. Please check on them.");
     const transfer = call.transfer as { name?: string } | null | undefined;
     if (transfer?.name) notes.push(`Put through to ${transfer.name}.`);
     const answers = savedAnswers(saved, draft);

@@ -236,6 +236,17 @@ describe("Settings → AI assistants", () => {
     await swap({ grant_type: "refresh_token", refresh_token: c.refresh, client_id: c.client_id }).expect(400);
   });
 
+  it("pages through what it did, newest first", async () => {
+    const { agent, ws, id } = await withWorkspace(app, "pages@a.com");
+    const userId = (await model("User").findOne({ email: "pages@a.com" }).lean())._id;
+    await model("ConnectionUse").insertMany(Array.from({ length: 23 }, (_, i) => ({ workspaceId: id, connectionId: id, userId, app: "Claude", tool: `t${i}`, ok: true, createdAt: new Date(Date.now() - i * 60_000) })));
+    const page = async (n: string) => (await agent.get(`${ws}/connections${n}`).expect(200)).body;
+    expect(await page("")).toMatchObject({ usesTotal: 23, usesPages: 3 });
+    expect((await page("")).uses.map((u: { tool: string }) => u.tool)).toEqual(Array.from({ length: 10 }, (_, i) => `t${i}`));
+    expect((await page("?page=3")).uses.map((u: { tool: string }) => u.tool)).toEqual(["t20", "t21", "t22"]);
+    await agent.get(`${ws}/connections?page=0`).expect(422);
+  });
+
   it("ends with the app's own sign-out", async () => {
     const { agent, ws } = await withWorkspace(app, "revoke@a.com");
     const c = await connect(agent, ws);

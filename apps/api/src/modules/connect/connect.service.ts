@@ -24,6 +24,7 @@ const REFRESH_MS = 90 * 86_400_000;
 const REUSE_MS = 60_000;
 const UNUSED_CLIENT_MS = 30 * 86_400_000;
 const CLIENTS_MAX = 20_000;
+const USES_PER_PAGE = 10;
 export const SCOPE = "workspace";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -234,14 +235,17 @@ export class ConnectService {
     return { workspaceId: ctx.workspaceId!, ...(ctx.role === "member" ? { userId: ctx.userId } : {}) };
   }
 
-  async list(ctx: RequestContext) {
-    const [rows, uses] = await Promise.all([this.connections.find({ ...this.seen(ctx), expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 }).limit(100).lean(), this.uses.find(this.seen(ctx)).sort({ createdAt: -1 }).limit(30).lean()]);
+  /** Everything connected, and what they did, newest first, a page at a time. */
+  async list(ctx: RequestContext, page = 1) {
+    const [rows, uses, usesTotal] = await Promise.all([this.connections.find({ ...this.seen(ctx), expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 }).limit(100).lean(), this.uses.find(this.seen(ctx)).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * USES_PER_PAGE).limit(USES_PER_PAGE).lean(), this.uses.countDocuments(this.seen(ctx))]);
     const people = await this.users.find({ _id: { $in: [...rows, ...uses].map((r) => r.userId) } }, { email: 1 }).lean();
     const email = (id: Types.ObjectId) => people.find((p) => String(p._id) === String(id))?.email ?? "";
     return {
       url: this.url,
       connections: rows.map((c) => ({ id: String(c._id), app: c.app, email: email(c.userId), mine: String(c.userId) === String(ctx.userId), can: c.can ?? [], connectedAt: c.createdAt.toISOString(), lastUsedAt: c.lastUsedAt?.toISOString() ?? null })),
       uses: uses.map((u) => ({ id: String(u._id), app: u.app ?? "", email: email(u.userId), mine: String(u.userId) === String(ctx.userId), tool: u.tool, ok: u.ok, at: u.createdAt.toISOString() })),
+      usesTotal,
+      usesPages: Math.max(1, Math.ceil(usesTotal / USES_PER_PAGE)),
     };
   }
 

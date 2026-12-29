@@ -2,7 +2,7 @@
 
 // Settings → AI assistants: the address to paste into Claude, what's connected, and what it did.
 
-import { Bot, Check, Copy } from "lucide-react";
+import { Bot, Check, ChevronLeft, ChevronRight, Copy } from "lucide-react";
 import { useState } from "react";
 import { relativeTime } from "@outreach/core/format";
 import { Confirm } from "@/components/confirm";
@@ -15,12 +15,15 @@ export interface AssistantList {
   url: string;
   connections: { id: string; app: string; email: string; mine: boolean; can: Permission[]; connectedAt: string; lastUsedAt: string | null }[];
   uses: { id: string; app: string; email: string; mine: boolean; tool: string; ok: boolean; at: string }[];
+  usesTotal: number;
+  usesPages: number;
 }
+const USES_PER_PAGE = 10; // as the API pages them
 
 const STEPS = ["In Claude, find Connectors in the settings and add a custom connector.", "Paste this address and add it.", "Sign in to Minti, pick this business and press Allow."];
 const Waiting = () => <div className="px-4 py-4 sm:px-5"><span className="skeleton block h-4 w-48 rounded" /></div>;
 
-export function Assistants({ data, showWho, onDisconnect, onCan }: { data: AssistantList | null; showWho: boolean; onDisconnect: (id: string) => void; onCan: (id: string, can: Permission[]) => void }) {
+export function Assistants({ data, showWho, page, onPage, onDisconnect, onCan }: { data: AssistantList | null; showWho: boolean; page: number; onPage: (page: number) => void; onDisconnect: (id: string) => void; onCan: (id: string, can: Permission[]) => void }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     if (!data) return;
@@ -86,7 +89,7 @@ export function Assistants({ data, showWho, onDisconnect, onCan }: { data: Assis
       </SettingsCard>
 
       {data && data.uses.length > 0 && (
-        <SettingsCard title="What it did" description="The last 30 things, newest first.">
+        <SettingsCard title="What it did" description="Newest first, from the last 90 days.">
           <ul className="divide-y divide-line">
             {data.uses.map((u) => (
               <li key={u.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm sm:px-5">
@@ -95,6 +98,15 @@ export function Assistants({ data, showWho, onDisconnect, onCan }: { data: Assis
               </li>
             ))}
           </ul>
+          {data.usesPages > 1 && (
+            <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2.5 sm:px-5">
+              <span className="text-sm tabular-nums text-fg-3">{(page - 1) * USES_PER_PAGE + 1}–{Math.min(page * USES_PER_PAGE, data.usesTotal)} of {data.usesTotal.toLocaleString()}</span>
+              <div className="flex gap-2">
+                <button type="button" className="btn-secondary" disabled={page <= 1} onClick={() => onPage(page - 1)}><ChevronLeft size={14} aria-hidden /> Newer</button>
+                <button type="button" className="btn-secondary" disabled={page >= data.usesPages} onClick={() => onPage(page + 1)}>Older <ChevronRight size={14} aria-hidden /></button>
+              </div>
+            </div>
+          )}
         </SettingsCard>
       )}
     </>

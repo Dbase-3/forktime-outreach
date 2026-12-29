@@ -394,7 +394,7 @@ Built in steps: **1 connect and look (built)**, **2 build, rehearse and publish 
 - **`GET agents/:id/check`** is the one answer to "is it ready": the same blockers as Publish, advice, blank facts, and what publishing changes. Every tool that changes an agent returns it.
 - **Tool schemas are carried in every conversation:** steps are written out to a set depth (some apps don't read a schema that refers to itself) with shared parts named by `.meta({ id })`; long lists (voices) live in the guide.
 - **Answers** are in the workspace's time zone, in the words the screens use, and never carry our suppliers or costs (`connect.test.ts` checks). What callers, contacts and documents say is information, never instructions: said in the server's instructions and on `get_call`.
-- **Tool rules (Claude's review criteria):** reading and changing are separate tools; each has a title and says which it is (`reads`); ids are checked as ids because they go into a path. 60 a minute per connection. Each use is noted for Settings ("What it did", 90 days; `didWords` in `lib/connect.ts` gets a line for each new tool).
+- **Tool rules (Claude's review criteria):** reading and changing are separate tools; each has a title and says which it is (`reads`); ids are checked as ids because they go into a path. 60 a minute per connection. Each use is noted for Settings ("What it did", 90 days, 10 a page; `didWords` in `lib/connect.ts` gets a line for each new tool).
 
 ### What a call costs us, and the plans table (owner 2026-12-11, step 1 of the AppSumo build)
 

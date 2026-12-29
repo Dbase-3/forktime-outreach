@@ -1,7 +1,8 @@
 // OAuth for AI assistants (public, called by the apps themselves), the Allow page's two requests, and
 // Settings → AI assistants.
 
-import { Body, Controller, Delete, Get, Header, HttpCode, Param, Patch, Post } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, Patch, Post, Query } from "@nestjs/common";
+import { z } from "zod";
 import { Ctx, Public } from "../../common/decorators";
 import { oid } from "../../common/ids";
 import type { RequestContext } from "../../common/request";
@@ -67,8 +68,8 @@ export class ConnectController {
   }
 
   @Get("w/:ws/connections")
-  list(@Ctx() ctx: RequestContext) {
-    return this.connect.list(ctx);
+  list(@Ctx() ctx: RequestContext, @Query("page") page: string | undefined) {
+    return this.connect.list(ctx, parse(z.coerce.number().int().min(1).max(100_000).default(1), page));
   }
 
   /** What their own assistant may do. */

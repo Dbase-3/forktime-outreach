@@ -61,7 +61,7 @@ const NAV_GROUPS: { title: string | null; items: NavItem[] }[] = [
 ];
 
 const NAV = NAV_GROUPS.flatMap((group) => group.items);
-const SEARCH_WORDS: Record<string, string> = { "/settings/billing": "billing subscription payment card invoice minutes upgrade", "/settings/calling": "calling hours do not call dnc", "/settings/team": "invite people members roles", "/settings/notifications": "emails alerts", "/settings/webhooks": "zapier make api" };
+const SEARCH_WORDS: Record<string, string> = { "/settings/billing": "billing subscription payment card invoice minutes upgrade", "/settings/calling": "calling hours do not call dnc", "/settings/team": "invite people members roles", "/settings/notifications": "emails alerts", "/settings/webhooks": "zapier make api", "/settings/assistants": "claude chatgpt mcp connector ai connect" };
 // ⌘K also finds each settings page ("billing", "team"): they aren't in the sidebar, so search was the only miss.
 const SEARCH_PAGES = [...NAV, ...SETTINGS_PAGES.flatMap((g) => g.pages).filter((p) => p.href !== "/settings").map((p) => ({ href: p.href, label: p.label, icon: p.icon, hint: "Settings", words: SEARCH_WORDS[p.href] }))];
 const TABS = ["/", "/agents", "/campaigns", "/calls"].map((href) => NAV.find((item) => item.href === href) as NavItem);
@@ -297,7 +297,7 @@ export function crumbsFor(pathname: string, app: Pick<AppState, "flows" | "campa
   // /team has no page of its own (only the Minti team's pages under it).
   crumbs.push({ label: section === "team" ? "Minti team" : SECTION_LABELS[section] ?? section, href: id && section !== "team" ? `/${section}` : undefined });
   if (!id) return crumbs;
-  const PAGES: Record<string, string> = { "settings/billing": "Plan and usage", "settings/calling": "Calling", "settings/team": "Team", "settings/notifications": "Notifications", "settings/webhooks": "Webhooks", "numbers/requests": "Number requests", "agents/build": "Building an agent" };
+  const PAGES: Record<string, string> = { "settings/billing": "Plan and usage", "settings/calling": "Calling", "settings/team": "Team", "settings/notifications": "Notifications", "settings/webhooks": "Webhooks", "settings/assistants": "AI assistants", "numbers/requests": "Number requests", "agents/build": "Building an agent" };
   const name = PAGES[`${section}/${id}`] ?? (section === "agents" ? app.flows.find((f) => f.id === id)?.name : section === "campaigns" ? app.campaigns.find((c) => c.id === id)?.name : undefined);
   return [...crumbs, { label: name ?? "Not found" }];
 }

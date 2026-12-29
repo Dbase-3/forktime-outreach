@@ -53,7 +53,8 @@ function notify(): void {
 
 // ---- Loading ----
 
-const WS_KEY = "forktime.workspace";
+/** The workspace this browser was last in (localStorage). */
+export const WS_KEY = "forktime.workspace";
 type Me = { user: { id: string; email: string; name: string }; team?: boolean; workspaces: { id: string; name: string; role: string }[] };
 let meCache: Me | null = null;
 

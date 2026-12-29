@@ -97,8 +97,9 @@ export default function SignInPage() {
       saveLast({ method: "email", email });
       // Someone with no workspace yet goes straight to setting one up.
       const mine = await request<{ workspaces: unknown[] }>("/me").catch(() => null);
-      if (mine && mine.workspaces.length === 0) return router.replace("/welcome");
-      router.replace(safeNext(new URLSearchParams(window.location.search).get("next"), window.location.origin));
+      const next = safeNext(new URLSearchParams(window.location.search).get("next"), window.location.origin);
+      if (mine && mine.workspaces.length === 0) return router.replace(next === "/" ? "/welcome" : `/welcome?next=${encodeURIComponent(next)}`);
+      router.replace(next);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't sign in.");
       setCode(""); // the boxes were left full: nothing could be typed until they were cleared by hand

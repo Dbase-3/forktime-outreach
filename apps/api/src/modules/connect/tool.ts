@@ -1,0 +1,41 @@
+// What a tool is. Each one calls the API's own routes through `api` (tickets.ts), so roles, plan limits and checks
+// are theirs; a tool only picks the route and says the answer in a shape an assistant reads well. Names, titles and
+// hints follow Claude's connector rules: reading and changing are separate tools, every one says which it is.
+
+import { z } from "zod";
+import type { Caller } from "./connect.service";
+
+export interface ToolContext {
+  who: Caller;
+  /** A route in the caller's workspace: api("GET", "/agents"). Throws ToolError with the API's own words. */
+  api: <T>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown) => Promise<T>;
+  /** A page of the web app, to give the person. */
+  page: (path: string) => string;
+}
+
+export interface Tool {
+  name: string;
+  title: string;
+  description: string;
+  input: z.ZodObject;
+  reads: boolean;
+  run: (args: never, t: ToolContext) => Promise<unknown>;
+}
+
+/** Said to the assistant as the tool's answer, so it can put it right or tell the person. */
+export class ToolError extends Error {}
+
+export function tool<S extends z.ZodObject>(t: Omit<Tool, "input" | "run"> & { input: S; run: (args: z.infer<S>, t: ToolContext) => Promise<unknown> }): Tool {
+  return t as unknown as Tool;
+}
+
+/** Ids go into a route's path, so nothing but an id gets through. */
+export const id = (what: string) => z.string().regex(/^[a-f0-9]{24}$/, "That isn't an id.").describe(what);
+
+/** "Tue 29 Dec 2026, 4:05 pm": the workspace's own clock, never UTC. */
+export function localTime(at: string | Date | null | undefined, zone: string): string | null {
+  if (!at) return null;
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Intl.DateTimeFormat("en-AU", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: zone }).format(d);
+}

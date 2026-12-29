@@ -14,6 +14,10 @@ const nextConfig = {
   async rewrites() {
     return [{ source: "/api/v1/:path*", destination: `${process.env.API_URL ?? "http://localhost:4300"}/:path*` }];
   },
+  // The page where someone lets an AI assistant in can't be shown inside another site (a click there can't be tricked).
+  async headers() {
+    return [{ source: "/connect", headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'none'" }, { key: "X-Frame-Options", value: "DENY" }, { key: "Referrer-Policy", value: "no-referrer" }] }];
+  },
   async redirects() {
     return [
       ...(MOVED_TO ? [{ source: "/:path((?!api/).*)", has: [{ type: "host", value: MOVED_FROM }], destination: `${MOVED_TO}/:path`, permanent: false }] : []),

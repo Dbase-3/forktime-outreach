@@ -25,7 +25,7 @@ export async function request<T>(path: string, init: { method?: string; body?: u
     throw new ApiError(0, "offline", "Can't reach the server. Check your connection.");
   }
   if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/auth")) {
-    window.location.href = `/sign-in?next=${encodeURIComponent(window.location.pathname)}`;
+    window.location.href = `/sign-in?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
   }
   const text = await res.text();
   const body = text ? (JSON.parse(text) as unknown) : null;

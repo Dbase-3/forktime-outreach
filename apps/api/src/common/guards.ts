@@ -16,17 +16,20 @@ import type { Role } from "../db/schemas";
 import { IS_PUBLIC, ROLES } from "./decorators";
 import { forbidden, unauthorized } from "./errors";
 import { SESSION_COOKIE, type RequestContext } from "./request";
+import { TICKET_HEADER, Tickets } from "./tickets";
 
 type Req = Request & { ctx?: RequestContext };
 
 @Injectable()
 export class AuthGuard implements CanActivate {
-  constructor(private readonly reflector: Reflector, private readonly auth: AuthService) {}
+  constructor(private readonly reflector: Reflector, private readonly auth: AuthService, private readonly tickets: Tickets) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [context.getHandler(), context.getClass()]);
     const req = context.switchToHttp().getRequest<Req>();
-    const ctx = await this.auth.session(req.cookies?.[SESSION_COOKIE]);
+    // A connected AI assistant's request carries a one-use ticket instead of a session (tickets.ts).
+    const ticket = req.headers[TICKET_HEADER];
+    const ctx = ticket ? this.tickets.take(ticket, req.method, req.path) : await this.auth.session(req.cookies?.[SESSION_COOKIE]);
     if (ctx) req.ctx = ctx;
     if (isPublic) return true;
     if (!ctx) throw unauthorized();
@@ -46,6 +49,7 @@ export class WorkspaceGuard implements CanActivate {
     if (ws === undefined) return true;
     if (!req.ctx) throw unauthorized();
     if (!Types.ObjectId.isValid(ws)) throw forbidden();
+    if (req.ctx.onlyWorkspace && String(req.ctx.onlyWorkspace) !== ws) throw forbidden();
     const role = await this.roleOf(String(req.ctx.userId), ws);
     if (!role) throw forbidden("You're not a member of that workspace.");
     const allowed = this.reflector.getAllAndOverride<Role[] | undefined>(ROLES, [context.getHandler(), context.getClass()]);
@@ -55,7 +59,8 @@ export class WorkspaceGuard implements CanActivate {
     return true;
   }
 
-  private async roleOf(userId: string, ws: string): Promise<Role | null> {
+  /** The person's role there, or null when they aren't a member (cached 15 s). */
+  async roleOf(userId: string, ws: string): Promise<Role | null> {
     const k = `${userId}:${ws}`;
     const hit = this.cache.get(k);
     if (hit && hit.until > Date.now()) return hit.role;

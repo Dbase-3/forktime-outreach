@@ -1,0 +1,78 @@
+// OAuth for AI assistants (public, called by the apps themselves), the Allow page's two requests, and
+// Settings → AI assistants.
+
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, Post } from "@nestjs/common";
+import { Ctx, Public } from "../../common/decorators";
+import { oid } from "../../common/ids";
+import type { RequestContext } from "../../common/request";
+import { parse } from "../../common/zod";
+import { AskSchema, ConnectService } from "./connect.service";
+
+@Public()
+@Controller()
+export class OAuthController {
+  constructor(private readonly connect: ConnectService) {}
+
+  /** Asked for at both addresses: with the resource's path on the end (the standard) and without. */
+  @Get(".well-known/oauth-protected-resource/mcp")
+  resource() {
+    return this.connect.resourceMetadata();
+  }
+
+  @Get(".well-known/oauth-protected-resource")
+  resourceRoot() {
+    return this.connect.resourceMetadata();
+  }
+
+  @Get(".well-known/oauth-authorization-server")
+  server() {
+    return this.connect.serverMetadata();
+  }
+
+  @Post("oauth/register")
+  register(@Body() body: unknown) {
+    return this.connect.register(body);
+  }
+
+  @Post("oauth/token")
+  @HttpCode(200)
+  @Header("Cache-Control", "no-store")
+  token(@Body() body: Record<string, unknown> | undefined) {
+    return this.connect.token(body ?? {});
+  }
+
+  @Post("oauth/revoke")
+  @HttpCode(200)
+  async revoke(@Body() body: Record<string, unknown> | undefined) {
+    await this.connect.revoke(body?.token);
+    return {};
+  }
+}
+
+@Controller()
+export class ConnectController {
+  constructor(private readonly connect: ConnectService) {}
+
+  /** The Allow page: which app is asking, before any workspace is picked. */
+  @Post("connect/check")
+  @HttpCode(200)
+  check(@Body() body: unknown) {
+    return this.connect.check(parse(AskSchema, body ?? {}));
+  }
+
+  @Post("w/:ws/connections")
+  @HttpCode(200)
+  allow(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    return this.connect.allow(ctx.workspaceId!, ctx.userId, parse(AskSchema, body ?? {}));
+  }
+
+  @Get("w/:ws/connections")
+  list(@Ctx() ctx: RequestContext) {
+    return this.connect.list(ctx);
+  }
+
+  @Delete("w/:ws/connections/:id")
+  disconnect(@Ctx() ctx: RequestContext, @Param("id") id: string) {
+    return this.connect.disconnect(ctx, oid(id, "That connection"));
+  }
+}

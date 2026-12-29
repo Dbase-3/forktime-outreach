@@ -142,7 +142,10 @@ const EnvSchema = z.object({
    */
   LIVE_DATA: z.enum(["on", "off"]).default("off"),
   CAMPAIGN_TICK_MS: z.coerce.number().int().min(1000).max(600_000).default(5000),
-  /** Where other apps reach this API for campaign links. Unset: APP_URL + /api/v1 (through the web app's proxy). */
+  /**
+   * Where other apps reach this API for campaign links. Unset: APP_URL + /api/v1 (through the web app's proxy).
+   * Also the address AI assistants connect to, <API_PUBLIC_URL>/mcp (unset: https://api.minti.ai in production, this machine elsewhere).
+   */
   API_PUBLIC_URL: z.string().url().optional(),
 });
 

@@ -6,6 +6,7 @@ import { BuildLock } from "./build-lock";
 import { ContactChanges } from "./contact-changes";
 import { KnowledgeIndex } from "./knowledge-index";
 import { LiveEvents } from "./live-events";
+import { Tickets } from "./tickets";
 import { WorkspaceData } from "./workspace-data";
 
 @Global()
@@ -18,10 +19,11 @@ import { WorkspaceData } from "./workspace-data";
     ContactChanges,
     LiveEvents,
     BuildLock,
+    Tickets,
     { provide: APP_GUARD, useExisting: AuthGuard },
     { provide: APP_GUARD, useExisting: WorkspaceGuard },
     { provide: APP_FILTER, useClass: ErrorFilter },
   ],
-  exports: [WorkspaceGuard, WorkspaceData, KnowledgeIndex, ContactChanges, LiveEvents, BuildLock],
+  exports: [WorkspaceGuard, WorkspaceData, KnowledgeIndex, ContactChanges, LiveEvents, BuildLock, Tickets],
 })
 export class CommonModule {}

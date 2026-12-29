@@ -36,6 +36,8 @@ export class WorkspacesService {
     private readonly mailer: Mailer,
     @Inject(ENV) private readonly env: Env,
     private readonly line: SharedLine,
+    @InjectModel("Connection") private readonly connections: M<"Connection">,
+    @InjectModel("OAuthGrant") private readonly grants: M<"OAuthGrant">,
   ) {}
 
   async create(userId: Types.ObjectId, input: { name: string; timezone: string; sample: boolean }) {
@@ -133,6 +135,8 @@ export class WorkspacesService {
     if (byRole !== "owner" && (await this.memberships.exists({ workspaceId: ws, userId, role: "owner" }))) throw forbidden("Only owners can remove an owner.");
     await this.keepAnOwner(ws, userId);
     await this.memberships.deleteOne({ workspaceId: ws, userId });
+    // Their AI assistants go with them (every request checks membership anyway; this stops one coming back if they're re-invited).
+    await Promise.all([this.connections.deleteMany({ workspaceId: ws, userId }), this.grants.deleteMany({ workspaceId: ws, userId })]);
     return this.members(ws);
   }
 

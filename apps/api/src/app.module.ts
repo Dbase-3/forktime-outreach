@@ -23,9 +23,10 @@ import { VoiceModule } from "./modules/voice/voice.module";
 import { BuilderModule } from "./modules/builder/builder.module";
 import { LiveModule } from "./modules/live/live.module";
 import { BillingModule } from "./modules/billing/billing.module";
+import { ConnectModule } from "./modules/connect/connect.module";
 import { NotificationsModule } from "./modules/notifications/notifications.module";
 
-export const FEATURE_MODULES = [AuthModule, JobsModule, WorkspacesModule, AgentsModule, NumbersModule, FieldsModule, ContactsModule, KnowledgeModule, ImportsModule, CampaignsModule, CallsModule, AnalyticsModule, IntegrationsModule, SourcesModule, VoiceModule, BuilderModule, LiveModule, BillingModule, NotificationsModule];
+export const FEATURE_MODULES = [AuthModule, JobsModule, WorkspacesModule, AgentsModule, NumbersModule, FieldsModule, ContactsModule, KnowledgeModule, ImportsModule, CampaignsModule, CallsModule, AnalyticsModule, IntegrationsModule, SourcesModule, VoiceModule, BuilderModule, LiveModule, BillingModule, NotificationsModule, ConnectModule];
 
 @Module({
   imports: [
@@ -35,7 +36,7 @@ export const FEATURE_MODULES = [AuthModule, JobsModule, WorkspacesModule, Agents
       pinoHttp: {
         level: process.env.NODE_ENV === "test" ? "silent" : "info",
         transport: process.env.NODE_ENV === "development" ? { target: "pino-pretty", options: { singleLine: true } } : undefined,
-        redact: ["req.headers.cookie", "res.headers['set-cookie']", "req.body.code"],
+        redact: ["req.headers.cookie", "req.headers.authorization", "req.headers['x-minti-ticket']", "res.headers['set-cookie']", "req.body.code"],
         autoLogging: { ignore: (req) => req.url === "/healthz" },
       },
     }),

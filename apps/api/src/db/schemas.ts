@@ -612,6 +612,44 @@ export const AgentBuildSchema = new Schema(
 AgentBuildSchema.index({ workspaceId: 1, createdAt: -1 });
 AgentBuildSchema.index({ agentId: 1, createdAt: -1 });
 
+// ---- AI assistants (Claude, ChatGPT) connected to a workspace over MCP (modules/connect) ----
+
+/** An app that registered itself to connect (OAuth dynamic registration). Never approved by anyone: gone after 30 days. */
+export const OAuthClientSchema = new Schema({ clientId: { type: String, required: true, unique: true }, name: { type: String, default: "" }, redirectUris: { type: [String], default: [] }, expiresAt: { type: Date, default: null } }, opts);
+OAuthClientSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+/** One person's assistant working in one workspace. Every request it makes is that person's, with their role there. */
+export const ConnectionSchema = new Schema(
+  { workspaceId: { type: ObjectId, required: true }, userId: { type: ObjectId, required: true }, clientId: { type: String, required: true }, app: { type: String, required: true }, lastUsedAt: { type: Date, default: null }, expiresAt: { type: Date, required: true } },
+  opts,
+);
+ConnectionSchema.index({ workspaceId: 1, createdAt: -1 });
+ConnectionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+/** A one-time code, an access token or a refresh token, kept as a hash. */
+export const OAuthGrantSchema = new Schema(
+  {
+    hash: { type: String, required: true, unique: true },
+    kind: { type: String, enum: ["code", "access", "refresh"], required: true },
+    connectionId: { type: ObjectId, default: null, index: true }, // null on a code: the connection starts when it's exchanged
+    clientId: { type: String, required: true },
+    userId: { type: ObjectId, required: true },
+    workspaceId: { type: ObjectId, required: true },
+    app: String,
+    redirectUri: String,
+    codeChallenge: String,
+    expiresAt: { type: Date, required: true },
+  },
+  opts,
+);
+OAuthGrantSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+OAuthGrantSchema.index({ workspaceId: 1, userId: 1 });
+
+/** What an assistant did, for the workspace to see (Settings → AI assistants). Kept 90 days. */
+export const ConnectionUseSchema = new Schema({ workspaceId: { type: ObjectId, required: true }, connectionId: { type: ObjectId, required: true }, userId: { type: ObjectId, required: true }, app: String, tool: { type: String, required: true }, ok: { type: Boolean, required: true } }, opts);
+ConnectionUseSchema.index({ workspaceId: 1, createdAt: -1 });
+ConnectionUseSchema.index({ createdAt: 1 }, { expireAfterSeconds: 90 * 86_400 });
+
 export const MODELS = {
   User: UserSchema,
   Session: SessionSchema,
@@ -642,6 +680,10 @@ export const MODELS = {
   ContactChange: ContactChangeSchema,
   Call: CallSchema,
   Integration: IntegrationSchema,
+  OAuthClient: OAuthClientSchema,
+  OAuthGrant: OAuthGrantSchema,
+  Connection: ConnectionSchema,
+  ConnectionUse: ConnectionUseSchema,
 } as const;
 
 export type ModelName = keyof typeof MODELS;

@@ -14,7 +14,7 @@ let stop: () => Promise<void>;
 beforeAll(async () => ({ app, stop } = await startApp()));
 afterAll(() => stop());
 
-const PERSONAL = new Set(["/me", "/workspaces"]);
+const PERSONAL = new Set(["/me", "/workspaces", "/connect/check"]);
 // The Minti team's routes (every workspace's number requests): signed in AND on MINTI_TEAM_EMAILS (TeamGuard, numbers.test.ts).
 const TEAM = /^\/team\//;
 const PUBLIC = new Set(["/auth/code", "/auth/verify", "/auth/logout", "/healthz", "/integrations/oauth/callback"]);
@@ -24,6 +24,8 @@ const KEYED = new Set(["/hooks/campaigns/:token", "/opt-out/:code"]);
 // The voice agent's door: public to the session guard, but each request must be signed (RuntimeGuard, tested in voice.test.ts).
 // Stripe's events: checked against STRIPE_WEBHOOK_SECRET (billing.test.ts).
 const STRIPE = new Set(["/billing/stripe/webhook"]);
+// Connecting an AI assistant: OAuth's own public addresses, and /mcp, which checks its own token (connect.test.ts).
+const ASSISTANTS = new Set(["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/oauth/register", "/oauth/token", "/oauth/revoke", "/mcp"]);
 const SIGNED = new Set(["/runtime/inbound", "/runtime/calls/:id", "/runtime/calls/:id/events", "/runtime/calls/:id/search", "/runtime/calls/:id/calendar/times", "/runtime/calls/:id/calendar/book", "/runtime/calls/:id/crm", "/runtime/calls/:id/calendar/mine", "/runtime/calls/:id/calendar/change", "/runtime/calls/:id/transfer", "/runtime/calls/:id/message", "/runtime/calls/:id/referral"]);
 
 it("every route is guarded by sign-in and, where it holds data, by workspace membership", () => {
@@ -46,6 +48,6 @@ it("every route is guarded by sign-in and, where it holds data, by workspace mem
     }
   }
   expect(routes.length).toBeGreaterThan(10);
-  const loose = routes.filter((r) => (r.isPublic ? !PUBLIC.has(r.path) && !SIGNED.has(r.path) && !KEYED.has(r.path) && !STRIPE.has(r.path) : !(r.path.startsWith("/w/:ws") || PERSONAL.has(r.path) || (TEAM.test(r.path) && r.team))));
+  const loose = routes.filter((r) => (r.isPublic ? !PUBLIC.has(r.path) && !SIGNED.has(r.path) && !KEYED.has(r.path) && !STRIPE.has(r.path) && !ASSISTANTS.has(r.path) : !(r.path.startsWith("/w/:ws") || PERSONAL.has(r.path) || (TEAM.test(r.path) && r.team))));
   expect(loose).toEqual([]);
 });

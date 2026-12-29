@@ -11,6 +11,7 @@ import { ApiError, request } from "@/lib/api";
 import { boot, me } from "@/lib/store";
 import { allTimezones, offsetLabel, zoneName } from "@outreach/core/timezones";
 import { AuthCard } from "@/components/auth-card";
+import { safeNext } from "@/lib/safe-next";
 
 export default function WelcomePage() {
   const router = useRouter();
@@ -40,7 +41,8 @@ export default function WelcomePage() {
     try {
       const { id } = await request<{ id: string }>("/workspaces", { body: { name: name.trim(), timezone, sample: false } });
       await boot(id); // loaded (and remembered) before the dashboard shows, so it never bounces back here
-      router.replace("/");
+      // Someone who came to connect Claude goes back to that (`next`); everyone else to the dashboard.
+      router.replace(safeNext(new URLSearchParams(window.location.search).get("next"), window.location.origin));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't create the workspace.");
       setBusy(false);

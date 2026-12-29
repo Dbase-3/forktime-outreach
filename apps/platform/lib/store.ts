@@ -10,9 +10,11 @@
 
 import { useSyncExternalStore } from "react";
 import { BUILDING_CODE } from "@outreach/core/agent-build";
+import { WORKSPACE_PARAM } from "@outreach/core/app-links";
 import { AgentDraftSchema, CampaignInputSchema } from "@outreach/core/schemas";
 import type { AppState, Campaign, Flow, KnowledgeDoc } from "@outreach/core/types";
 import { ApiError, request, setWorkspace, ws } from "./api";
+import { takeFromAddress } from "./from-link";
 
 export interface WorkspaceInfo {
   id: string;
@@ -23,7 +25,7 @@ export interface WorkspaceInfo {
 
 export type Loaded = AppState & { workspace: WorkspaceInfo; counts: { contacts: number; calls: number } };
 
-type Status = { phase: "loading" } | { phase: "signed_out" } | { phase: "no_workspace" } | { phase: "ready" } | { phase: "error"; message: string };
+type Status = { phase: "loading" } | { phase: "signed_out" } | { phase: "no_workspace" } | { phase: "elsewhere" } | { phase: "ready" } | { phase: "error"; message: string };
 
 const listeners = new Set<() => void>();
 let state: Loaded | null = null;
@@ -67,6 +69,13 @@ export async function boot(preferred?: string): Promise<void> {
   notify();
   try {
     meCache = await request<Me>("/me");
+    // A link made for one workspace opens there, whichever this browser was in last. Someone who isn't in it (signed in
+    // with another email) is told so: opened in another of theirs, they'd connect or pay for the wrong business.
+    const linked = preferred ? null : new URLSearchParams(window.location.search).get(WORKSPACE_PARAM);
+    if (linked && !meCache.workspaces.some((w) => w.id === linked)) {
+      status = { phase: "elsewhere" };
+      return notify();
+    }
     if (!meCache.workspaces.length) {
       status = { phase: "no_workspace" };
       return notify();
@@ -77,8 +86,9 @@ export async function boot(preferred?: string): Promise<void> {
     } catch {
       // storage blocked: use the first workspace
     }
-    const chosen = meCache.workspaces.find((w) => w.id === (preferred ?? saved)) ?? meCache.workspaces[0];
+    const chosen = meCache.workspaces.find((w) => w.id === (preferred ?? linked ?? saved)) ?? meCache.workspaces[0];
     await loadWorkspace(chosen.id);
+    takeFromAddress([WORKSPACE_PARAM], (p) => p.get(WORKSPACE_PARAM));
   } catch (err) {
     status = err instanceof ApiError && err.status === 401 ? { phase: "signed_out" } : { phase: "error", message: err instanceof Error ? err.message : "Couldn't load the workspace." };
     notify();

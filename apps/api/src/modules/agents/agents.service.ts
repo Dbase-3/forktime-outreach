@@ -12,6 +12,8 @@ import { SaidAsService } from "../builder/said-as";
 import { draftHash } from "../../common/draft-hash";
 import { Injectable, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
+import { bookingWithoutCalendar } from "@outreach/core/calendar";
+import { missingIntegrations } from "@outreach/core/connections";
 import { flowIssues } from "@outreach/core/flow-tree";
 import { AgentDraftSchema, type AgentDraft } from "@outreach/core/schemas";
 import { TEMPLATES, flowFromTemplate } from "@outreach/core/templates";
@@ -159,7 +161,8 @@ export class AgentsService implements OnModuleInit {
     ];
     // Every blank, also the ones only its call guide says: nothing stops it going live, and a caller who asks gets no answer.
     const blank = (flow.facts ?? []).filter((f) => !f.value.trim()).map((f) => ({ key: f.key, label: f.label }));
-    return { version: flow.version, status: flow.status, fix: await this.blockers(ws, flow), better, blank, changes: pending };
+    const needs = { connect: [...new Set(missingIntegrations(flow, connected).map((m) => m.integration))], calendar: bookingWithoutCalendar(flow, connected), number: !flow.numberId };
+    return { version: flow.version, status: flow.status, fix: await this.blockers(ws, flow), better, blank, changes: pending, needs };
   }
 
   /** "Said as" for the saved draft's lines not checked since they changed (the editor asks once typing stops). Not saved: the editor merges it. */

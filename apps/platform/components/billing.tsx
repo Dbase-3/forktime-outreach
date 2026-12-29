@@ -14,10 +14,12 @@ import clsx from "clsx";
 import { Check, Loader2, Sparkles } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { FREE_PLAN, PLAN, callBlock, minutesLeft, minutesOf, minutesState, money, onFreePlan, stageOf, type BillingInfo, type MinutesState } from "@outreach/core/billing";
+import { FREE_PLAN, PLAN, callBlock, minutesLeft, minutesOf, minutesState, money, onFreePlan, stageOf, type BillingInfo, type MinutesState, type PackId } from "@outreach/core/billing";
 import { REHEARSAL_AI_USES } from "@outreach/core/agent-build";
 import { closeUpgrade, openUpgrade, useUpgradeAsk } from "@/lib/upgrade";
+import { BILLING_PARAMS, billingWanted } from "@outreach/core/app-links";
 import { ApiError, ws } from "@/lib/api";
+import { takeFromAddress } from "@/lib/from-link";
 import { askToPickNumber, resumeGoLiveFrom } from "@/lib/pick-number";
 import { getState, useApp } from "@/lib/store";
 import { Badge, Notice, NOTICE_BUTTON, Sheet, type Tone } from "./ui";
@@ -407,6 +409,16 @@ export function BillingPanel() {
   const { data: info, error: loadError } = useBilling();
   const finishing = useCheckoutReturn();
   const { go, busy, error } = useGoToStripe();
+  // A link to pay for something (core app-links.ts). Minutes are bought on top of the plan, so without one it's the plan.
+  const [minutes, setMinutes] = useState<{ first: PackId | null } | null>(null);
+  const loaded = Boolean(info);
+  const needsPlan = Boolean(info && (onFreePlan(info) || info.status === "past_due"));
+  useEffect(() => {
+    if (!loaded) return;
+    const asked = takeFromAddress(BILLING_PARAMS, billingWanted);
+    if (asked && needsPlan) openUpgrade();
+    else if (asked && asked !== "plan") setMinutes({ first: asked.minutes });
+  }, [loaded, needsPlan]);
   if (loadError) return <p className="text-sm text-rose-700 dark:text-rose-400">{loadError instanceof Error ? loadError.message : "Billing didn't load."}</p>;
   if (!info || finishing) return <div className="skeleton h-56 w-full rounded-xl" />;
   const status = statusOf(info);
@@ -472,7 +484,7 @@ export function BillingPanel() {
           <div className={clsx("h-full rounded-full", MINUTES_TONE[minutesState(info)].bar)} style={{ width: `${Math.round(share * 100)}%` }} />
         </div>
         <p className="mt-3 text-sm text-fg-3">Phone-call talk time, from when they pick up. Trying an agent in the browser doesn&apos;t count. When the minutes are used up, phone calls and campaigns wait until it resets, unless you have extra minutes.</p>
-        {info.required && info.active && <MinutePacks info={info} />}
+        {info.required && info.active && <MinutePacks info={info} asked={minutes} />}
       </section>
       )}
 

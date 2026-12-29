@@ -12,6 +12,7 @@ import { usePathname } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { BillingGate, MinutesLeft, useLiveHeld } from "./billing";
 import { boot, dismissSaveProblem, flush, loadWorkspace, me, useApp, useSaveProblem, useSaving, useStatus } from "@/lib/store";
+import { WORKSPACE_PARAM } from "@outreach/core/app-links";
 import { request, ws } from "@/lib/api";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -88,9 +89,13 @@ export function Shell({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     if (!checked) return;
-    if (status.phase === "signed_out") router.replace(`/sign-in?next=${encodeURIComponent(pathname)}`);
+    if (status.phase === "signed_out") router.replace(`/sign-in?next=${encodeURIComponent(pathname + window.location.search)}`);
     if (status.phase === "no_workspace") router.replace("/welcome");
   }, [checked, status.phase, router, pathname]);
+  // Left a link they couldn't open for a page of their own: load their workspace.
+  useEffect(() => {
+    if (status.phase === "elsewhere" && !new URLSearchParams(window.location.search).has(WORKSPACE_PARAM)) void boot();
+  }, [status.phase, pathname]);
   const ready = status.phase === "ready";
   return (
     <div className="min-h-dvh lg:pl-60">
@@ -101,11 +106,27 @@ export function Shell({ children }: { children: ReactNode }) {
       {ready && <LiveUpdates />}
       <SaveProblem />
       <main className={fullBleed ? "w-full" : "mx-auto w-full max-w-[1180px] px-4 pb-28 pt-5 sm:px-6 lg:px-10 lg:pb-14 lg:pt-8"}>
-        {ready ? <Suspense fallback={null}><BillingGate>{children}</BillingGate></Suspense> : status.phase === "error" ? <LoadProblem message={status.message} /> : <SkeletonFor pathname={pathname} />}
+        {ready ? <Suspense fallback={null}><BillingGate>{children}</BillingGate></Suspense> : status.phase === "elsewhere" ? <LinkElsewhere /> : status.phase === "error" ? <LoadProblem message={status.message} /> : <SkeletonFor pathname={pathname} />}
       </main>
       <BottomTabs onHelp={() => setHelpOpen(true)} />
       {ready && <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} pages={SEARCH_PAGES} />}
       {ready && <HelpSheet open={helpOpen} onClose={() => setHelpOpen(false)} />}
+    </div>
+  );
+}
+
+/** The link is for a workspace this person isn't in: most often they're signed in with another email. */
+function LinkElsewhere() {
+  const again = `/sign-in?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+  return (
+    <div className="mx-auto max-w-md py-24 text-center">
+      <p className="text-base font-medium">This link is for another business</p>
+      <p className="mt-1 text-sm text-fg-3">You&apos;re signed in as {me()?.user.email}, which isn&apos;t in it.</p>
+      <div className="mt-4 flex flex-wrap justify-center gap-2">
+        <Link href={again} className="btn-primary">Use a different email</Link>
+        {/* A full load: the shell picks the workspace again, without the link's. */}
+        <a href="/" className="btn-secondary">Go to Minti</a>
+      </div>
     </div>
   );
 }

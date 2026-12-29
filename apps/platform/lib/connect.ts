@@ -61,5 +61,8 @@ const DID: Record<string, string> = {
   preview_campaign: "Previewed a campaign's calls",
   start_campaign: "Started a campaign",
   pause_campaign: "Paused a campaign",
+  list_integrations: "Looked at tools to connect",
+  find_numbers: "Looked for phone numbers",
+  get_plan: "Looked at the plan and prices",
 };
 export const didWords = (tool: string) => DID[tool] ?? tool.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());

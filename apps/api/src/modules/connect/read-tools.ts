@@ -1,5 +1,6 @@
 // The tools that only look: the workspace and its plan, agents, calls, campaigns, results.
 
+import { PLAN_LINK } from "@outreach/core/app-links";
 import { describe } from "@outreach/core/conditions";
 import { campaignSummary, daysWords } from "@outreach/core/campaign";
 import { startZone } from "@outreach/core/dialing";
@@ -29,13 +30,13 @@ const percent = (r: number | null) => (r === null ? null : `${Math.round(r * 100
 export const directionWords = { inbound: "answers calls", outbound: "makes calls", both: "makes and answers calls" } as const;
 
 /** The plan in words, with what's left. */
-function planOf(b: BillingInfo, t: ToolContext) {
+export function planOf(b: BillingInfo, t: ToolContext) {
   const page = t.page("/settings/billing");
   if (b.stage === "unlimited") return { plan: "No limits on this workspace", minutes_used_this_month: minutes(b.usedSeconds) };
   if (b.stage === "active") {
     return { plan: "Minti", minutes_used_this_month: minutes(b.usedSeconds), minutes_included: minutes(b.includedSeconds), extra_minutes_left: minutes(b.topupSeconds ?? 0), ...(b.cancelAtPeriodEnd ? { cancelled: "It ends when this month does." } : {}), manage: page };
   }
-  return { plan: b.stage === "ended" ? "Free (the subscription ended)" : "Free", can: "Build and test an agent. Real calls, campaigns and phone numbers need the Minti plan.", ...(b.free ? { agents: b.free.agents, test_call_minutes_used: minutes(b.free.testSecondsUsed), ai_builds_used: b.free.aiUsed } : {}), upgrade: page };
+  return { plan: b.stage === "ended" ? "Free (the subscription ended)" : "Free", can: "Build and test an agent. Real calls, campaigns and phone numbers need the Minti plan.", ...(b.free ? { agents: b.free.agents, test_call_minutes_used: minutes(b.free.testSecondsUsed), ai_builds_used: b.free.aiUsed } : {}), upgrade: t.page(PLAN_LINK) };
 }
 
 /** The workflow as an indented outline, each step with its id. */

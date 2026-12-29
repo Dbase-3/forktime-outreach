@@ -9,7 +9,7 @@ export interface ToolContext {
   who: Caller;
   /** A route in the caller's workspace: api("GET", "/agents"). Throws ToolError with the API's own words. */
   api: <T>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown) => Promise<T>;
-  /** A page of the web app, to give the person. */
+  /** A page of the web app, to give the person: it opens in this connection's workspace. */
   page: (path: string) => string;
 }
 
@@ -29,7 +29,11 @@ export interface Tool {
 }
 
 /** Said to the assistant as the tool's answer, so it can put it right or tell the person. */
-export class ToolError extends Error {}
+export class ToolError extends Error {
+  constructor(message: string, readonly code?: string, readonly details?: unknown) {
+    super(message);
+  }
+}
 
 export function tool<S extends z.ZodObject>(t: Omit<Tool, "input" | "run"> & { input: S; run: (args: z.infer<S>, t: ToolContext) => Promise<unknown> }): Tool {
   return t as unknown as Tool;

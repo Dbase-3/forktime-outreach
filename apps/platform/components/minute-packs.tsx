@@ -45,8 +45,11 @@ export function useMinutesReturn(): string | null {
 }
 
 /** The bought minutes and auto top-up, under "Minutes this month". Owners and admins can buy and switch. */
-export function MinutePacks({ info }: { info: BillingInfo }) {
+export function MinutePacks({ info, asked }: { info: BillingInfo; /** A link asked to buy: this pack, or any. */ asked?: { first: PackId | null } | null }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (asked && info.canManage) setOpen(true);
+  }, [asked, info.canManage]);
   const bought = minutesOf(info.topupSeconds ?? 0);
   const note = useMinutesReturn();
   return (
@@ -64,13 +67,13 @@ export function MinutePacks({ info }: { info: BillingInfo }) {
       </div>
       {note && <p className="text-sm text-emerald-800 dark:text-emerald-300">{note}</p>}
       <AutoTopUp info={info} />
-      <BuyMinutesSheet open={open} onClose={() => setOpen(false)} />
+      <BuyMinutesSheet key={asked?.first ?? "any"} first={asked?.first ?? "p50"} open={open} onClose={() => setOpen(false)} />
     </div>
   );
 }
 
-function BuyMinutesSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [pick, setPick] = useState<PackId | "custom">("p50");
+function BuyMinutesSheet({ first, open, onClose }: { first: PackId; open: boolean; onClose: () => void }) {
+  const [pick, setPick] = useState<PackId | "custom">(first);
   const [amount, setAmount] = useState("");
   const custom = customTopup(Number(amount));
   const [busy, setBusy] = useState(false);

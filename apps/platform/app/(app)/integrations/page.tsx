@@ -10,6 +10,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AVAILABLE_INTEGRATIONS, CATEGORIES, type IntegrationCategory } from "@outreach/core/integrations";
+import { takeFromAddress } from "@/lib/from-link";
 import { useApp, useCanManage } from "@/lib/store";
 import { ConnectSheet, IntegrationLogo, useSignInReady } from "@/components/integrations";
 import { Notice, PageHeader } from "@/components/ui";
@@ -26,6 +27,8 @@ export default function IntegrationsPage() {
   const router = useRouter();
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => {
+    const asked = takeFromAddress(["connect"], (p) => p.get("connect")); // a link to connect one tool (core app-links.ts)
+    if (AVAILABLE_INTEGRATIONS.some((i) => i.id === asked)) setOpenId(asked);
     const params = new URLSearchParams(window.location.search);
     const done = params.get("connected");
     const failed = params.get("signin_error");

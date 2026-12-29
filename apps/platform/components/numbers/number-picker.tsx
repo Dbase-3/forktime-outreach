@@ -13,6 +13,7 @@ import { useId, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { KIND_LABEL, allCountries, nextNumberIs, numberOwner, type NumberKind, type Offer } from "@outreach/core/numbers";
 import { PLAN, money } from "@outreach/core/billing";
+import type { NumberWanted } from "@outreach/core/app-links";
 import { countryOfZone } from "@outreach/core/phone";
 import { useApp } from "@/lib/store";
 import { useBilling } from "../billing";
@@ -133,16 +134,16 @@ export function NumberPicker({
  * once more, because it can't be undone for free. A workspace that doesn't pay (exempt, or a server that
  * doesn't charge: `billing.required` false) is never shown a price (review B13).
  */
-export function GetNumber({ onAdded, forAgent }: { onAdded: (n: PhoneNumber) => void; forAgent?: { id: string; name: string } }) {
+export function GetNumber({ onAdded, forAgent, wanted }: { onAdded: (n: PhoneNumber) => void; forAgent?: { id: string; name: string }; /** From a link: filled in and searched already. */ wanted?: NumberWanted | null }) {
   const app = useApp();
   const queries = useQueryClient();
   const { data: billing } = useBilling();
   const countries = useMemo(() => allCountries(), []);
   const countryHint = useId();
-  const [country, setCountry] = useState<string>(countryOfZone(app.settings.timezone));
-  const [kind, setKind] = useState<NumberKind>("local");
-  const [area, setArea] = useState("");
-  const [asked, setAsked] = useState<{ country: string; kind: NumberKind; area: string } | null>(null);
+  const [country, setCountry] = useState<string>(countries.find((c) => c.code === wanted?.country)?.code ?? countryOfZone(app.settings.timezone));
+  const [kind, setKind] = useState<NumberKind>(wanted?.kind ?? "local");
+  const [area, setArea] = useState(wanted?.area ?? "");
+  const [asked, setAsked] = useState<{ country: string; kind: NumberKind; area: string } | null>(wanted?.country ? { country, kind, area: kind === "local" ? area : "" } : null);
   const offersQuery = useQuery({ queryKey: ["number-offers", asked], queryFn: () => searchNumbers(asked!.country, asked!.kind, asked!.area), enabled: asked !== null, staleTime: 60_000, retry: false });
   const offers = offersQuery.data ?? [];
   const needsDocs = offersQuery.error instanceof ApiError && offersQuery.error.code === "needs_documents";

@@ -13,6 +13,8 @@ import { numberOwner } from "@outreach/core/numbers";
 import type { Flow, PhoneNumber } from "@outreach/core/types";
 import { releaseNumber, setAgentNumber } from "@/lib/actions";
 import { agentsWithoutNumber, canGive } from "@/lib/numbers-view";
+import { NUMBER_PARAMS, numberLink, numberWanted, type NumberWanted } from "@outreach/core/app-links";
+import { takeFromAddress } from "@/lib/from-link";
 import { takePickRequest } from "@/lib/pick-number";
 import { me, useApp, useCanManage } from "@/lib/store";
 import { PLAN, money, onFreePlan } from "@outreach/core/billing";
@@ -49,6 +51,23 @@ export default function NumbersPage() {
   const { data: billing } = useBilling();
   // Numbers come with the plan (owner 2026-12-03): on the free plan, Get a number is the way up, and back here after.
   const onFree = billing ? onFreePlan(billing) : false;
+  // A link that says which number they're after (core app-links.ts) opens that search, or the plan it comes with and
+  // then the search.
+  const [wanted, setWanted] = useState<NumberWanted | null>(null);
+  useEffect(() => {
+    const asked = takeFromAddress(NUMBER_PARAMS, numberWanted);
+    if (asked) setWanted(asked);
+  }, []);
+  useEffect(() => {
+    if (!wanted || !canManage || !billing) return;
+    if (!onFree) return setGetting(true);
+    openUpgrade({ title: "Get a phone number", reason: PLAN_LINE, next: numberLink(wanted), what: "get a phone number" });
+    setWanted(null);
+  }, [wanted, canManage, billing, onFree]);
+  const stopGetting = () => {
+    setGetting(false);
+    setWanted(null);
+  };
   const getNumber = () => (onFree ? openUpgrade({ title: "Get a phone number", reason: PLAN_LINE, next: "/numbers?included=1", what: "get a phone number" }) : setGetting(true));
   // On the free plan the button says what the click does (it opens the upgrade, not the number search).
   const getButton = (
@@ -90,15 +109,16 @@ export default function NumbersPage() {
       />
       {/* Members see the list without its buttons: say why, so it doesn't look broken. */}
       {!canManage && <p className="-mt-3 mb-4 text-sm text-fg-3">Only owners and admins can get or release numbers.</p>}
-      <Sheet open={getting && canManage} onClose={() => setGetting(false)} title={picking ? "Pick your phone number" : "Get a number"}>
+      <Sheet open={getting && canManage} onClose={stopGetting} title={picking ? "Pick your phone number" : "Get a number"}>
         {picking && (
           <p className="mb-4 rounded-lg bg-accent/10 px-3 py-2.5 text-sm text-fg-2">
             {billing?.active ? "You're subscribed. " : ""}Your plan comes with one phone number, at no extra charge. Pick where it&apos;s from; it makes and answers calls for the agent you give it to.
           </p>
         )}
         <GetNumber
+          wanted={wanted}
           onAdded={(n) => {
-            setGetting(false);
+            stopGetting();
             setReleased(null);
             setAdded({ id: n.id, display: n.display });
           }}

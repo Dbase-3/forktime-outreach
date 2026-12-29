@@ -3,6 +3,8 @@
 // change what real callers hear.
 
 import type { AgentBuildOut } from "@outreach/core/agent-build";
+import { connectLink, numberLink } from "@outreach/core/app-links";
+import { integrationName } from "@outreach/core/connections";
 import { readTimezone } from "@outreach/core/timezones";
 import type { Flow, KnowledgeDoc } from "@outreach/core/types";
 import { WrittenAgent } from "@outreach/core/written-agent";
@@ -20,6 +22,8 @@ interface Check {
   better: { stepId?: string; message: string }[];
   blank: { key: string; label: string }[];
   changes: string[] | null;
+  /** What it still waits for from the person: tools to connect (ids), any calendar at all, a number. */
+  needs: { connect: string[]; calendar: boolean; number: boolean };
 }
 /** The time zone of a place, or null: an offset or UTC says nothing about where a business is. */
 function placeZone(raw: string): string | null {
@@ -38,6 +42,8 @@ async function readiness(agent_id: string, t: ToolContext) {
     fix_before_it_goes_live: c.fix.map(at),
     could_be_better: c.better.map(at),
     ...(c.blank.length ? { ask_the_person_for: c.blank.map((f) => `${f.label} ({${f.key}})`) } : {}),
+    ...(c.needs.connect.length || c.needs.calendar ? { the_person_connects: [...c.needs.connect.map((i) => `${integrationName(i)}: ${t.page(connectLink(i))}`), ...(c.needs.calendar ? [`A calendar to book into: ${t.page("/integrations")}`] : [])] } : {}),
+    ...(c.needs.number ? { has_no_phone_number: `It needs one to go live: give it one with set_agent_number, or they get a new one here: ${t.page(numberLink())}` } : {}),
     ...(c.changes ? { publishing_would_change: c.changes } : {}),
   };
 }
@@ -253,7 +259,7 @@ export const AGENT_TOOLS: Tool[] = [
   tool({
     name: "set_agent_number",
     title: "Set an agent's phone number",
-    description: "Give an agent one of the workspace's phone numbers (get_workspace lists them): it calls from it, and once live answers it. A number belongs to one agent. New numbers are bought in Minti, not here.",
+    description: "Give an agent one of the workspace's phone numbers (get_workspace lists them): it calls from it, and once live answers it. A number belongs to one agent. find_numbers gives the page to get a new one.",
     input: z.strictObject({ agent_id: agentId, version, number_id: id("From get_workspace").nullable().describe("null takes its number away") }),
     reads: false,
     needs: "publish",

@@ -9,7 +9,8 @@ import { useEffect, useState } from "react";
 import { AuthCard } from "@/components/auth-card";
 import { ApiError, request } from "@/lib/api";
 import { WS_KEY } from "@/lib/store";
-import { askFrom, CAN, CANT, type Ask } from "@/lib/connect";
+import { askFrom, CAN, CANT, MAY, type Ask, type Permission } from "@/lib/connect";
+import { PermissionList } from "./permissions";
 
 export type Asking = { app: string; local: boolean; host: string; cancel: string; refused: string | null };
 export type Who = { user: { email: string }; workspaces: { id: string; name: string; role: string }[] };
@@ -53,10 +54,10 @@ export function AllowConnection() {
       </AuthCard>
     );
   }
-  return <AllowCard asking={asking} who={who} onAllow={async (ws) => window.location.assign((await request<{ redirect: string }>(`/w/${ws}/connections`, { body: ask })).redirect)} />;
+  return <AllowCard asking={asking} who={who} onAllow={async (ws, can) => window.location.assign((await request<{ redirect: string }>(`/w/${ws}/connections`, { body: { ...ask, can } })).redirect)} />;
 }
 
-export function AllowCard({ asking, who, onAllow }: { asking: Asking; who: Who; onAllow: (ws: string) => Promise<void> }) {
+export function AllowCard({ asking, who, onAllow }: { asking: Asking; who: Who; onAllow: (ws: string, can: Permission[]) => Promise<void> }) {
   // Starts on the business they were last in.
   const [ws, setWs] = useState(() => {
     let last: string | null = null;
@@ -67,13 +68,14 @@ export function AllowCard({ asking, who, onAllow }: { asking: Asking; who: Who; 
     }
     return who.workspaces.find((w) => w.id === last)?.id ?? who.workspaces[0].id;
   });
+  const [can, setCan] = useState<Permission[]>(() => MAY.filter((m) => m.atFirst).map((m) => m.id));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const allow = async () => {
     setBusy(true);
     setError(null);
     try {
-      await onAllow(ws);
+      await onAllow(ws, can);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "That didn't work. Try again.");
       setBusy(false);
@@ -105,6 +107,9 @@ export function AllowCard({ asking, who, onAllow }: { asking: Asking; who: Who; 
           <li key={c} className="flex items-start gap-2.5 text-sm text-fg-2"><Check size={15} className="mt-0.5 shrink-0 text-fg" aria-hidden /> {c}</li>
         ))}
       </ul>
+      <div className="mt-4 rounded-lg border border-line px-3.5 py-1">
+        <PermissionList can={can} onChange={setCan} disabled={busy} />
+      </div>
       <p className="mt-3 text-sm text-fg-3">{CANT}</p>
 
       <div className="mt-6 flex gap-2">

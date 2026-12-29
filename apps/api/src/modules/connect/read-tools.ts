@@ -11,7 +11,7 @@ import type { Call, Campaign, Contact, FieldDef, Flow, Integration, KnowledgeDoc
 import { z } from "zod";
 import { id, localTime, tool, type Tool, type ToolContext } from "./tool";
 
-interface Boot {
+export interface Boot {
   workspace: { id: string; name: string; role: string; settings: WorkspaceSettings };
   flows: Flow[];
   numbers: PhoneNumber[];
@@ -21,10 +21,10 @@ interface Boot {
   integrations: Integration[];
   counts: { contacts: number; calls: number };
 }
-const boot = (t: ToolContext) => t.api<Boot>("GET", "/bootstrap");
+export const boot = (t: ToolContext) => t.api<Boot>("GET", "/bootstrap");
 const minutes = (sec: number) => Math.round(sec / 60);
 const percent = (r: number | null) => (r === null ? null : `${Math.round(r * 100)}%`);
-const directionWords = { inbound: "answers calls", outbound: "makes calls", both: "makes and answers calls" } as const;
+export const directionWords = { inbound: "answers calls", outbound: "makes calls", both: "makes and answers calls" } as const;
 
 /** The plan in words, with what's left. */
 function planOf(b: BillingInfo, t: ToolContext) {
@@ -79,6 +79,7 @@ export const READ_TOOLS: Tool[] = [
         time_zone: s.timezone,
         time_there_now: localTime(new Date(), s.timezone),
         signed_in_as: { email: t.who.email, role: b.workspace.role },
+        this_connection_can: ["look at everything here", ...(t.who.can.includes("build") ? ["make, change and rehearse agents"] : []), ...(t.who.can.includes("publish") ? ["put agents live and set their numbers"] : [])],
         plan: planOf(bill, t),
         phone_numbers: b.numbers.map((n) => ({ id: n.id, number: n.display || n.e164, country: n.country, agent: b.flows.find((f) => f.numberId === n.id)?.name ?? null, ...(n.sample ? { sample: "Not a real number" } : {}) })),
         connected_tools: b.integrations.filter((i) => i.connected).map((i) => ({ id: i.id, name: integrationName(i.id), ...(i.eventType ? { books_into: i.eventType.name } : {}) })),
@@ -115,13 +116,14 @@ export const READ_TOOLS: Tool[] = [
   tool({
     name: "get_agent",
     title: "Read an agent",
-    description: "One agent in full: welcome line, instructions, workflow (an outline, each step with its id), what it collects, its success checks, who it puts callers through to, the texts and emails it sends, and its knowledge. This is the draft; if unpublished_changes is there, real calls still use the last published version.",
+    description: "One agent in full: welcome line, instructions, workflow (an outline, each step with its id), what it collects, its success checks, who it puts callers through to, the texts and emails it sends, and its knowledge. This is the draft, and version is its number, which changing it asks for; if unpublished_changes is there, real calls still use the last published version.",
     input: z.strictObject({ agent_id: id("From list_agents") }),
     reads: true,
     run: async ({ agent_id }, t) => {
-      const [f, b] = await Promise.all([t.api<Flow>("GET", `/agents/${agent_id}`), boot(t)]);
+      const [f, b] = await Promise.all([t.api<Flow & { version: number }>("GET", `/agents/${agent_id}`), boot(t)]);
       return {
         id: f.id,
+        version: f.version,
         name: f.name,
         about: f.description || null,
         status: f.status,
@@ -131,17 +133,18 @@ export const READ_TOOLS: Tool[] = [
         number: b.numbers.find((n) => n.id === f.numberId)?.display ?? null,
         says_its_from: f.business || b.workspace.settings.businessName,
         time_zone: f.timezone,
-        voice: { called: f.agent.name, manner: f.agent.personality, speed: f.agent.speed, language: f.agent.language, ...(f.agent.alsoSpeaks?.length ? { also_speaks: f.agent.alsoSpeaks } : {}) },
+        voice: { id: f.agent.voiceId, called: f.agent.name, manner: f.agent.personality, speed: f.agent.speed, language: f.agent.language, ...(f.agent.alsoSpeaks?.length ? { also_speaks: f.agent.alsoSpeaks } : {}) },
         welcome: f.greeting,
         instructions: f.prompt,
         workflow: outline(f.steps).join("\n"),
         ...(f.modes?.length ? { may_be_talking_to: f.modes.map((m) => ({ who: m.name, how_to_tell: m.recognise, goal: m.goal })) } : {}),
         ...(f.facts?.length ? { business_facts: f.facts.map((x) => ({ key: x.key, label: x.label, value: x.value || null })) } : {}),
-        also_collects: f.dataFields.map((d) => ({ key: d.key, label: d.label, type: d.type, listen_for: d.description, required: d.required })),
+        also_collects: f.dataFields.map((d) => ({ key: d.key, label: d.label, type: d.type, listen_for: d.description, required: d.required, ...(d.choices?.length ? { choices: d.choices } : {}) })),
         success_checks: f.checks.map((c) => ({ check: c.label, means: c.description })),
         ...(f.transfers?.length ? { puts_through_to: f.transfers.map((p) => ({ name: p.name, phone: p.phone, when: p.when })) } : {}),
         ...(f.messages?.length ? { sends: f.messages.map((m) => ({ name: m.name, by: m.channel, when: m.afterBooking ? "after a booking" : m.when, ...(m.subject ? { subject: m.subject } : {}), says: m.body })) } : {}),
-        ...(f.afterCall?.length ? { after_each_call: f.afterCall.map((a) => `${humanize(a.kind)}${a.integration !== "webhook" ? ` in ${integrationName(a.integration)}` : ""}${a.detail ? `: ${a.detail}` : ""}`) } : {}),
+        ...(f.afterCall?.length ? { after_each_call: f.afterCall.map((a) => `[${a.id}] ${humanize(a.kind)}${a.integration !== "webhook" ? ` in ${integrationName(a.integration)}` : ""}${a.detail ? `: ${a.detail}` : ""}`) } : {}),
+        ...(f.tools.length ? { looks_up_during_calls: f.tools.map((x) => `[${x.id}] ${x.name}: ${x.description}`) } : {}),
         knowledge: b.knowledge.filter((k) => k.availableToAll || f.knowledgeIds.includes(k.id)).map((k) => ({ id: k.id, name: k.name })),
         open: t.page(`/agents/${f.id}`),
       };

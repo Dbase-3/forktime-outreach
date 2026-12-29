@@ -8,18 +8,19 @@ import { relativeTime } from "@outreach/core/format";
 import { Confirm } from "@/components/confirm";
 import { SettingsCard } from "@/components/settings/settings-ui";
 import { Badge } from "@/components/ui";
-import { CANT, didWords } from "@/lib/connect";
+import { CANT, MAY, didWords, type Permission } from "@/lib/connect";
+import { PermissionList } from "./permissions";
 
 export interface AssistantList {
   url: string;
-  connections: { id: string; app: string; email: string; mine: boolean; connectedAt: string; lastUsedAt: string | null }[];
+  connections: { id: string; app: string; email: string; mine: boolean; can: Permission[]; connectedAt: string; lastUsedAt: string | null }[];
   uses: { id: string; app: string; email: string; mine: boolean; tool: string; ok: boolean; at: string }[];
 }
 
 const STEPS = ["In Claude, find Connectors in the settings and add a custom connector.", "Paste this address and add it.", "Sign in to Minti, pick this business and press Allow."];
 const Waiting = () => <div className="px-4 py-4 sm:px-5"><span className="skeleton block h-4 w-48 rounded" /></div>;
 
-export function Assistants({ data, showWho, onDisconnect }: { data: AssistantList | null; showWho: boolean; onDisconnect: (id: string) => void }) {
+export function Assistants({ data, showWho, onDisconnect, onCan }: { data: AssistantList | null; showWho: boolean; onDisconnect: (id: string) => void; onCan: (id: string, can: Permission[]) => void }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     if (!data) return;
@@ -29,7 +30,7 @@ export function Assistants({ data, showWho, onDisconnect }: { data: AssistantLis
   };
   return (
     <>
-      <SettingsCard title="Connect Claude" description={`Then ask it things like “how did this week's calls go?” ${CANT}`}>
+      <SettingsCard title="Connect Claude" description={`Then ask it things like “how did this week's calls go?” or “make an agent that books test drives”. ${CANT}`}>
         <div className="px-4 py-4 sm:px-5">
           <div className="flex items-center gap-2">
             <code className="min-w-0 flex-1 truncate rounded-md bg-subtle px-2.5 py-2 font-mono text-sm">{data?.url ?? "…"}</code>
@@ -58,19 +59,26 @@ export function Assistants({ data, showWho, onDisconnect }: { data: AssistantLis
         ) : (
           <ul className="divide-y divide-line">
             {data.connections.map((c) => (
-              <li key={c.id} className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
-                <div className="min-w-0">
-                  <div className="text-sm font-medium">{c.app}</div>
-                  <div className="truncate text-sm text-fg-3">{showWho && `${c.mine ? "You" : c.email} · `}{c.lastUsedAt ? `Used ${relativeTime(c.lastUsedAt)}` : `Connected ${relativeTime(c.connectedAt)}`}</div>
+              <li key={c.id} className="px-4 py-3 sm:px-5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium">{c.app}</div>
+                    <div className="truncate text-sm text-fg-3">{showWho && `${c.mine ? "You" : c.email} · `}{c.lastUsedAt ? `Used ${relativeTime(c.lastUsedAt)}` : `Connected ${relativeTime(c.connectedAt)}`}</div>
+                  </div>
+                  <Confirm
+                    trigger={<button type="button" className="btn-secondary shrink-0">Disconnect</button>}
+                    title={`Disconnect ${c.app}?`}
+                    body="It can't see this workspace any more. You can connect it again later."
+                    action="Disconnect"
+                    danger
+                    onConfirm={() => onDisconnect(c.id)}
+                  />
                 </div>
-                <Confirm
-                  trigger={<button type="button" className="btn-secondary shrink-0">Disconnect</button>}
-                  title={`Disconnect ${c.app}?`}
-                  body="It can't see this workspace any more. You can connect it again later."
-                  action="Disconnect"
-                  danger
-                  onConfirm={() => onDisconnect(c.id)}
-                />
+                {c.mine ? (
+                  <div className="mt-2 border-t border-line pt-1"><PermissionList can={c.can} onChange={(can) => onCan(c.id, can)} /></div>
+                ) : (
+                  <p className="mt-1 text-sm text-fg-3">{MAY.filter((m) => c.can.includes(m.id)).map((m) => m.label).join(" · ") || "Can only look"}</p>
+                )}
               </li>
             ))}
           </ul>

@@ -4,7 +4,7 @@
 // is a database rule; a live agent can't drop its number; an agent a running
 // campaign uses can't be unpublished or deleted.
 
-import { agentAdvice } from "@outreach/core/agent-advice";
+import { agentAdvice, unaskedDecisions } from "@outreach/core/agent-advice";
 import { agentChanges } from "@outreach/core/agent-versions";
 import { NOT_ANSWERED, WIN_OUTCOMES } from "@outreach/core/stats";
 import { BillingService } from "../billing/billing.service";
@@ -15,6 +15,7 @@ import { InjectModel } from "@nestjs/mongoose";
 import { flowIssues } from "@outreach/core/flow-tree";
 import { AgentDraftSchema, type AgentDraft } from "@outreach/core/schemas";
 import { TEMPLATES, flowFromTemplate } from "@outreach/core/templates";
+import type { Flow } from "@outreach/core/types";
 import { Types } from "mongoose";
 import { conflict, notFound, stale, unprocessable } from "../../common/errors";
 import { agentOut } from "../../common/serialize";
@@ -126,10 +127,7 @@ export class AgentsService implements OnModuleInit {
     // Going live needs the plan (owner 2026-12-03: build and test free, pay to go live).
     await this.billing.assertSubscribed(ws);
     const flow = agentOut(current);
-    const issues = flowIssues(flow, await this.data.knownFields(ws), await this.data.connected(ws)).map((i) => i.message);
-    if (!current.numberId) issues.unshift("Pick a phone number for it to call from and answer on.");
-    // Business facts the agent says but nobody filled in (agentAdvice's one blocker; the rest is advice).
-    issues.push(...agentAdvice(flow, { connected: [], contactFields: [] }).filter((a) => a.level === "block").map((a) => a.message));
+    const issues = (await this.blockers(ws, flow)).map((i) => i.message);
     if (issues.length) throw unprocessable("Fix these before going live.", { issues });
     // "Said as": lines changed since they were last checked are checked now, so live calls say them as spoken sentences
     // (a check that fails leaves them as written; it never stops going live).
@@ -138,6 +136,30 @@ export class AgentsService implements OnModuleInit {
     const changes = last ? agentChanges(last.config as AgentDraft, draft) : [];
     const v = await this.versions.create({ workspaceId: ws, agentId: id, n: (last?.n ?? 0) + 1, config: draft, publishedBy: userId, note: note.trim(), changes });
     return agentOut(await saveVersioned(this.agents, { _id: id, workspaceId: ws }, version, { $set: { status: "live", publishedVersionId: v._id, publishedN: v.n, publishedHash: draftHash(draft), "draft.saidAs": draft.saidAs } }, agentOut, "That agent"));
+  }
+
+  /** What keeps it from going live, whatever the plan: the workflow's mistakes, no number, blanks it would say. */
+  private async blockers(ws: Types.ObjectId, flow: Flow): Promise<{ stepId?: string; message: string }[]> {
+    return [
+      ...(flow.numberId ? [] : [{ message: "Pick a phone number for it to call from and answer on." }]),
+      ...flowIssues(flow, await this.data.knownFields(ws), await this.data.connected(ws)).map((i) => ({ ...(i.stepId ? { stepId: i.stepId } : {}), message: i.message })),
+      // Business facts the agent says but nobody filled in (agentAdvice's one blocker; the rest is advice).
+      ...agentAdvice(flow, { connected: [], contactFields: [] }).filter((a) => a.level === "block").map((a) => ({ message: a.message })),
+    ];
+  }
+
+  /** How ready the draft is, as an assistant asks before it says an agent is done: what stops it going live, what would
+   * make its calls better, and what publishing would change. The same checks as Publish. */
+  async check(ws: Types.ObjectId, id: Types.ObjectId) {
+    const [flow, defs, connected, { pending }] = await Promise.all([this.get(ws, id), this.data.defs(ws), this.data.connected(ws), this.versionsOf(ws, id)]);
+    const fields = defs.map((d) => d.key);
+    const better = [
+      ...agentAdvice(flow, { connected, contactFields: fields }).filter((a) => a.level === "suggest").map((a) => ({ ...(a.stepId ? { stepId: a.stepId } : {}), message: a.message })),
+      ...unaskedDecisions(flow, [...fields, "name", "phone", "first_name"]).map((f) => ({ message: `The workflow decides on "${f}", but no step asks for it, so that decision never happens. Ask it right before.` })),
+    ];
+    // Every blank, also the ones only its call guide says: nothing stops it going live, and a caller who asks gets no answer.
+    const blank = (flow.facts ?? []).filter((f) => !f.value.trim()).map((f) => ({ key: f.key, label: f.label }));
+    return { version: flow.version, status: flow.status, fix: await this.blockers(ws, flow), better, blank, changes: pending };
   }
 
   /** "Said as" for the saved draft's lines not checked since they changed (the editor asks once typing stops). Not saved: the editor merges it. */

@@ -29,7 +29,7 @@ export class AuthGuard implements CanActivate {
     const req = context.switchToHttp().getRequest<Req>();
     // A connected AI assistant's request carries a one-use ticket instead of a session (tickets.ts).
     const ticket = req.headers[TICKET_HEADER];
-    const ctx = ticket ? this.tickets.take(ticket, req.method, req.path) : await this.auth.session(req.cookies?.[SESSION_COOKIE]);
+    const ctx = ticket ? this.tickets.take(ticket, req.method, req.originalUrl) : await this.auth.session(req.cookies?.[SESSION_COOKIE]);
     if (ctx) req.ctx = ctx;
     if (isPublic) return true;
     if (!ctx) throw unauthorized();

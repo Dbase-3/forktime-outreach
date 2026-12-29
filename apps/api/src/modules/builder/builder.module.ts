@@ -10,6 +10,8 @@ import { LineVoice } from "./line-voice";
 import { KnownAnswers } from "./known-answers";
 import { LineWriter } from "./line-writer";
 import { SaidAsModule } from "./said-as";
+import { WrittenController } from "./written.controller";
+import { AgentsModule } from "../agents/agents.module";
 
-@Module({ imports: [BillingModule, SaidAsModule], controllers: [BuilderController, TranslateController, DocumentController, LinesController], providers: [BuilderService, Translator, DocumentBuilder, LineWriter, LineVoice, KnownAnswers] })
+@Module({ imports: [AgentsModule, BillingModule, SaidAsModule], controllers: [BuilderController, TranslateController, DocumentController, LinesController, WrittenController], providers: [BuilderService, Translator, DocumentBuilder, LineWriter, LineVoice, KnownAnswers] })
 export class BuilderModule {}

@@ -524,9 +524,10 @@ function pick<T extends { id: string; name: string }>(list: T[], detail: string)
   return list.find((x) => d.includes(norm(x.name))) ?? (list.length === 1 ? list[0] : undefined);
 }
 
-function link(steps: Step[], transfers: TransferTarget[], messages: CallerMessage[]): Step[] {
+/** Put-through and send steps tied to the person or message their detail names (steps already tied are left). */
+export function linkSteps(steps: Step[], transfers: TransferTarget[], messages: CallerMessage[]): Step[] {
   return steps.map((st) => {
-    if (st.kind === "branch") return { ...st, yes: link(st.yes, transfers, messages), no: link(st.no, transfers, messages) };
+    if (st.kind === "branch") return { ...st, yes: linkSteps(st.yes, transfers, messages), no: linkSteps(st.no, transfers, messages) };
     if (st.kind !== "action") return st;
     if (st.action === "transfer" && !st.transferId) {
       const t = pick(transfers, st.detail);
@@ -549,7 +550,7 @@ export function applySetup<F extends Pick<Flow, "steps"> & Partial<Pick<Flow, "m
     ...(peopleOf(s).length ? { modes: peopleOf(s) } : {}),
     ...(s.transfers.length ? { transfers: s.transfers } : {}),
     ...(s.messages.length ? { messages: s.messages } : {}),
-    steps: link(flow.steps, s.transfers, sendable),
+    steps: linkSteps(flow.steps, s.transfers, sendable),
   };
 }
 

@@ -61,6 +61,16 @@ export class WorkspaceData {
     return (await this.fields.find({ workspaceId: ws }).lean()).map(fieldOut);
   }
 
+  /** Contact fields an agent's lines use, added to the workspace if it doesn't have them (the list import fills them). */
+  async addFields(ws: Types.ObjectId, wanted: { key: string; label: string }[], source: string): Promise<void> {
+    const have = new Set([...(await this.defs(ws)).map((d) => d.key), "first_name", "last_name", "name", "phone", "email"]);
+    for (const { key, label } of wanted) {
+      if (have.has(key)) continue;
+      have.add(key);
+      await this.fields.updateOne({ workspaceId: ws, key }, { $setOnInsert: { workspaceId: ws, key, label: label.trim().slice(0, 80) || key, type: "text", source } }, { upsert: true });
+    }
+  }
+
   /** Fields a decision may test without asking: the contact's own, typed, plus name and phone. */
   async knownFields(ws: Types.ObjectId): Promise<KnownField[]> {
     return [...(await this.defs(ws)).map((d) => ({ key: d.key, type: d.type })), "name", "phone"];

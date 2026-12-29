@@ -27,9 +27,9 @@ async function ask(redirect_uri = CLAUDE, more: Record<string, string> = {}) {
 }
 const swap = (body: Record<string, string>) => http().post("/oauth/token").type("form").send(body);
 
-async function connect(agent: Agent, ws: string) {
+async function connect(agent: Agent, ws: string, can?: string[]) {
   const { verifier, params } = await ask();
-  const { body } = await agent.post(`${ws}/connections`).send(params).expect(200);
+  const { body } = await agent.post(`${ws}/connections`).send({ ...params, ...(can ? { can } : {}) }).expect(200);
   const back = new URL(body.redirect);
   const code = back.searchParams.get("code")!;
   const form = { grant_type: "authorization_code", code, client_id: params.client_id, redirect_uri: params.redirect_uri, code_verifier: verifier };
@@ -130,7 +130,7 @@ describe("connecting", () => {
 });
 
 describe("what a connection can reach", () => {
-  it("lists tools that say what they are, and every one here only reads", async () => {
+  it("lists tools that say what they are, and everything that changes something needs a permission", async () => {
     const { agent, ws } = await withWorkspace(app, "tools@a.com");
     const { access } = await connect(agent, ws);
     const { body } = await rpc(access, "tools/list").expect(200);
@@ -139,7 +139,10 @@ describe("what a connection can reach", () => {
       expect(t.name).toMatch(/^[a-z_]{3,64}$/);
       expect(t.title && t.description).toBeTruthy();
       expect(t.inputSchema.type).toBe("object");
-      expect(t.annotations.readOnlyHint).toBe(true);
+      const own = TOOLS.find((x) => x.name === t.name)!;
+      expect(t.annotations.readOnlyHint).toBe(own.reads);
+      expect(Boolean(own.needs)).toBe(!own.reads);
+      if (own.reads) expect(own.replaces).toBeFalsy();
     }
   });
 
@@ -205,6 +208,9 @@ describe("what a connection can reach", () => {
     const other = app.get(Tickets).issue(ctx, "GET", `${ws}/agents`);
     await http().get(`${ws}/contacts/lists`).set(TICKET_HEADER, other).expect(401);
     await http().get(`${ws}/agents`).set(TICKET_HEADER, "made-up").expect(401);
+    // Its query is part of the request it was made for.
+    const asked = app.get(Tickets).issue(ctx, "GET", `${ws}/agent-builds?agentId=${id}`);
+    await http().get(`${ws}/agent-builds?agentId=${"a".repeat(24)}`).set(TICKET_HEADER, asked).expect(401);
   });
 
   it("slows a connection that asks too much", async () => {

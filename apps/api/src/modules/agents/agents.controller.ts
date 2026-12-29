@@ -50,6 +50,12 @@ export class AgentsController {
     return this.service.setFacts(ctx.workspaceId!, oid(id, "That agent"), values);
   }
 
+  /** What's left before it can go live, what would make it better, and what publishing changes. */
+  @Get(":id/check")
+  check(@Ctx() ctx: RequestContext, @Param("id") id: string) {
+    return this.service.check(ctx.workspaceId!, oid(id, "That agent"));
+  }
+
   @Post(":id/publish")
   async publish(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
     await this.lock.assertFree(ctx.workspaceId!, oid(id, "That agent"));

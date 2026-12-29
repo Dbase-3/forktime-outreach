@@ -10,9 +10,16 @@ export function askFrom(search: string): Ask {
   return Object.fromEntries(ASK_KEYS.flatMap((k) => (q.get(k) ? [[k, q.get(k)!]] : [])));
 }
 
-/** What a connected assistant can do, said before Allow. */
+/** What every connected assistant can do, said before Allow. */
 export const CAN = ["See your agents and what they say", "Read calls: summaries, transcripts and recordings", "See campaigns, results and your plan"];
-export const CANT = "It can't change anything, make calls or spend money.";
+export const CANT = "It can't start calls or buy anything.";
+
+/** What it may do only if the person turns it on, for that connection (the API's PERMISSIONS). */
+export type Permission = "build" | "publish";
+export const MAY: { id: Permission; label: string; hint: string; atFirst: boolean }[] = [
+  { id: "build", label: "Make and change agents", hint: "Drafts only. Callers hear no change.", atFirst: true },
+  { id: "publish", label: "Put agents live", hint: "Callers hear the change. Sets its number too.", atFirst: false },
+];
 
 const DID: Record<string, string> = {
   get_workspace: "Looked at the workspace",
@@ -23,5 +30,21 @@ const DID: Record<string, string> = {
   list_campaigns: "Looked at the list of campaigns",
   get_campaign: "Read a campaign",
   get_results: "Looked at results",
+  get_writing_guide: "Read how agents are written",
+  check_agent: "Checked an agent",
+  create_agent: "Made an agent",
+  change_agent: "Changed an agent's draft",
+  copy_agent: "Copied an agent",
+  list_agent_versions: "Looked at an agent's versions",
+  restore_agent: "Went back to an earlier version",
+  get_knowledge: "Read a knowledge document",
+  add_knowledge: "Added knowledge",
+  change_knowledge: "Rewrote a knowledge document",
+  rehearse_agent: "Started a rehearsal",
+  get_rehearsal: "Looked at a rehearsal",
+  undo_rehearsal: "Undid a rehearsal's improvements",
+  set_agent_number: "Set an agent's phone number",
+  publish_agent: "Put an agent live",
+  unpublish_agent: "Took an agent off calls",
 };
 export const didWords = (tool: string) => DID[tool] ?? tool.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());

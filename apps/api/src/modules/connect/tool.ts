@@ -3,7 +3,7 @@
 // hints follow Claude's connector rules: reading and changing are separate tools, every one says which it is.
 
 import { z } from "zod";
-import type { Caller } from "./connect.service";
+import type { Caller, Permission } from "./connect.service";
 
 export interface ToolContext {
   who: Caller;
@@ -19,6 +19,10 @@ export interface Tool {
   description: string;
   input: z.ZodObject;
   reads: boolean;
+  /** Everything that changes something needs one, ticked by the person for this connection. */
+  needs?: Permission;
+  /** It replaces or takes away something that was there (an assistant asks the person first). */
+  replaces?: boolean;
   run: (args: never, t: ToolContext) => Promise<unknown>;
 }
 
@@ -27,6 +31,16 @@ export class ToolError extends Error {}
 
 export function tool<S extends z.ZodObject>(t: Omit<Tool, "input" | "run"> & { input: S; run: (args: z.infer<S>, t: ToolContext) => Promise<unknown> }): Tool {
   return t as unknown as Tool;
+}
+
+const NOT_ALLOWED: Record<Permission, string> = {
+  build: "This connection can look but not make or change agents: the person hasn't turned that on.",
+  publish: "This connection can't change what real callers hear (live agents, their numbers and knowledge): the person hasn't turned that on.",
+};
+
+/** Every tool is listed either way, so one turned on in Settings works at once, with no need to connect again. */
+export function mustBeAllowed(needs: Permission, t: Pick<ToolContext, "who" | "page">): void {
+  if (!t.who.can.includes(needs)) throw new ToolError(`${NOT_ALLOWED[needs]} They can turn it on here, then you can carry on: ${t.page("/settings/assistants")}`);
 }
 
 /** Ids go into a route's path, so nothing but an id gets through. */

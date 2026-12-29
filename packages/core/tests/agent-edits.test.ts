@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EditError, addAfterCall, addStep, addTool, changeStep, deleteStep, missingIntegrations, removeData, setCheck, setData, type EditableAgent } from "../src/agent-edits";
+import { EditError, addAfterCall, addStep, addTool, changeStep, deleteStep, missingIntegrations, moveStepTo, removeData, setCheck, setData, type EditableAgent } from "../src/agent-edits";
 import { allSteps, flowIssues } from "../src/flow-tree";
 import type { Step } from "../src/types";
 
@@ -24,6 +24,17 @@ const base = (): EditableAgent => ({
 });
 
 describe("steps", () => {
+  it("moves a step, with what's inside it, and never into itself", () => {
+    const a = addStep(base(), { inside: "b1", side: "yes" }, { kind: "say", text: "Lovely" }).agent;
+    const said = allSteps(a.steps).find((s) => s.kind === "say")!.id;
+    const out = moveStepTo(a, said, { before: "q1" });
+    expect(out.said).toBe("Moved a step: Say “Lovely”");
+    expect(out.agent.steps.map((s) => s.id)).toEqual([said, "q1", "b1"]);
+    expect(moveStepTo(a, "b1", { at: "start" }).agent.steps.map((s) => s.id)).toEqual(["b1", "q1"]);
+    expect(allSteps(moveStepTo(a, "q1", { inside: "b1", side: "no" }).agent.steps)).toHaveLength(allSteps(a.steps).length);
+    for (const where of [{ after: "b1" }, { inside: "b1", side: "yes" as const }, { before: "e1" }]) expect(() => moveStepTo(a, "b1", where)).toThrow(EditError);
+    expect(() => moveStepTo(a, "q1", { after: "nope" })).toThrow(/no step with id nope/);
+  });
   it("adds after a step, inside a decision, and at the start, saying what it did", () => {
     let a = base();
     const e1 = addStep(a, { after: "q1" }, { kind: "ask", question: "What's your budget?", field: "Budget", answerType: "number", required: false });

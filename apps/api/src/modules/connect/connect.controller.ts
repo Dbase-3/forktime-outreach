@@ -1,12 +1,12 @@
 // OAuth for AI assistants (public, called by the apps themselves), the Allow page's two requests, and
 // Settings → AI assistants.
 
-import { Body, Controller, Delete, Get, Header, HttpCode, Param, Post } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, Patch, Post } from "@nestjs/common";
 import { Ctx, Public } from "../../common/decorators";
 import { oid } from "../../common/ids";
 import type { RequestContext } from "../../common/request";
 import { parse } from "../../common/zod";
-import { AskSchema, ConnectService } from "./connect.service";
+import { AskSchema, CanSchema, ConnectService } from "./connect.service";
 
 @Public()
 @Controller()
@@ -63,12 +63,18 @@ export class ConnectController {
   @Post("w/:ws/connections")
   @HttpCode(200)
   allow(@Ctx() ctx: RequestContext, @Body() body: unknown) {
-    return this.connect.allow(ctx.workspaceId!, ctx.userId, parse(AskSchema, body ?? {}));
+    return this.connect.allow(ctx.workspaceId!, ctx.userId, parse(AskSchema, body ?? {}), parse(CanSchema, body ?? {}).can);
   }
 
   @Get("w/:ws/connections")
   list(@Ctx() ctx: RequestContext) {
     return this.connect.list(ctx);
+  }
+
+  /** What their own assistant may do. */
+  @Patch("w/:ws/connections/:id")
+  setCan(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
+    return this.connect.setCan(ctx, oid(id, "That connection"), parse(CanSchema.required(), body).can);
   }
 
   @Delete("w/:ws/connections/:id")

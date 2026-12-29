@@ -98,7 +98,6 @@ export class DocumentBuilder implements OnModuleInit {
     @InjectModel("Agent") private readonly agents: M<"Agent">,
     @InjectModel("Knowledge") private readonly knowledge: M<"Knowledge">,
     @InjectModel("Campaign") private readonly campaigns: M<"Campaign">,
-    @InjectModel("FieldDef") private readonly fields: M<"FieldDef">,
     private readonly index: KnowledgeIndex,
     private readonly data: WorkspaceData,
     private readonly billing: BillingService,
@@ -366,16 +365,10 @@ export class DocumentBuilder implements OnModuleInit {
 
   /** The agent, its call guide (knowledge) and, for calls it makes, a draft campaign. */
   async build(ws: Types.ObjectId, spec: AgentSpecT, lines: ChosenLinesT | null = null, setup: BuildSetup | null = null): Promise<{ agentId: Types.ObjectId; campaignId: string | null; knowledgeId: string | null; summary: string }> {
-    const [settings, existing, connected] = await Promise.all([this.data.settings(ws), this.data.defs(ws), this.data.connected(ws)]);
+    const [settings, connected] = await Promise.all([this.data.settings(ws), this.data.connected(ws)]);
     // The person's details the agent uses (their city, their utility…) are contact fields: made in the workspace so the
     // agent can say them ({city|your area}) and the list import can fill them.
-    const have = new Set(existing.map((d) => d.key));
-    for (const f of spec.contactFields) {
-      const key = fieldKey(f.key).slice(0, 60);
-      if (have.has(key) || ["first_name", "last_name", "name", "phone", "email"].includes(key)) continue;
-      have.add(key);
-      await this.fields.updateOne({ workspaceId: ws, key }, { $setOnInsert: { workspaceId: ws, key, label: f.label.trim().slice(0, 80) || key, type: "text", source: "document" } }, { upsert: true });
-    }
+    await this.data.addFields(ws, spec.contactFields.map((f) => ({ key: fieldKey(f.key).slice(0, 60), label: f.label })), "document");
     const defs = await this.data.defs(ws);
     const listed = spec.facts.map((f) => ({ key: factKey(f.key), label: f.label.trim() || f.key, value: f.value.trim() })).filter((f, i, all) => all.findIndex((x) => x.key === f.key) === i).slice(0, 40);
     const brief = specBrief(spec);

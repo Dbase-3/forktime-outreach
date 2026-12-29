@@ -42,6 +42,15 @@ export const AskSchema = z.object({
 });
 export type Ask = z.infer<typeof AskSchema>;
 
+/**
+ * What a connection may do beyond looking, each ticked by the person it belongs to: `build` makes and changes drafts and
+ * rehearses them, `publish` changes what real callers hear. Never given by us: a connection made before one existed
+ * doesn't have it.
+ */
+export const PERMISSIONS = ["build", "publish"] as const;
+export type Permission = (typeof PERMISSIONS)[number];
+export const CanSchema = z.object({ can: z.array(z.enum(PERMISSIONS)).max(PERMISSIONS.length).default([]) });
+
 export interface Caller {
   connectionId: Types.ObjectId;
   workspaceId: Types.ObjectId;
@@ -49,6 +58,7 @@ export interface Caller {
   email: string;
   role: Role;
   app: string;
+  can: Permission[];
 }
 
 @Injectable()
@@ -145,17 +155,17 @@ export class ConnectService {
   }
 
   /** They pressed Allow, for this workspace: where to send them, with the one-time code. */
-  async allow(ws: Types.ObjectId, userId: Types.ObjectId, ask: Ask): Promise<{ redirect: string }> {
+  async allow(ws: Types.ObjectId, userId: Types.ObjectId, ask: Ask, can: Permission[] = []): Promise<{ redirect: string }> {
     const { app, refused } = await this.check(ask);
     if (refused) return { redirect: refused };
     if (!ask.client_id.startsWith("https://")) await this.clients.updateOne({ clientId: ask.client_id }, { $set: { expiresAt: null } });
-    const code = await this.mint("code", CODE_MS, { userId, workspaceId: ws, clientId: ask.client_id, app, redirectUri: ask.redirect_uri, codeChallenge: ask.code_challenge });
+    const code = await this.mint("code", CODE_MS, { userId, workspaceId: ws, clientId: ask.client_id, app, can, redirectUri: ask.redirect_uri, codeChallenge: ask.code_challenge });
     return { redirect: this.back(ask, { code }) };
   }
 
   // ---- tokens ----
 
-  private async mint(kind: "code" | "access" | "refresh", ms: number, rest: { userId: Types.ObjectId; workspaceId: Types.ObjectId; clientId: string; app?: string | null; connectionId?: Types.ObjectId; redirectUri?: string; codeChallenge?: string }): Promise<string> {
+  private async mint(kind: "code" | "access" | "refresh", ms: number, rest: { userId: Types.ObjectId; workspaceId: Types.ObjectId; clientId: string; app?: string | null; can?: Permission[]; connectionId?: Types.ObjectId; redirectUri?: string; codeChallenge?: string }): Promise<string> {
     const raw = `minti_${kind}_${randomBytes(32).toString("base64url")}`;
     await this.grants.create({ hash: sha(raw), kind, expiresAt: new Date(Date.now() + ms), ...rest });
     return raw;
@@ -181,7 +191,7 @@ export class ConnectService {
     if (createHash("sha256").update(verifier).digest("base64url") !== g.codeChallenge) throw bad();
     if (!(await this.members.roleOf(String(g.userId), String(g.workspaceId)))) throw bad();
     const who = { userId: g.userId, workspaceId: g.workspaceId, clientId };
-    const c = await this.connections.create({ ...who, app: g.app ?? "An app", expiresAt: new Date(Date.now() + REFRESH_MS) });
+    const c = await this.connections.create({ ...who, app: g.app ?? "An app", can: g.can ?? [], expiresAt: new Date(Date.now() + REFRESH_MS) });
     return this.issue({ ...who, connectionId: c._id });
   }
 
@@ -209,7 +219,7 @@ export class ConnectService {
     if (!g?.connectionId) return null;
     const [c, user, role] = await Promise.all([this.connections.findById(g.connectionId).lean(), this.users.findById(g.userId).lean(), this.members.roleOf(String(g.userId), String(g.workspaceId))]);
     if (!c || !user || !role) return null;
-    return { connectionId: c._id, workspaceId: g.workspaceId, userId: g.userId, email: user.email, role, app: c.app };
+    return { connectionId: c._id, workspaceId: g.workspaceId, userId: g.userId, email: user.email, role, app: c.app, can: (c.can ?? []) as Permission[] };
   }
 
   /** The caller as the API's routes know people. */
@@ -230,9 +240,16 @@ export class ConnectService {
     const email = (id: Types.ObjectId) => people.find((p) => String(p._id) === String(id))?.email ?? "";
     return {
       url: this.url,
-      connections: rows.map((c) => ({ id: String(c._id), app: c.app, email: email(c.userId), mine: String(c.userId) === String(ctx.userId), connectedAt: c.createdAt.toISOString(), lastUsedAt: c.lastUsedAt?.toISOString() ?? null })),
+      connections: rows.map((c) => ({ id: String(c._id), app: c.app, email: email(c.userId), mine: String(c.userId) === String(ctx.userId), can: c.can ?? [], connectedAt: c.createdAt.toISOString(), lastUsedAt: c.lastUsedAt?.toISOString() ?? null })),
       uses: uses.map((u) => ({ id: String(u._id), app: u.app ?? "", email: email(u.userId), mine: String(u.userId) === String(ctx.userId), tool: u.tool, ok: u.ok, at: u.createdAt.toISOString() })),
     };
+  }
+
+  /** Only their own: nobody gives someone else's assistant more to do. */
+  async setCan(ctx: RequestContext, id: Types.ObjectId, can: Permission[]) {
+    const c = await this.connections.updateOne({ _id: id, workspaceId: ctx.workspaceId!, userId: ctx.userId }, { $set: { can: [...new Set(can)] } });
+    if (!c.matchedCount) throw notFound("That connection");
+    return this.list(ctx);
   }
 
   async disconnect(ctx: RequestContext, id: Types.ObjectId) {

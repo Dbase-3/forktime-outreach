@@ -620,7 +620,7 @@ OAuthClientSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 /** One person's assistant working in one workspace. Every request it makes is that person's, with their role there. */
 export const ConnectionSchema = new Schema(
-  { workspaceId: { type: ObjectId, required: true }, userId: { type: ObjectId, required: true }, clientId: { type: String, required: true }, app: { type: String, required: true }, lastUsedAt: { type: Date, default: null }, expiresAt: { type: Date, required: true } },
+  { workspaceId: { type: ObjectId, required: true }, userId: { type: ObjectId, required: true }, clientId: { type: String, required: true }, app: { type: String, required: true }, can: { type: [String], default: [] }, lastUsedAt: { type: Date, default: null }, expiresAt: { type: Date, required: true } },
   opts,
 );
 ConnectionSchema.index({ workspaceId: 1, createdAt: -1 });
@@ -636,6 +636,7 @@ export const OAuthGrantSchema = new Schema(
     userId: { type: ObjectId, required: true },
     workspaceId: { type: ObjectId, required: true },
     app: String,
+    can: { type: [String], default: undefined }, // on a code: what they ticked on the Allow page
     redirectUri: String,
     codeChallenge: String,
     expiresAt: { type: Date, required: true },

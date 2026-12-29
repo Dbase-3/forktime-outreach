@@ -19,10 +19,12 @@ export interface Tool {
   description: string;
   input: z.ZodObject;
   reads: boolean;
-  /** Everything that changes something needs one, ticked by the person for this connection. */
+  /** Everything that changes something needs one, ticked by the person for this connection; so does reading contacts. */
   needs?: Permission;
   /** It replaces or takes away something that was there (an assistant asks the person first). */
   replaces?: boolean;
+  /** It reaches people outside Minti: real phones ring. */
+  outside?: boolean;
   run: (args: never, t: ToolContext) => Promise<unknown>;
 }
 
@@ -36,6 +38,8 @@ export function tool<S extends z.ZodObject>(t: Omit<Tool, "input" | "run"> & { i
 const NOT_ALLOWED: Record<Permission, string> = {
   build: "This connection can look but not make or change agents: the person hasn't turned that on.",
   publish: "This connection can't change what real callers hear (live agents, their numbers and knowledge): the person hasn't turned that on.",
+  contacts: "This connection can't see or change contacts, or set up campaigns: the person hasn't turned that on.",
+  call: "This connection can't start or pause campaigns, or do anything that makes real calls go out: the person hasn't turned that on.",
 };
 
 /** Every tool is listed either way, so one turned on in Settings works at once, with no need to connect again. */

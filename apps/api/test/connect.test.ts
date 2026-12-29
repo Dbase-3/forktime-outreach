@@ -141,7 +141,8 @@ describe("what a connection can reach", () => {
       expect(t.inputSchema.type).toBe("object");
       const own = TOOLS.find((x) => x.name === t.name)!;
       expect(t.annotations.readOnlyHint).toBe(own.reads);
-      expect(Boolean(own.needs)).toBe(!own.reads);
+      // Contacts are customers' own details, so reading them is asked for too.
+      expect(Boolean(own.needs)).toBe(!own.reads || own.needs === "contacts");
       if (own.reads) expect(own.replaces).toBeFalsy();
     }
   });

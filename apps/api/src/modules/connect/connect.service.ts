@@ -45,10 +45,11 @@ export type Ask = z.infer<typeof AskSchema>;
 
 /**
  * What a connection may do beyond looking, each ticked by the person it belongs to: `build` makes and changes drafts and
- * rehearses them, `publish` changes what real callers hear. Never given by us: a connection made before one existed
+ * rehearses them, `publish` changes what real callers hear, `contacts` sees and changes people and sets campaigns up,
+ * `call` makes real calls go out (and stops them). Never given by us: a connection made before one existed
  * doesn't have it.
  */
-export const PERMISSIONS = ["build", "publish"] as const;
+export const PERMISSIONS = ["build", "publish", "contacts", "call"] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 export const CanSchema = z.object({ can: z.array(z.enum(PERMISSIONS)).max(PERMISSIONS.length).default([]) });
 

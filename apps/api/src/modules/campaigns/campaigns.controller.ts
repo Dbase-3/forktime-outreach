@@ -5,6 +5,7 @@
 // locked: pause first (roadmap §2.2).
 
 import { Body, Controller, Delete, Get, Param, Patch, Post } from "@nestjs/common";
+import { CampaignPreview } from "./campaign-preview";
 import { CampaignRunner } from "./campaign-runner";
 import { CampaignTriggers } from "./campaign-triggers";
 import { InjectModel } from "@nestjs/mongoose";
@@ -62,6 +63,7 @@ export class CampaignsController {
     private readonly runner: CampaignRunner,
     private readonly triggers: CampaignTriggers,
     private readonly webhooks: WebhookSender,
+    private readonly previews: CampaignPreview,
   ) {}
 
   /** The secret that signs campaign webhooks (X-Minti-Signature), for the receiver to check them. Made on first use. */
@@ -121,9 +123,10 @@ export class CampaignsController {
 
   @Post()
   async create(@Ctx() ctx: RequestContext, @Body() body: unknown) {
-    const { agentId, name } = parse(z.object({ agentId: z.string().max(64), name: z.string().max(120).optional() }), body ?? {});
-    const { id: _i, status: _s, called: _c, answered: _a, createdAt: _t, ...config } = defaultCampaign(agentId);
-    const doc = await this.campaigns.create({ workspaceId: ctx.workspaceId, config: { ...config, name: name || config.name } });
+    const { agentId, name, config: given } = parse(z.object({ agentId: z.string().max(64), name: z.string().max(120).optional(), config: CampaignInputSchema.omit({ agentId: true, name: true }).partial().optional() }), body ?? {});
+    const { id: _i, status: _s, called: _c, answered: _a, createdAt: _t, ...usual } = defaultCampaign(agentId);
+    const config = withUnknownZone(parse(CampaignInputSchema, { ...usual, ...given, name: name || usual.name }));
+    const doc = await this.campaigns.create({ workspaceId: ctx.workspaceId, config });
     return campaignOut(doc.toObject());
   }
 
@@ -169,10 +172,41 @@ export class CampaignsController {
     return saved;
   }
 
+  /** What Start would do now, worked out person by person (campaign-preview.ts), with the seal an assistant starts it by. */
+  private async wouldDo(ws: Types.ObjectId, row: Row<"Campaign">) {
+    const c = campaignOut(row);
+    const [settings, flows, aud, nums] = await Promise.all([this.data.settings(ws), this.data.callingFlows(ws), this.audience(ws, c), this.numbers.find({ workspaceId: ws }, { e164: 1 }).lean()]);
+    const agent = flows.find((f) => f.id === c.agentId);
+    const preview = await this.previews.of(row, aud.filter, settings);
+    const from = nums.find((n) => String(n._id) === agent?.numberId)?.e164 ?? null;
+    const about = [String(row._id), row.version, agent?.publishedVersion ?? null, from, settings.timezone, aud.count, preview.people, preview.who];
+    return { c, agent, preview, from, skipped: aud.skipped, filter: aud.filter, about };
+  }
+
+  @Get(":id/preview")
+  async preview(@Ctx() ctx: RequestContext, @Param("id") id: string) {
+    const row = await this.load(ctx.workspaceId!, id);
+    const { c, agent, preview, from, skipped, filter, about } = await this.wouldDo(ctx.workspaceId!, row);
+    const { who: _w, ...shown } = preview;
+    const issues = row.status === "running" ? [] : await this.issues(ctx.workspaceId!, c);
+    return {
+      ...shown,
+      campaign: c,
+      skipped,
+      from,
+      agent: agent ? { name: agent.name, welcome: agent.greeting } : null,
+      issues,
+      upcoming: await this.dueSoon(ctx.workspaceId!, c, filter),
+      seal: issues.length || row.status === "running" || row.status === "done" ? null : this.previews.seal(about),
+    };
+  }
+
+  /** `seal` (an assistant's start): from a preview, and only while what that preview showed still holds. */
   @Post(":id/start")
   async start(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
-    const { version } = parse(V, body);
+    const { version, seal } = parse(V.extend({ seal: z.string().max(80).optional() }), body);
     const current = await this.load(ctx.workspaceId!, id);
+    if (seal !== undefined && !this.previews.holds(seal, (await this.wouldDo(ctx.workspaceId!, current)).about)) throw conflict("What it would do has changed since that preview, or the preview is over an hour old, so nothing was started.");
     if (current.status === "done") throw unprocessable("This campaign has called everyone it was going to. Make a new one to call them again.");
     const issues = await this.issues(ctx.workspaceId!, campaignOut(current));
     if (issues.length) throw unprocessable("Fix these before starting.", { issues });

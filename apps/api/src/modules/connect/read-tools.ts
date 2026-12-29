@@ -1,14 +1,16 @@
 // The tools that only look: the workspace and its plan, agents, calls, campaigns, results.
 
 import { describe } from "@outreach/core/conditions";
-import { campaignSummary } from "@outreach/core/campaign";
-import { duration, humanize } from "@outreach/core/format";
+import { campaignSummary, daysWords } from "@outreach/core/campaign";
+import { startZone } from "@outreach/core/dialing";
+import { duration, hourLabel, humanize } from "@outreach/core/format";
 import { toFieldKey } from "@outreach/core/flow-tree";
 import { integrationName } from "@outreach/core/connections";
 import type { BillingInfo } from "@outreach/core/billing";
 import type { Summary } from "@outreach/core/analytics";
 import type { Call, Campaign, Contact, FieldDef, Flow, Integration, KnowledgeDoc, PhoneNumber, Step, WorkspaceSettings } from "@outreach/core/types";
 import { z } from "zod";
+import { setupOf } from "./campaign-setup";
 import { id, localTime, tool, type Tool, type ToolContext } from "./tool";
 
 export interface Boot {
@@ -68,7 +70,7 @@ export const READ_TOOLS: Tool[] = [
   tool({
     name: "get_workspace",
     title: "See the workspace",
-    description: "The business this connection works in: its name, time zone and the time there now, your role, the plan with minutes used and left, phone numbers, connected tools, knowledge, contact fields, and how many agents, campaigns, contacts and calls it has. Read this first.",
+    description: "The business this connection works in: its name, time zone and the time there now, the hours campaigns may call, your role, the plan with minutes used and left, phone numbers, connected tools, knowledge, contact fields, and how many agents, campaigns, contacts and calls it has. Read this first.",
     input: z.strictObject({}),
     reads: true,
     run: async (_a, t) => {
@@ -78,8 +80,9 @@ export const READ_TOOLS: Tool[] = [
         business: s.businessName,
         time_zone: s.timezone,
         time_there_now: localTime(new Date(), s.timezone),
+        campaigns_may_call: `${daysWords(s.callingDays)}, ${hourLabel(s.callingStart)} to ${hourLabel(s.callingEnd)}`,
         signed_in_as: { email: t.who.email, role: b.workspace.role },
-        this_connection_can: ["look at everything here", ...(t.who.can.includes("build") ? ["make, change and rehearse agents"] : []), ...(t.who.can.includes("publish") ? ["put agents live and set their numbers"] : [])],
+        this_connection_can: ["look at everything here", ...(t.who.can.includes("build") ? ["make, change and rehearse agents"] : []), ...(t.who.can.includes("publish") ? ["put agents live and set their numbers"] : []), ...(t.who.can.includes("contacts") ? ["see and change contacts, and set campaigns up"] : []), ...(t.who.can.includes("call") ? ["start and pause campaigns, after a preview and the person's yes"] : [])],
         plan: planOf(bill, t),
         phone_numbers: b.numbers.map((n) => ({ id: n.id, number: n.display || n.e164, country: n.country, agent: b.flows.find((f) => f.numberId === n.id)?.name ?? null, ...(n.sample ? { sample: "Not a real number" } : {}) })),
         connected_tools: b.integrations.filter((i) => i.connected).map((i) => ({ id: i.id, name: integrationName(i.id), ...(i.eventType ? { books_into: i.eventType.name } : {}) })),
@@ -225,11 +228,11 @@ export const READ_TOOLS: Tool[] = [
   tool({
     name: "get_campaign",
     title: "Read a campaign",
-    description: "One campaign: how it's set up in plain words, who it would call and who it skips, how far it has got, how its calls ended, who is next, and anything to fix before it can start.",
+    description: "One campaign: how it's set up in plain words, who it would call and who it skips, how far it has got, how its calls ended, who is next, and anything to fix before it can start. settings and version are what change_campaign takes.",
     input: z.strictObject({ campaign_id: id("From list_campaigns") }),
     reads: true,
     run: async ({ campaign_id }, t) => {
-      type Full = Campaign & { audienceCount: number; skipped: { doNotCall: number; badPhone: number }; issues: string[] };
+      type Full = Campaign & { version: number; audienceCount: number; skipped: { doNotCall: number; badPhone: number }; issues: string[] };
       type Progress = { people: number; waiting: number; calling: number; done: number; skipped: number; results: { result: string; n: number }[]; nextAt: string | null; upNext: { name: string; at: string; zone: string }[]; recent: { id: string; contact: string; startedAt: string; outcome: string; endReason: string | null }[] };
       const [c, p, b] = await Promise.all([t.api<Full>("GET", `/campaigns/${campaign_id}`), t.api<Progress>("GET", `/campaigns/${campaign_id}/progress`), boot(t)]);
       const zone = b.workspace.settings.timezone;
@@ -238,7 +241,9 @@ export const READ_TOOLS: Tool[] = [
         name: c.name,
         status: c.status,
         ...(c.pausedReason ? { paused_because: c.pausedReason } : {}),
-        setup: campaignSummary(c, b.flows, b.fieldDefs, c.audienceCount),
+        version: c.version,
+        setup: campaignSummary(c, b.flows, b.fieldDefs, c.audienceCount, startZone(c, zone)),
+        settings: setupOf(c, zone),
         would_call: c.audienceCount,
         left_out: { on_the_do_not_call_list: c.skipped.doNotCall, no_usable_number: c.skipped.badPhone },
         ...(c.status !== "running" && c.issues.length ? { fix_before_starting: c.issues } : {}),

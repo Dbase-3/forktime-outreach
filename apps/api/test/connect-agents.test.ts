@@ -1,14 +1,13 @@
 // Making, changing and publishing agents from an assistant, over POST /mcp as Claude does it: what each permission
 // opens, that a draft is all `build` can touch, and that an agent written from outside is checked like any other.
 
-import { createHash, randomBytes } from "node:crypto";
 import type { INestApplication } from "@nestjs/common";
 import { getModelToken } from "@nestjs/mongoose";
 import request from "supertest";
 import { ApiError } from "../src/common/errors";
 import { behaviourHash } from "../src/modules/builder/document-builder";
 import { BillingService } from "../src/modules/billing/billing.service";
-import { signIn, startApp, withWorkspace } from "./helpers";
+import { assistant as connected, signIn, startApp, withWorkspace } from "./helpers";
 
 let app: INestApplication;
 let stop: () => Promise<void>;
@@ -19,19 +18,7 @@ type Agent = Awaited<ReturnType<typeof signIn>>;
 const http = () => request(app.getHttpServer());
 const model = (name: string) => app.get(getModelToken(name));
 
-/** Connected with these switches on; `use` calls a tool. */
-async function assistant(agent: Agent, ws: string, can?: string[]) {
-  const verifier = randomBytes(32).toString("base64url");
-  const redirect_uri = "https://claude.ai/api/mcp/auth_callback";
-  const { client_id } = (await http().post("/oauth/register").send({ redirect_uris: [redirect_uri], client_name: "Claude" }).expect(201)).body;
-  const { body } = await agent.post(`${ws}/connections`).send({ client_id, redirect_uri, response_type: "code", code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", ...(can ? { can } : {}) }).expect(200);
-  const { body: t } = await http().post("/oauth/token").type("form").send({ grant_type: "authorization_code", code: new URL(body.redirect).searchParams.get("code")!, client_id, redirect_uri, code_verifier: verifier }).expect(200);
-  return async (name: string, args: unknown = {}) => {
-    const r = await http().post("/mcp").set("Authorization", `Bearer ${t.access_token}`).send({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }).expect(200);
-    const text = r.body.result.content[0].text as string;
-    return { error: Boolean(r.body.result.isError), text, data: r.body.result.isError ? null : JSON.parse(text) };
-  };
-}
+const assistant = (agent: Agent, ws: string, can?: string[]) => connected(app, agent, ws, can);
 
 const ROOFER = {
   name: "Roof repair desk",

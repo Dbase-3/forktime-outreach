@@ -47,6 +47,13 @@ export class ContactsController {
     return this.service.create(ctx.workspaceId!, parse(ContactInputSchema, body));
   }
 
+  /** A few people typed or given at once (an assistant's); a file of them goes through imports. */
+  @Post("many")
+  addMany(@Ctx() ctx: RequestContext, @Body() body: unknown) {
+    const { list, people } = parse(z.object({ list: z.string().trim().max(80).default(""), people: z.array(ContactInputSchema.omit({ groups: true })).min(1).max(200) }), body);
+    return this.service.addMany(ctx.workspaceId!, list, people);
+  }
+
   @Get(":id")
   get(@Ctx() ctx: RequestContext, @Param("id") id: string) {
     return this.service.get(ctx.workspaceId!, oid(id, "That contact"));

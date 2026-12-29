@@ -1,6 +1,7 @@
 // A real app on a throwaway in-memory MongoDB (7.0, cached binary). Each test
 // file gets its own database. `signIn` uses the dev code, as a person would.
 
+import { createHash, randomBytes } from "node:crypto";
 import type { INestApplication } from "@nestjs/common";
 import { MongoMemoryServer } from "mongodb-memory-server-core";
 import request from "supertest";
@@ -41,4 +42,19 @@ export async function withWorkspace(app: INestApplication, email: string, opts: 
   const agent = await signIn(app, email);
   const res = await agent.post("/workspaces").send({ name: opts.name ?? "Northside Motors", timezone: "Australia/Sydney", sample: opts.sample ?? false }).expect(201);
   return { agent, ws: `/w/${res.body.id}`, id: res.body.id as string };
+}
+
+/** An AI assistant connected to a workspace with these switches on, as Claude connects; the answer calls a tool. */
+export async function assistant(app: INestApplication, agent: Awaited<ReturnType<typeof signIn>>, ws: string, can?: string[]) {
+  const http = () => request(app.getHttpServer());
+  const verifier = randomBytes(32).toString("base64url");
+  const redirect_uri = "https://claude.ai/api/mcp/auth_callback";
+  const { client_id } = (await http().post("/oauth/register").send({ redirect_uris: [redirect_uri], client_name: "Claude" }).expect(201)).body;
+  const { body } = await agent.post(`${ws}/connections`).send({ client_id, redirect_uri, response_type: "code", code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", ...(can ? { can } : {}) }).expect(200);
+  const { body: t } = await http().post("/oauth/token").type("form").send({ grant_type: "authorization_code", code: new URL(body.redirect).searchParams.get("code")!, client_id, redirect_uri, code_verifier: verifier }).expect(200);
+  return async (name: string, args: unknown = {}) => {
+    const r = await http().post("/mcp").set("Authorization", `Bearer ${t.access_token}`).send({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }).expect(200);
+    const text = r.body.result.content[0].text as string;
+    return { error: Boolean(r.body.result.isError), text, data: r.body.result.isError ? null : JSON.parse(text) };
+  };
 }

@@ -11,7 +11,7 @@ import type { ContactQuery } from "@outreach/core/schemas";
 import type { Contact, FieldDef, FieldType } from "@outreach/core/types";
 import { Types, type FilterQuery } from "mongoose";
 import { ContactChanges } from "../../common/contact-changes";
-import { conflict, notFound, unprocessable } from "../../common/errors";
+import { ApiError, conflict, notFound, unprocessable } from "../../common/errors";
 import { saveVersioned } from "../../common/versioned";
 import { WorkspaceData } from "../../common/workspace-data";
 import type { M, Row } from "../../db/models";
@@ -121,6 +121,39 @@ export class ContactsService {
     const doc = await this.contacts.create({ workspaceId: ws, name: input.name, phone: input.phone, phoneE164, email: input.email || undefined, timezone: zoneOrRefuse(input.timezone), groups: input.groups, fields: storeFields(input.fields, defs) });
     await this.changes.record(ws, [{ contactId: doc._id, before: null, after: (doc.fields ?? {}) as Record<string, unknown> }], "edit");
     return contactOut(doc.toObject());
+  }
+
+  /**
+   * A few people at once onto a list, each answered for: added, already here (put on the list, nothing else about them
+   * changed) or left out with why. A field the workspace doesn't have stops all of it: its values would show nowhere.
+   */
+  async addMany(ws: Types.ObjectId, list: string, people: { name: string; phone: string; email?: string; timezone?: string | null; fields: Record<string, string> }[]) {
+    const [defs, settings] = await Promise.all([this.data.defs(ws), this.data.settings(ws)]);
+    const unknown = [...new Set(people.flatMap((p) => Object.keys(p.fields)))].filter((k) => !defs.some((d) => d.key === k));
+    if (unknown.length) throw unprocessable(`There's no contact field called ${unknown.map((k) => `"${k}"`).join(", ")}, so nobody was added.`);
+    const country = countryOfZone(settings.timezone);
+    const out = { added: [] as { id: string; name: string; phone: string }[], alreadyHere: [] as { id: string; name: string; phone: string }[], leftOut: [] as { name: string; phone: string; why: string }[] };
+    for (const p of people) {
+      const phoneE164 = toE164(p.phone, country);
+      if (!phoneE164) {
+        out.leftOut.push({ name: p.name, phone: p.phone, why: "That isn't a phone number that can be called." });
+        continue;
+      }
+      const here = await this.contacts.findOne({ workspaceId: ws, phoneE164, deletedAt: null }, { name: 1 }).lean();
+      if (here) {
+        if (list) await this.setList(ws, { _id: here._id }, list, true);
+        out.alreadyHere.push({ id: String(here._id), name: here.name, phone: phoneE164 });
+        continue;
+      }
+      try {
+        const c = await this.create(ws, { ...p, name: p.name.trim() || phoneE164, groups: list ? [list] : [] });
+        out.added.push({ id: c.id, name: c.name, phone: phoneE164 });
+      } catch (err) {
+        if (!(err instanceof ApiError)) throw err;
+        out.leftOut.push({ name: p.name, phone: p.phone, why: err.message });
+      }
+    }
+    return out;
   }
 
   async save(ws: Types.ObjectId, id: Types.ObjectId, version: number, patch: Partial<{ name: string; phone: string; email: string; timezone: string | null; groups: string[]; fields: Record<string, string> }>) {

@@ -117,14 +117,14 @@ export function daysWords(days: number[]): string {
   return sorted.map((d) => WEEKDAYS[d]).join(", ");
 }
 
-/** One paragraph a person can check at a glance. */
-export function campaignSummary(c: Campaign, flows: Pick<Flow, "id" | "name">[], defs: FieldDef[], audienceCount: number): string[] {
+/** One paragraph a person can check at a glance. `zone` names a start time's clock; without one it's this computer's. */
+export function campaignSummary(c: Campaign, flows: Pick<Flow, "id" | "name">[], defs: FieldDef[], audienceCount: number, zone?: string): string[] {
   const agent = flows.find((f) => f.id === c.agentId)?.name ?? "no agent yet";
   const who = c.audience.list ? `the ${c.audience.list} list` : "all contacts";
   const rules = c.audience.filter.rules.map((r) => describeRule(r, fieldLabel(r.field, defs)).replace(/^./, (x) => x.toLowerCase()));
   const lines = [
     `${agent} calls ${who}${rules.length ? ` where ${rules.join(c.audience.filter.match === "all" ? " and " : " or ")}` : ""} (${audienceCount} ${audienceCount === 1 ? "person" : "people"} now).`,
-    c.mode === "always" ? `${describeTrigger(c.trigger, defs)}.` : c.startAt ? `Starting ${new Date(c.startAt).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}.` : "Starting as soon as you start it.",
+    c.mode === "always" ? `${describeTrigger(c.trigger, defs)}.` : c.startAt ? `Starting ${new Date(c.startAt).toLocaleString(zone && "en-AU", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: zone })}${zone ? ` ${zoneCity(zone)} time` : ""}.` : "Starting as soon as you start it.",
     `${c.anyTime ? "Any day, any time" : `${daysWords(c.days)}, ${hourLabel(c.startHour)} to ${hourLabel(c.endHour)}${c.contactTimezone === false ? ` on ${c.unknownZone && c.unknownZone !== "skip" ? `${zoneCity(c.unknownZone)} time` : "your workspace's time"} for everyone` : " in each person's time zone"}`}. No answer or voicemail: ${c.attempts > 1 ? `${c.attempts - 1} more ${c.attempts === 2 ? "try" : "tries"}, ${c.retryHours} h apart` : "no retry"}${c.voicemail === "leave_message" ? ". A voicemail gets a message the first time" : ". A voicemail is hung up on"}.`,
   ];
   for (const f of c.followUps) {

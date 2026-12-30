@@ -4,9 +4,9 @@
 
 const ROOT = require("path").resolve(__dirname, "../../..");
 const fs = require("fs");
-const Anthropic = require(`${ROOT}/apps/api/node_modules/@anthropic-ai/sdk`).default;
-const env = Object.fromEntries(fs.readFileSync(`${ROOT}/apps/platform-agent/.env`, "utf8").split("\n").filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).replace(/^"|"$/g, "")]));
-const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY_EVAL });
+const { subscriptionClient } = require(`${ROOT}/scripts/claude-subscription/client.cjs`);
+// On the Claude subscription, never an API key.
+const client = subscriptionClient();
 const { voicemailPrompt, voicemailWords } = require("@outreach/core/voicemail");
 const { fill } = require("@outreach/core/variables");
 const say = (text) => ({ id: text.slice(0, 8), kind: "say", text });
@@ -41,5 +41,5 @@ const wrong = (text, c) =>
       console.log(` ${why ? `FAIL (${why})` : "ok"} ${ms} ms  ${text}`);
     }
   }
-  console.log(`\nFAILS ${fails}/${CASES.length * RUNS}`);
+  console.log(`\nFAILS ${fails}/${CASES.length * RUNS}. ${client.report()}`);
 })();

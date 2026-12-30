@@ -4,9 +4,9 @@
 
 const ROOT = require("path").resolve(__dirname, "../../..");
 const fs = require("fs");
-const Anthropic = require(`${ROOT}/apps/api/node_modules/@anthropic-ai/sdk`).default;
-const env = Object.fromEntries(fs.readFileSync(`${ROOT}/apps/platform-agent/.env`, "utf8").split("\n").filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).replace(/^"|"$/g, "")]));
-const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY_EVAL });
+const { subscriptionClient } = require(`${ROOT}/scripts/claude-subscription/client.cjs`);
+// On the Claude subscription, never an API key.
+const client = subscriptionClient();
 delete require.cache[require.resolve("../src/line-check.js")];
 const { lineCheckPrompt, parseLineKind } = require("../src/line-check.js");
 const CASES = [
@@ -58,5 +58,5 @@ const RUNS = Number(process.argv[2] || 3);
     fails += bad; total += RUNS;
     console.log(`${bad ? "FAIL" : "ok  "} want ${want.padEnd(9)} got ${got.join(",").padEnd(30)} ${line.slice(0, 70)}`);
   }
-  console.log(`FAILS ${fails}/${total}`);
+  console.log(`FAILS ${fails}/${total}. ${client.report()}`);
 })();

@@ -1,14 +1,14 @@
 // The wrap-up's do_not_call (wrapup.js) on the real call model with the eval key: calls where they asked not
 // to be called again and then hung up (true), and calls that only said no / not now / busy / wrong number (false).
-// Eval key only (ANTHROPIC_API_KEY_EVAL from apps/platform-agent/.env); prints no keys. Needs packages/core/dist.
+// Runs on the Claude subscription (scripts/claude-subscription). Needs packages/core/dist.
 // Usage: node apps/platform-agent/scripts/wrapup-eval.js [runs=3]
 // 2026-12-02 (do_not_call added): 24/24 on Haiku 4.5 (8 cases x 3).
 
 const ROOT = require("path").resolve(__dirname, "../../..");
 const fs = require("fs");
-const Anthropic = require(`${ROOT}/apps/api/node_modules/@anthropic-ai/sdk`).default;
-const env = Object.fromEntries(fs.readFileSync(`${ROOT}/apps/platform-agent/.env`, "utf8").split("\n").filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).replace(/^"|"$/g, "")]));
-const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY_EVAL });
+const { subscriptionClient } = require(`${ROOT}/scripts/claude-subscription/client.cjs`);
+// On the Claude subscription, never an API key.
+const client = subscriptionClient();
 const { wrapUpPrompt, parseWrapUp } = require("../src/wrapup.js");
 
 const cfg = { business: "Northside Motors", direction: "outbound", voice: { name: "Mia" }, outcomes: ["booked", "not_interested", "call_back_later", "wrong_number", "other"], flow: { timezone: "Australia/Sydney" } };
@@ -41,6 +41,6 @@ const RUNS = Number(process.argv[2] || 3);
     total += RUNS;
     console.log(`${ok === RUNS ? "ok  " : "FAIL"} want ${String(want).padEnd(5)} got ${got.join(",").padEnd(20)} ${lines.filter((l) => l.who === "caller").map((l) => l.text).join(" / ").slice(0, 80)}`);
   }
-  console.log(`PASS ${pass}/${total}`);
+  console.log(`PASS ${pass}/${total}. ${client.report()}`);
   process.exit(0);
 })();

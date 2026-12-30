@@ -29,14 +29,20 @@ export class Translator {
 
   constructor(@Inject(ENV) private readonly env: Env) {}
 
+  /** Seam for tests and the bench: the model client, null without a key. */
+  client(): Anthropic | null {
+    const apiKey = this.env.ANTHROPIC_API_KEY || this.env.ANTHROPIC_API_KEY_EVAL;
+    return apiKey ? new Anthropic({ apiKey }) : null;
+  }
+
   /** Seam for tests: one model call, the lines back. */
   async ask(lines: Line[], from: string, to: string, gender: "female" | "male" = "female"): Promise<Line[]> {
-    const apiKey = this.env.ANTHROPIC_API_KEY || this.env.ANTHROPIC_API_KEY_EVAL;
-    if (!apiKey) throw new ApiError(503, "ai_off", "Translating isn't set up on this server yet.");
+    const client = this.client();
+    if (!client) throw new ApiError(503, "ai_off", "Translating isn't set up on this server yet.");
     const script = LANGUAGE_INFO[to]?.script;
     try {
       // Structured output, as Write with AI does (Sonnet 5.5 refuses a forced tool choice).
-      const res = await new Anthropic({ apiKey }).beta.messages.parse({
+      const res = await client.beta.messages.parse({
         model: this.env.BUILDER_MODEL,
         max_tokens: 8000,
         system: SYSTEM,

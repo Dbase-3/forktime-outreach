@@ -10,8 +10,7 @@
  *   pnpm --filter @outreach/agent sim all          both
  *   pnpm --filter @outreach/agent sim owner-yes    one, by name
  *
- * Every run costs a little model time. It uses ANTHROPIC_API_KEY_EVAL when
- * that is set, so practice never spends on the live key.
+ * Runs on the Claude subscription (scripts/claude-subscription), never an API key.
  */
 
 const { VOICE } = require("../src/config");
@@ -19,6 +18,7 @@ process.env.AGENT_EVENTS_KEY = process.env.AGENT_EVENTS_KEY || "sim";
 
 const { voice, llm, initializeLogger } = require("@livekit/agents");
 const anthropic = require("@livekit/agents-plugin-anthropic");
+const { subscriptionClient } = require("../../../scripts/claude-subscription/client.cjs");
 
 // Outside a worker nobody has set the SDK's logger up yet.
 initializeLogger({ pretty: true, level: "warn" });
@@ -257,7 +257,7 @@ async function play(scenario) {
   const chatCtx = llm.ChatContext.empty();
   chatCtx.addMessage({ role: "assistant", content: call.openingLine });
 
-  const model = new anthropic.LLM({ ...VOICE.llm, apiKey: process.env.ANTHROPIC_API_KEY_EVAL || process.env.ANTHROPIC_API_KEY });
+  const model = new anthropic.LLM({ ...VOICE.llm, client: subscriptionClient() });
   const session = new voice.AgentSession({ llm: model, maxToolSteps: VOICE.session.maxToolSteps });
   const replies = [];
   const toolCalls = [];

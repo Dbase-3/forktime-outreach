@@ -105,7 +105,7 @@ writeEnv(agentFile, prod ? "Forktime Outreach: the voice agent, in production" :
   ["SIP_OUTBOUND_TRUNK_ID", () => from("TELNYX_OUTBOUND_TRUNK_ID", "agent", "backend")],
   ["SIP_OUTBOUND_TRUNK_ID_AU", () => from("TELNYX_OUTBOUND_TRUNK_ID_AU", "agent", "backend")],
   ["ANTHROPIC_API_KEY", () => from("ANTHROPIC_API_KEY", "agent")],
-  ["ANTHROPIC_API_KEY_EVAL", () => from("ANTHROPIC_API_KEY_EVAL", "agent"), "Used by `pnpm sim` (practice conversations), so test spend stays off the live key."],
+  ["ANTHROPIC_API_KEY_EVAL", () => from("ANTHROPIC_API_KEY_EVAL", "agent"), "Local calls and builds in the app. Test scripts run on the Claude subscription, never on a key."],
   ["SONIOX_API_KEY", () => from("SONIOX_API_KEY", "agent", "backend")],
   ["ELEVENLABS_API_KEY", () => from("ELEVENLABS_API_KEY", "agent")],
   ["FISH_API_KEY", () => from("FISH_API_KEY", "agent"), "Fish Audio voices (a voice chosen in Settings)."],

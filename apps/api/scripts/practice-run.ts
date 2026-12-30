@@ -1,15 +1,15 @@
 // A small real-model check of the practice-call engine (modules/builder/practice.ts) on the solar fixture:
-// a hand-built agent, a hand-built spec, N practice callers, calls, judging. Costs cents (eval key).
+// a hand-built agent, a hand-built spec, N practice callers, calls, judging. Runs on the Claude subscription.
 //
 //   cd apps/api && npx tsc scripts/practice-run.ts --outDir <dir> --module nodenext --moduleResolution nodenext \
 //     --target es2023 --esModuleInterop --skipLibCheck --rootDir .
 //   NODE_PATH=$PWD/node_modules node <dir>/scripts/practice-run.js [count] [out.json] [reuse-scenarios-from.json]
 //
-// Reads ANTHROPIC_API_KEY_EVAL from apps/api/.env (never printed).
+// Runs on the Claude subscription (scripts/claude-subscription), never an API key.
 
 import fs from "node:fs";
 import path from "node:path";
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { practise, type PracticeScenario } from "../src/modules/builder/practice";
@@ -17,12 +17,9 @@ import { practise, type PracticeScenario } from "../src/modules/builder/practice
 const API_DIR = path.resolve(process.env.API_DIR || process.cwd());
 const FIXTURE = path.join(API_DIR, "test/fixtures/agent-docs/solar-appointment-setter.txt");
 
-function evalKey(): string {
-  const line = fs.readFileSync(path.join(API_DIR, ".env"), "utf8").split("\n").find((l) => l.startsWith("ANTHROPIC_API_KEY_EVAL="));
-  const key = line?.slice("ANTHROPIC_API_KEY_EVAL=".length).trim().replace(/^["']|["']$/g, "");
-  if (!key) throw new Error("ANTHROPIC_API_KEY_EVAL isn't in apps/api/.env");
-  return key;
-}
+// On the Claude subscription, never an API key.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { subscriptionClient } = require(path.join(API_DIR, "../../scripts/claude-subscription/client.cjs")) as { subscriptionClient: () => Anthropic & { report: () => string } };
 
 /** The document's part between two headings. */
 function section(doc: string, from: string, to: string): string {
@@ -112,13 +109,12 @@ const spec: AgentSpecT = {
   calling: { days: [1, 2, 3, 4, 5, 6], startHour: 10, endHour: 19, theirTime: true, attempts: 3, retryHours: 72, voicemail: "leave_message", notes: "" },
   qaChecks: [],
   toConfirm: [],
+  contactFields: [],
   needsTools: ["calendar_booking"],
 };
 
 const knowledge = [`BrightRoof Solar: call guide`, "", section(doc, "OBJECTIONS", "RULES"), "", section(doc, "RULES", "VOICEMAIL")].join("\n");
 
-// Prices per million tokens: input, output (cache writes 1.25x input, cache reads 0.1x input).
-const PRICES: Record<string, [number, number]> = { "claude-haiku-4-5": [1, 5], "claude-opus-5-5": [4, 20], "claude-haiku-5-5": [0.1, 0.5], "claude-sonnet-5-5": [2, 10] };
 const used: Record<string, { calls: number; input: number; output: number; cacheWrite: number; cacheRead: number }> = {};
 function track(model: string, u: Anthropic.Usage | undefined) {
   if (!u) return;
@@ -135,7 +131,7 @@ async function main() {
   const outFile = process.argv[3];
   // A JSON file from an earlier run: its scenarios are reused (no new ones written).
   const reuse = process.argv[4] ? (JSON.parse(fs.readFileSync(process.argv[4], "utf8")) as { scenarios: PracticeScenario[] }).scenarios.slice(0, count) : undefined;
-  const real = new Anthropic({ apiKey: evalKey() });
+  const real = subscriptionClient();
   const client = {
     messages: { create: async (p: Anthropic.MessageCreateParamsNonStreaming, opts?: Anthropic.RequestOptions) => { const r = await real.messages.create(p, opts); track(p.model, r.usage); return r; } },
     beta: { messages: { parse: async (p: Parameters<typeof real.beta.messages.parse>[0]) => { const r = await real.beta.messages.parse(p); track(p.model, r.usage as Anthropic.Usage); return r; } } },
@@ -154,18 +150,13 @@ async function main() {
     onProgress: (t) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0)}s] ${t}`),
   });
   const seconds = (Date.now() - t0) / 1000;
-  let dollars = 0;
-  for (const [model, u] of Object.entries(used)) {
-    const [pin, pout] = PRICES[model] ?? [0, 0];
-    dollars += (u.input * pin + u.cacheWrite * pin * 1.25 + u.cacheRead * pin * 0.1 + u.output * pout) / 1e6;
-  }
   console.log("\n=== Scenarios");
   for (const s of out.scenarios) console.log(`- ${s.id} ${s.title} [${s.direction}${s.values ? `, ${s.values.name}` : ""}]\n    caller: ${s.caller}\n    expect: ${s.expect}`);
   console.log("\n=== Results");
   for (const r of out.results) console.log(`- ${r.id} ${r.passed ? "PASS" : "FAIL"} ${r.title} (outcome ${r.outcome ?? "none"}, ${r.transcript.filter((l) => l.who !== "action").length} lines)${r.problems.map((p) => `\n    * ${p}`).join("")}`);
-  console.log(`\n${out.results.filter((r) => r.passed).length} of ${out.results.length} passed · ${seconds.toFixed(0)} s · about $${dollars.toFixed(3)}`);
+  console.log(`\n${out.results.filter((r) => r.passed).length} of ${out.results.length} passed · ${seconds.toFixed(0)} s · ${real.report()}`);
   console.log(JSON.stringify(used));
-  if (outFile) fs.writeFileSync(outFile, JSON.stringify({ ...out, seconds, dollars, used }, null, 2));
+  if (outFile) fs.writeFileSync(outFile, JSON.stringify({ ...out, seconds, used }, null, 2));
 }
 
 main().catch((err) => {

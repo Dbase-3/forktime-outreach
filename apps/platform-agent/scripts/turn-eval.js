@@ -1,7 +1,7 @@
 // Single-turn checks of the call instructions against the real call model (Haiku 4.5, like the Minti
 // agent), using packages/core/dist (build core first). Each case is a conversation so far plus a judge of
 // the next reply: read-backs wait for a yes, a reply to the welcome isn't noted as an answer, weekdays map
-// to the right date. Eval key only (ANTHROPIC_API_KEY_EVAL from apps/platform-agent/.env); prints no keys.
+// to the right date. Runs on the Claude subscription (scripts/claude-subscription) since 2026-12-30; the results and dollars below that date are from the API.
 // Usage: node apps/platform-agent/scripts/turn-eval.js [runs=4] [label]   (ONLY=<part of a case name> to filter)
 // DUMP_PROMPT=<file> writes the instructions of the (last) matching case and calls no model: to diff prompts between versions.
 // 2026-12-30: "heard:" / "part:" / "new:" / "wait:" / "short:" cases (a Say line already told in an answer). Wording only: heard 12/18 repeated before, 6/18 after, part and new 0; the rest is Jev's read (core heard-line.ts), which these one-turn cases don't run. ONLY takes several names, split by |.
@@ -15,7 +15,6 @@
 // 2026-11-28: before the wording fixes 27/47 replies failed; after, 0/60.
 const ROOT = require("path").resolve(__dirname, "../../..");
 const fs = require("fs");
-const Anthropic = require(`${ROOT}/apps/api/node_modules/@anthropic-ai/sdk`).default;
 const core = (m) => require(`${ROOT}/packages/core/dist/${m}.js`);
 const { callInstructions, knownDetailsCheck, bookNow, thenAsk, ANSWER_AFTER_BOOKING, REACT_FIRST } = core("call-instructions");
 // The Say lines as note's result words them (before 2026-12-30: just the line).
@@ -32,19 +31,10 @@ const { REFERRAL_READ_BACK, REFERRAL_TOOL } = core("referral");
 // Requests go out as on real calls: the instructions' unchanging part marked for caching (src/llm-cache.js).
 const { withCache } = require("../src/llm-cache");
 const { CALL_MODEL, thinkingMode, withThinking } = core("call-model");
-const USAGE = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, requests: 0 };
-const count = (r) => {
-  const u = r.usage || {};
-  USAGE.input += u.input_tokens || 0;
-  USAGE.cacheWrite += u.cache_creation_input_tokens || 0;
-  USAGE.cacheRead += u.cache_read_input_tokens || 0;
-  USAGE.output += u.output_tokens || 0;
-  USAGE.requests++;
-  return r;
-};
 
-const env = Object.fromEntries(fs.readFileSync(`${ROOT}/apps/platform-agent/.env`, "utf8").split("\n").filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).replace(/^"|"$/g, "")]));
-const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY_EVAL });
+const { subscriptionClient } = require(`${ROOT}/scripts/claude-subscription/client.cjs`);
+// On the Claude subscription, never an API key.
+const client = subscriptionClient();
 const RUNS = Number(process.argv[2] || 4);
 // The model calls run on and how much it thinks (core call-model); MODEL= / THINK=off|low|on to compare.
 const MODEL = process.env.MODEL || CALL_MODEL;
@@ -91,7 +81,7 @@ async function withNoteRound(c, messages, r) {
   if (unconfirmed.length && r.stop_reason === "tool_use") {
     const uses = r.content.filter((b) => b.type === "tool_use");
     const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "save_referral" ? REFERRAL_READ_BACK : "ok" })) }];
-    const r2 = count(await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, c.saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK)));
+    const r2 = await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, c.saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK));
     return { ...r2, content: [...r.content, ...r2.content] };
   }
   const ns = notes(r);
@@ -107,7 +97,7 @@ async function withNoteRound(c, messages, r) {
     const uses = r.content.filter((b) => b.type === "tool_use");
     if (uses.some((u) => u.name === "send_message")) return r;
     const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "note" ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${messageNow(message)}` : "ok" })) }];
-    const r2 = count(await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK)));
+    const r2 = await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK));
     return { ...r2, content: [...r.content, ...r2.content] };
   }
   // At the Book step (calendar first, 2026-12-18): note's result says to book, with the fetched times (call.js advance).
@@ -115,7 +105,7 @@ async function withNoteRound(c, messages, r) {
     if (r.content.some((b) => b.type === "tool_use" && b.name === "book_time")) return r;
     const uses = r.content.filter((b) => b.type === "tool_use");
     const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "note" ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${bookNow(c.opts?.freeTimes)}` : "ok" })) }];
-    const r2 = count(await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK)));
+    const r2 = await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK));
     return { ...r2, content: [...r.content, ...r2.content] };
   }
   if (target ? text(r).includes("?") : pos.next.kind !== "ask" || askedInReply(text(r), pos.next.question)) return r; // one round, as on a call
@@ -123,7 +113,7 @@ async function withNoteRound(c, messages, r) {
   const result = target ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${transferNow(target)}` : `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. ${pos.say.length ? `${REACT_FIRST} ${sayNow(pos.say.map((x) => x.text))} ` : ""}${thenAsk(setupFor(c.flow, saved, c.opts), pos.next.step, pos.next.question)} ${knownDetailsCheck(values, false, c.flow.messages)}`.trim();
   const uses = r.content.filter((b) => b.type === "tool_use");
   const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "note" ? result : "ok" })) }];
-  const r2 = count(await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK)));
+  const r2 = await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK));
   return { ...r2, content: [...r.content, ...r2.content] };
 }
 const tools = (flow, opts) => [
@@ -649,21 +639,23 @@ CASES.push(...HEARD_CASES);
 (async () => {
   const label = process.argv[3] || "";
   let fails = 0, total = 0;
-  for (const c of CASES.filter((c) => !ONLY || ONLY.split("|").some((x) => c.name.includes(x)))) {
+  // Side by side (the client keeps to a few at once); printed in order.
+  const done = await Promise.all(CASES.filter((c) => !ONLY || ONLY.split("|").some((x) => c.name.includes(x))).map(async (c) => {
     const system = instructionsFor(c.flow, c.saved, c.opts);
-    if (process.env.DUMP_PROMPT) { require("fs").writeFileSync(process.env.DUMP_PROMPT, system); continue; }
+    if (process.env.DUMP_PROMPT) { require("fs").writeFileSync(process.env.DUMP_PROMPT, system); return null; }
     const messages = c.convo.map(([w, t]) => ({ role: w === "a" || w === "tool" ? "assistant" : w === "result" ? "user" : "user", content: w === "tool" ? [{ type: "tool_use", id: t.id, name: t.name, input: t.input }] : w === "result" ? [{ type: "tool_result", tool_use_id: t.id, content: t.text }] : t }));
-    const out = [];
-    for (let i = 0; i < RUNS; i++) {
-      const r = await withNoteRound(c, messages, count(await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system, tools: tools(c.flow, c.opts), messages }), THINK))));
+    const out = await Promise.all(Array.from({ length: RUNS }, async () => {
+      const r = await withNoteRound(c, messages, await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system, tools: tools(c.flow, c.opts), messages }), THINK)));
       const v = c.pass(r);
-      total++; if (v.startsWith("FAIL")) fails++;
-      out.push(v + (v.startsWith("FAIL") ? ` | said: "${text(r).slice(0, 90)}" notes=${JSON.stringify(notes(r))}` : ""));
-    }
+      return v + (v.startsWith("FAIL") ? ` | said: "${text(r).slice(0, 90)}" notes=${JSON.stringify(notes(r))}` : "");
+    }));
+    return { c, out };
+  }));
+  for (const { c, out } of done.filter(Boolean)) {
+    total += out.length;
+    fails += out.filter((o) => o.startsWith("FAIL")).length;
     console.log(`\n${c.name}`); out.forEach((o) => console.log(`   ${o}`));
   }
   console.log(`\n${label} FAILS: ${fails}/${total}`);
-  // Haiku 4.5: input $1, cache write $1.25, cache read $0.10, output $5 per million tokens.
-  const cost = (USAGE.input * 1 + USAGE.cacheWrite * 1.25 + USAGE.cacheRead * 0.1 + USAGE.output * 5) / 1e6;
-  console.log(`Model use: ${USAGE.requests} requests, input ${USAGE.input}, cache written ${USAGE.cacheWrite}, cache read ${USAGE.cacheRead}, output ${USAGE.output} tokens: $${cost.toFixed(3)}`);
+  console.log(client.report());
 })();

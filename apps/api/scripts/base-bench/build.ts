@@ -4,13 +4,13 @@
 // throwaway in-memory MongoDB (like the API tests): the live database is never opened, and the process refuses to
 // start on any other database. Cal.com is marked connected in that throwaway database (nothing is sent to Cal.com).
 //
-// The builder's structured calls (reading, building, lines) run on the Claude subscription through `claude -p`
-// (`builderClient`, owner 2026-12-15); only a Change with AI fix (a tool runner) still uses the eval key. Run again
+// Every model request the builder makes runs on the Claude subscription (`subscription()` in cli.ts), a Change with AI fix,
+// the said-as check and a translation included, and the app gets no API key at all (owner 2026-12-30). Run again
 // only when the builder changes (its prompts, the setup, the line writer); runs reuse the saved agents.
 //
 //   cd apps/api && npx tsc -p scripts/base-bench/tsconfig.json
 //   node scripts/base-bench/out/dist/scripts/base-bench/build.js [--only id,id] [--force]
-// Writes scripts/base-bench/out/agents/<id>.json. Reads only ANTHROPIC_API_KEY_EVAL from apps/api/.env.
+// Writes scripts/base-bench/out/agents/<id>.json. Reads nothing from apps/api/.env.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -22,25 +22,19 @@ import type { Model } from "mongoose";
 import request from "supertest";
 import { contactKeys } from "../../src/modules/builder/practice";
 import { BuilderService } from "../../src/modules/builder/builder.service";
-import { builderClient, newSpend, runCli } from "./cli";
+import { SaidAsService } from "../../src/modules/builder/said-as";
+import { Translator } from "../../src/modules/builder/translator";
+import { runCli, subscription } from "./cli";
 import { BENCH_AGENTS, type BenchAgent } from "./setups";
 
 // Compiled to scripts/base-bench/out/dist/scripts/base-bench/: six levels up is apps/api.
 const API_DIR = path.resolve(__dirname, "../../../../../..");
 const OUT = path.join(API_DIR, "scripts/base-bench/out/agents");
 
-/** Only the eval key from apps/api/.env; nothing else from that file (it holds the live database). */
-function evalKey(): string {
-  const line = fs.readFileSync(path.join(API_DIR, ".env"), "utf8").split("\n").find((l) => l.startsWith("ANTHROPIC_API_KEY_EVAL="));
-  const key = line?.slice("ANTHROPIC_API_KEY_EVAL=".length).trim().replace(/^["']|["']$/g, "");
-  if (!key) throw new Error("ANTHROPIC_API_KEY_EVAL isn't in apps/api/.env");
-  return key;
-}
-
 /** Clear anything that could reach a live service, then set the throwaway app's environment. */
 function isolate(mongoUri: string) {
   for (const k of Object.keys(process.env)) if (/MONGO|REDIS|STRIPE|TELNYX|LIVEKIT|RESEND|MOBILE_MESSAGE|GOOGLE_|MICROSOFT_|EGRESS|SENTRY|MINTI_|ANTHROPIC|INTEGRATIONS_KEY|NUMBER_|CAMPAIGNS/.test(k)) delete process.env[k];
-  Object.assign(process.env, { NODE_ENV: "test", MONGODB_URI: mongoUri, DEV_LOGIN_CODE: "123456", RESEND_API_KEY: "", WORKER_IN_PROCESS: "false", JOBS_INLINE: "true", CAMPAIGNS: "off", ANTHROPIC_API_KEY_EVAL: evalKey() });
+  Object.assign(process.env, { NODE_ENV: "test", MONGODB_URI: mongoUri, DEV_LOGIN_CODE: "123456", RESEND_API_KEY: "", WORKER_IN_PROCESS: "false", JOBS_INLINE: "true", CAMPAIGNS: "off" });
   if (!/^mongodb:\/\/127\.0\.0\.1:/.test(process.env.MONGODB_URI ?? "")) throw new Error(`refusing to run on ${process.env.MONGODB_URI}`);
 }
 
@@ -76,12 +70,9 @@ async function main() {
   const { createApp } = require("../../src/app.factory") as typeof import("../../src/app.factory");
   const app = await createApp();
   await app.init();
-  // The builder's structured calls run on the Claude subscription (owner 2026-12-15); only a tool-runner fix uses the key.
-  const spend = newSpend();
-  const builder = app.get(BuilderService);
-  const apiClient = builder.client();
-  const viaCli = builderClient(apiClient, spend);
-  builder.client = () => viaCli;
+  // Everything that asks a model gets the subscription client; there is no key in this process to fall back on.
+  const claude = subscription();
+  for (const s of [app.get(BuilderService), app.get(SaidAsService), app.get(Translator)]) s.client = () => claude;
   const integrations = app.get<Model<Record<string, unknown>>>(getModelToken("Integration"));
   const agents = app.get<Model<{ draft: AgentDraft }>>(getModelToken("Agent"));
   const knowledge = app.get<Model<{ name: string; content?: string }>>(getModelToken("Knowledge"));
@@ -137,7 +128,7 @@ async function main() {
   );
   await app.close();
   await mongo.stop();
-  console.log(`Subscription: ${spend.cli.calls} builder calls (would have been $${spend.cli.wouldCostUsd.toFixed(2)} on the API). Eval key: ${spend.agent.requests} Change with AI fixes.`);
+  console.log(claude.report());
   if (failures.length) {
     console.error(`${failures.length} failed`);
     process.exitCode = 1;

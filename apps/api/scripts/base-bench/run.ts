@@ -1,6 +1,6 @@
 // Runs the base bench: every saved reference agent (build.ts) × every caller that fits it (callers.ts) × N runs,
-// through practice.ts's real call loop. The agent side is the model real calls use (claude-haiku-4-5) on the eval key;
-// the caller and the judge run on the Claude subscription (`claude -p`, cli.ts). Each call is judged by the product's
+// through practice.ts's real call loop. The agent is the model real calls use (claude-haiku-4-5); agent, caller and
+// judge all run on the Claude subscription (`claude -p`, cli.ts), never an API key. Each call is judged by the product's
 // own practice judge (judgeCall) and the fixed checks (checks.ts); it passes when both do.
 //
 //   cd apps/api && npx tsc -p scripts/base-bench/tsconfig.json
@@ -10,13 +10,12 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import Anthropic from "@anthropic-ai/sdk";
 import type { PracticeLine } from "@outreach/core/agent-build";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { judgeCall, runPracticeCall, type PracticeModels } from "../../src/modules/builder/practice";
 import { callersFor, scenarioFor, type Caller } from "./callers";
 import { runChecks, type CheckResult } from "./checks";
-import { agentUsd, hybridClient, newSpend } from "./cli";
+import { benchClient, newSpend, subscription } from "./cli";
 import type { BenchAgent } from "./setups";
 import { CALL_MODEL } from "@outreach/core/call-model";
 
@@ -56,12 +55,6 @@ export interface CallResult {
 function envValue(name: string): string {
   const line = fs.readFileSync(path.join(API_DIR, ".env"), "utf8").split("\n").find((l) => l.startsWith(`${name}=`));
   return line?.slice(name.length + 1).trim().replace(/^["']|["']$/g, "") ?? "";
-}
-
-function evalKey(): string {
-  const key = envValue("ANTHROPIC_API_KEY_EVAL");
-  if (!key) throw new Error("ANTHROPIC_API_KEY_EVAL isn't in apps/api/.env");
-  return key;
 }
 
 /**
@@ -166,10 +159,11 @@ async function main() {
       }
   }
   const jevOn = useJev();
-  console.log(`${jobs.length} calls to run (${done.size} already done) on ${agents.length} agents, ${parallel} at a time. Agent ${AGENT_MODEL} (API), caller ${CALLER_MODEL} and judge ${JUDGE_MODEL} (subscription). Jev ${jevOn ? "on" : "OFF (no TYPESAFE_API_KEY, or JEV_WHO=off): not how calls run"}.`);
+  console.log(`${jobs.length} calls to run (${done.size} already done) on ${agents.length} agents, ${parallel} at a time. Agent ${AGENT_MODEL}, caller ${CALLER_MODEL}, judge ${JUDGE_MODEL}, all on the subscription. Jev ${jevOn ? "on" : "OFF (no TYPESAFE_API_KEY, or JEV_WHO=off): not how calls run"}.`);
 
   const spend = newSpend();
-  const client = hybridClient({ api: new Anthropic({ apiKey: evalKey(), maxRetries: 4 }), agentModel: AGENT_MODEL, callerModel: CALLER_MODEL, judgeModel: JUDGE_MODEL, spend });
+  const agent = subscription();
+  const client = benchClient({ agent, agentModel: AGENT_MODEL, callerModel: CALLER_MODEL, judgeModel: JUDGE_MODEL, spend });
   const models: PracticeModels = { agent: AGENT_MODEL, caller: CALLER_MODEL, judge: JUDGE_MODEL };
   let finished = 0;
   let passed = 0;
@@ -193,7 +187,7 @@ async function main() {
     finished += 1;
     if (result.passed) passed += 1;
     const why = result.error ? `ERROR ${result.error.slice(0, 120)}` : result.passed ? "ok" : [...result.problems.map((p) => `judge: ${p}`), ...result.checks.filter((x) => !x.passed).map((x) => `${x.id}: ${x.detail}`)].join(" | ").slice(0, 220);
-    console.log(`[${finished}/${jobs.length}] ${result.passed ? "PASS" : "FAIL"} ${j.key} (${result.seconds}s) ${why}  · agent $${agentUsd(spend, AGENT_MODEL).toFixed(2)}`);
+    console.log(`[${finished}/${jobs.length}] ${result.passed ? "PASS" : "FAIL"} ${j.key} (${result.seconds}s) ${why}`);
   };
 
   let next = 0;
@@ -204,7 +198,7 @@ async function main() {
   );
   const all = readResults(file);
   fs.writeFileSync(path.join(dir, "report.md"), report(tag, all, agents, compare));
-  console.log(`\n${passed}/${finished} passed this session. Agent side (API): $${agentUsd(spend, AGENT_MODEL).toFixed(2)} over ${spend.agent.requests} requests. Caller + judge (subscription): ${spend.cli.calls} calls, would have been $${spend.cli.wouldCostUsd.toFixed(2)} on the API.`);
+  console.log(`\n${passed}/${finished} passed this session. ${agent.report()} Caller + judge: ${spend.calls} more (about $${spend.wouldCostUsd.toFixed(2)} at API prices).`);
   console.log(`report: ${path.join(dir, "report.md")}`);
 }
 

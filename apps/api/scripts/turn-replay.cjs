@@ -1,4 +1,4 @@
-// Replay single agent turns from a practice run with new wording, to test a fix for cents instead of a full run
+// Replay single agent turns from a practice run with new wording, to test a fix without a full run
 // (owner 2026-12-04: "keep cost in check"). A practice-bench run with CAPTURE=1 saves every request the agent's side
 // made; this re-sends chosen ones with text swapped in the instructions (old → new), on the same model and settings,
 // several times each, and asks a cheap model whether each reply passes the case's check.
@@ -8,27 +8,14 @@
 // cases.json: [{ "req": 12, "check": "Says nothing about how long the call takes, since nothing gives a length" }, …]
 // swaps.json: [["old text in the instructions", "new text"], …] — each must be found, or the case stops (a stale swap
 //   would test the old wording and look like a pass). Without it: the baseline (the request as it was sent).
-// Eval key only (ANTHROPIC_API_KEY_EVAL from apps/api/.env); prints no keys.
+// Runs on the Claude subscription (scripts/claude-subscription).
 
-const path = require("path");
 const fs = require("fs");
-const API = path.resolve(__dirname, "..");
-const Anthropic = require(path.join(API, "node_modules/@anthropic-ai/sdk")).default;
-
-const line = fs.readFileSync(path.join(API, ".env"), "utf8").split("\n").find((l) => l.startsWith("ANTHROPIC_API_KEY_EVAL="));
-const key = line && line.slice("ANTHROPIC_API_KEY_EVAL=".length).trim().replace(/^["']|["']$/g, "");
-if (!key) throw new Error("ANTHROPIC_API_KEY_EVAL isn't in apps/api/.env");
-const client = new Anthropic({ apiKey: key });
+const { subscriptionClient } = require("../../../scripts/claude-subscription/client.cjs");
+// On the Claude subscription, never an API key.
+const client = subscriptionClient();
 
 const CHECKER = "claude-haiku-5-5";
-// platform.claude.com pricing, read 2026-12-04 (per million tokens: input, output).
-const RATES = { "claude-haiku-4-5": [1, 5], "claude-haiku-5-5": [0.1, 0.5], "claude-sonnet-5-5": [2, 10] };
-let usd = 0;
-const track = (model, u) => {
-  const r = RATES[model];
-  if (r && u) usd += (u.input_tokens * r[0] + u.output_tokens * r[1]) / 1e6;
-};
-
 const [benchFile, casesFile, runsArg, swapsFile] = process.argv.slice(2);
 if (!benchFile || !casesFile) throw new Error("usage: turn-replay.cjs <bench-out.json> <cases.json> [runs=3] [swaps.json]");
 const bench = JSON.parse(fs.readFileSync(benchFile, "utf8"));
@@ -102,7 +89,6 @@ async function check(c, systemText, convo, caller, reply, tools) {
       },
     ],
   });
-  track(CHECKER, res.usage);
   const out = textOf(res.content);
   // The verdict word can come wrapped in markdown ("**PASS**"); a reply that names neither counts as a fail.
   const verdict = /^[\s*#_`>"-]*(PASS|FAIL)\b/i.exec(out);
@@ -117,11 +103,9 @@ async function one(c) {
   const systemText = params.system.map((b) => b.text).join("\n");
   const convo = recent(params.messages);
   const caller = lastUser(params.messages);
-  const sampled = params.temperature !== undefined;
   const results = [];
   for (let i = 0; i < runs; i++) {
-    const res = await client.messages.create(params, sampled ? { headers: { "anthropic-version": "2023-06-01" } } : undefined);
-    track(params.model, res.usage);
+    const res = await client.messages.create(params);
     const reply = textOf(res.content);
     const verdict = await check(c, systemText, convo, caller, reply, toolsOf(res.content));
     results.push({ reply, ...verdict });
@@ -139,7 +123,7 @@ async function one(c) {
     for (const r of results) console.log(`   ${r.pass ? "ok " : "BAD"} ${r.reply.slice(0, 220)}${r.pass ? "" : `\n       why: ${r.why.slice(0, 200)}`}`);
   }
   const total = all.reduce((n, a) => n + a.results.length, 0);
-  console.log(`\n${swaps.length ? "With the new wording" : "Baseline"}: ${fails} of ${total} replies failed · cost about $${usd.toFixed(3)}`);
+  console.log(`\n${swaps.length ? "With the new wording" : "Baseline"}: ${fails} of ${total} replies failed. ${client.report()}`);
 })().catch((err) => {
   console.error(err.message);
   process.exit(1);

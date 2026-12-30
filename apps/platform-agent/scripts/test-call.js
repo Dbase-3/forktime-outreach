@@ -9,8 +9,14 @@
  *   node scripts/test-call.js [--agent "service check"] [--say "Yes"]...
  *
  * Needs the API (with DEV_LOGIN_CODE) and the platform agent running locally.
- * Spends a little on the eval key, ElevenLabs and Soniox.
+ * A real voice call can't run on the Claude subscription: it spends on the eval key, ElevenLabs and Soniox. So it only
+ * runs with API_SPEND_OK=yes, and that needs the owner's yes for that run (2026-12-30).
  */
+
+if (process.env.API_SPEND_OK !== "yes") {
+  console.error("This makes a real voice call, which is billed to the Claude API key. Ask the owner first, then run it with API_SPEND_OK=yes.");
+  process.exit(1);
+}
 
 const fs = require("fs");
 const os = require("os");

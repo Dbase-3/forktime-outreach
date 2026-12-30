@@ -8,7 +8,7 @@
  *   pnpm --filter @outreach/agent sim:forkmate            all of them
  *   pnpm --filter @outreach/agent sim:forkmate <name>     one, by name
  *
- * Costs a little model time; uses ANTHROPIC_API_KEY_EVAL when set.
+ * Runs on the Claude subscription (scripts/claude-subscription), never an API key.
  */
 
 const { VOICE } = require("../src/config");
@@ -16,6 +16,7 @@ process.env.AGENT_EVENTS_KEY = process.env.AGENT_EVENTS_KEY || "sim";
 
 const { voice, llm, initializeLogger } = require("@livekit/agents");
 const anthropic = require("@livekit/agents-plugin-anthropic");
+const { subscriptionClient } = require("../../../scripts/claude-subscription/client.cjs");
 
 initializeLogger({ pretty: true, level: "warn" });
 const { OutreachCall } = require("../src/call");
@@ -203,7 +204,7 @@ async function play(scenario) {
   chatCtx.addMessage({ role: "assistant", content: call.openingLine });
   // Newer Haiku models refuse a temperature.
   const { temperature, ...llmOptions } = VOICE.llm;
-  const model = new anthropic.LLM({ ...llmOptions, ...(/haiku-4/.test(VOICE.llm.model) ? { temperature } : {}), apiKey: process.env.ANTHROPIC_API_KEY_EVAL || process.env.ANTHROPIC_API_KEY });
+  const model = new anthropic.LLM({ ...llmOptions, ...(/haiku-4/.test(VOICE.llm.model) ? { temperature } : {}), client: subscriptionClient() });
   const session = new voice.AgentSession({ llm: model, maxToolSteps: VOICE.session.maxToolSteps });
   const replies = [];
   session.on(voice.AgentSessionEventTypes.ConversationItemAdded, ({ item }) => {

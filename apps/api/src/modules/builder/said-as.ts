@@ -42,11 +42,17 @@ export class SaidAsService {
     @InjectModel("Knowledge") private readonly knowledge: M<"Knowledge">,
   ) {}
 
+  /** Seam for tests and the bench: the model client, null without a key. */
+  client(): Anthropic | null {
+    const apiKey = this.env.ANTHROPIC_API_KEY || this.env.ANTHROPIC_API_KEY_EVAL;
+    return apiKey ? new Anthropic({ apiKey }) : null;
+  }
+
   /** Seam for tests: one model call, the checked lines back. */
   async ask(system: string, user: string): Promise<Line[]> {
-    const apiKey = this.env.ANTHROPIC_API_KEY || this.env.ANTHROPIC_API_KEY_EVAL;
-    if (!apiKey) return [];
-    const res = await new Anthropic({ apiKey }).beta.messages.parse({
+    const client = this.client();
+    if (!client) return [];
+    const res = await client.beta.messages.parse({
       model: this.env.BUILDER_MODEL,
       max_tokens: 8000,
       system,

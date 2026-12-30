@@ -1,5 +1,5 @@
 // Compare call models (or measure run-to-run noise) on ONE agent with the SAME practice callers.
-// The caller and the judge never change; only the model playing the agent does. Costs dollars (eval key).
+// The caller and the judge never change; only the model playing the agent does. 
 //
 //   cd apps/api && npx tsc scripts/practice-bench.ts --outDir <dir> --module nodenext --moduleResolution nodenext \
 //     --target es2023 --esModuleInterop --skipLibCheck --rootDir .
@@ -7,11 +7,11 @@
 //
 // agent.json: { draft, business, knowledge, timezone?, spec? } (an agent's draft or live version, its business name,
 // its attached knowledge as text). scenarios-from.json: an earlier out.json, whose practice callers are reused.
-// Reads ANTHROPIC_API_KEY_EVAL from apps/api/.env (never printed).
+// Runs on the Claude subscription (scripts/claude-subscription), never an API key.
 
 import fs from "node:fs";
 import path from "node:path";
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { businessOf } from "@outreach/core/variables";
@@ -23,12 +23,9 @@ const CALLER = process.env.CALLER_MODEL || "claude-haiku-5-5";
 const JUDGE = process.env.JUDGE_MODEL || "claude-haiku-5-5";
 const APPEAL = process.env.APPEAL_MODEL ?? "claude-sonnet-5-5"; // "" = no second opinion
 
-function evalKey(): string {
-  const line = fs.readFileSync(path.join(API_DIR, ".env"), "utf8").split("\n").find((l) => l.startsWith("ANTHROPIC_API_KEY_EVAL="));
-  const key = line?.slice("ANTHROPIC_API_KEY_EVAL=".length).trim().replace(/^["']|["']$/g, "");
-  if (!key) throw new Error("ANTHROPIC_API_KEY_EVAL isn't in apps/api/.env");
-  return key;
-}
+// On the Claude subscription, never an API key.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { subscriptionClient } = require(path.join(API_DIR, "../../scripts/claude-subscription/client.cjs")) as { subscriptionClient: () => Anthropic & { report: () => string } };
 
 type Usage = { calls: number; input: number; output: number; cacheWrite: number; cacheRead: number };
 
@@ -48,7 +45,7 @@ async function main() {
     m.cacheWrite += u.cache_creation_input_tokens ?? 0;
     m.cacheRead += u.cache_read_input_tokens ?? 0;
   };
-  const real = new Anthropic({ apiKey: evalKey() });
+  const real = subscriptionClient();
   // How long the agent's model takes per round (text only: no speech in or out), for a rough speed comparison.
   const agentMs: number[] = [];
   // Every request the agent's side made and what came back (CAPTURE=1): replay one with new wording (scripts/turn-replay.cjs).
@@ -91,19 +88,9 @@ async function main() {
   const speed = { rounds: sorted.length, medianMs: pct(0.5), p90Ms: pct(0.9) };
   const passed = out.results.filter((r) => r.passed).length;
   for (const r of out.results) console.log(`- ${r.id} ${r.passed ? "PASS" : "FAIL"} ${r.title} (outcome ${r.outcome ?? "none"})${r.problems.map((p) => `\n    * ${p}`).join("")}`);
-  console.log(`\n${agentModel}: ${passed} of ${out.results.length} passed · ${((Date.now() - t0) / 1000).toFixed(0)} s · agent model round: median ${speed.medianMs} ms, p90 ${speed.p90Ms} ms`);
+  console.log(`\n${agentModel}: ${passed} of ${out.results.length} passed · ${((Date.now() - t0) / 1000).toFixed(0)} s · agent round on the CLI (not call speed): median ${speed.medianMs} ms`);
   console.log(JSON.stringify(used));
-  // Standard rates per million tokens (platform.claude.com pricing, read 2026-12-04; Haiku 5.5 = prompts under 100k).
-  const RATES: Record<string, [number, number, number, number]> = {
-    "claude-haiku-4-5": [1, 5, 1.25, 0.1],
-    "claude-haiku-5-5": [0.1, 0.5, 0.125, 0.01],
-    "claude-sonnet-5-5": [2, 10, 2.5, 0.1],
-  };
-  const usd = Object.entries(used).reduce((sum, [m, u]) => {
-    const r = RATES[m];
-    return r ? sum + (u.input * r[0] + u.output * r[1] + u.cacheWrite * r[2] + u.cacheRead * r[3]) / 1e6 : sum;
-  }, 0);
-  console.log(`cost about $${usd.toFixed(3)}${Object.keys(used).some((m) => !RATES[m]) ? " (some models have no rate here)" : ""}`);
+  console.log(real.report());
   fs.writeFileSync(outFile, JSON.stringify({ agentModel, passed, total: out.results.length, speed, used, ...out, ...(requests.length ? { requests } : {}) }, null, 2));
 }
 

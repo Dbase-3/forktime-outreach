@@ -1,10 +1,9 @@
-// The practice caller and the judge through the logged-in Claude Code CLI (`claude -p`, the owner's subscription,
-// owner 2026-12-15), the way Forktime's persona evals run (forktime-core agent/src/test/lib/claudeCli.js). The AGENT
-// side stays on the API with the model real calls use, through practice.ts's own call loop: swap it and the bench
-// measures something else.
+// Everything the bench asks a model, on the logged-in Claude subscription (`claude -p`), never an API key (owner
+// 2026-12-30). `runCli` = one prompt, for the caller and the judge; the AGENT side, whole conversations with tools, goes
+// through scripts/claude-subscription/client.cjs (`subscription()`), on the model real calls use and through practice.ts's
+// own call loop. Runs from before 2026-12-30 had the agent on the API: compare only runs made the same way.
 //
-// `hybridClient` looks like the Anthropic client practice.ts takes: requests for the agent's model go to the API,
-// everything else (the caller's lines, the judge's verdicts) to the CLI.
+// `benchClient` looks like the Anthropic client practice.ts takes and sends each request to the right one.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -12,16 +11,24 @@ import os from "node:os";
 import path from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { thinkingMode, withThinking as thinkingFor } from "@outreach/core/call-model";
-import { MODEL_RATES } from "@outreach/core/call-cost";
 
-const STRIP = ["CLAUDECODE", "ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_EVAL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_PID", "CLAUDE_EFFORT", "AI_AGENT", "MCP_CONNECTION_NONBLOCKING"];
+export type SubscriptionClient = Anthropic & { use: { requests: number; wouldCostUsd: number }; report: () => string };
 
-/** The child's environment: the claude.ai login only (an API key would bill the API), no settings of this session. */
+/** scripts/claude-subscription/client.cjs, found from wherever this file was compiled to (or the folder it runs in). */
+const { subscriptionClient, childEnv } = ((): { subscriptionClient: () => SubscriptionClient; childEnv: () => NodeJS.ProcessEnv } => {
+  for (const start of [__dirname, process.cwd()])
+    for (let d = start; d !== path.dirname(d); d = path.dirname(d)) {
+      const file = path.join(d, "scripts/claude-subscription/client.cjs");
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      if (fs.existsSync(file)) return require(file);
+    }
+  throw new Error("scripts/claude-subscription/client.cjs not found: run this from apps/api");
+})();
+export const subscription = subscriptionClient;
+
+/** The child's environment: the claude.ai login only, never a key (the subscription client's own rule). */
 function cliEnv(model: string): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = { ...process.env };
-  for (const k of STRIP) delete out[k];
-  for (const k of Object.keys(out)) if (k.startsWith("CLAUDE_CODE_") && k !== "CLAUDE_CODE_OAUTH_TOKEN") delete out[k];
-  out.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
+  const out: NodeJS.ProcessEnv = childEnv();
   // Haiku 5 thinks by default; a caller doesn't need to (and is slower with it).
   if (/haiku-5/.test(model)) Object.assign(out, { MAX_THINKING_TOKENS: "0", CLAUDE_CODE_EXTRA_BODY: JSON.stringify({ thinking: { type: "disabled" } }) });
   return out;
@@ -116,78 +123,28 @@ function callerPrompt(messages: Anthropic.MessageParam[], system: string): strin
 }
 
 export interface Spend {
-  agent: { requests: number; input: number; cacheWrite: number; cacheRead: number; output: number };
-  cli: { calls: number; wouldCostUsd: number };
+  calls: number;
+  /** What the caller's and judge's calls would have cost on the API. Nothing is billed. */
+  wouldCostUsd: number;
 }
 
-export const newSpend = (): Spend => ({ agent: { requests: 0, input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }, cli: { calls: 0, wouldCostUsd: 0 } });
-
-/** Haiku 4.5 list prices (USD per million tokens), for the agent side. */
-export function agentUsd(s: Spend, model: string): number {
-  const a = s.agent;
-  const r = MODEL_RATES[model] ?? MODEL_RATES["claude-haiku-4-5"];
-  return (a.input * r.input + a.cacheWrite * r.cacheWrite + a.cacheRead * r.cacheRead + a.output * r.output) / 1e6;
-}
+export const newSpend = (): Spend => ({ calls: 0, wouldCostUsd: 0 });
 
 /**
- * The builder's client for bench builds (owner 2026-12-15: "use my subscription", after two rebuilds cost ~$30 on the
- * eval key). Every structured request (reading, building, line writing, checks) goes to the Claude subscription with
- * the model the builder asked for; anything else (the one Change with AI fix, a tool runner) stays on the API.
+ * A client for practice.ts: `agentModel` requests go to `agent` (the subscription client), the rest through `runCli`.
+ * `callerModel` / `judgeModel` are what those roles run on.
  */
-export function builderClient(api: Anthropic, spend: Spend): Anthropic {
-  const effortOf = (e: unknown): "low" | "medium" | "high" => (e === "low" || e === "medium" || e === "high" ? e : e === "max" || e === "xhigh" ? "high" : "medium");
-  const parse = async (params: { model: string; system?: unknown; messages: Anthropic.MessageParam[]; output_config?: { effort?: string; format?: { schema: object; parse: (s: string) => unknown } } }) => {
-    const format = params.output_config?.format;
-    if (!format) return (api.beta.messages.parse as (p: unknown) => Promise<unknown>)(params);
-    const r = await withRetry(() => runCli({ model: params.model, system: systemText(params.system), prompt: params.messages.map((m) => contentText(m.content)).join("\n\n"), schema: format.schema, effort: effortOf(params.output_config?.effort), timeoutMs: 600_000 }));
-    spend.cli.calls += 1;
-    spend.cli.wouldCostUsd += r.wouldCostUsd;
-    const json = r.structured ? JSON.stringify(r.structured) : r.text;
-    return { parsed_output: format.parse(json), stop_reason: "end_turn", content: [{ type: "text", text: json }], usage: { input_tokens: 0, output_tokens: 0 } };
-  };
-  return new Proxy(api, {
-    get(target, prop, recv) {
-      if (prop !== "beta") return Reflect.get(target, prop, recv);
-      const beta = target.beta;
-      return new Proxy(beta, {
-        get(b, p, r) {
-          if (p !== "messages") return Reflect.get(b, p, r);
-          return new Proxy(b.messages, {
-            get: (m, q, rr) => {
-              if (q === "parse") return parse;
-              if (q === "toolRunner") spend.agent.requests += 1; // on the eval key: counted so the build can say so
-              return Reflect.get(m, q, rr);
-            },
-          });
-        },
-      });
-    },
-  });
-}
-
-/**
- * A client for practice.ts: `agentModel` requests go to `api` (the real call model), the rest to the CLI.
- * `callerModel` / `judgeModel` are what the CLI runs for those roles.
- */
-export function hybridClient(o: { api: Anthropic; agentModel: string; callerModel: string; judgeModel: string; spend: Spend }): Anthropic {
-  const { api, agentModel, callerModel, judgeModel, spend } = o;
-  const track = (u: Anthropic.Usage | undefined) => {
-    if (!u) return;
-    spend.agent.requests += 1;
-    spend.agent.input += u.input_tokens;
-    spend.agent.output += u.output_tokens;
-    spend.agent.cacheWrite += u.cache_creation_input_tokens ?? 0;
-    spend.agent.cacheRead += u.cache_read_input_tokens ?? 0;
-  };
+export function benchClient(o: { agent: Anthropic; agentModel: string; callerModel: string; judgeModel: string; spend: Spend }): Anthropic {
+  const { agent, agentModel, callerModel, judgeModel, spend } = o;
   const cli = async (args: Parameters<typeof runCli>[0]) => {
     const r = await withRetry(() => runCli(args));
-    spend.cli.calls += 1;
-    spend.cli.wouldCostUsd += r.wouldCostUsd;
+    spend.calls += 1;
+    spend.wouldCostUsd += r.wouldCostUsd;
     return r;
   };
   const client = {
     messages: {
-      create: async (params: Anthropic.MessageCreateParamsNonStreaming, opts?: Anthropic.RequestOptions) => {
+      create: async (params: Anthropic.MessageCreateParamsNonStreaming) => {
         // The agent's requests always carry tools; the caller's never do (so the agent can be the callers' model too).
         if (params.model === agentModel && (agentModel !== callerModel || params.tools)) {
           // The agent thinks as practice sets it (core call-model, as calls: low). BENCH_AGENT_THINKING=off|low|on overrides.
@@ -195,10 +152,9 @@ export function hybridClient(o: { api: Anthropic; agentModel: string; callerMode
           const withThinking = mode ? thinkingFor({ ...params, thinking: undefined, output_config: undefined }, thinkingMode(mode)) : params;
           // BENCH_AGENT_BODY=<json>: request fields for a model practice doesn't know yet (its thinking, effort, max_tokens).
           const body = { ...withThinking, ...(process.env.BENCH_AGENT_BODY ? JSON.parse(process.env.BENCH_AGENT_BODY) : {}) };
-          const res = await api.messages.create(body as Anthropic.MessageCreateParamsNonStreaming, opts);
+          const res = await agent.messages.create(body as Anthropic.MessageCreateParamsNonStreaming);
           // BENCH_CAPTURE=<file>: every agent request and its reply, one JSON line each, to replay a turn with new wording.
           if (process.env.BENCH_CAPTURE) fs.appendFileSync(process.env.BENCH_CAPTURE, `${JSON.stringify({ params: body, reply: res.content })}\n`);
-          track(res.usage);
           return res;
         }
         // The practice caller.
@@ -211,7 +167,7 @@ export function hybridClient(o: { api: Anthropic; agentModel: string; callerMode
       messages: {
         // The judge (and anything else that asks for structured output).
         parse: async (params: { model: string; system?: unknown; messages: Anthropic.MessageParam[]; output_config?: { format?: { schema: object; parse: (s: string) => unknown } } }) => {
-          if (params.model === agentModel) return (api.beta.messages.parse as (p: unknown) => Promise<unknown>)(params);
+          if (params.model === agentModel) return (agent.beta.messages.parse as (p: unknown) => Promise<unknown>)(params);
           const format = params.output_config?.format;
           if (!format) throw new Error("bench: a structured request without a format");
           const r = await cli({ model: judgeModel, system: systemText(params.system), prompt: params.messages.map((m) => contentText(m.content)).join("\n\n"), schema: format.schema, effort: "medium", timeoutMs: 240_000 });

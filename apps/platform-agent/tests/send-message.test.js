@@ -39,7 +39,7 @@ describe("send_message", () => {
   it("asks the API, puts its line on the transcript and tells the model what happened", async () => {
     const { call, reports, api } = makeCall({ answer: { sent: true, line: 'Sent the text "Directions" to +61412000111', text: "Sent the text. Tell them it's on its way." } });
     const said = await call.tools().send_message.execute({ message: "m_dir", email: "" });
-    expect(api.message).toHaveBeenCalledWith("m_dir", "");
+    expect(api.message).toHaveBeenCalledWith("m_dir", "", "");
     expect(said).toBe("Sent the text. Tell them it's on its way.");
     expect(lines(reports)).toEqual(['Sent the text "Directions" to +61412000111']);
     expect(reports).toContainEqual({ type: "action", action: "texted" });
@@ -68,5 +68,26 @@ describe("send_message", () => {
     api.message.mockRejectedValue(new Error("timeout"));
     expect(await call.tools().send_message.execute({ message: "m_dir", email: "" })).toMatch(/couldn't be sent just now/);
     expect(lines(reports)).toEqual(['Not sent: the text "Directions" (couldn\'t reach the server)']);
+  });
+
+  it("another number: held until it's been read back, then sent there, and the ending knows it went", async () => {
+    const card = { ...prices, channel: "text", name: "Voucher", anyNumber: true };
+    const { call, api, reports } = makeCall({ messages: [card], answer: { sent: true, line: 'Sent the text "Voucher" to +12045550199', text: "Sent." } });
+    call.note("need", "a voucher");
+    const send = call.tools().send_message;
+    expect(await send.execute({ message: "m_prices", email: "", number: "204 555 0199", confirmed: false })).toMatch(/Not sent yet\. Read the number back/);
+    expect(api.message).not.toHaveBeenCalled();
+    expect(call.position.next.step.id).toBe("t1");
+    await send.execute({ message: "m_prices", email: "", number: "204 555 0199", confirmed: true });
+    expect(api.message).toHaveBeenCalledWith("m_prices", "", "204 555 0199");
+    expect(reports).toContainEqual({ type: "saved", field: "message_sent", value: "Yes" });
+    expect(call.pending).toMatchObject({ type: "end" });
+  });
+
+  it("not wanted, or refused: message_sent is No", async () => {
+    const { call } = makeCall();
+    call.note("need", "your prices");
+    await call.tools().send_message.execute({ message: "skip", email: "" });
+    expect(call.values.message_sent).toBe("No");
   });
 });

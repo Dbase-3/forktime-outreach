@@ -109,6 +109,7 @@ function MessageSheet({ message, flow, app, onClose, onSave }: { message: Caller
   const [body, setBody] = useState(start?.body ?? "");
   const [replyTo, setReplyTo] = useState(start?.replyTo ?? "");
   const [afterBooking, setAfterBooking] = useState(Boolean(start?.afterBooking));
+  const [anyNumber, setAnyNumber] = useState(Boolean(start?.anyNumber));
   const books = allSteps(flow.steps).some((s) => s.kind === "action" && s.action === "book");
   // What a message can use: the contact's fields, the workflow's answers (booked_time included), the business facts.
   const groups = useMemo(() => {
@@ -139,6 +140,7 @@ function MessageSheet({ message, flow, app, onClose, onSave }: { message: Caller
               channel,
               when: when.trim(),
               ...(afterBooking ? { afterBooking: true } : {}),
+              ...(!email && !afterBooking && anyNumber ? { anyNumber: true } : {}),
               ...(email ? { subject: subject.trim(), ...(replyTo.trim() ? { replyTo: replyTo.trim() } : {}) } : {}),
               body: body.trim(),
             })
@@ -176,11 +178,20 @@ function MessageSheet({ message, flow, app, onClose, onSave }: { message: Caller
           <VarText value={body} onChange={setBody} groups={groups} className={clsx("field", email ? "min-h-40" : "min-h-28")} placeholder={email ? "Hi {first_name|there},\n\nHere are our prices: …" : "Hi {first_name|there}, we're at 12 King St. Parking is behind the shop."} />
           {!email && (
             <span className={clsx("hint block", tooLong && "text-rose-700 dark:text-rose-400")}>
-              {body.length} of {TEXT_MAX_CHARS} characters{parts > 1 ? ` · sent as ${parts} texts` : ""}. Goes only to the number the call is on.
+              {body.length} of {TEXT_MAX_CHARS} characters{parts > 1 ? ` · sent as ${parts} texts` : ""}{!afterBooking && anyNumber ? "" : ". Goes only to the number the call is on."}
             </span>
           )}
           {email && <span className="hint block">Goes only to an email you already have for them: the agent never asks for one on a call. It comes from your business name.</span>}
         </div>
+        {!email && !afterBooking && (
+          <label className="flex items-start gap-3 rounded-lg bg-subtle p-3 text-sm">
+            <input type="checkbox" className="mt-0.5 accent-[rgb(var(--fg))]" checked={anyNumber} onChange={(e) => setAnyNumber(e.target.checked)} />
+            <span>
+              <span className="block font-medium">Can go to another number</span>
+              <span className="block text-fg-3">If they&apos;d like it on a different phone, the agent takes that number, reads it back, and sends it there once they say it&apos;s right.</span>
+            </span>
+          </label>
+        )}
         {email && (
           <Field label="Replies go to" hint="Blank: the workspace owner's email.">
             <input className="field" type="email" value={replyTo} onChange={(e) => setReplyTo(e.target.value)} placeholder="hello@yourbusiness.com" aria-invalid={replyBad} />

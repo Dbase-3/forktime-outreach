@@ -6,6 +6,7 @@ import { modeField } from "@outreach/core/modes";
 import clsx from "clsx";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { fitOp } from "@outreach/core/conditions";
+import { MESSAGE_SENT } from "@outreach/core/caller-messages";
 import { BOOKED_FIELD, BOOKED_TIME, allSteps, toFieldKey } from "@outreach/core/flow-tree";
 import type { ActionKind, AgentFact, FieldDef, Flow, Step, StepKind, TransferTarget, CallerMessage } from "@outreach/core/types";
 import { variableGroups, type VarGroup } from "@outreach/core/variables";
@@ -118,6 +119,8 @@ export function decisionFields(steps: Step[], defs: FieldDef[], flow?: Pick<Flow
   if (allSteps(steps).some((s) => s.kind === "action" && s.action === "book")) {
     asked.push({ key: BOOKED_FIELD, label: "Answer: booked", type: "yesno", choices: undefined }, { key: BOOKED_TIME, label: "Answer: booked time", type: "text", choices: undefined });
   }
+  // A step that sends a message saves whether it went (for a different ending when it didn't).
+  if (allSteps(steps).some((s) => s.kind === "action" && s.action === "text" && s.messageId)) asked.push({ key: MESSAGE_SENT, label: "Answer: text or email sent", type: "yesno", choices: undefined });
   if (mode) asked.unshift({ key: mode.key, label: mode.label, type: "choice", choices: mode.choices });
   const unique = asked.filter((f, i) => asked.findIndex((x) => x.key === f.key) === i);
   return [...unique, ...defs.filter((d) => !unique.some((u) => u.key === d.key))];

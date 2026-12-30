@@ -34,6 +34,18 @@ export function filledMessage(m: Pick<CallerMessage, "subject" | "body">, values
 
 const everyStep = (steps: Step[]): Step[] => steps.flatMap((s) => (s.kind === "branch" ? [s, ...everyStep(s.yes), ...everyStep(s.no)] : [s]));
 
+/** A text that may go to another number they give (owner 2026-12-30). */
+export const canGoElsewhere = (m: Pick<CallerMessage, "channel" | "anyNumber" | "afterBooking">): boolean => m.channel === "text" && Boolean(m.anyNumber) && !m.afterBooking;
+
+/** The agent has a text like that: send_message then takes a number too. */
+export const textsAnyNumber = (messages: CallerMessage[] | undefined): boolean => (messages ?? []).some((m) => canGoElsewhere(m) && m.name.trim() && m.body.trim());
+
+/**
+ * What a step that sends a message leaves behind: "Yes" (it went) or "No" (they didn't want it, or it couldn't be sent),
+ * for a decision after it, so an ending never says a text is on its way when it isn't (like `booked` after a Book step).
+ */
+export const MESSAGE_SENT = "message_sent";
+
 /** Everything wrong with the agent's messages, as things the owner fixes (they keep it from going live). */
 export function messageIssues(flow: Pick<Flow, "steps"> & Partial<Pick<Flow, "messages">>): { stepId: string | null; message: string }[] {
   const out: { stepId: string | null; message: string }[] = [];
@@ -76,9 +88,20 @@ export function messagesSection(messages: CallerMessage[] | undefined): string {
 send_message sends the person on this call one of these. Which, and when:
 ${list.map((m) => `- ${m.name.trim()} (message "${m.id}", ${m.channel === "email" ? "an email" : "a text"}): ${m.when.trim() || "when they ask for it"}. It says: "${gist(m)}"`).join("\n")}
 - Send one only when what's happening matches when it's for, or they ask for it. Say what you're sending in a few words; don't read it out unless they ask what it says.
-- A text goes only to the number of this call. If they want it on another number, say you can only text the number they're on.
+${numbersLine(list)}
 - An email goes only to the email already on file for them (under "This call"). With none, it can't be sent: say so plainly. Never ask for their email.
 - Say it's sent only when send_message says so. If it couldn't be sent, tell them plainly.${bookingLine}`;
+}
+
+/** Which number a text goes to. */
+function numbersLine(list: CallerMessage[]): string {
+  const free = list.filter(canGoElsewhere).map((m) => `"${m.name.trim()}"`);
+  const fixed = "A text goes only to the number of this call. If they want it on another number, say you can only text the number they're on.";
+  if (!free.length) return `- ${fixed}`;
+  const rest = list.some((m) => m.channel === "text" && !canGoElsewhere(m)) ? ` Any other text goes only to the number of this call.` : "";
+  return `- The text ${free.join(" and ")} goes to the number of this call, or to another number they give you for it: that number goes in send_message's number, nowhere else.${rest}
+- Read a number they give you back to them in groups and wait for their yes before you send. If they correct it, read the new one back. Never guess a digit you didn't hear: ask for it again.
+- A landline can't get texts. If they say this number is one, ask for a cell number instead. If they don't want to give one, that's fine: don't push.`;
 }
 
 /** send_message's wording, the same on calls (platform-agent send-message.js) and practice calls. */
@@ -89,13 +112,21 @@ export const MESSAGE_TOOL = {
     'At a step that sends a message they don\'t want, use message "skip".',
   message: 'Which to send (the id in quotes under Texts and emails you can send), or "skip".',
   email: "Emails only: the email under This call, if there is one (never one you asked for). Empty for a text.",
+  /** The next two only for an agent with a text that can go to another number (`textsAnyNumber`). */
+  number: "Texts only: another number they gave for this text at any point in this call, all its digits. Empty only when it goes to the number they're on now.",
+  confirmed: "true only once you've read that number back to them and they said it's right; false the moment they give it. true when number is empty.",
 };
+
+/** What send_message answers until they've heard the number back and said yes (like REFERRAL_READ_BACK). */
+export const TEXT_READ_BACK =
+  "Not sent yet. Read the number back to them now, in groups of digits, and ask if that's right. Once they say yes, call send_message again with the same number and confirmed true. If they correct it, read the new one back first.";
 
 /** What the model is told when the workflow is at a Text step that sends one of the agent's messages. */
 export function messageNow(m: CallerMessage): string {
   const how = m.channel === "email" ? `the email "${m.name.trim()}"` : `the text "${m.name.trim()}"`;
   const email = m.channel === "email" ? " It needs their email address: if This call doesn't list one, ask for it and say it back first." : "";
-  return `Send them ${how} now: say so in a few words and call send_message with message "${m.id}".${email} If they don't want it, call send_message with message "skip".`;
+  const where = canGoElsewhere(m) ? " If they gave another number for it, put that in number; if they said this one, or gave none, leave number empty." : "";
+  return `Send them ${how} now: say so in a few words and call send_message with message "${m.id}".${where}${email} If they don't want it, call send_message with message "skip".`;
 }
 
 /** The transcript line for a message that went (or didn't). */

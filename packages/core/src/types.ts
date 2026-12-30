@@ -186,6 +186,11 @@ export interface CallerMessage {
    * not by the call model. At most one text and one email per agent.
    */
   afterBooking?: boolean;
+  /**
+   * Texts only: may go to another number they give on the call (owner 2026-12-30: a shop's own line often can't get
+   * texts), once it's been read back and they've said it's right. Without it a text goes only to the number of the call.
+   */
+  anyNumber?: boolean;
 }
 
 /**

@@ -44,7 +44,7 @@ const { FrustrationWatch } = require("./frustration");
 const { frustrationSummary } = require("@outreach/core/frustration");
 const { messageTool } = require("./send-message");
 const { referralTool } = require("./save-referral");
-const { messageNow, messageOfStep } = require("@outreach/core/caller-messages");
+const { MESSAGE_SENT, messageNow, messageOfStep } = require("@outreach/core/caller-messages");
 const { TRANSFER_MAX_SEC, nextOpenWords, transferFailedWords, transferNow, transferOfStep, transferOpen } = require("@outreach/core/transfer");
 
 /**
@@ -1218,26 +1218,26 @@ class PlatformCall {
    * send_message: the API sends it and answers in words (sent, or why not); the line goes on the transcript. At a
    * Text step for that message, a send (or "skip", or a refusal) finishes the step and the workflow carries on.
    */
-  async requestMessage(id, email) {
+  async requestMessage(id, email, number) {
     const m = (this.cfg.flow.messages || []).find((x) => x.id === id);
     const atStep = () => {
       const { next } = this.position;
       return next.kind === "action" && this.isMessageStep(next.step) && (id === "skip" || next.step.messageId === id);
     };
-    if (id === "skip") return atStep() ? this.finishMessageStep("Not sent: they didn't want it.") : undefined;
+    if (id === "skip") return atStep() ? this.finishMessageStep("Not sent: they didn't want it.", false) : undefined;
     if (!m) return "There's no message with that id. Carry on.";
     let res;
     try {
-      res = await this.api.message(id, (email || "").trim());
+      res = await this.api.message(id, (email || "").trim(), (number || "").trim());
     } catch (err) {
       this.log.warn(`[Call] send_message failed: ${err.message}`);
       res = { sent: false, line: `Not sent: the ${m.channel === "email" ? "email" : "text"} "${m.name}" (couldn't reach the server)`, text: "It couldn't be sent just now. Tell them plainly." };
     }
     if (res.line) this.api.report({ type: "line", line: { who: "action", text: res.line, at: Math.round(this.secondsIn()) } });
     if (res.sent) this.api.report({ type: "action", action: m.channel === "email" ? "emailed" : "texted" });
-    // Waiting for an address (none yet, or not a whole one): the step stays until they give it.
+    // Waiting for an address or a number (none yet, or not a whole one): the step stays until they give it.
     const waiting = !res.sent && !res.line;
-    if (atStep() && !waiting) return this.finishMessageStep(res.text);
+    if (atStep() && !waiting) return this.finishMessageStep(res.text, res.sent);
     return res.text;
   }
 
@@ -1255,11 +1255,14 @@ class PlatformCall {
   }
 
   /** The workflow is waiting at a Text step: it's done (sent or not), so carry on. */
-  finishMessageStep(prefix) {
+  finishMessageStep(prefix, sent) {
     const { next } = this.position;
     if (next.kind !== "action" || !this.isMessageStep(next.step)) return prefix;
     for (const s of this.position.say) this.done.add(s.id);
     this.done.add(next.step.id);
+    // Yes / No for a decision after it (core MESSAGE_SENT): the ending never says a text is coming when it isn't.
+    this.values[MESSAGE_SENT] = this.saved[MESSAGE_SENT] = sent ? "Yes" : "No";
+    this.api.report({ type: "saved", field: MESSAGE_SENT, value: this.values[MESSAGE_SENT] });
     return this.advance(prefix);
   }
 
@@ -1581,7 +1584,7 @@ class PlatformCall {
     if (target) parts.push(`Then: ${transferNow(target)}`);
     else if (message) parts.push(`Then: ${messageNow(message)}`);
     else if (next.kind === "action") parts.push(`Then: ${bookNow(this.freeTimes)}`);
-    else if (next.kind === "ask") parts.push(`${thenAsk({ ...this.cfg, flow: this.flow, freeTimes: this.freeTimes || null }, next.step, next.question)} ${knownDetailsCheck(this.values, this.cfg.direction === "inbound")}`.trim());
+    else if (next.kind === "ask") parts.push(`${thenAsk({ ...this.cfg, flow: this.flow, freeTimes: this.freeTimes || null }, next.step, next.question)} ${knownDetailsCheck(this.values, this.cfg.direction === "inbound", this.cfg.flow.messages)}`.trim());
     else parts.push("The workflow has no more steps. Help with anything else they need, then call end_call.");
     return parts.join(" ");
   }

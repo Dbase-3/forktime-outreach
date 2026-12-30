@@ -24,7 +24,7 @@ const { flowIn, languagesOf, linesOf } = core("translate");
 const { switchDescription } = require("../src/switch-language");
 const { frustrationAlert } = core("frustration");
 const { TRANSFER_TOOL, transferNow, transferOfStep } = core("transfer");
-const { MESSAGE_TOOL, messageNow, messageOfStep } = core("caller-messages");
+const { MESSAGE_TOOL, messageNow, messageOfStep, textsAnyNumber } = core("caller-messages");
 const { REFERRAL_READ_BACK, REFERRAL_TOOL } = core("referral");
 // Requests go out as on real calls: the instructions' unchanging part marked for caching (src/llm-cache.js).
 const { withCache } = require("../src/llm-cache");
@@ -117,7 +117,7 @@ async function withNoteRound(c, messages, r) {
   }
   if (target ? text(r).includes("?") : pos.next.kind !== "ask" || askedInReply(text(r), pos.next.question)) return r; // one round, as on a call
   const values = setupFor(c.flow, saved, c.opts).values;
-  const result = target ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${transferNow(target)}` : `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. ${thenAsk(setupFor(c.flow, saved, c.opts), pos.next.step, pos.next.question)} ${knownDetailsCheck(values)}`.trim();
+  const result = target ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${transferNow(target)}` : `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. ${thenAsk(setupFor(c.flow, saved, c.opts), pos.next.step, pos.next.question)} ${knownDetailsCheck(values, false, c.flow.messages)}`.trim();
   const uses = r.content.filter((b) => b.type === "tool_use");
   const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "note" ? result : "ok" })) }];
   const r2 = count(await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK)));
@@ -133,7 +133,7 @@ const tools = (flow, opts) => [
   // As put-through.js gives it to agents with people to put calls through to.
   ...(flow.transfers?.length ? [{ name: "transfer_call", description: TRANSFER_TOOL.description, input_schema: { type: "object", properties: { to: { type: "string", enum: [...flow.transfers.map((t) => t.id), "skip"], description: TRANSFER_TOOL.to }, say: { type: "string", description: TRANSFER_TOOL.say }, reason: { type: "string", description: TRANSFER_TOOL.reason } }, required: ["to", "say", "reason"] } }] : []),
   // As send-message.js gives it to agents with texts or emails to send.
-  ...(flow.messages?.length ? [{ name: "send_message", description: MESSAGE_TOOL.description, input_schema: { type: "object", properties: { message: { type: "string", enum: [...flow.messages.map((m) => m.id), "skip"], description: MESSAGE_TOOL.message }, email: { type: "string", description: MESSAGE_TOOL.email } }, required: ["message", "email"] } }] : []),
+  ...(flow.messages?.length ? [{ name: "send_message", description: MESSAGE_TOOL.description, input_schema: { type: "object", properties: { message: { type: "string", enum: [...flow.messages.map((m) => m.id), "skip"], description: MESSAGE_TOOL.message }, email: { type: "string", description: MESSAGE_TOOL.email }, ...(textsAnyNumber(flow.messages) ? { number: { type: "string", description: MESSAGE_TOOL.number }, confirmed: { type: "boolean", description: MESSAGE_TOOL.confirmed } } : {}) }, required: ["message", "email", ...(textsAnyNumber(flow.messages) ? ["number", "confirmed"] : [])] } }] : []),
   // As save-referral.js gives it on calls we place.
   ...(opts?.outbound ? [{ name: "save_referral", description: REFERRAL_TOOL.description, input_schema: { type: "object", properties: { name: { type: "string", description: REFERRAL_TOOL.name }, phone: { type: "string", description: REFERRAL_TOOL.phone }, role: { type: "string", description: REFERRAL_TOOL.role }, given_by: { type: "string", description: REFERRAL_TOOL.given_by }, notes: { type: "string", description: REFERRAL_TOOL.notes }, confirmed: { type: "boolean", description: REFERRAL_TOOL.confirmed } }, required: ["name", "phone", "role", "given_by", "notes", "confirmed"] } }] : []),
   // As call.js gives it to agents with other languages (auto language switching).

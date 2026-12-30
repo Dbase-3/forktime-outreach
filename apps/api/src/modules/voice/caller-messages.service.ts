@@ -1,6 +1,8 @@
 // Texts and emails to the person on a call (owner 2026-12-11, AppSumo build step 5). The call model calls
 // send_message with one of the agent's messages (Flow.messages); this fills in the call's values and sends it:
-//  - a text only to the number this call is on (never a number someone says), through SmsSender: an Australian
+//  - a text to the number this call is on, or, only for a message marked `anyNumber` (owner 2026-12-30), to a number
+//    they gave that the agent has read back (the agent holds it until then), in the call's or the business's own
+//    country and never one on the do-not-call list; through SmsSender: an Australian
 //    mobile via Mobile Message, anything else from the agent's own bought number on Minti's Telnyx profile;
 //  - an email to the address they confirmed on the call, or the one on file for a call we placed, from the
 //    business's name at our sending address, replies to the business.
@@ -9,7 +11,9 @@
 
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
-import { MESSAGES_PER_CALL, filledMessage, isEmailAddress, messageLine } from "@outreach/core/caller-messages";
+import { MESSAGES_PER_CALL, canGoElsewhere, filledMessage, isEmailAddress, messageLine } from "@outreach/core/caller-messages";
+import { countryOfZone, dncSet, localNumber, phoneParts } from "@outreach/core/phone";
+import { cantGetTexts, readTextNumber } from "@outreach/core/phone-risk";
 import { businessOf } from "@outreach/core/variables";
 import type { CallerMessage } from "@outreach/core/types";
 import { Types } from "mongoose";
@@ -67,14 +71,14 @@ export class CallerMessages {
   ) {}
 
   async send(callId: Types.ObjectId, body: unknown): Promise<MessageResult> {
-    const input = parse(z.object({ message: z.string().max(64), email: z.string().trim().max(200).optional().default("") }), body ?? {});
+    const input = parse(z.object({ message: z.string().max(64), email: z.string().trim().max(200).optional().default(""), number: z.string().trim().max(40).optional().default("") }), body ?? {});
     const call = await this.calls.findById(callId).lean();
     if (!call || !call.live) throw notFound("That call");
     const draft = await this.voice.draftOf(call);
     if (!draft) throw notFound("That agent");
     const m = (draft.messages ?? []).find((x) => x.id === input.message);
     if (!m) return { sent: false, line: null, text: "There's no message with that id. Use one listed under Texts and emails you can send." };
-    return this.deliver(call, draft, m, input.email, {});
+    return this.deliver(call, draft, m, input.email, {}, input.number);
   }
 
   /**
@@ -100,19 +104,34 @@ export class CallerMessages {
     return notes.join(" ");
   }
 
-  private async deliver(call: Row<"Call">, draft: Draft, m: CallerMessage, email: string, extra: Record<string, string>): Promise<MessageResult> {
+  private async deliver(call: Row<"Call">, draft: Draft, m: CallerMessage, email: string, extra: Record<string, string>, given = ""): Promise<MessageResult> {
     const callId = call._id;
     const input = { email };
     const what = m.channel === "email" ? "email" : "text";
     const refuse = (why: string, tell: string): MessageResult => ({ sent: false, line: messageLine(m, null, why), text: `The ${what} wasn't sent: ${tell}` });
 
-    const sent = (call.messages ?? []) as { id: string }[];
-    if (sent.some((x) => x.id === m.id)) return { sent: false, line: null, text: `That ${what} was already sent on this call. Tell them it went earlier; don't send it again.` };
-    if (sent.length >= MESSAGES_PER_CALL) return refuse("the most for one call", "that's the most this call can send. Tell them plainly.");
     const ws = call.workspaceId as Types.ObjectId;
+    const settings = await this.data.settings(ws);
+    const theirs = theirNumber(call);
+    let textTo = theirs;
+    if (m.channel === "text" && canGoElsewhere(m)) {
+      if (given) {
+        const country = countryOfZone(settings.timezone);
+        const read = readTextNumber(given, [...new Set([phoneParts(theirs ?? "")?.country, country].filter((c): c is string => Boolean(c)))], theirs);
+        if ("tell" in read) return { sent: false, line: null, text: `Not sent: ${read.tell}` };
+        textTo = read.e164;
+        if (dncSet(settings.doNotCall ?? [], country).has(textTo)) return refuse(TEXT_REFUSAL_WORDS.opted_out, "that number has asked this business not to contact it. Ask if there's another one, or leave it.");
+      } else if (!theirs || cantGetTexts(theirs)) {
+        return { sent: false, line: null, text: `Not sent: ${theirs ? "the number they're on is a landline, which can't get texts" : "their number is hidden"}. Ask what cell or mobile number to send it to.` };
+      }
+    }
+
+    const sent = (call.messages ?? []) as { id: string; to?: string }[];
+    // A text that can go elsewhere may go again to a different number: the first one was wrong.
+    if (sent.some((x) => x.id === m.id && !(canGoElsewhere(m) && x.to !== textTo))) return { sent: false, line: null, text: `That ${what} was already sent on this call. Tell them it went earlier; don't send it again.` };
+    if (sent.length >= MESSAGES_PER_CALL) return refuse("the most for one call", "that's the most this call can send. Tell them plainly.");
     if ((await this.billing.transferBlock(ws)) === "plan") return refuse("not on the free plan", "texts and emails aren't on the free plan. Tell them plainly that nothing was sent.");
 
-    const settings = await this.data.settings(ws);
     const business = businessOf(draft, settings.businessName) || "the business";
     const contact = call.contactId ? await this.contacts.findOne({ _id: call.contactId, workspaceId: ws }).lean() : null;
     const person = contact ? contactOut(contact) : null;
@@ -134,14 +153,14 @@ export class CallerMessages {
     const zone = settings.timezone || "UTC";
 
     if (m.channel === "text") {
-      const to = theirNumber(call);
+      const to = textTo;
       if (!to) return refuse("no phone number on this call", "there's no phone number on this call to text. Tell them plainly.");
       const r = await this.sms.send({ ws, agentId: call.agentId as Types.ObjectId | null, to, text, zone, ref: String(callId) });
       if (!r.ok) {
         if (r.why === "refused") this.log.warn(`call ${String(callId)}: text refused`);
         return refuse(TEXT_REFUSAL_WORDS[r.why], TEXT_TELL[r.why]);
       }
-      return this.record(callId, m, to, r.ref);
+      return this.record(callId, m, to, r.ref, to !== theirs);
     }
 
     const said = input.email.toLowerCase();
@@ -156,9 +175,9 @@ export class CallerMessages {
     return this.record(callId, m, to, null);
   }
 
-  private async record(callId: Types.ObjectId, m: CallerMessage, to: string, ref: string | null): Promise<MessageResult> {
+  private async record(callId: Types.ObjectId, m: CallerMessage, to: string, ref: string | null, elsewhere = false): Promise<MessageResult> {
     await this.calls.updateOne({ _id: callId }, { $push: { messages: { id: m.id, channel: m.channel, to, at: new Date(), ref } } });
-    const what = m.channel === "email" ? `the email "${m.name.trim()}" to ${to}` : `the text "${m.name.trim()}" to the number they're on`;
+    const what = m.channel === "email" ? `the email "${m.name.trim()}" to ${to}` : `the text "${m.name.trim()}" to ${elsewhere ? localNumber(to) : "the number they're on"}`;
     return { sent: true, line: messageLine(m, to), text: `Sent ${what}. Tell them it's on its way, in a few words.` };
   }
 

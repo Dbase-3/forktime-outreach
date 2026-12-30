@@ -4,6 +4,7 @@
 // change found, no emergency, booking or "I'll have a think" mistaken for one apart from two bookings. Agents name their endings freely (message_taken, supplier_message, info_only…),
 // so the ending can't say it: Jev reads the finished call once. Pure: the API does the HTTP.
 
+import { MESSAGE_SENT } from "./caller-messages";
 import type { TranscriptLine } from "./types";
 
 /** Below this the call counts as no message. */
@@ -33,6 +34,6 @@ export function isMessage(answer: { choice?: string; probabilities?: Record<stri
 
 /** Without Jev: something was noted and nothing was booked. */
 export function looksLikeMessage(saved: Record<string, unknown> | null | undefined): boolean {
-  const noted = Object.entries(saved ?? {}).filter(([k, v]) => k !== "booked" && k !== "booked_time" && String(v ?? "").trim());
+  const noted = Object.entries(saved ?? {}).filter(([k, v]) => k !== "booked" && k !== "booked_time" && k !== MESSAGE_SENT && String(v ?? "").trim());
   return noted.length > 0 && saved?.booked !== "Yes";
 }

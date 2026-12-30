@@ -174,6 +174,60 @@ describe("texts to the caller", () => {
   });
 });
 
+describe("a text to another number they give (owner 2026-12-30)", () => {
+  const card = { id: "m_card", name: "Voucher", channel: "text", when: "they say yes", body: "Your voucher: ABC", anyNumber: true };
+  const post = async (callId: string, body: object) => (await signed(`/runtime/calls/${callId}/message`, body).expect(200)).body;
+
+  it("goes there from the agent's own number, and again to a corrected one, never twice to the same", async () => {
+    const { callId, from, calls } = await messageCall({ to: "+14165550123", extra: [card] });
+    const { sent, restore } = fakeProviders();
+    const first = await post(callId, { message: "m_card", number: "204 555 0199" });
+    expect(first).toMatchObject({ sent: true, line: 'Sent the text "Voucher" to +12045550199' });
+    expect(first.text).toContain("(204) 555-0199");
+    expect(await post(callId, { message: "m_card", number: "(204) 555-0199" })).toMatchObject({ sent: false, line: null });
+    expect(await post(callId, { message: "m_card", number: "204 555 0198" })).toMatchObject({ sent: true });
+    expect(sent).toEqual([expect.objectContaining({ via: "telnyx", from, to: "+12045550199" }), expect.objectContaining({ to: "+12045550198" })]);
+    expect((await calls.findById(callId).lean())!.messages).toHaveLength(2);
+    restore();
+  });
+
+  it("no number given: the one they're on", async () => {
+    const { callId } = await messageCall({ to: "+14165550123", extra: [card] });
+    const { sent, restore } = fakeProviders();
+    expect(await post(callId, { message: "m_card", number: "" })).toMatchObject({ sent: true });
+    expect(sent.map((x) => x.to)).toEqual(["+14165550123"]);
+    restore();
+  });
+
+  it("a text that isn't allowed to ignores the number", async () => {
+    const { callId } = await messageCall({ to: "+14165550123", extra: [card] });
+    const { sent, restore } = fakeProviders();
+    expect(await post(callId, { message: "m_dir", number: "204 555 0199" })).toMatchObject({ sent: true });
+    expect(sent.map((x) => x.to)).toEqual(["+14165550123"]);
+    restore();
+  });
+
+  it("sends nothing to half a number, another country or someone who asked not to be contacted; the call can ask again", async () => {
+    const { callId, wsId } = await messageCall({ to: "+14165550123", extra: [card] });
+    const { sent, restore } = fakeProviders();
+    expect(await post(callId, { message: "m_card", number: "204 555" })).toMatchObject({ sent: false, line: null, text: expect.stringMatching(/say it again/) });
+    expect(await post(callId, { message: "m_card", number: "+44 7400 123456" })).toMatchObject({ sent: false, line: null, text: expect.stringMatching(/another country/) });
+    const workspaces = app.get(getModelToken("Workspace")) as Model<Record<string, unknown>>;
+    await workspaces.updateOne({ _id: wsId }, { $set: { "settings.doNotCall": ["+12045550199"] } });
+    expect(await post(callId, { message: "m_card", number: "204 555 0199" })).toMatchObject({ sent: false, line: `Not sent: the text "Voucher" (they've asked not to be contacted)` });
+    expect(sent).toEqual([]);
+    restore();
+  });
+
+  it("a landline or a hidden number is asked for a cell instead", async () => {
+    const land = await messageCall({ to: "+61293744000", extra: [card] });
+    const { sent, restore } = fakeProviders();
+    expect(await post(land.callId, { message: "m_card" })).toMatchObject({ sent: false, line: null, text: expect.stringMatching(/landline/) });
+    expect(sent).toEqual([]);
+    restore();
+  });
+});
+
 describe("a text after every booking (owner 2026-12-12)", () => {
   const confirm = { id: "m_conf", name: "Booking confirmation", channel: "text", when: "", body: "You're booked for {booked_time}. {business}", afterBooking: true };
   const confirmEmail = { id: "m_conf_mail", name: "Booking email", channel: "email", when: "", subject: "Booked", body: "See you {booked_time}", afterBooking: true };

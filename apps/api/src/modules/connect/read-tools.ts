@@ -146,7 +146,7 @@ export const READ_TOOLS: Tool[] = [
         also_collects: f.dataFields.map((d) => ({ key: d.key, label: d.label, type: d.type, listen_for: d.description, required: d.required, ...(d.choices?.length ? { choices: d.choices } : {}) })),
         success_checks: f.checks.map((c) => ({ check: c.label, means: c.description })),
         ...(f.transfers?.length ? { puts_through_to: f.transfers.map((p) => ({ name: p.name, phone: p.phone, when: p.when })) } : {}),
-        ...(f.messages?.length ? { sends: f.messages.map((m) => ({ name: m.name, by: m.channel, when: m.afterBooking ? "after a booking" : m.when, ...(m.subject ? { subject: m.subject } : {}), says: m.body })) } : {}),
+        ...(f.messages?.length ? { sends: f.messages.map((m) => ({ name: m.name, by: m.channel, when: m.afterBooking ? "after a booking" : m.when, ...(m.anyNumber ? { can_go_to_another_number: true } : {}), ...(m.subject ? { subject: m.subject } : {}), says: m.body })) } : {}),
         ...(f.afterCall?.length ? { after_each_call: f.afterCall.map((a) => `[${a.id}] ${humanize(a.kind)}${a.integration !== "webhook" ? ` in ${integrationName(a.integration)}` : ""}${a.detail ? `: ${a.detail}` : ""}`) } : {}),
         ...(f.tools.length ? { looks_up_during_calls: f.tools.map((x) => `[${x.id}] ${x.name}: ${x.description}`) } : {}),
         knowledge: b.knowledge.filter((k) => k.availableToAll || f.knowledgeIds.includes(k.id)).map((k) => ({ id: k.id, name: k.name })),

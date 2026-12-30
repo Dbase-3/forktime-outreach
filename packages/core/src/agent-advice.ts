@@ -5,7 +5,7 @@
 
 import { MODE_FIELD, modesOf } from "./modes";
 import { emailAsks } from "./agent-data";
-import { booksOnCalendar, confirmsBookingsByText } from "./caller-messages";
+import { MESSAGE_SENT, booksOnCalendar, confirmsBookingsByText } from "./caller-messages";
 import type { Flow, Step } from "./types";
 
 export interface AdviceItem {
@@ -54,7 +54,7 @@ export function factKeysUsed(flow: Lines, alsoIn: string[] = []): Set<string> {
  */
 export function unaskedDecisions(flow: Pick<Flow, "steps"> & Partial<Pick<Flow, "modes">>, known: string[] = []): string[] {
   // Who it's talking to (modes) is noted by the model the moment it knows, and starts as the first mode: never unasked.
-  const asked = new Set<string>(["booked", "booked_time", ...(modesOf(flow).length ? [MODE_FIELD] : []), ...known]);
+  const asked = new Set<string>(["booked", "booked_time", MESSAGE_SENT, ...(modesOf(flow).length ? [MODE_FIELD] : []), ...known]);
   const decided = new Set<string>();
   const walk = (steps: Step[]) =>
     steps.forEach((s) => {

@@ -35,7 +35,9 @@ import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
 import { integrationName, needsConnection } from "@outreach/core/connections";
 import { TRANSFER_TOOL, nextOpenWords, transferFailedWords, transferNow, transferOfStep, transferOpen } from "@outreach/core/transfer";
-import { MESSAGE_TOOL, isEmailAddress, messageNow, messageOfStep } from "@outreach/core/caller-messages";
+import { MESSAGE_SENT, MESSAGE_TOOL, TEXT_READ_BACK, canGoElsewhere, isEmailAddress, messageNow, messageOfStep, textsAnyNumber } from "@outreach/core/caller-messages";
+import { countryOfZone, localNumber, phoneParts } from "@outreach/core/phone";
+import { readTextNumber } from "@outreach/core/phone-risk";
 import { CRMS, addDays, bookingCalendarOf, dateIn, describeSlots, hasLiveBookingStep, isLiveBooking, whenLabel } from "@outreach/core/calendar";
 import { allSteps } from "@outreach/core/flow-tree";
 import type { Step } from "@outreach/core/types";
@@ -172,7 +174,7 @@ const ScenarioOut = z.object({
 
 /** The person's own details the agent's lines use ({city}, {utility}…): every {key} that isn't the call's, a fact, or an answer. */
 export function contactKeys(draft: AgentDraft): string[] {
-  const own = new Set(["agent", "business", "today", "first_name", "name", "phone", "email", "booked", "booked_time", ...(draft.facts ?? []).map((f) => f.key), ...dataSchema(draft).map((f) => f.key)]);
+  const own = new Set(["agent", "business", "today", "first_name", "name", "phone", "email", "booked", "booked_time", MESSAGE_SENT, ...(draft.facts ?? []).map((f) => f.key), ...dataSchema(draft).map((f) => f.key)]);
   const texts: string[] = [draft.greeting, draft.prompt];
   const walk = (steps: AgentDraft["steps"]) =>
     steps.forEach((st) => {
@@ -670,35 +672,43 @@ class AgentSide {
     add(
       "send_message",
       MESSAGE_TOOL.description,
-      z.object({ message: z.enum(["skip", ...list.map((m) => m.id)] as [string, ...string[]]).describe(MESSAGE_TOOL.message), email: z.string().describe(MESSAGE_TOOL.email) }),
-      ({ message, email }) => {
+      z.object({ message: z.enum(["skip", ...list.map((m) => m.id)] as [string, ...string[]]).describe(MESSAGE_TOOL.message), email: z.string().describe(MESSAGE_TOOL.email), ...(textsAnyNumber(list) ? { number: z.string().describe(MESSAGE_TOOL.number), confirmed: z.boolean().describe(MESSAGE_TOOL.confirmed) } : {}) }),
+      (input) => {
+        const { message, email } = input;
+        const { number = "", confirmed = false } = input as { number?: string; confirmed?: boolean };
         const atStep = () => {
           const { next } = this.position;
           return next.kind === "action" && Boolean(messageOfStep(next.step, this.setup.flow.messages)) && (message === "skip" || (next.step.kind === "action" && next.step.messageId === message));
         };
-        if (message === "skip") return atStep() ? this.finishMessageStep("Not sent: they didn't want it.") : undefined;
+        if (message === "skip") return atStep() ? this.finishMessageStep("Not sent: they didn't want it.", false) : undefined;
         const m = list.find((x) => x.id === message)!;
-        if (sent.has(m.id)) return `That ${m.channel} was already sent on this call. Tell them it went earlier; don't send it again.`;
+        const given = m.channel === "text" && canGoElsewhere(m) ? number.trim() : "";
+        if (given && !confirmed) return TEXT_READ_BACK;
+        const read = given ? readTextNumber(given, [...new Set([phoneParts(this.values.phone ?? "")?.country, countryOfZone(this.setup.zone || "UTC")].filter((c): c is string => Boolean(c)))], this.values.phone) : null;
+        if (read && "tell" in read) return `Not sent: ${read.tell}`;
+        const to = read ? localNumber((read as { e164: string }).e164) : "the number they're on";
+        if (sent.has(`${m.id}${given && to}`)) return `That ${m.channel} was already sent on this call. Tell them it went earlier; don't send it again.`;
         let words: string;
         if (m.channel === "email") {
           const to = email.trim() || this.values.email || "";
           if (!to) return "There's no email on file for them, so it can't go by email. Tell them plainly; never ask for their email on a call.";
           if (!isEmailAddress(to)) return `"${to}" isn't a whole email address. Ask for it again and say it back.`;
           words = `Sent the email "${m.name}" to ${to}. Tell them it's on its way, in a few words.`;
-        } else words = `Sent the text "${m.name}" to the number they're on. Tell them it's on its way, in a few words.`;
-        sent.add(m.id);
-        this.action(`Sent the ${m.channel} "${m.name}" (${PRACTICE_NOTE})`);
-        return atStep() ? this.finishMessageStep(words) : words;
+        } else words = `Sent the text "${m.name}" to ${to}. Tell them it's on its way, in a few words.`;
+        sent.add(`${m.id}${given && to}`);
+        this.action(`Sent the ${m.channel} "${m.name}"${given ? ` to ${to}` : ""} (${PRACTICE_NOTE})`);
+        return atStep() ? this.finishMessageStep(words, true) : words;
       },
     );
   }
 
   /** The workflow is waiting at a Text step: it's done (sent or not), so carry on (call.js `finishMessageStep`). */
-  private finishMessageStep(prefix: string): string | undefined {
+  private finishMessageStep(prefix: string, sent: boolean): string | undefined {
     const { next } = this.position;
     if (next.kind !== "action" || !messageOfStep(next.step, this.setup.flow.messages)) return prefix;
     for (const s of this.position.say) this.done.add(s.id);
     this.done.add(next.step.id);
+    this.values[MESSAGE_SENT] = this.saved[MESSAGE_SENT] = sent ? "Yes" : "No"; // for a decision after it, as on a call
     return this.advance(prefix);
   }
 
@@ -831,7 +841,7 @@ class AgentSide {
     if (target) parts.push(`Then: ${transferNow(target)}`);
     else if (message) parts.push(`Then: ${messageNow(message)}`);
     else if (next.kind === "action") parts.push(`Then: ${bookNow(this.setup.freeTimes)}`);
-    else if (next.kind === "ask") parts.push(`${thenAsk(this.setup, next.step, next.question)} ${knownDetailsCheck(this.values, this.setup.direction === "inbound")}`.trim());
+    else if (next.kind === "ask") parts.push(`${thenAsk(this.setup, next.step, next.question)} ${knownDetailsCheck(this.values, this.setup.direction === "inbound", this.setup.flow.messages)}`.trim());
     else parts.push("The workflow has no more steps. Help with anything else they need, then call end_call.");
     return parts.join(" ");
   }

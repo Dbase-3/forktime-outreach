@@ -17,11 +17,11 @@ import { outcomesOf } from "./flow-tree";
 import { answerFormat, describePosition, type Ahead, type AskStep, type Position } from "./workflow-run";
 import { UNLESS_SAID, askedOut, askedOutNow, beforeAsking, besideTheirWords, goneOn, goneOnNow, leftOutLine, questionsSection, type Asked } from "./asked";
 import { transferNow, transferOfStep, transfersNow, transfersSection } from "./transfer";
-import { messageNow, messageOfStep, messagesSection } from "./caller-messages";
+import { messageNow, messageOfStep, messagesSection, textsAnyNumber } from "./caller-messages";
 import { referralLine } from "./referral";
 import { DECIDER_COMING, DECIDER_NAME, DECIDER_TIME, FRONT_DESK_FIELDS, atFrontDesk, deciderWords, frontDeskNow, frontDeskOf } from "./front-desk";
 import type { SchemaField } from "./agent-data";
-import type { Flow, Step } from "./types";
+import type { CallerMessage, Flow, Step } from "./types";
 
 /** Endings any call can reach besides the workflow's own (the model picks one with end_call). */
 export const STANDARD_OUTCOMES = ["not_interested", "call_back_later", "do_not_call", "wrong_number", "voicemail", "other"] as const;
@@ -519,9 +519,9 @@ const KNOWN_DETAILS: { key: string; label: string; check: (v: string, inbound: b
  * 2026-12-02: 16 of 20 still asked "Can I take your name?" of someone greeted by name; owner's
  * Hindi test call, where Aadeel hung up on it).
  */
-function knownDetails(values: Record<string, string>, position: Position, ahead: Ahead | null | undefined, inbound: boolean): string {
+function knownDetails(values: Record<string, string>, position: Position, ahead: Ahead | null | undefined, inbound: boolean, messages?: CallerMessage[]): string {
   const asking = position.next.kind === "ask" || (ahead?.cases ?? []).some((c) => c.then.kind === "ask");
-  const check = asking ? knownDetailsCheck(values, inbound) : "";
+  const check = asking ? knownDetailsCheck(values, inbound, messages) : "";
   return check ? `\n${check}` : "";
 }
 
@@ -534,11 +534,14 @@ function knownChecks(values: Record<string, string>, inbound: boolean): string {
   return KNOWN_DETAILS.filter((d) => values[d.key]?.trim()).map((d) => d.check(values[d.key].trim(), inbound)).join("; ");
 }
 
-export function knownDetailsCheck(values: Record<string, string>, inbound = false): string {
+export function knownDetailsCheck(values: Record<string, string>, inbound = false, messages?: CallerMessage[]): string {
   const have = KNOWN_DETAILS.filter((d) => values[d.key]?.trim());
   if (!have.length) return "";
-  return `You already have their ${have.map((d) => `${d.label} (${values[d.key].trim()})`).join(", ")}. So whatever line you say next, never ask for one of those as if you didn't know: ${have.map((d) => d.check(values[d.key].trim(), inbound)).join("; ")}. Say that instead of the question, in your own words and language, then stop and wait for their reply (if you've just said it, say nothing more). Once they confirm, note that value; if they correct it, note what they say. Other questions are asked as written.`;
+  return `You already have their ${have.map((d) => `${d.label} (${values[d.key].trim()})`).join(", ")}. So whatever line you say next, never ask for one of those as if you didn't know: ${have.map((d) => d.check(values[d.key].trim(), inbound)).join("; ")}. Say that instead of the question, in your own words and language, then stop and wait for their reply (if you've just said it, say nothing more). Once they confirm, note that value; if they correct it, note what they say. Other questions are asked as written${values.phone?.trim() && textsAnyNumber(messages) ? TEXT_NUMBER_QUESTION : ""}.`;
 }
+
+/** An agent whose text can go to another number: asking where to send it isn't asking for their phone number, and a number they gave stands (it was asked about the call's own number instead, and the text went there: practice 2026-12-30). */
+const TEXT_NUMBER_QUESTION = ", and so is one about which number to text: this number or another. If they've already given a number for the text, that's the one: read it back instead of asking about this one";
 
 /**
  * Today and the next two weeks, each with its weekday and its YYYY-MM-DD value.
@@ -675,7 +678,7 @@ export function callInstructions(setup: CallSetup, position: Position, ahead?: A
     .join("\n");
   const listen = schema.filter((f) => f.from === "listen" && f.key !== MODE_FIELD && !FRONT_DESK_FIELDS.includes(f.key));
   const talkingTo = modeNow(flow, values);
-  const known = knownDetails(values, position, ahead, inbound);
+  const known = knownDetails(values, position, ahead, inbound, flow.messages);
   // The welcome asked the question the workflow is on: "a reply to the welcome isn't an answer" would contradict Right now.
   const askedByWelcome = welcomeAsked(flow.greeting, position);
   // Who takes put-through calls now: their hours are in the agent's time zone.

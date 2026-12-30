@@ -8,7 +8,7 @@ import { speaks, voiceById } from "./voices";
 import { OPS_FOR } from "./conditions";
 import { missingIntegrations } from "./connections";
 import { transferIssues } from "./transfer";
-import { messageIssues } from "./caller-messages";
+import { MESSAGE_SENT, messageIssues, messageOfStep } from "./caller-messages";
 import type { ActionKind, AnswerType, FieldType, Flow, Step, StepKind } from "./types";
 import { humanize } from "./format";
 
@@ -183,6 +183,8 @@ export function flowIssues(flow: Pick<Flow, "steps" | "greeting"> & Partial<Pick
         here.set(BOOKED_FIELD, "yesno");
         here.set(BOOKED_TIME, "text");
       }
+      // A step that sends a message leaves "message_sent" (Yes / No), so the ending can say what really happened.
+      if (messageOfStep(step, flow.messages)) here.set(MESSAGE_SENT, "yesno");
       if (step.kind === "branch" && step.condition.field) {
         const field = step.condition.field;
         const type = here.get(field) ?? (known.has(field) ? known.get(field) ?? null : undefined);

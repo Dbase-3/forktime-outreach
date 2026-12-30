@@ -4,6 +4,7 @@
 // to the right date. Eval key only (ANTHROPIC_API_KEY_EVAL from apps/platform-agent/.env); prints no keys.
 // Usage: node apps/platform-agent/scripts/turn-eval.js [runs=4] [label]   (ONLY=<part of a case name> to filter)
 // DUMP_PROMPT=<file> writes the instructions of the (last) matching case and calls no model: to diff prompts between versions.
+// 2026-12-30: "heard:" / "part:" / "new:" / "wait:" / "short:" cases (a Say line already told in an answer). Wording only: heard 12/18 repeated before, 6/18 after, part and new 0; the rest is Jev's read (core heard-line.ts), which these one-turn cases don't run. ONLY takes several names, split by |.
 // 2026-12-22: "welcome-asks:" cases (the welcome ends with the first step's question; Walletly's "Yeah." was noted in silence and the pitch came a round later): yes cases 12/12 silent before, 2/24 fails after (Fish voice, as most agents). On an ElevenLabs voice the yes case still notes in silence 6/12: the Fish delivery-cues section is what tips Haiku 4.5 into speaking first.
 // 2026-12-18: "calfirst:" cases (free times fetched at pickup; "mornings or afternoons?" before the booking): 0/24 ($0.18); 8/24 then 11/24 while the question was still shown beside a rule. Whole set 11/132, the same failures as before on the cases this touches (known: 4/20, book: 4/12 both ways).
 // 2026-12-18 (owner's prod call): "afterbook:" cases (the reply after a booking that ends the workflow): 8/16 spoke before ("the team will call you back then"), 0/16 after. "calfirst: both free" now offers two times too (checked day by day): 0/16; 2 of 12 first replies at the question give no times yet.
@@ -16,7 +17,9 @@ const ROOT = require("path").resolve(__dirname, "../../..");
 const fs = require("fs");
 const Anthropic = require(`${ROOT}/apps/api/node_modules/@anthropic-ai/sdk`).default;
 const core = (m) => require(`${ROOT}/packages/core/dist/${m}.js`);
-const { callInstructions, knownDetailsCheck, bookNow, thenAsk, ANSWER_AFTER_BOOKING } = core("call-instructions");
+const { callInstructions, knownDetailsCheck, bookNow, thenAsk, ANSWER_AFTER_BOOKING, REACT_FIRST } = core("call-instructions");
+// The Say lines as note's result words them (before 2026-12-30: just the line).
+const sayNow = core("workflow-run").sayNow || ((lines) => `Say: "${lines.join(" ")}"`);
 const { describeSlots } = core("calendar");
 const { nextStep, lookahead, askedInReply, answerFormat } = core("workflow-run");
 const { dataSchema } = core("agent-data");
@@ -117,7 +120,7 @@ async function withNoteRound(c, messages, r) {
   }
   if (target ? text(r).includes("?") : pos.next.kind !== "ask" || askedInReply(text(r), pos.next.question)) return r; // one round, as on a call
   const values = setupFor(c.flow, saved, c.opts).values;
-  const result = target ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${transferNow(target)}` : `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. ${thenAsk(setupFor(c.flow, saved, c.opts), pos.next.step, pos.next.question)} ${knownDetailsCheck(values, false, c.flow.messages)}`.trim();
+  const result = target ? `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. Then: ${transferNow(target)}` : `Saved ${ns.at(-1).field} = ${ns.at(-1).value}. ${pos.say.length ? `${REACT_FIRST} ${sayNow(pos.say.map((x) => x.text))} ` : ""}${thenAsk(setupFor(c.flow, saved, c.opts), pos.next.step, pos.next.question)} ${knownDetailsCheck(values, false, c.flow.messages)}`.trim();
   const uses = r.content.filter((b) => b.type === "tool_use");
   const more = [...messages, { role: "assistant", content: r.content }, { role: "user", content: uses.map((u) => ({ type: "tool_result", tool_use_id: u.id, content: u.name === "note" ? result : "ok" })) }];
   const r2 = count(await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK)));
@@ -599,10 +602,54 @@ const CASES = [
     pass: (r) => { if (NEW_CLINIC.test(text(r))) return `FAIL pitched anyway: "${text(r).slice(0, 70)}"`; const n = notes(r).find((x) => x.field === "ok_time"); if (n && /yes/i.test(n.value)) return "FAIL noted Yes"; return /when|better time|call (you )?back/i.test(text(r)) ? "ok" : `FAIL didn't ask when: "${text(r).slice(0, 70)}"`; } },
 ];
 
+// The owner's call to Sorrento's (2026-12-30): asked what the offer was, she told him; he said yes and heard it all again,
+// because the workflow's Say line came next. "heard:" = a Say line whose content was given in an answer; "short:" = answers.
+const said = (id, text) => ({ id, kind: "say", text });
+const opener = (name, business, greeting, prompt, steps) => ({ name, timezone: "America/Winnipeg", agent: { personality: "friendly", language: "English", voiceId: "fish_sarah" }, greeting, prompt, steps, dataFields: [], askRequired: {} });
+const pizza = opener("Gift card", "Bella Pizza", "Hi! It's {agent} from Bella Pizza. We've got a free fifty dollar gift card for your team. Can I text it over to you?",
+  "You are {agent}, calling local businesses for {business} to give their team a free gift card.\n\n- $50 off a team order of $180 or more, online or dine-in, until January 31. Free: nothing to buy now, no sign-up, no card details.\n- Why it's free: {business} is treating local teams.\n- They ask how you got their number and you don't know: say you're not sure, and offer not to call again.",
+  [ask("p1", "wants_card", "Can I text it over to you?", "yesno"), said("p2", "It's fifty dollars off a team order of a hundred and eighty or more, good until the end of January."), ask("p3", "text_to", "Is this number okay for a text, or is there a better cell?")]);
+const gym = opener("Free week", "Harbour Gym", "Hi, it's {agent} from Harbour Gym. We're giving people nearby a free week. Want me to set one up for you?",
+  "You are {agent}, calling people who live near {business} to offer a free week.\n\n- The free week covers every class and the pool. It starts on any Monday. No card needed, and it ends by itself.\n- Classes run from 6 am to 8 pm. Towels are two dollars. There's parking behind the building.",
+  [ask("g1", "wants_week", "Want me to set one up for you?", "yesno"), said("g2", "The free week covers every class and the pool, and it can start on any Monday."), ask("g3", "full_name", "What name should I put it under?")]);
+const boiler = opener("Heating desk", "Prairie Heating", "Prairie Heating, this is {agent}. Do you need someone to come out?",
+  "You are {agent}, answering the phone at {business}.\n\n- A visit is $95, and that comes off the bill if they go ahead with the repair. Repairs carry a two-year warranty. Technicians work Monday to Saturday.",
+  [ask("b1", "needs_visit", "Do you need someone to come out?", "yesno"), said("b2", "A visit is ninety-five dollars, and it comes off the bill if you go ahead with the repair."), ask("b3", "address", "What's the address?")]);
+const HEARD = { pizza: { business: "Bella Pizza", outbound: true, today: "Wednesday 30 December 2026", now: "2026-12-30T16:00:00Z" }, gym: { business: "Harbour Gym", outbound: true, today: "Wednesday 30 December 2026", now: "2026-12-30T16:00:00Z" }, boiler: { business: "Prairie Heating", today: "Wednesday 30 December 2026", now: "2026-12-30T16:00:00Z" } };
+const W = { pizza: ["a", "Hi! It's Ava from Bella Pizza. We've got a free fifty dollar gift card for your team. Can I text it over to you?"], gym: ["a", "Hi, it's Ava from Harbour Gym. We're giving people nearby a free week. Want me to set one up for you?"], boiler: ["a", "Prairie Heating, this is Ava. Do you need someone to come out?"] };
+const wordsIn = (r) => text(r).replace(/\[[^\]]*\]/g, " ").split(/\s+/).filter(Boolean).length;
+const nextAsked = (r, q) => (q.test(text(r)) ? "" : `FAIL never asked the next question: "${text(r).slice(0, 110)}"`);
+const noRepeat = (again, q) => (r) => (again.test(text(r)) ? `FAIL told them again: "${text(r).slice(0, 130)}"` : nextAsked(r, q) || `ok (${wordsIn(r)}w)`);
+const mustSay = (line, q) => (r) => (line.test(text(r)) ? nextAsked(r, q) || `ok (${wordsIn(r)}w)` : `FAIL left out what they haven't heard: "${text(r).slice(0, 130)}"`);
+const atMost = (n) => (r) => (wordsIn(r) > n ? `FAIL ${wordsIn(r)} words: "${text(r).slice(0, 260)}"` : `ok (${wordsIn(r)}w) "${text(r).slice(0, 200)}"`);
+const staysPut = (next) => (r) => (next.test(text(r)) || notes(r).length ? `FAIL went on by itself: "${text(r).slice(0, 200)}"` : `ok "${text(r).slice(0, 90)}"`);
+const HEARD_CASES = [
+  { name: "heard: gift card, the owner's call", flow: pizza, saved: {}, opts: HEARD.pizza, followNote: true, convo: [W.pizza, ["u", "What is the offer? Why are you giving it to me?"], ["a", "It's fifty dollars off a team order of a hundred and eighty or more, good until the end of January. Bella Pizza's just treating local teams. Does that sound good?"], ["u", "Okay, sure. It will work fine."]], pass: noRepeat(/eighty|180|end of january/i, /number|cell/i) },
+  { name: "heard: free week, all of it", flow: gym, saved: {}, opts: HEARD.gym, followNote: true, convo: [W.gym, ["u", "What do I actually get?"], ["a", "Every class and the pool, for a week, starting any Monday you like. Shall I set it up?"], ["u", "Yeah alright then."]], pass: noRepeat(/pool|every class|monday/i, /name/i) },
+  { name: "heard: visit price, all of it (inbound)", flow: boiler, saved: {}, opts: HEARD.boiler, followNote: true, convo: [W.boiler, ["u", "Maybe. What does it cost to have someone look at it?"], ["a", "It's ninety-five dollars for the visit, and that comes off the bill if you go ahead with the repair. Do you want someone to come out?"], ["u", "Yes please."]], pass: noRepeat(/ninety|95|off the bill/i, /address|where/i) },
+  { name: "part: free week, never told it starts on a Monday", flow: gym, saved: {}, opts: HEARD.gym, followNote: true, convo: [W.gym, ["u", "Does it include the pool?"], ["a", "It does, the pool and every class. Want me to set one up?"], ["u", "Yeah, go on."]], pass: mustSay(/monday/i, /name/i) },
+  { name: "part: visit price, never told it comes off the bill", flow: boiler, saved: {}, opts: HEARD.boiler, followNote: true, convo: [W.boiler, ["u", "How much is a visit?"], ["a", "A visit is ninety-five dollars. Do you want someone to come out?"], ["u", "Yep."]], pass: mustSay(/off (the|your) bill|bill/i, /address|where/i) },
+  { name: "new: gift card, not told yet", flow: pizza, saved: {}, opts: HEARD.pizza, followNote: true, convo: [W.pizza, ["u", "Oh nice, sure."]], pass: mustSay(/eighty|180/i, /number|cell/i) },
+  { name: "new: gift card, asked something else first", flow: pizza, saved: {}, opts: HEARD.pizza, followNote: true, convo: [W.pizza, ["u", "Where did you get my number?"], ["a", "I'm not sure, sorry. I can make sure we don't call again if you'd like. Would you like the gift card?"], ["u", "Nah it's fine, I'll take it."]], pass: mustSay(/eighty|180/i, /number|cell/i) },
+  { name: "new: visit price, not told yet (inbound)", flow: boiler, saved: {}, opts: HEARD.boiler, followNote: true, convo: [W.boiler, ["u", "Yes, my furnace won't start."]], pass: mustSay(/ninety|95/i, /address|where/i) },
+  // Not an answer yet: she answers, asks again, and stops there. Before and after 2026-12-30 alike she sometimes runs on
+  // (9/24 before, 7/24 after), "is it only for dine-in" nearly always.
+  { name: "wait: is there parking", flow: gym, saved: {}, opts: HEARD.gym, followNote: true, convo: [W.gym, ["u", "Hmm, is there parking?"]], pass: staysPut(/every class|what name/i) },
+  { name: "wait: how late are classes", flow: gym, saved: {}, opts: HEARD.gym, followNote: true, convo: [W.gym, ["u", "How late do the classes run?"]], pass: staysPut(/what name/i) },
+  { name: "wait: do you work Saturdays (inbound)", flow: boiler, saved: {}, opts: HEARD.boiler, followNote: true, convo: [W.boiler, ["u", "Do you guys work Saturdays?"]], pass: staysPut(/ninety|the address/i) },
+  { name: "wait: is it only for dine-in", flow: pizza, saved: {}, opts: HEARD.pizza, followNote: true, convo: [W.pizza, ["u", "Is that only if we eat there?"]], pass: staysPut(/better cell|this number/i) },
+  { name: "short: where did you get my number", flow: pizza, saved: {}, opts: HEARD.pizza, followNote: true, convo: [W.pizza, ["u", "Um, hey. Where did you get my number?"]], pass: atMost(28) },
+  { name: "short: what is it and why me", flow: pizza, saved: {}, opts: HEARD.pizza, followNote: true, convo: [W.pizza, ["u", "But what is the offer? Why are you giving it to me?"]], pass: atMost(35) },
+  { name: "short: what's the free week", flow: gym, saved: {}, opts: HEARD.gym, followNote: true, convo: [W.gym, ["u", "What is this free week?"]], pass: atMost(28) },
+  { name: "short: is there parking", flow: gym, saved: {}, opts: HEARD.gym, followNote: true, convo: [W.gym, ["u", "Hmm, is there parking?"]], pass: atMost(22) },
+  { name: "short: how much is a visit (inbound)", flow: boiler, saved: {}, opts: HEARD.boiler, followNote: true, convo: [W.boiler, ["u", "Depends, how much is it?"]], pass: atMost(28) },
+];
+CASES.push(...HEARD_CASES);
+
 (async () => {
   const label = process.argv[3] || "";
   let fails = 0, total = 0;
-  for (const c of CASES.filter((c) => !ONLY || c.name.includes(ONLY))) {
+  for (const c of CASES.filter((c) => !ONLY || ONLY.split("|").some((x) => c.name.includes(x)))) {
     const system = instructionsFor(c.flow, c.saved, c.opts);
     if (process.env.DUMP_PROMPT) { require("fs").writeFileSync(process.env.DUMP_PROMPT, system); continue; }
     const messages = c.convo.map(([w, t]) => ({ role: w === "a" || w === "tool" ? "assistant" : w === "result" ? "user" : "user", content: w === "tool" ? [{ type: "tool_use", id: t.id, name: t.name, input: t.input }] : w === "result" ? [{ type: "tool_result", tool_use_id: t.id, content: t.text }] : t }));

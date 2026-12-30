@@ -14,7 +14,7 @@ import { addDays, dateIn, isLiveBooking } from "./calendar";
 import { readAnswer } from "./spoken";
 import { fill } from "./variables";
 import { outcomesOf } from "./flow-tree";
-import { answerFormat, describePosition, type Ahead, type AskStep, type Position } from "./workflow-run";
+import { UNLESS_HEARD, answerFormat, describePosition, sayNow, type Ahead, type AskStep, type Position } from "./workflow-run";
 import { UNLESS_SAID, askedOut, askedOutNow, beforeAsking, besideTheirWords, goneOn, goneOnNow, leftOutLine, questionsSection, type Asked } from "./asked";
 import { transferNow, transferOfStep, transfersNow, transfersSection } from "./transfer";
 import { messageNow, messageOfStep, messagesSection, textsAnyNumber } from "./caller-messages";
@@ -377,23 +377,23 @@ function rightNow(setup: CallSetup, position: Position): string {
     return `The welcome you just said ended with "${next.question}", so it has been asked: their reply to the welcome is the answer to it (field "${next.step.field}", ${answerFormat(next.step)}).`;
   }
   if (next.kind === "action" && setup.calendar && isLiveBooking(next.step, setup.calendar.provider)) {
-    const say = position.say.length ? `Say: "${position.say.map((s) => s.text).join(" ")}" Then: ` : "";
+    const say = position.say.length ? `${sayNow(position.say.map((s) => s.text))} Then: ` : "";
     return `${say}${bookNow(setup.freeTimes)}`;
   }
   if (next.kind === "ask" && setup.freeTimes && setup.calendar && bookingRightAfter(setup.flow.steps, next.step.id, setup.calendar.provider)) {
-    const say = position.say.length ? `Say: "${position.say.map((s) => s.text).join(" ")}" Then ` : "";
+    const say = position.say.length ? `${sayNow(position.say.map((s) => s.text))} Then ` : "";
     const two = offerTwo(setup.freeTimes);
     const offer = `${say}${two.charAt(0).toUpperCase()}${two.slice(1)}`;
     return `${offer} Save what they pick with note, field "${next.step.field}" (${answerFormat(next.step)}). If nothing below fits what they ask for, say so plainly and offer the closest. Never offer a time that isn't below, and never read out the values in brackets.\n${setup.freeTimes}`;
   }
   const target = next.kind === "action" ? transferOfStep(next.step, setup.flow.transfers) : null;
   if (target) {
-    const say = position.say.length ? `Say: "${position.say.map((s) => s.text).join(" ")}" Then: ` : "";
+    const say = position.say.length ? `${sayNow(position.say.map((s) => s.text))} Then: ` : "";
     return `${say}${transferNow(target)}`;
   }
   const message = next.kind === "action" ? messageOfStep(next.step, setup.flow.messages) : null;
   if (message) {
-    const say = position.say.length ? `Say: "${position.say.map((s) => s.text).join(" ")}" Then: ` : "";
+    const say = position.say.length ? `${sayNow(position.say.map((s) => s.text))} Then: ` : "";
     return `${say}${messageNow(message)}`;
   }
   return next.kind === "ask" && /[?？؟]/.test(next.question) ? `${describePosition(setup.asked?.[next.step.id] ? { ...position, say: [] } : position)} ${beforeAsking(setup.asked, next.step)}` : describePosition(position);
@@ -463,7 +463,8 @@ function describeAhead(ahead: Ahead, checks = "", picks = false, themselves: str
     // the question", the model said it and never noted (owner's test call 2026-12-15, replayed 0/6), so the
     // workflow stayed on the staff side and the owner never heard the offer.
     if (!/[?？؟]/.test(c.then.question)) return `${lead} say "${words}"${check ? ` (${check.slice(6)})` : ""}, then call note in that same reply. That line isn't a question, so the note is what ends your reply: never leave it out.`;
-    return `${lead} say "${words}" (ending with the question${check}), then call note.`;
+    const heard = c.then.say.length ? `; before the question, ${UNLESS_HEARD}` : "";
+    return `${lead} say "${words}" (ending with the question${heard}${check}), then call note.`;
   };
   // Every answer leads to the same line: one case, so there's nothing to be unsure about (owner's test call 2026-12-16:
   // "Who does not want repeat customers?" shown as "If Yes" / "If No" with the same line was asked again, 4/6 in replays).

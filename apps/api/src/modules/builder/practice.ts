@@ -30,7 +30,7 @@ import type { AgentDraft } from "@outreach/core/schemas";
 import { choiceLists, dataSchema, type SchemaField } from "@outreach/core/agent-data";
 import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, bookNow, thenAsk, END_CALL_TOOL, GOODBYE_WORDS, NO_BOOKING_FOUND, OFFER_TIMES, REACT_FIRST, TOLD_AI_ALREADY, callInstructions, callOutcomes, momentStep, knownDetailsCheck, NOTE_VALUE, noteForTurn, noteValue, timeNow, toldAi, withoutAiNote, type CallSetup } from "@outreach/core/call-instructions";
 import { ASK_LIMIT, countAsked, givesUp, leftOut, pastNote, toLeave } from "@outreach/core/asked";
-import { askedInReply, lookahead, nextStep, type Ahead, type Position } from "@outreach/core/workflow-run";
+import { askedInReply, lookahead, nextStep, sayNow, type Ahead, type Position } from "@outreach/core/workflow-run";
 import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
 import { integrationName, needsConnection } from "@outreach/core/connections";
@@ -43,6 +43,7 @@ import { allSteps } from "@outreach/core/flow-tree";
 import type { Step } from "@outreach/core/types";
 import { DECIDER_COMING, FRONT_DESK_FIELDS, HOLD_RESULT, atFrontDesk, frontDeskNow } from "@outreach/core/front-desk";
 import { MOMENT_LINE, MOMENT_REFUSAL, countMoment, filedAs, mayEnd, ownName, momentFields, momentOf, momentQuestions, momentsOn, takesCallBack, type Moment } from "@outreach/core/moments";
+import { heardConversation, heardLines, heardQuestions, linesToCheck, saidInFull } from "@outreach/core/heard-line";
 import { whoByJev, whoConversation, whoHandover, whoOf, whoQuestion } from "@outreach/core/who-on-line";
 import { permissionAsk, permissionHandover, permissionQuestions, permissionYes } from "@outreach/core/permission-yes";
 import { jev, jevReady, type JevResult } from "../../common/jev";
@@ -353,6 +354,9 @@ class AgentSide {
   private readonly jev: (state: Record<string, unknown>, questions: Record<string, unknown>) => Promise<JevResult>;
   /** Their "what do you do?" can answer a yes/no "got a moment?" (calls we place, with Jev). */
   private readonly permissionByJev: boolean;
+  /** Lines already told them, read by Jev; and where in `lines` the person on the line now came on. */
+  private readonly heardByJev: boolean;
+  private heardFrom = 0;
   /** An agent line has said it's an AI assistant: not again (call.js `toldAi`). */
   private toldAi = false;
 
@@ -404,6 +408,7 @@ class AgentSide {
       this.action(`Free times in ${this.setup.calendar.name}, looked up as the call started (${zoneName(zone)} time, 30 minutes each): ${this.lastOffered.map((x) => whenLabel(x, zone)).join(", ")}`);
     }
     this.permissionByJev = direction === "outbound" && (o.jev !== undefined || jevReady());
+    this.heardByJev = o.jev !== undefined || jevReady();
     this.jev = o.jev ?? jev;
     this.greeting = fill(draft.greeting, this.values);
     this.outcomes = callOutcomes(draft);
@@ -433,6 +438,7 @@ class AgentSide {
     if (read.kind !== "go_ahead") {
       this.saved[MODE_FIELD] = read.mode;
       this.values[MODE_FIELD] = read.mode;
+      if (read.kind === "new") this.heardFrom = this.lines.length; // someone else heard what was said before
       this.action(`Saved talking to: ${read.mode}`);
       if (this.advance(`Saved ${MODE_FIELD} = ${read.mode}.`) === undefined) {
         this.hangUp();
@@ -442,6 +448,23 @@ class AgentSide {
     this.alert = whoHandover(read, this.setup.flow);
     this.current = this.instructions();
     return true;
+  }
+
+  /** The scripted lines they've already been told in full aren't said again (call.js `readHeard`, core heard-line.ts). */
+  async readHeard(): Promise<void> {
+    const heard = this.lines.slice(this.heardFrom);
+    if (this.ended || this.pending || this.setup.moment || this.atFrontDesk() || !heard.some((l) => l.who === "caller")) return;
+    const lines = linesToCheck(this.setup.flow.steps, this.values, this.done, this.position);
+    const ids = saidInFull(lines, heard);
+    const rest = lines.filter((l) => !ids.includes(l.id));
+    if (rest.length && this.heardByJev) {
+      const res = await this.jev({ conversation: heardConversation(heard) }, heardQuestions(rest));
+      ids.push(...heardLines(rest, res.ok ? (res.answers as Parameters<typeof heardLines>[1]) : null));
+    }
+    if (!ids.length) return;
+    for (const id of ids) this.done.add(id);
+    this.position = nextStep(this.setup.flow.steps, this.values, this.done, this.now);
+    this.current = this.instructions();
   }
 
   /** Danger, a call back, a booking to change: the system takes the reply over (call.js `readMoment`, core moments.ts). */
@@ -790,6 +813,7 @@ class AgentSide {
     if (!checked.ok) return /[?？؟]/.test(this.replyText) ? undefined : checked.reason;
     this.saved[field] = checked.value;
     this.values[field] = checked.value;
+    if (field === MODE_FIELD) this.heardFrom = this.lines.length;
     this.action(`Saved ${def.label.toLowerCase() || field}: ${checked.value}`);
     // As on a real call (call.js `note`): one question, then wait. A reply that has already asked the caller
     // something gets no second round.
@@ -835,7 +859,7 @@ class AgentSide {
     this.current = this.instructions();
     // React to what they said before the workflow's lines (REACT_FIRST: without it the model read them word for word).
     if (say.length || next.kind === "ask") parts.push(REACT_FIRST);
-    if (say.length) parts.push(`Say: "${say.join(" ")}"`);
+    if (say.length) parts.push(sayNow(say));
     const target = next.kind === "action" ? transferOfStep(next.step, this.setup.flow.transfers) : null;
     const message = next.kind === "action" ? messageOfStep(next.step, this.setup.flow.messages) : null;
     if (target) parts.push(`Then: ${transferNow(target)}`);
@@ -1039,6 +1063,7 @@ export async function runPracticeCall(
     await agent.readMoment(words);
     await agent.turn();
     agent.countAsked();
+    await agent.readHeard();
   }
   return { transcript: agent.lines, outcome: filedAs(agent.setup.moment?.now, agent.filed?.outcome ?? null), saved: { ...agent.saved }, ended: agent.ended as PracticeEnd };
 }

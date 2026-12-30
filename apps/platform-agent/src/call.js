@@ -9,7 +9,8 @@ const elevenlabs = require("@livekit/agents-plugin-elevenlabs");
 const fishaudio = require("@livekit/agents-plugin-fishaudio");
 const { z } = require("zod");
 const { ASK_LIMIT, countAsked, givesUp, leftOut, pastNote, toLeave } = require("@outreach/core/asked");
-const { nextStep, lookahead, askedInReply } = require("@outreach/core/workflow-run");
+const { nextStep, lookahead, askedInReply, sayNow } = require("@outreach/core/workflow-run");
+const { linesToCheck, saidInFull, heardQuestions, heardLines, heardConversation } = require("@outreach/core/heard-line");
 const { TEXT_FILTERS } = require("./cue-text");
 const { callInstructions, momentStep, NOTE_VALUE, noteForTurn, noteValue, bookNow, thenAsk, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, GOODBYE_WORDS, toldAi, withoutAiNote, TOLD_AI_ALREADY, welcomeOverlap } = require("@outreach/core/call-instructions");
 const { ACTION_LABELS } = require("@outreach/core/action-labels");
@@ -184,6 +185,8 @@ class PlatformAgent extends voice.Agent {
     if (!this.call.acceptCallerTurn(newMessage)) throw new voice.StopResponse();
     // Spoke over the start of the welcome: it's said again (it stopped) or it answered them (it carried on).
     if (this.call.checkWelcome(newMessage)) throw new voice.StopResponse();
+    // What her last reply already covered of the next scripted line (started as she finished: usually done by now).
+    if (this.call.heardRead) await this.call.heardRead;
     // Fed up with the agent (Forktime's detector): the instructions for this reply say what to do.
     await this.call.watch.onCallerTurn(newMessage && newMessage.textContent);
     // Who is on the line now (Jev, calls we place with staff first): the code switches, the reply is told who heard what.
@@ -210,6 +213,7 @@ class PlatformAgent extends voice.Agent {
 
   /** Keeps what the model says in each reply, so `note` knows whether the next line was already said in it. */
   async llmNode(chatCtx, toolCtx, modelSettings) {
+    if (this.call.codeSpeaksNext && this.call.codeSpeaksNext()) return null;
     // A tool call whose result isn't in the history yet (the reply it belongs to is still being spoken when the
     // caller talks again) is left out of this request: the model refuses a history with one (see settledItems).
     let ctx = chatCtx;
@@ -347,6 +351,10 @@ class PlatformCall {
     this.moment = null;
     this.changeLooked = false;
     this.jev = jevClient.jev;
+    // A scripted line she has already told them, in an answer, isn't said again (owner 2026-12-30; core heard-line.ts).
+    this.heardByJev = jevClient.hasKey() && process.env.JEV_HEARD !== "off";
+    this.heardRead = null; // the read of her last reply, waited for before the next one
+    this.heardFrom = 0; // where in `lines` the person on the line now came on
     /** Tool work still running (a booking, a CRM save): its lines are reported before the call's end. */
     this.inflight = new Set();
     /** Who answered (a phone call we placed): replaced in tests. */
@@ -696,6 +704,7 @@ class PlatformCall {
     if (read.kind !== "go_ahead") {
       this.saved[MODE_FIELD] = read.mode;
       this.values[MODE_FIELD] = read.mode;
+      if (read.kind === "new") this.heardFrom = this.lines.length; // someone else heard what was said before
       await this.refreshTools();
       this.api.report({ type: "saved", field: MODE_FIELD, value: read.mode });
       if (this.advance(`Saved ${MODE_FIELD} = ${read.mode}.`) === undefined) {
@@ -1029,12 +1038,38 @@ class PlatformCall {
     }
     if (who === "agent") this.countAsked(text);
     this.lines.push({ who, text });
+    if (who === "agent") this.heardRead = this.readHeard().catch(() => undefined);
     // A line is added once it's finished; its time is when it started (the agent's voice, or their voice).
     const started = who === "agent" ? this.agentSpeechStart : this.callerSpeechStart;
     if (who === "agent") this.agentSpeechStart = null;
     else this.callerSpeechStart = null;
     const at = started != null && started <= this.secondsIn() ? started : this.secondsIn();
     this.api.report({ type: "line", line: { who, text: text.slice(0, 4000), at: Math.round(at * 10) / 10 } });
+  }
+
+  /**
+   * The scripted lines that may come next, against what she has told this person (core heard-line.ts): one she has said
+   * in full counts as said, so the workflow goes straight to its question. Word for word needs no read; otherwise Jev
+   * decides, while they're still listening. Part of it, unsure, slow or no read: the line is still said.
+   */
+  async readHeard() {
+    const heard = this.lines.slice(this.heardFrom);
+    if (this.ended || this.pending || this.moment || !this.flow || !this.position || this.atFrontDesk() || !heard.some((l) => l.who === "caller")) return;
+    const skip = (ids) => {
+      if (!ids.length || this.ended || this.pending) return;
+      for (const id of ids) this.done.add(id);
+      this.position = nextStep(this.flow.steps, this.values, this.done);
+      this.log.log(`[Heard] ${ids.length} scripted line${ids.length > 1 ? "s" : ""} already told them, not said again`);
+      if (this.agent) return Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);
+    };
+    const lines = linesToCheck(this.flow.steps, this.values, this.done, this.position);
+    const same = saidInFull(lines, heard);
+    await skip(same);
+    const rest = lines.filter((l) => !same.includes(l.id));
+    if (!rest.length || !this.heardByJev) return;
+    const from = this.heardFrom;
+    const res = await this.jev({ conversation: heardConversation(heard) }, heardQuestions(rest), { timeoutMs: Number(process.env.JEV_WHO_TIMEOUT_MS) || 900 });
+    if (from === this.heardFrom) await skip(heardLines(rest, res && res.ok ? res.answers : null));
   }
 
   /** What the model is told beside their last words (core `noteForTurn`). */
@@ -1517,7 +1552,10 @@ class PlatformCall {
     this.saved[field] = checked.value;
     this.values[field] = checked.value;
     this.api.report({ type: "saved", field, value: checked.value });
-    if (field === MODE_FIELD) this.refreshTools();
+    if (field === MODE_FIELD) {
+      this.heardFrom = this.lines.length; // someone else heard what was said before
+      this.refreshTools();
+    }
     // Who they're talking to changes which side of the workflow runs, so it moves the workflow like an answer
     // (owner's test call 2026-12-15: "Carry on where you were" after the owner came on left the staff side's
     // lines in the instructions, and the owner heard the staff line again instead of the offer).
@@ -1578,7 +1616,7 @@ class PlatformCall {
     Promise.resolve(this.agent.updateInstructions(this.instructions())).catch(() => undefined);
     // React to what they said before the workflow's lines (REACT_FIRST: without it the model read them word for word).
     if (say.length || next.kind === "ask") parts.push(REACT_FIRST);
-    if (say.length) parts.push(`Say: "${say.join(" ")}"`);
+    if (say.length) parts.push(sayNow(say));
     const target = next.kind === "action" ? transferOfStep(next.step, this.cfg.flow.transfers) : null;
     const message = next.kind === "action" ? messageOfStep(next.step, this.cfg.flow.messages) : null;
     if (target) parts.push(`Then: ${transferNow(target)}`);
@@ -1587,6 +1625,16 @@ class PlatformCall {
     else if (next.kind === "ask") parts.push(`${thenAsk({ ...this.cfg, flow: this.flow, freeTimes: this.freeTimes || null }, next.step, next.question)} ${knownDetailsCheck(this.values, this.cfg.direction === "inbound", this.cfg.flow.messages)}`.trim());
     else parts.push("The workflow has no more steps. Help with anything else they need, then call end_call.");
     return parts.join(" ");
+  }
+
+  /**
+   * The closing line or a transfer is waiting to be spoken by the code: the model says nothing more. LiveKit asks it for
+   * another reply when ANY tool of a round returned words, so an answer noted and a text sent in one round (the second
+   * ending the workflow) had her say "Done, it's on its way" right before the closing line said it again (owner's call
+   * 2026-12-30). A booking's one more reply (`afterReply`) is wanted.
+   */
+  codeSpeaksNext() {
+    return Boolean(this.pending && !this.pending.afterReply);
   }
 
   /** What a tool asked for runs here, once the agent has finished its sentence. */

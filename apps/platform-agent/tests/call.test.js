@@ -27,7 +27,7 @@ function makeCall() {
 describe("the workflow on a call", () => {
   it("starts on the first question, with the say step in the instructions", () => {
     const { call } = makeCall();
-    expect(call.instructions()).toMatch(/Right now: Say: "Quick check on your Corolla\." Then Ask: "All good so far\?"/);
+    expect(call.instructions()).toMatch(/Right now: Say: "Quick check on your Corolla\." \(leave out .*\)\. Then Ask: "All good so far\?"/);
   });
 
   it("notes an answer, follows the branch and says what to ask next", () => {

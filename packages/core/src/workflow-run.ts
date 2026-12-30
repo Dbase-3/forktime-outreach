@@ -95,6 +95,24 @@ export function lookahead(steps: Step[], values: Record<string, string>, done: R
   return cases.every((c) => c.then.kind === "wait") ? null : { field, cases };
 }
 
+/**
+ * The Say lines that may be next: the ones waiting now, and the ones each possible answer to the current question leads to
+ * before the next question. A line that depends on the answer itself ("Thanks, {name}") isn't one: nobody has heard it.
+ */
+export function sayAhead(steps: Step[], values: Record<string, string>, done: ReadonlySet<string>, position: Position, now = new Date()): Position["say"] {
+  const out = new Map(position.say.map((s) => [s.id, s]));
+  const next = position.next;
+  if (next.kind === "ask" && next.step.field) {
+    const { field, answerType, choices } = next.step;
+    const answers = answerType === "choice" && choices?.length ? choices.slice(0, 6) : PROBES[answerType];
+    for (const value of answers) {
+      const p = nextStep(steps, { ...values, [field]: value }, done, now);
+      if (p.next.kind !== "end") for (const s of p.say) if (!s.text.includes("\u0001")) out.set(s.id, s);
+    }
+  }
+  return [...out.values()].filter((s) => s.text.trim());
+}
+
 const FORMAT: Record<AskStep["answerType"], string> = {
   text: "their answer in a few words",
   yesno: "Yes or No",
@@ -109,10 +127,19 @@ export function answerFormat(step: Pick<AskStep, "answerType" | "choices">): str
   return FORMAT[step.answerType];
 }
 
+/** Beside a Say line they may have heard part of (all of it is Jev's read, heard-line.ts). Told more firmly what to leave
+ *  out, the model dropped a price they had never heard (7 of 12 replays, 2026-12-30): keep it this mild. */
+export const UNLESS_HEARD = "leave out whatever they've already heard on this call, in an answer of yours too";
+
+/** The workflow's Say lines, in words for the model. */
+export function sayNow(lines: string[]): string {
+  return `Say: "${lines.join(" ")}" (${UNLESS_HEARD}).`;
+}
+
 /** The position in words for the model: what to say, then what to ask. Actions and endings are run by the call, not the model. */
 export function describePosition(position: Position): string {
   const parts: string[] = [];
-  if (position.say.length) parts.push(`Say: "${position.say.map((s) => s.text).join(" ")}"`);
+  if (position.say.length) parts.push(sayNow(position.say.map((s) => s.text)));
   const next = position.next;
   if (next.kind === "ask") parts.push(`Ask: "${next.question}" Save the answer with note, field "${next.step.field}" (${answerFormat(next.step)}).`);
   else if (next.kind === "no_ending") parts.push("The workflow has no more steps. Help with anything else they need, then call end_call.");

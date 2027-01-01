@@ -29,7 +29,7 @@ import { specBrief, type AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { choiceLists, dataSchema, type SchemaField } from "@outreach/core/agent-data";
 import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, bookNow, thenAsk, END_CALL_TOOL, GOODBYE_WORDS, NO_BOOKING_FOUND, OFFER_TIMES, REACT_FIRST, TOLD_AI_ALREADY, callInstructions, callOutcomes, momentStep, knownDetailsCheck, NOTE_VALUE, noteForTurn, noteValue, timeNow, toldAi, withoutAiNote, type CallSetup } from "@outreach/core/call-instructions";
-import { ASK_LIMIT, countAsked, givesUp, leftOut, pastNote, toLeave } from "@outreach/core/asked";
+import { ASK_LIMIT, countAsked, givesUp, leftOut, notAnsweredYet, pastNote, toLeave } from "@outreach/core/asked";
 import { askedInReply, lookahead, nextStep, sayNow, type Ahead, type Position } from "@outreach/core/workflow-run";
 import { fill, fillKnown } from "@outreach/core/variables";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
@@ -342,6 +342,8 @@ class AgentSide {
   ahead: Ahead | null = null;
   current = "";
   replyText = "";
+  /** The note just made was for a question this same reply asked (core `notAnsweredYet`). */
+  tooSoon = false;
   filed: Outcome | null = null;
   pending: Pending | null = null;
   ended: PracticeEnd | null = null;
@@ -811,6 +813,10 @@ class AgentSide {
     const checked = noteValue(def, value);
     // As on a call (call.js `note`): a refused note in a reply that already asked something gets no second round.
     if (!checked.ok) return /[?？؟]/.test(this.replyText) ? undefined : checked.reason;
+    if (notAnsweredYet(this.setup.asked ?? {}, this.position, this.setup.flow.steps, field, this.replyText)) {
+      this.tooSoon = true; // as on a call: not saved, and out of the conversation
+      return undefined;
+    }
     this.saved[field] = checked.value;
     this.values[field] = checked.value;
     if (field === MODE_FIELD) this.heardFrom = this.lines.length;
@@ -949,9 +955,12 @@ class AgentSide {
           outputs.push({ id: use.id, output: tool ? `Invalid arguments: ${parsed?.error?.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}` : `Unknown tool ${use.name}`, isError: true });
           continue;
         }
-        outputs.push({ id: use.id, output: tool.exec(parsed.data as never), isError: false });
+        this.tooSoon = false;
+        const output = tool.exec(parsed.data as never);
+        if (!this.tooSoon) outputs.push({ id: use.id, output, isError: false });
       }
-      for (const use of uses) this.items.push({ type: "call", id: use.id || `t${++this.toolCount}`, name: use.name, input: use.input });
+      const ran = new Set(outputs.map((o) => o.id));
+      for (const use of uses.filter((u) => ran.has(u.id))) this.items.push({ type: "call", id: use.id || `t${++this.toolCount}`, name: use.name, input: use.input });
       for (const o of outputs) this.items.push({ type: "output", id: o.id, output: o.output === undefined ? "" : JSON.stringify(o.output), isError: o.isError });
       if (this.pending?.afterReply) {
         answering = true;

@@ -852,6 +852,24 @@ describe("never the same question a third time (owner 2026-12-25)", () => {
     expect(next[0].content).toEqual(["It rattles.", "(closed)"]);
   });
 
+  // Owner's supplier call 2027-01-02: "…is that right?" came with its own Yes, and the goodbye played over his answer.
+  it("a yes noted in the reply that first asks for it isn't saved; the one they give is", () => {
+    const { call } = makeCall();
+    call.note("all_good", "yes");
+    const { question, step } = call.position.next;
+    expect(step.field).toBe("wants");
+    call.replyText = `Great. ${question}`;
+    expect(call.note("wants", "yes", "t1")).toBeUndefined();
+    expect(call.saved.wants).toBeUndefined();
+    expect(call.pending).toBeFalsy();
+    expect([...call.tooSoon]).toEqual(["t1"]);
+    call.countAsked(call.replyText); // spoken; now they answer
+    call.replyText = "";
+    call.note("wants", "yes", "t2");
+    expect(call.saved.wants).toBe("Yes");
+    expect([...call.tooSoon]).toEqual(["t1"]);
+  });
+
   it("speech recognition is told what the agent does", () => {
     const cfg = { business: "Northside Vets", voice: { name: "Mia" }, flow: { description: "Takes bookings and quotes." } };
     expect(listeningContext(cfg).general).toContainEqual({ key: "topic", value: "Takes bookings and quotes." });

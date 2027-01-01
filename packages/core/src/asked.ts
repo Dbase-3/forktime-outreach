@@ -4,7 +4,7 @@
 // now: Ask X" stands until the answer is saved, the model was never shown the questions still to come (so an answer given
 // early wasn't saved), and nothing told it a question had been asked already. Pure.
 
-import { answerFormat, askedInReply, type AskStep, type Position } from "./workflow-run";
+import { answerFormat, askedInReply, putInReply, type AskStep, type Position } from "./workflow-run";
 import { MODE_FIELD } from "./modes";
 import { allSteps } from "./flow-tree";
 import type { Flow, Step } from "./types";
@@ -29,6 +29,16 @@ export function countAsked(prev: Asked, position: Position, steps: Step[], reply
   const put = asksOf(steps).filter((s) => askedInReply(reply, next.kind === "ask" && next.step.id === s.id ? next.question : s.question)).map((s) => s.id);
   if (!put.length && next.kind === "ask" && QUESTION.test(next.question)) put.push(next.step.id);
   return put.length ? { ...prev, ...Object.fromEntries(put.map((id) => [id, (prev[id] ?? 0) + 1])) } : prev;
+}
+
+/**
+ * A yes or no noted in the very reply that first asks for it: nobody has answered yet. On the owner's supplier call
+ * (2027-01-02) "So that ships on Saturday 2 January, is that right?" came with date_agreed = Yes, which ended the
+ * workflow: the goodbye played over his answer (the same moment replayed: 9 of 16, whatever `note`'s description says).
+ */
+export function notAnsweredYet(asked: Asked, position: Position, steps: Step[], field: string, reply: string): boolean {
+  const { next } = position;
+  return asksOf(steps).some((s) => s.field === field && s.answerType === "yesno" && !asked[s.id] && putInReply(reply, next.kind === "ask" && next.step.id === s.id ? next.question : s.question));
 }
 
 export const askedOut = (asked: Asked | undefined, step: Pick<AskStep, "id">): boolean => (asked?.[step.id] ?? 0) >= ASK_LIMIT;

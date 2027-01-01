@@ -611,6 +611,12 @@ describe("from another app (a GHL workflow step calls the campaign's link)", () 
     expect(h2).toMatchObject({ callNumber: 2, lastCall: "7 days ago", purpose: "1-week check-in" });
     expect(h2.calls).toEqual([{ when: expect.any(String), outcome: "not_now", summary: "Sam is happy with the car; call back after payday." }]);
     expect(h2.known.map((k) => k.value).sort()).toEqual(["15000", "after payday"]);
+
+    // Another campaign's call is about something else: they've spoken, but those answers aren't this call's.
+    await calls.updateOne({ _id: call1!._id }, { $set: { campaignId: new Types.ObjectId() } });
+    const h3 = (await voice.runtimeConfig(call2!._id as Types.ObjectId)).history!;
+    expect(h3).toMatchObject({ callNumber: 2, known: [], purpose: "1-week check-in" });
+    expect(h3.calls).toEqual([{ when: expect.any(String), outcome: "not_now", summary: "Sam is happy with the car; call back after payday.", other: true }]);
   });
 });
 

@@ -110,8 +110,9 @@ export interface CallHistory {
   /** When the last answered call was, in words ("3 days ago"), or null. */
   lastCall: string | null;
   /** Answered calls, newest first (at most 5). */
-  calls: { when: string; outcome: string; summary: string }[];
-  /** Answers they gave on earlier calls (`key` = the field, so the question that asks it can say so). */
+  /** `other` = a different campaign's call, so about something else (owner's supplier call 2027-01-02). */
+  calls: { when: string; outcome: string; summary: string; other?: boolean }[];
+  /** Answers they gave on earlier calls about the same thing (`key` = the field, so the question that asks it can say so). */
   known: { key?: string; label: string; value: string }[];
   /** Why this call is being made, from whatever started it (a GHL step's "1-week check-in"), or "". */
   purpose: string;
@@ -125,15 +126,15 @@ export function historySection(h: CallHistory | null | undefined): string {
   const lines = ["# Earlier calls with them"];
   if (h.calls.length) {
     lines.push(`- This is call ${h.callNumber} with them${h.lastCall ? `; the last one was ${h.lastCall}` : ""}.`);
-    lines.push("- What happened, newest first:", ...h.calls.map((c) => `  - ${c.when}: ${humanizeOutcome(c.outcome)}.${c.summary ? ` ${c.summary}` : ""}`));
+    lines.push("- What happened, newest first:", ...h.calls.map((c) => `  - ${c.when}${c.other ? " (about something else)" : ""}: ${humanizeOutcome(c.outcome)}.${c.summary ? ` ${c.summary}` : ""}`));
     if (h.known.length) lines.push("- What they told you before:", ...h.known.map((k) => `  - ${k.label}: ${k.value}`));
   } else lines.push("- You haven't spoken with them before.");
   if (h.purpose.trim()) lines.push(`- The purpose of this call: ${h.purpose.trim()}`);
   if (referralLine(h.referral)) lines.push(referralLine(h.referral));
   if (h.calls.length) {
-    lines.push(
-      "Speak as someone who has talked with them before, and bring up what was said only when it helps. When the workflow asks something listed under \"What they told you before\", don't ask it as if for the first time: check it briefly (\"Last time you mentioned …, is that still right?\") and note their answer.",
-    );
+    const check = h.known.length ? " When the workflow asks something listed under \"What they told you before\", don't ask it as if for the first time: check it briefly (\"Last time you mentioned …, is that still right?\") and note their answer." : "";
+    const separate = h.calls.some((c) => c.other) ? " A call marked \"about something else\" had its own matter: nothing said on it answers a question on this one. Ask this call's questions as new, with no \"last time you said\"; if they bring that call up, you know about it." : "";
+    lines.push(`Speak as someone who has talked with them before, and bring up what was said only when it helps.${check}${separate}`);
   }
   return lines.join("\n");
 }

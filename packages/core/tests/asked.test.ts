@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ASK_LIMIT, NOT_CLEAR, askedOut, besideTheirWords, countAsked, givesUp, goneOn, leftOut, leftOutLine, pastNote, questionsSection, toLeave } from "../src/asked";
+import { ASK_LIMIT, NOT_CLEAR, askedOut, besideTheirWords, countAsked, givesUp, goneOn, leftOut, leftOutLine, notAnsweredYet, pastNote, questionsSection, toLeave } from "../src/asked";
 import { nextStep } from "../src/workflow-run";
 import type { Step } from "../src/types";
 
@@ -24,6 +24,30 @@ describe("counting what was asked", () => {
     expect(countAsked({}, at(), steps, "Sorry, do you mean a kitten?")).toEqual({ a: 1 });
     const same = { a: 1 };
     expect(countAsked(same, at(), steps, "No worries.")).toBe(same);
+  });
+});
+
+describe("an answer noted in the reply that first asks for it", () => {
+  // The owner's supplier call, 2027-01-02, and the replies the same moment got when replayed.
+  const ship: Step[] = [
+    { id: "s", kind: "ask", question: "What day will it ship?", field: "ship_date", answerType: "date" },
+    { id: "g", kind: "ask", question: "So the order I rang about ships on {ship_date}, is that right?", field: "date_agreed", answerType: "yesno" },
+    { id: "z", kind: "end", outcome: "date_confirmed", text: "Goodbye." },
+  ];
+  const on = nextStep(ship, { ship_date: "2027-01-02" }, new Set());
+  it.each(["Thanks. So the order I rang about ships on Saturday 2 January, is that right?", "So the order I rang about ships today, 2 January, is that right?", "So order 2001 ships on Saturday 2 January, is that right?", "So order 2001 ships Saturday 2 January, is that right?"])("isn't an answer: %s", (reply) => {
+    expect(notAnsweredYet({}, on, ship, "date_agreed", reply)).toBe(true);
+    expect(notAnsweredYet({ g: 1 }, on, ship, "date_agreed", reply)).toBe(false); // put to them before this reply
+  });
+  it("their real answer, one given early, and anything but a yes or no go through", () => {
+    expect(notAnsweredYet({ g: 1 }, on, ship, "date_agreed", "Lovely.")).toBe(false);
+    expect(notAnsweredYet({}, on, ship, "date_agreed", "Thanks, got that.")).toBe(false);
+    // A short question is only "asked" in its own words: this is a question about the answer they gave.
+    const short: Step[] = [{ id: "q", kind: "ask", question: "All good so far?", field: "all_good", answerType: "yesno" }];
+    expect(notAnsweredYet({}, nextStep(short, {}, new Set()), short, "all_good", "Oh no. So something's not right with it?")).toBe(false);
+    expect(notAnsweredYet({}, nextStep(short, {}, new Set()), short, "all_good", "Hi! All good so far?")).toBe(true);
+    expect(notAnsweredYet({}, at(), steps, "wants_visit", "Of course, a visit. What sort of animal is it?")).toBe(false);
+    expect(notAnsweredYet({}, at(), steps, "species", "A cat, lovely. What sort of animal is it, a kitten?")).toBe(false);
   });
 });
 

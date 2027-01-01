@@ -184,6 +184,12 @@ describe("earlier calls with them", () => {
     expect(text).toContain("The purpose of this call: 1-week check-in");
     expect(text).toMatch(/don't ask it as if for the first time/);
   });
+  it("another campaign's call was about something else: nothing from it is checked as this call's answer", () => {
+    const text = historySection({ callNumber: 2, lastCall: "yesterday", calls: [{ when: "Fri 1 Jan", outcome: "date_confirmed", summary: "Order 1001 ships on Saturday.", other: true }], known: [], purpose: "" });
+    expect(text).toContain("Fri 1 Jan (about something else): date confirmed. Order 1001 ships on Saturday.");
+    expect(text).toMatch(/nothing said on it answers a question on this one/);
+    expect(text).not.toMatch(/What they told you before|is that still right/);
+  });
   it("a first call: only the purpose, if there is one; otherwise nothing", () => {
     expect(historySection({ callNumber: 1, lastCall: null, calls: [], known: [], purpose: "New lead from the website" })).toBe("# Earlier calls with them\n- You haven't spoken with them before.\n- The purpose of this call: New lead from the website");
     expect(historySection({ callNumber: 1, lastCall: null, calls: [], known: [], purpose: "" })).toBe("");

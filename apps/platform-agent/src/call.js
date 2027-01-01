@@ -8,7 +8,7 @@ const anthropic = require("@livekit/agents-plugin-anthropic");
 const elevenlabs = require("@livekit/agents-plugin-elevenlabs");
 const fishaudio = require("@livekit/agents-plugin-fishaudio");
 const { z } = require("zod");
-const { ASK_LIMIT, countAsked, givesUp, leftOut, pastNote, toLeave } = require("@outreach/core/asked");
+const { ASK_LIMIT, countAsked, givesUp, leftOut, notAnsweredYet, pastNote, toLeave } = require("@outreach/core/asked");
 const { nextStep, lookahead, askedInReply, sayNow } = require("@outreach/core/workflow-run");
 const { linesToCheck, saidInFull, heardQuestions, heardLines, heardConversation } = require("@outreach/core/heard-line");
 const { TEXT_FILTERS } = require("./cue-text");
@@ -218,7 +218,7 @@ class PlatformAgent extends voice.Agent {
     // caller talks again) is left out of this request: the model refuses a history with one (see settledItems).
     let ctx = chatCtx;
     try {
-      const items = historyFor(settledItems(chatCtx.items), this.call.noteForTurn ? this.call.noteForTurn() : "");
+      const items = historyFor(settledItems(chatCtx.items).filter((i) => !i || !this.call.tooSoon || !this.call.tooSoon.has(i.callId)), this.call.noteForTurn ? this.call.noteForTurn() : "");
       ctx = chatCtx.copy();
       ctx.items = items;
     } catch {
@@ -333,6 +333,8 @@ class PlatformCall {
     this.lineChecked = false;
     /** How often each question has been asked (core `asked`). */
     this.asked = {};
+    /** Notes made before they answered (tool call ids): never saved, and the model doesn't see them again. */
+    this.tooSoon = new Set();
     this.doNotCall = false;
     /** What the call used of each paid service (tokens, voice characters, listening seconds): sent with `ended`. */
     this.usage = new Usage();
@@ -1173,7 +1175,7 @@ class PlatformCall {
           field: z.enum(keys).describe("Which field."),
           value: z.string().describe(NOTE_VALUE),
         }),
-        execute: async ({ field, value }) => this.note(field, value),
+        execute: async ({ field, value }, opts) => this.note(field, value, opts && opts.toolCallId),
       });
     }
     const others = languagesOf(cfg.flow).slice(1);
@@ -1523,7 +1525,7 @@ class PlatformCall {
   }
 
   /** A noted answer: check it, save it, move the workflow on, and tell the model what's next. */
-  note(field, value) {
+  note(field, value, toolCallId) {
     if (this.moment) {
       const text = String(value || "").trim().slice(0, 500);
       if (!text || !momentFields(this.moment, this.fields.keys()).includes(field)) return MOMENT_REFUSAL;
@@ -1549,6 +1551,13 @@ class PlatformCall {
     // noted "waiting for answer", local test 2026-12-17): the reason would start a second round ("I'm waiting for your
     // answer…") over their chance to answer. Nothing comes back; their answer comes next turn.
     if (!checked.ok) return alreadyAsked(this.replyText) ? undefined : checked.reason;
+    // Asked and answered by the model in one reply: not saved, and nothing comes back, so the call waits for them. The
+    // note leaves the conversation too: left in, the model took it as saved and never noted their real yes (8 of 8).
+    if (notAnsweredYet(this.asked, this.position, this.flow.steps, field, this.replyText)) {
+      if (toolCallId) this.tooSoon.add(toolCallId);
+      this.log.log(`[Call] ${field}: noted before they answered, left open`);
+      return undefined;
+    }
     this.saved[field] = checked.value;
     this.values[field] = checked.value;
     this.api.report({ type: "saved", field, value: checked.value });

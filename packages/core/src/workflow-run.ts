@@ -171,6 +171,12 @@ const wordsOf = (text: string): string[] => {
  * decides if a second model round is needed; when unsure, it says no (the old,
  * slower path).
  */
+/** As `askedInReply`, but sure of it: a short question ("All good so far?") has to be there word for word, where that one takes any question for it. */
+export function putInReply(reply: string, question: string): boolean {
+  const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+  return new Set(wordsOf(question)).size < 2 ? /[?？؟]/.test(reply) && plain(question) !== "" && plain(reply).includes(plain(question)) : askedInReply(reply, question);
+}
+
 export function askedInReply(reply: string, question: string): boolean {
   if (!/[?？؟]/.test(reply)) return false; // Latin, full-width (Chinese) and Arabic-script question marks
   const want = [...new Set(wordsOf(question))];

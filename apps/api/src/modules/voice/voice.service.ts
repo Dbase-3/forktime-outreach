@@ -501,23 +501,26 @@ export class VoiceService {
    * What the agent knows from earlier calls with this person (owner 2026-11-26): which call this is,
    * what happened on the answered ones (newest first), answers they gave that aren't already among
    * the contact's fields, and why this call is being made (a campaign link's purpose). A real call
-   * leaves test calls out; a test call sees everything.
+   * leaves test calls out; a test call sees everything. On a campaign's call, what was said on another
+   * campaign's is about something else: its summary stays, its answers aren't carried over (owner's
+   * supplier call 2027-01-02: order 1001's ship date was put to them as order 2001's).
    */
-  private async historyOf(call: { _id: Types.ObjectId; workspaceId: Types.ObjectId; contactId?: Types.ObjectId | null; startedAt: Date; test?: boolean | null; enrollmentId?: Types.ObjectId | null }, draft: AgentDraft, values: Record<string, string>, tz: string): Promise<CallHistory> {
+  private async historyOf(call: { _id: Types.ObjectId; workspaceId: Types.ObjectId; contactId?: Types.ObjectId | null; startedAt: Date; test?: boolean | null; enrollmentId?: Types.ObjectId | null; campaignId?: Types.ObjectId | null }, draft: AgentDraft, values: Record<string, string>, tz: string): Promise<CallHistory> {
     const filter = { workspaceId: call.workspaceId, contactId: call.contactId, _id: { $ne: call._id }, live: false, startedAt: { $lt: call.startedAt }, endReason: { $nin: ["no_answer", "busy", "failed", "voicemail"] }, ...(call.test ? {} : { test: { $ne: true } }) };
     const [earlier, answered, enrollment] = await Promise.all([
-      this.calls.find(filter, { startedAt: 1, outcome: 1, summary: 1, saved: 1 }).sort({ startedAt: -1 }).limit(20).lean(),
+      this.calls.find(filter, { startedAt: 1, outcome: 1, summary: 1, saved: 1, campaignId: 1 }).sort({ startedAt: -1 }).limit(20).lean(),
       this.calls.countDocuments(filter),
       call.enrollmentId ? this.enrollments.findById(call.enrollmentId, { purpose: 1, referral: 1 }).lean() : null,
     ]);
     const labels = new Map(dataSchema(draft).map((f) => [f.key, f.label || f.key.replace(/_/g, " ")]));
+    const other = (c: { campaignId?: Types.ObjectId | null }) => Boolean(call.campaignId && c.campaignId && !call.campaignId.equals(c.campaignId));
     const known = new Map<string, string>();
-    for (const c of [...earlier].reverse()) for (const [k, v] of Object.entries((c.saved ?? {}) as Record<string, string>)) if (v && !values[k]) known.set(k, String(v).slice(0, 200));
+    for (const c of [...earlier].reverse().filter((x) => !other(x))) for (const [k, v] of Object.entries((c.saved ?? {}) as Record<string, string>)) if (v && !values[k]) known.set(k, String(v).slice(0, 200));
     const day = new Intl.DateTimeFormat("en-AU", { timeZone: tz, weekday: "short", day: "numeric", month: "short" });
     return {
       callNumber: answered + 1,
       lastCall: earlier[0] ? agoWords(earlier[0].startedAt, call.startedAt) : null,
-      calls: earlier.slice(0, 5).map((c) => ({ when: day.format(c.startedAt).replace(",", ""), outcome: c.outcome ?? "", summary: (c.summary ?? "").slice(0, 400) })),
+      calls: earlier.slice(0, 5).map((c) => ({ when: day.format(c.startedAt).replace(",", ""), outcome: c.outcome ?? "", summary: (c.summary ?? "").slice(0, 400), ...(other(c) ? { other: true } : {}) })),
       known: [...known].slice(0, 20).map(([k, v]) => ({ key: k, label: labels.get(k) ?? k.replace(/_/g, " "), value: v })),
       purpose: enrollment?.purpose ?? "",
       ...(enrollment?.referral ? { referral: enrollment.referral } : {}),

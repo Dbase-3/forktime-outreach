@@ -498,15 +498,17 @@ export class VoiceService {
   }
 
   /**
-   * What the agent knows from earlier calls with this person (owner 2026-11-26): which call this is,
+   * What the agent knows from its own earlier calls with this person (owner 2026-11-26): which call this is,
    * what happened on the answered ones (newest first), answers they gave that aren't already among
    * the contact's fields, and why this call is being made (a campaign link's purpose). A real call
    * leaves test calls out; a test call sees everything. On a campaign's call, what was said on another
    * campaign's is about something else: its summary stays, its answers aren't carried over (owner's
-   * supplier call 2027-01-02: order 1001's ship date was put to them as order 2001's).
+   * supplier call 2027-01-02: order 1001's ship date was put to them as order 2001's). Another agent's
+   * calls are left out altogether (owner 2027-01-02: agents in one workspace can speak for different companies),
+   * except in the same campaign, where a follow-up handed to a second agent carries on from the first's.
    */
-  private async historyOf(call: { _id: Types.ObjectId; workspaceId: Types.ObjectId; contactId?: Types.ObjectId | null; startedAt: Date; test?: boolean | null; enrollmentId?: Types.ObjectId | null; campaignId?: Types.ObjectId | null }, draft: AgentDraft, values: Record<string, string>, tz: string): Promise<CallHistory> {
-    const filter = { workspaceId: call.workspaceId, contactId: call.contactId, _id: { $ne: call._id }, live: false, startedAt: { $lt: call.startedAt }, endReason: { $nin: ["no_answer", "busy", "failed", "voicemail"] }, ...(call.test ? {} : { test: { $ne: true } }) };
+  private async historyOf(call: { _id: Types.ObjectId; workspaceId: Types.ObjectId; agentId: Types.ObjectId; contactId?: Types.ObjectId | null; startedAt: Date; test?: boolean | null; enrollmentId?: Types.ObjectId | null; campaignId?: Types.ObjectId | null }, draft: AgentDraft, values: Record<string, string>, tz: string): Promise<CallHistory> {
+    const filter = { workspaceId: call.workspaceId, contactId: call.contactId, ...(call.campaignId ? { $or: [{ agentId: call.agentId }, { campaignId: call.campaignId }] } : { agentId: call.agentId }), _id: { $ne: call._id }, live: false, startedAt: { $lt: call.startedAt }, endReason: { $nin: ["no_answer", "busy", "failed", "voicemail"] }, ...(call.test ? {} : { test: { $ne: true } }) };
     const [earlier, answered, enrollment] = await Promise.all([
       this.calls.find(filter, { startedAt: 1, outcome: 1, summary: 1, saved: 1, campaignId: 1 }).sort({ startedAt: -1 }).limit(20).lean(),
       this.calls.countDocuments(filter),

@@ -617,6 +617,22 @@ describe("from another app (a GHL workflow step calls the campaign's link)", () 
     const h3 = (await voice.runtimeConfig(call2!._id as Types.ObjectId)).history!;
     expect(h3).toMatchObject({ callNumber: 2, known: [], purpose: "1-week check-in" });
     expect(h3.calls).toEqual([{ when: expect.any(String), outcome: "not_now", summary: "Sam is happy with the car; call back after payday.", other: true }]);
+
+    // Another agent's call isn't this agent's to know about: agents here can speak for different companies.
+    const otherAgent = new Types.ObjectId();
+    for (const campaignId of [new Types.ObjectId(), null]) {
+      await calls.updateOne({ _id: call1!._id }, { $set: { campaignId, agentId: otherAgent } });
+      const h4 = (await voice.runtimeConfig(call2!._id as Types.ObjectId)).history!;
+      expect(h4).toMatchObject({ callNumber: 1, lastCall: null, calls: [], known: [], purpose: "1-week check-in" });
+    }
+    // In the same campaign it is: the owner handed the follow-up to a second agent.
+    await calls.updateOne({ _id: call1!._id }, { $set: { campaignId: call2!.campaignId } });
+    expect((await voice.runtimeConfig(call2!._id as Types.ObjectId)).history).toMatchObject({ callNumber: 2, known: h2.known, calls: h2.calls });
+    // A call with no campaign (they ring in) knows the agent's own calls only.
+    await calls.updateOne({ _id: call2!._id }, { $set: { campaignId: null } });
+    expect((await voice.runtimeConfig(call2!._id as Types.ObjectId)).history!.calls).toEqual([]);
+    await calls.updateOne({ _id: call1!._id }, { $set: { agentId: call2!.agentId } });
+    expect((await voice.runtimeConfig(call2!._id as Types.ObjectId)).history).toMatchObject({ callNumber: 2, known: h2.known });
   });
 });
 

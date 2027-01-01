@@ -128,7 +128,7 @@ export function historySection(h: CallHistory | null | undefined): string {
     lines.push(`- This is call ${h.callNumber} with them${h.lastCall ? `; the last one was ${h.lastCall}` : ""}.`);
     lines.push("- What happened, newest first:", ...h.calls.map((c) => `  - ${c.when}${c.other ? " (about something else)" : ""}: ${humanizeOutcome(c.outcome)}.${c.summary ? ` ${c.summary}` : ""}`));
     if (h.known.length) lines.push("- What they told you before:", ...h.known.map((k) => `  - ${k.label}: ${k.value}`));
-  } else lines.push("- You haven't spoken with them before.");
+  } else lines.push("- None that you know of. Someone else from the business may have rung them: if they bring up a call, say you're not sure about that one, never that it didn't happen.");
   if (h.purpose.trim()) lines.push(`- The purpose of this call: ${h.purpose.trim()}`);
   if (referralLine(h.referral)) lines.push(referralLine(h.referral));
   if (h.calls.length) {

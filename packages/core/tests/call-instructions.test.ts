@@ -191,7 +191,7 @@ describe("earlier calls with them", () => {
     expect(text).not.toMatch(/What they told you before|is that still right/);
   });
   it("a first call: only the purpose, if there is one; otherwise nothing", () => {
-    expect(historySection({ callNumber: 1, lastCall: null, calls: [], known: [], purpose: "New lead from the website" })).toBe("# Earlier calls with them\n- You haven't spoken with them before.\n- The purpose of this call: New lead from the website");
+    expect(historySection({ callNumber: 1, lastCall: null, calls: [], known: [], purpose: "New lead from the website" })).toBe("# Earlier calls with them\n- None that you know of. Someone else from the business may have rung them: if they bring up a call, say you're not sure about that one, never that it didn't happen.\n- The purpose of this call: New lead from the website");
     expect(historySection({ callNumber: 1, lastCall: null, calls: [], known: [], purpose: "" })).toBe("");
     expect(historySection(null)).toBe("");
   });

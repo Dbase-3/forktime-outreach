@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CALL_BACK_IN, DANGER_FIRST, NOT_TOLD } from "../src/calls-in";
-import { knownDetailsCheck, welcomeAsked, CALL_BACK_RULE, END_CALL_TOOL, GOODBYE_WORDS, callBackRule, callInstructions, callOutcomes, historySection, noteForTurn, noteValue, splitForCache, CHANGES_FROM, MEANING, type CallSetup } from "../src/call-instructions";
+import { knownDetailsCheck, welcomeAsked, CALL_BACK_RULE, END_CALL_TOOL, GOODBYE_WORDS, goodbyeWords, callBackRule, callInstructions, callOutcomes, historySection, noteForTurn, noteValue, splitForCache, CHANGES_FROM, MEANING, type CallSetup } from "../src/call-instructions";
 import { dataSchema } from "../src/agent-data";
 import { nextStep } from "../src/workflow-run";
 import type { Flow, Step } from "../src/types";
@@ -40,6 +40,10 @@ describe("callInstructions", () => {
       expect(out).toContain("If they ask, you are an AI assistant");
     }
     expect(GOODBYE_WORDS).toBe("Your last words: one short, warm sentence.");
+    // Only a campaign's call rings back itself: anywhere else the goodbye promises the team's call.
+    expect(goodbyeWords("campaign")).toBe(GOODBYE_WORDS);
+    expect(goodbyeWords("team")).toMatch(/the team who will call, not you/);
+    expect(goodbyeWords(null)).toMatch(/the team who will call, not you/);
     expect(END_CALL_TOOL).toMatch(/^End the call when it can't go on/);
   });
 
@@ -126,7 +130,7 @@ describe("the list of days uses the zone `today` was worked out in (review 2026-
 describe("who calls back when they ask (review 2026-12-02: only campaign calls book a call back)", () => {
   const OLD_RULE =
     // 2026-12-16: a meeting they ask times for is booked, not a call back (Haiku 5.5 bench). 2026-12-16: busy isn't a no, even with "no thanks" (the CEO's call). 2026-12-04: "or the person you need isn't there" added (a receptionist was promised the team would reach out).
-    "If they're busy, ask you to call back (in any words: \"call me back in an hour\", \"I'm driving\", \"not a good time, try later\"), or the person you need isn't there (a receptionist or someone else answers: ask when that person is free), stop the workflow: don't ask its question, don't pitch. Busy right now is this, not a no, even said with \"no thanks\" (\"No, thank you, I'm busy at the moment\"): never note it as not interested and never say goodbye to it. But \"not interested\" said in any words, busy or not (\"I said not interested, I'm busy\"), is a no, and so is a no with nothing about time (\"we don't need it\"). A call back is for talking again later; if what they want is the meeting itself (they name a day for it, or ask what times you have) and you can book it, that's a yes to the meeting: book it, not a call back. If they haven't said when, ask once when suits them. Then confirm the time in a few words (\"Sure, I'll call you back around 3:15\") and call end_call with outcome call_back_later and the time: call_back_in_minutes for a length of time (\"in an hour\" = 60), or call_back_at for a day or clock time (their time, worked out from \"Their time now\"). If they won't say a time, end with call_back_later and no time.";
+    "If they're busy, ask you to call back (in any words: \"call me back in an hour\", \"I'm driving\", \"not a good time, try later\"), or the person you need isn't there (a receptionist or someone else answers: ask when that person is free), stop the workflow: don't ask its question, don't pitch. Busy right now is this, not a no, even said with \"no thanks\" (\"No, thank you, I'm busy at the moment\"): never note it as not interested and never say goodbye to it. But \"not interested\" said in any words, busy or not (\"I said not interested, I'm busy\"), is a no, and so is a no with nothing about time (\"we don't need it\"). A call back is for talking again later; if what they want is the meeting itself (they name a day for it, or ask what times you have) and you can book it, that's a yes to the meeting: book it, not a call back. If they haven't said when, ask once when suits them. Then confirm the time in a few words (\"Sure, I'll call you back around 3:15\") and call end_call with outcome call_back_later and the time: call_back_in_minutes for a length of time (\"in an hour\" = 60), or call_back_at for a day or clock time (their time). If they won't say a time, end with call_back_later and no time.";
 
   it("a campaign call keeps the rule word for word: \"I'll call you back\"", () => {
     expect(CALL_BACK_RULE).toBe(OLD_RULE);

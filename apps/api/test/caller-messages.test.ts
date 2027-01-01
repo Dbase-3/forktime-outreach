@@ -41,6 +41,7 @@ const directions = { id: "m_dir", name: "Directions", channel: "text", when: "th
 const prices = { id: "m_prices", name: "Price list", channel: "email", when: "they ask for prices", subject: "Prices from {business}", body: "Hi {first_name|there},\n\nOur prices: https://example.com/prices" };
 
 /** A live test call we placed (to an Australian mobile unless `to`), on an agent with the two messages and (unless `ownNumber: false`) its own number. */
+let nextLine = 1000;
 async function messageCall(o: { ownNumber?: boolean; to?: string; extra?: object[] } = {}) {
   const { agent, ws, id } = await withWorkspace(app, `msg${Math.random()}@example.com`, { sample: true, name: "Northside Motors" });
   const flows = (await agent.get(`${ws}/agents`)).body as { id: string }[];
@@ -50,7 +51,7 @@ async function messageCall(o: { ownNumber?: boolean; to?: string; extra?: object
   const a = (await agents.findById(flows[0].id).lean())!;
   let from: string | null = null;
   if (o.ownNumber !== false) {
-    from = `+1437556${String(Math.floor(Math.random() * 9000) + 1000)}`;
+    from = `+1437556${nextLine++}`; // numbers are unique across workspaces: a random one sometimes clashed
     const num = await numbers.create({ workspaceId: new Types.ObjectId(id), e164: from, display: "test", country: "CA", kind: "local", status: "active", provider: "telnyx" });
     await agents.updateOne({ _id: a._id }, { $set: { numberId: num._id } });
   }

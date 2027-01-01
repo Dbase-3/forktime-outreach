@@ -12,7 +12,7 @@ const { ASK_LIMIT, countAsked, givesUp, leftOut, notAnsweredYet, pastNote, toLea
 const { nextStep, lookahead, askedInReply, sayNow } = require("@outreach/core/workflow-run");
 const { linesToCheck, saidInFull, heardQuestions, heardLines, heardConversation } = require("@outreach/core/heard-line");
 const { TEXT_FILTERS } = require("./cue-text");
-const { callInstructions, momentStep, NOTE_VALUE, NOTE_DAY, NOTE_BEEN, CALL_BACK_AT, TIMES_FROM, todayOf, theirToday, noteForTurn, noteValue, bookNow, thenAsk, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, GOODBYE_WORDS, toldAi, withoutAiNote, TOLD_AI_ALREADY, welcomeOverlap } = require("@outreach/core/call-instructions");
+const { callInstructions, momentStep, NOTE_VALUE, NOTE_DAY, NOTE_BEEN, CALL_BACK_AT, TIMES_FROM, todayOf, theirToday, noteForTurn, noteValue, bookNow, thenAsk, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, goodbyeWords, toldAi, withoutAiNote, TOLD_AI_ALREADY, welcomeOverlap } = require("@outreach/core/call-instructions");
 const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
@@ -1140,7 +1140,7 @@ class PlatformCall {
       end_call: llm.tool({
         description: END_CALL_TOOL,
         parameters: z.object({
-          goodbye: z.string().describe(GOODBYE_WORDS),
+          goodbye: z.string().describe(goodbyeWords(cfg.callBackBy)),
           outcome: z.enum(cfg.outcomes).describe("How the call ended."),
           summary: z.string().describe("Two short factual sentences: who you spoke to and what happened."),
           do_not_call: z.boolean().optional().describe("True only when they asked not to be called again."),

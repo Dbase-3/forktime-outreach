@@ -8,7 +8,8 @@
 // for (owner 2026-12-01: Aadeel hung up after asking twice, and nobody called back), and
 // "don't call me again" said before they hung up puts them on the do-not-call list, as end_call's do_not_call does.
 
-const { comingDays, timeNow } = require("@outreach/core/call-instructions");
+const { comingDays, timeNow, theirToday } = require("@outreach/core/call-instructions");
+const { dayAndTime } = require("@outreach/core/spoken-day");
 
 /**
  * What the calendar did, when the agent books (2026-12-04: Cal.com refused both tries, the agent had said "let me book
@@ -25,23 +26,24 @@ function bookingNote(booking) {
 function wrapUpPrompt(lines, cfg, fields, booking = null) {
   const transcript = lines.map((l) => `${l.who === "agent" ? cfg.voice.name : "Them"}: ${l.text}`).join("\n");
   const zone = cfg.theirZone || cfg.zone || (cfg.flow && cfg.flow.timezone) || "UTC";
-  const wanted = fields.map((f) => `"${f.key}": ${f.description || f.label} (${f.type}), or null`).join(", ");
+  const days = fields.some((f) => f.type === "date");
+  const wanted = fields.map((f) => `"${f.key}": ${f.description || f.label} (${f.type === "date" ? "the day in their own words" : f.type}), or null`).join(", ");
   return `Below is a phone call between ${cfg.voice.name}, the AI assistant for ${cfg.business}, and ${cfg.direction === "inbound" ? "a caller" : "a person they called"}. The call is over. It may have ended early, part-way through: file it as it stands.
 
 ${transcript}
 
 Reply with one JSON object and nothing else, however little was said:
-{"outcome": one of ${JSON.stringify(cfg.outcomes)}, "summary": two short factual sentences about who they were and what happened, "data": {${wanted}}, "call_back": null, "do_not_call": false}
+{"outcome": one of ${JSON.stringify(cfg.outcomes)}, "summary": two short factual sentences about who they were and what happened, "data": {${wanted}},${days ? ' "been": [],' : ""} "call_back": null, "do_not_call": false}
 Use only what was said. If they hung up before anything was settled, the outcome is "other".${bookingNote(booking)}
 "do_not_call" is true only if they asked not to be called again, in any words (stop calling me, take me off your list, don't ring this number): they will never be called again. A plain "not interested" or "not now" is not that: false.
-If they asked to be called back, the outcome is "call_back_later". If the call ended on a call back (they asked for one, or said when you should ring again or when the person you need will be there: "she's in after 3", "maybe in 3 hours"), "call_back" is {"in_minutes": a number} for a length of time ("in an hour" = 60) or {"at": "YYYY-MM-DD HH:MM"} for a day or clock time, their time. A time picked or offered for a meeting or booking is never a call back, also when it didn't go through ("the team will confirm a time" isn't one either): then "call_back" is null.
+If they asked to be called back, the outcome is "call_back_later". If the call ended on a call back (they asked for one, or said when you should ring again or when the person you need will be there: "she's in after 3", "maybe in 3 hours"), "call_back" is {"in_minutes": a number} for a length of time ("in an hour" = 60) or {"at": "the day as they said it, then the time in 24 hours"} for a day or clock time, their time, like {"at": "next Friday 15:00"}, {"at": "tomorrow 09:00"} or {"at": "today 16:30"}: never a date you worked out. A time picked or offered for a meeting or booking is never a call back, also when it didn't go through ("the team will confirm a time" isn't one either): then "call_back" is null.
 ${timeNow(zone)}
 ${comingDays(zone)}
-Work out any day they named from this list.`;
+A day goes in "data" the way they said it ("next Friday", "the ninth"), and in the summary too: never with a date you worked out.${days ? ' "been" lists the keys in "data" whose day had already happened ("it left on Friday"); a day still to come isn\'t in it.' : ""}`;
 }
 
 /** The useful parts of the model's reply, or null. Pure. */
-function parseWrapUp(reply, cfg, fields) {
+function parseWrapUp(reply, cfg, fields, now = new Date()) {
   const match = /\{[\s\S]*\}/.exec(String(reply || ""));
   if (!match) return null;
   let raw;
@@ -59,20 +61,21 @@ function parseWrapUp(reply, cfg, fields) {
   }
   return {
     outcome: cfg.outcomes.includes(raw.outcome) ? raw.outcome : null,
-    callBack: callBackOf(raw.call_back),
+    callBack: callBackOf(raw.call_back, theirToday({ ...cfg, flow: cfg.flow || {} }, now)),
     doNotCall: raw.do_not_call === true,
     summary: typeof raw.summary === "string" ? raw.summary.trim().slice(0, 1200) : null,
     data,
+    been: Array.isArray(raw.been) ? raw.been.map(String) : [],
   };
 }
 
-/** A call-back ask from a tool or a wrap-up: {inMinutes} or {at: "YYYY-MM-DD HH:MM"}, or null. Pure. */
-function callBackOf(raw) {
+/** A call-back ask from a tool or a wrap-up: {inMinutes} or {at: "YYYY-MM-DD HH:MM"}, or null. They give the day as it was said; `today` (theirs) turns it into a date. Pure. */
+function callBackOf(raw, today = "") {
   if (!raw || typeof raw !== "object") return null;
   const minutes = Number(raw.in_minutes ?? raw.inMinutes);
   if (Number.isFinite(minutes) && minutes > 0) return { inMinutes: Math.round(minutes) };
-  const at = typeof raw.at === "string" ? raw.at.trim() : "";
-  return /^\d{4}-\d{2}-\d{2}[ T]\d{1,2}:\d{2}$/.test(at) ? { at } : null;
+  const at = dayAndTime(typeof raw.at === "string" ? raw.at : "", today);
+  return at ? { at } : null;
 }
 
 /** Never throws; null when it can't. */

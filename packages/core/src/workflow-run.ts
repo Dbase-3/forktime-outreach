@@ -113,11 +113,15 @@ export function sayAhead(steps: Step[], values: Record<string, string>, done: Re
   return [...out.values()].filter((s) => s.text.trim());
 }
 
+/** A day goes in as they said it: `noteDate` (spoken-day.ts) works the date out. */
+export const DATE_FORMAT =
+  'the day as they said it, never worked out by you, the system does that. "Friday", "next Friday", "Friday week" ("not this Friday, the one after"), "tomorrow", or a date they gave, "9 March", "the ninth", "9 March 1985". Never add a date to a weekday, or a weekday to a date, that they didn\'t say';
+
 const FORMAT: Record<AskStep["answerType"], string> = {
   text: "their answer in a few words",
   yesno: "Yes or No",
   number: "digits only",
-  date: "a date as YYYY-MM-DD: find the day they mean in the list of days under This call and use its value",
+  date: DATE_FORMAT,
   choice: "one of the options",
 };
 

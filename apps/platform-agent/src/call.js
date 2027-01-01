@@ -12,10 +12,11 @@ const { ASK_LIMIT, countAsked, givesUp, leftOut, notAnsweredYet, pastNote, toLea
 const { nextStep, lookahead, askedInReply, sayNow } = require("@outreach/core/workflow-run");
 const { linesToCheck, saidInFull, heardQuestions, heardLines, heardConversation } = require("@outreach/core/heard-line");
 const { TEXT_FILTERS } = require("./cue-text");
-const { callInstructions, momentStep, NOTE_VALUE, noteForTurn, noteValue, bookNow, thenAsk, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, GOODBYE_WORDS, toldAi, withoutAiNote, TOLD_AI_ALREADY, welcomeOverlap } = require("@outreach/core/call-instructions");
+const { callInstructions, momentStep, NOTE_VALUE, NOTE_DAY, NOTE_BEEN, CALL_BACK_AT, TIMES_FROM, todayOf, theirToday, noteForTurn, noteValue, bookNow, thenAsk, BOOK_EMAIL, ANSWER_AFTER_BOOKING, OFFER_TIMES, REACT_FIRST, knownDetailsCheck, END_CALL_TOOL, GOODBYE_WORDS, toldAi, withoutAiNote, TOLD_AI_ALREADY, welcomeOverlap } = require("@outreach/core/call-instructions");
 const { ACTION_LABELS } = require("@outreach/core/action-labels");
 const { integrationName, needsConnection } = require("@outreach/core/connections");
 const { isLiveBooking, hasLiveBookingStep } = require("@outreach/core/calendar");
+const { noteDate } = require("@outreach/core/spoken-day");
 const { waitForPickup } = require("./phone");
 const { classifyLine, laterVoicemail, whoAfterScreening } = require("./line-check");
 const { writeVoicemail } = require("./voicemail");
@@ -1144,7 +1145,7 @@ class PlatformCall {
           summary: z.string().describe("Two short factual sentences: who you spoke to and what happened."),
           do_not_call: z.boolean().optional().describe("True only when they asked not to be called again."),
           call_back_in_minutes: z.number().optional().describe("They asked to be called back after a length of time: how many minutes from now (\"in an hour\" = 60)."),
-          call_back_at: z.string().optional().describe("They asked to be called back at a day or clock time: YYYY-MM-DD HH:MM, their time (see Their time now)."),
+          call_back_at: z.string().optional().describe(CALL_BACK_AT),
         }),
         execute: async ({ goodbye, outcome, summary, do_not_call, call_back_in_minutes, call_back_at }) => {
           // The workflow's own ending is already waiting (after a booking, its reply first): it stays. The owner's prod
@@ -1157,7 +1158,7 @@ class PlatformCall {
           if (!mayEnd(this.moment)) return undefined; // someone in danger isn't hung up on (core moments.ts)
           this.filed = { outcome, summary };
           if (do_not_call) this.doNotCall = true;
-          const callBack = callBackOf({ in_minutes: call_back_in_minutes, at: call_back_at });
+          const callBack = callBackOf({ in_minutes: call_back_in_minutes, at: call_back_at }, theirToday(this.cfg));
           if (callBack) this.callBack = callBack;
           // A voicemail the first line check missed (a short greeting): filed as one, so a campaign tries again
           // (and leaves its message) instead of counting the person as reached.
@@ -1167,15 +1168,17 @@ class PlatformCall {
       }),
     };
     if (keys.length) {
+      const days = keys.some((k) => this.fields.get(k) && this.fields.get(k).type === "date");
       tools.note = llm.tool({
         description:
           "Save something they actually said: the answer to the current question, a later question answered early, a changed answer, or something to listen for. Never save a question you are asking. " +
           "The result says what to say next, unless you've already said it (see Right now).",
         parameters: z.object({
           field: z.enum(keys).describe("Which field."),
-          value: z.string().describe(NOTE_VALUE),
+          value: z.string().describe(days ? NOTE_VALUE + NOTE_DAY : NOTE_VALUE),
+          ...(days ? { been: z.boolean().describe(NOTE_BEEN) } : {}),
         }),
-        execute: async ({ field, value }, opts) => this.note(field, value, opts && opts.toolCallId),
+        execute: async ({ field, value, been }, opts) => this.note(field, value, opts && opts.toolCallId, been),
       });
     }
     const others = languagesOf(cfg.flow).slice(1);
@@ -1417,10 +1420,10 @@ class PlatformCall {
     const tools = {
       check_times: llm.tool({
         description: `Get free times from ${name}, from today or from a day they asked about. Say a few words first (like "Let me check what's free").`,
-        parameters: z.object({ from: z.string().optional().describe("A day to start from, YYYY-MM-DD, when they asked about a particular day. Leave out for the next free times.") }),
+        parameters: z.object({ from: z.string().optional().describe(TIMES_FROM) }),
         execute: async ({ from }) => {
           try {
-            const day = /^\d{4}-\d{2}-\d{2}$/.test(from || "") ? from : undefined;
+            const day = noteDate(from || "", todayOf(cfg)) || undefined;
             // The next free times were fetched when the call was answered: no wait on the calendar.
             if (!day && this.timesFetch && (await this.timesFetch) && this.freeTimes) return `${this.freeTimes}\n${OFFER_TIMES}`;
             const { text } = await this.api.freeTimes(day);
@@ -1525,7 +1528,7 @@ class PlatformCall {
   }
 
   /** A noted answer: check it, save it, move the workflow on, and tell the model what's next. */
-  note(field, value, toolCallId) {
+  note(field, value, toolCallId, been) {
     if (this.moment) {
       const text = String(value || "").trim().slice(0, 500);
       if (!text || !momentFields(this.moment, this.fields.keys()).includes(field)) return MOMENT_REFUSAL;
@@ -1546,7 +1549,7 @@ class PlatformCall {
       this.log.log(`[Call] ${field}: no clear answer after ${ASK_LIMIT} tries, moved on`);
       return this.advance("Fine, leave that one.");
     }
-    const checked = noteValue(def, value);
+    const checked = noteValue(def, value, todayOf(this.cfg), been);
     // A refused note in a reply that has already asked them something (Haiku 4.5 asked "Have you got 30 seconds?" and
     // noted "waiting for answer", local test 2026-12-17): the reason would start a second round ("I'm waiting for your
     // answer…") over their chance to answer. Nothing comes back; their answer comes next turn.
@@ -1744,7 +1747,7 @@ class PlatformCall {
       if (wrapped) {
         for (const [k, v] of Object.entries(wrapped.data)) {
           const def = this.fields.get(k);
-          const checked = def && noteValue(def, v);
+          const checked = def && noteValue(def, v, todayOf(this.cfg), wrapped.been.includes(k));
           if (checked && checked.ok) this.api.report({ type: "saved", field: k, value: checked.value });
         }
         filed = { outcome: (filed && filed.outcome) || wrapped.outcome || "other", summary: (filed && filed.summary) || wrapped.summary || "" };

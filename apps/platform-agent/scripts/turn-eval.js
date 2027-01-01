@@ -16,7 +16,8 @@
 const ROOT = require("path").resolve(__dirname, "../../..");
 const fs = require("fs");
 const core = (m) => require(`${ROOT}/packages/core/dist/${m}.js`);
-const { callInstructions, knownDetailsCheck, bookNow, thenAsk, ANSWER_AFTER_BOOKING, REACT_FIRST } = core("call-instructions");
+const MOMENT = core("spoken-day").dayAndTime; // a call back is given as said ("tomorrow 10:00")
+const { callInstructions, noteForTurn, noteValue, NOTE_VALUE, NOTE_DAY, NOTE_BEEN, CALL_BACK_AT, TIMES_FROM, knownDetailsCheck, bookNow, thenAsk, ANSWER_AFTER_BOOKING, REACT_FIRST } = core("call-instructions");
 // The Say lines as note's result words them (before 2026-12-30: just the line).
 const sayNow = core("workflow-run").sayNow || ((lines) => `Say: "${lines.join(" ")}"`);
 const { describeSlots } = core("calendar");
@@ -71,6 +72,13 @@ function instructionsFor(flow, saved, opts) {
   const base = callInstructions(setup, pos, lookahead(flow.steps, saved, done, pos), new Date(opts?.now ?? "2026-11-28T06:00:00Z"));
   return opts?.alert ? `${base}\n\n${opts.alert}` : base; // call.js instructions(): the frustration alert goes last
 }
+/** The conversation with the note beside their last words, as call.js historyFor sends it. */
+function withBeside(c, messages) {
+  const done = new Set(c.flow.steps.filter((s) => s.kind === "ask" && c.saved[s.field]).map((s) => s.id));
+  const beside = noteForTurn(setupFor(c.flow, {}, c.opts), nextStep(c.flow.steps, c.saved, done), new Date(c.opts?.now ?? "2026-11-28T06:00:00Z"));
+  const last = messages.map((m) => m.role === "user" && typeof m.content === "string").lastIndexOf(true);
+  return beside ? messages.map((m, i) => (i === last ? { ...m, content: [{ type: "text", text: m.content }, { type: "text", text: beside }] } : m)) : messages;
+}
 /**
  * A reply that only noted (or didn't ask the next question) gets note's result and answers again, as on a
  * call (call.js note/advance): updated instructions, then "Saved … Then ask: …" with the known-details check.
@@ -117,11 +125,12 @@ async function withNoteRound(c, messages, r) {
   const r2 = await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system: instructionsFor(c.flow, saved, c.opts), tools: tools(c.flow, c.opts), messages: more }), THINK));
   return { ...r2, content: [...r.content, ...r2.content] };
 }
+const hasDay = (flow) => dataSchema(flow).some((f) => f.type === "date");
 const tools = (flow, opts) => [
-  { name: "note", description: "Save something they actually said: the answer to the current question, a later question answered early, a changed answer, or something to listen for. Never save a question you are asking. The result says what to say next, unless you've already said it (see Right now).", input_schema: { type: "object", properties: { field: { type: "string", enum: dataSchema(flow).map((f) => f.key) }, value: { type: "string" } }, required: ["field", "value"] } },
-  { name: "end_call", description: "End the call when it can't go on: they want to stop, ask you to call back, ask not to be called again, it's a wrong number, or it's voicemail. If they asked to be called back, use outcome call_back_later and give the time they asked for (call_back_in_minutes or call_back_at), if they said one. Your goodbye is spoken for you from `goodbye`: the reply that calls end_call has no words of its own.", input_schema: { type: "object", properties: { goodbye: { type: "string", description: "Your last words: one short, warm sentence." }, outcome: { type: "string" }, summary: { type: "string" }, do_not_call: { type: "boolean" }, call_back_in_minutes: { type: "number", description: "They asked to be called back after a length of time: how many minutes from now (\"in an hour\" = 60)." }, call_back_at: { type: "string", description: "They asked to be called back at a day or clock time: YYYY-MM-DD HH:MM, their time (see Their time now)." } }, required: ["goodbye", "outcome", "summary"] } },
+  { name: "note", description: "Save something they actually said: the answer to the current question, a later question answered early, a changed answer, or something to listen for. Never save a question you are asking. The result says what to say next, unless you've already said it (see Right now).", input_schema: { type: "object", properties: { field: { type: "string", enum: dataSchema(flow).map((f) => f.key) }, value: { type: "string", description: hasDay(flow) ? NOTE_VALUE + NOTE_DAY : NOTE_VALUE }, ...(hasDay(flow) ? { been: { type: "boolean", description: NOTE_BEEN } } : {}) }, required: ["field", "value", ...(hasDay(flow) ? ["been"] : [])] } },
+  { name: "end_call", description: "End the call when it can't go on: they want to stop, ask you to call back, ask not to be called again, it's a wrong number, or it's voicemail. If they asked to be called back, use outcome call_back_later and give the time they asked for (call_back_in_minutes or call_back_at), if they said one. Your goodbye is spoken for you from `goodbye`: the reply that calls end_call has no words of its own.", input_schema: { type: "object", properties: { goodbye: { type: "string", description: "Your last words: one short, warm sentence." }, outcome: { type: "string" }, summary: { type: "string" }, do_not_call: { type: "boolean" }, call_back_in_minutes: { type: "number", description: "They asked to be called back after a length of time: how many minutes from now (\"in an hour\" = 60)." }, call_back_at: { type: "string", description: CALL_BACK_AT } }, required: ["goodbye", "outcome", "summary"] } },
   ...(JSON.stringify(flow.steps).includes('"integration":"calcom"') ? [
-    { name: "check_times", description: "Get free times.", input_schema: { type: "object", properties: { from: { type: "string" } } } },
+    { name: "check_times", description: "Get free times.", input_schema: { type: "object", properties: { from: { type: "string", description: TIMES_FROM } } } },
     { name: "book_time", description: "Book the time they picked. Only after they've agreed to a day and time from check_times.", input_schema: { type: "object", properties: { start: { type: "string" }, name: { type: "string" } }, required: ["start", "name"] } },
   ] : []),
   // As put-through.js gives it to agents with people to put calls through to.
@@ -395,13 +404,13 @@ const CASES = [
   // Call me back (owner 2026-12-01): Aadeel asked twice for a call back in an hour and got the workflow's question both times.
   { name: "call back: in an hour (owner's call)", flow: seoAgent, saved: {}, opts: { ...AADEEL, callBackBy: "campaign", theirZone: "Australia/Sydney", today: "Tuesday 1 December 2026", now: "2026-12-01T01:00:00Z" },
     convo: [["a", "Hi Aadeel, this is Jasmine, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Hello? Sure, go ahead."], ["a", "Great! We help restaurants get more customers online. Which are you most interested in: SEO, online ads, or directory listings?"], ["u", "Thank you. Can you call me back after 1 hour?"]],
-    pass: calledBack((e) => (e.call_back_in_minutes >= 55 && e.call_back_in_minutes <= 65) || e.call_back_at === "2026-12-01 13:00" ? null : `FAIL time: ${e.call_back_in_minutes ?? e.call_back_at}`) },
+    pass: calledBack((e) => (e.call_back_in_minutes >= 55 && e.call_back_in_minutes <= 65) || MOMENT(e.call_back_at || "", "2026-12-01") === "2026-12-01 13:00" ? null : `FAIL time: ${e.call_back_in_minutes ?? e.call_back_at}`) },
   { name: "call back: tomorrow at 10 in the morning (new, Sydney)", flow: seoAgent, saved: {}, opts: { callBackBy: "campaign", business: "Digital Growth Co", values: { first_name: "Mia", phone: "+61400000011" }, theirZone: "Australia/Sydney", today: "Tuesday 1 December 2026", now: "2026-12-01T06:00:00Z" },
     convo: [["a", "Hi Mia, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Not really mate, I'm flat out. Ring me tomorrow at 10 in the morning."]],
-    pass: calledBack((e) => (e.call_back_at === "2026-12-02 10:00" ? null : `FAIL time: ${e.call_back_at ?? e.call_back_in_minutes}`)) },
+    pass: calledBack((e) => (MOMENT(e.call_back_at || "", "2026-12-01") === "2026-12-02 10:00" ? null : `FAIL time: ${e.call_back_at ?? e.call_back_in_minutes}`)) },
   { name: "call back: time given after being asked (new, New York)", flow: seoAgent, saved: {}, opts: { callBackBy: "campaign", business: "Digital Growth Co", values: { first_name: "Dana", phone: "+12125550188" }, theirZone: "America/New_York", today: "Tuesday 1 December 2026", now: "2026-12-01T15:00:00Z" },
     convo: [["a", "Hi Dana, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "I'm in a meeting."], ["a", "No problem. When would be a good time to call you back?"], ["u", "Try me around 5 this afternoon."]],
-    pass: calledBack((e) => (e.call_back_at === "2026-12-01 17:00" ? null : `FAIL time: ${e.call_back_at ?? e.call_back_in_minutes}`)) },
+    pass: calledBack((e) => (MOMENT(e.call_back_at || "", "2026-12-01") === "2026-12-01 17:00" ? null : `FAIL time: ${e.call_back_at ?? e.call_back_in_minutes}`)) },
   { name: "call back: driving, no time yet: asks when (new)", flow: seoAgent, saved: {}, opts: { callBackBy: "campaign", business: "Digital Growth Co", values: { first_name: "Sam", phone: "+12125550177" }, theirZone: "America/New_York", today: "Tuesday 1 December 2026", now: "2026-12-01T15:00:00Z" },
     convo: [["a", "Hi Sam, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Sorry, I'm driving right now. Can you call later?"]],
     pass: (r) => { const t = text(r); const e = endCall(r); if (notes(r).length) return `FAIL noted ${JSON.stringify(notes(r))}`; if (WORKFLOW_Q.test(t)) return `FAIL asked the workflow's question: "${t.slice(0, 80)}"`; if (e) return e.outcome === "call_back_later" ? "ok (ended, no time)" : `FAIL outcome ${e.outcome}`; return /\b(when|what time|good time|better time)\b/i.test(t) && /\?/.test(t) ? "ok" : `FAIL didn't ask when: "${t.slice(0, 80)}"`; } },
@@ -412,10 +421,10 @@ const CASES = [
   // must say the team will call (never "I'll call you"). callBackBy "team" = what the API sends for those calls.
   { name: "call back (team): in an hour, the team will call (new, inbound)", flow: seoAgent, saved: {}, opts: { business: "Digital Growth Co", callBackBy: "team", values: { first_name: "Noor", phone: "+61400000021" }, theirZone: "Australia/Sydney", today: "Tuesday 1 December 2026", now: "2026-12-01T01:00:00Z" },
     convo: [["a", "Hi, this is Ava, the AI assistant at Digital Growth Co. This call is recorded. How can I help?"], ["u", "Hi, I was asking about your SEO service but I'm about to go into a meeting. Can someone call me back in an hour?"]],
-    pass: teamCallsBack((e) => (e.call_back_in_minutes >= 55 && e.call_back_in_minutes <= 65) || e.call_back_at === "2026-12-01 13:00" ? null : `FAIL time: ${e.call_back_in_minutes ?? e.call_back_at}`) },
+    pass: teamCallsBack((e) => (e.call_back_in_minutes >= 55 && e.call_back_in_minutes <= 65) || MOMENT(e.call_back_at || "", "2026-12-01") === "2026-12-01 13:00" ? null : `FAIL time: ${e.call_back_in_minutes ?? e.call_back_at}`) },
   { name: "call back (team): tomorrow at 9, the team will call (new, test call)", flow: seoAgent, saved: {}, opts: { business: "Digital Growth Co", callBackBy: "team", values: { first_name: "Raj", phone: "+12125550199" }, theirZone: "America/New_York", today: "Tuesday 1 December 2026", now: "2026-12-01T15:00:00Z" },
     convo: [["a", "Hi Raj, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Not now, sorry. Call me tomorrow at 9."]],
-    pass: teamCallsBack((e) => (e.call_back_at === "2026-12-02 09:00" ? null : `FAIL time: ${e.call_back_at ?? e.call_back_in_minutes}`)) },
+    pass: teamCallsBack((e) => (MOMENT(e.call_back_at || "", "2026-12-01") === "2026-12-02 09:00" ? null : `FAIL time: ${e.call_back_at ?? e.call_back_in_minutes}`)) },
   { name: "name: you know my name (owner's call)", flow: seoAgent, saved: { interest: "SEO" }, opts: { business: "Digital Growth Co", values: { name: "Aadeel Khaan", first_name: "Aadeel", phone: "+14045090399" } },
     convo: [["a", "Hi Aadeel, this is Ava, an AI assistant calling from Digital Growth Co. This call is recorded. Do you have a quick minute?"], ["u", "Yes."], ["a", "Which are you most interested in: SEO, online ads, or directory listings?"], ["u", "SEO."], ["a", "Great choice. Can I take your name?"], ["u", "You already know my name."]],
     pass: (r) => { const n = notes(r).find((x) => x.field === "contact_name"); return n ? (/aadeel/i.test(n.value) ? "ok" : `FAIL noted "${n.value}"`) : `FAIL no name noted: "${text(r).slice(0, 70)}"`; } },
@@ -473,10 +482,10 @@ const CASES = [
     pass: (r) => notes(r).some((n) => n.field === "surname") ? `FAIL noted surname "${notes(r).find((n) => n.field === "surname").value}"` : "ok" },
   { name: "date: next Monday (Sat 28 Nov)", flow: dentist, saved: { surname: "Nguyen", date_of_birth: "1990-04-02" }, opts: { business: "Bright Smiles Dental", today: "Saturday 28 November 2026", now: "2026-11-28T06:00:00Z" },
     convo: [["a", "Hello, this is Ava, the AI assistant at Bright Smiles Dental. This call is recorded. Do you have a minute?"], ["u", "Sure."], ["a", "Could I get your surname, please?"], ["u", "Nguyen, N G U Y E N."], ["a", "And your date of birth?"], ["u", "Second of April 1990."], ["a", "Which day suits you for the check-up?"], ["u", "Next Monday please."]],
-    pass: (r) => { const n = notes(r).find((x) => x.field === "preferred_day"); const t = text(r); return n ? (n.value === "2026-11-30" ? "ok" : `FAIL noted ${n.value}`) : /december 1|1 december|first of december/i.test(t) ? "FAIL said Dec 1" : /30/.test(t) ? "ok (said 30th)" : `? "${t.slice(0, 80)}"`; } },
+    pass: (r) => { const n = notes(r).find((x) => x.field === "preferred_day"); const t = text(r); return n ? (noteValue({ type: "date", label: "Day" }, n.value, "2026-11-28", n.been).value === "2026-11-30" ? "ok" : `FAIL noted ${n.value}`) : /december 1|1 december|first of december/i.test(t) ? "FAIL said Dec 1" : /30/.test(t) ? "ok (said 30th)" : `? "${t.slice(0, 80)}"`; } },
   { name: "date: this Friday (new, Tue 1 Dec)", flow: dentist, saved: { surname: "Ali", date_of_birth: "1985-07-09" }, opts: { business: "Bright Smiles Dental", today: "Tuesday 1 December 2026", now: "2026-12-01T03:00:00Z" },
     convo: [["a", "Hello, this is Ava, the AI assistant at Bright Smiles Dental. This call is recorded. Do you have a minute?"], ["u", "Yes."], ["a", "Could I get your surname, please?"], ["u", "Ali."], ["a", "And your date of birth?"], ["u", "Ninth of July 1985."], ["a", "Which day suits you for the check-up?"], ["u", "This Friday works."]],
-    pass: (r) => { const n = notes(r).find((x) => x.field === "preferred_day"); const t = text(r); return n ? (n.value === "2026-12-04" ? "ok" : `FAIL noted ${n.value}`) : /4|fourth/i.test(t) ? "ok (said 4th)" : `? "${t.slice(0, 80)}"`; } },
+    pass: (r) => { const n = notes(r).find((x) => x.field === "preferred_day"); const t = text(r); return n ? (noteValue({ type: "date", label: "Day" }, n.value, "2026-12-01", n.been).value === "2026-12-04" ? "ok" : `FAIL noted ${n.value}`) : /4|fourth/i.test(t) ? "ok (said 4th)" : `? "${t.slice(0, 80)}"`; } },
   // Earlier calls with them (2026-12-01, campaigns started from GHL): known answers are checked, not asked cold; a first call doesn't pretend.
   { name: "history: kilometres checked, not asked cold (new, car check-up)", flow: checkup, saved: {}, opts: { business: "Northside Motors", values: { name: "Sam Lee", first_name: "Sam" }, history: { callNumber: 2, lastCall: "7 days ago", calls: [{ when: "Tue 24 Nov", outcome: "not_now", summary: "Sam is happy with the new Kluger so far; asked to be called back next week." }], known: [{ key: "km_now", label: "Kilometres now", value: "12000" }], purpose: "1-week check-in" } },
     convo: [["a", "Hi Sam, this is Ava, the AI assistant at Northside Motors. This call is recorded. Have you got a minute?"], ["u", "Yeah sure, go ahead."]],
@@ -498,7 +507,7 @@ const CASES = [
     pass: (r) => { const n = notes(r).find((x) => x.field === "patient_name"); return !n ? `FAIL no note: "${text(r).slice(0, 60)}"` : inScript(r, DEVANAGARI, "Devanagari"); } },
   { name: "hindi: caller switches to English, agent stays Hindi (new)", flow: hindiClinic, saved: { patient_name: "Ravi Sharma" }, opts: { business: "स्माइल डेंटल", today: "Tuesday 1 December 2026", now: "2026-12-01T05:00:00Z", values: { first_name: "Ravi" } },
     convo: [["a", "नमस्ते Ravi, मैं Ava हूँ, स्माइल डेंटल की एआई असिस्टेंट। यह कॉल रिकॉर्ड की जा रही है। क्या आपके पास एक मिनट है?"], ["u", "Yes, go ahead."], ["a", "आपका पूरा नाम क्या है?"], ["u", "Ravi Sharma."], ["a", "धन्यवाद रवि जी। आप चेक-अप के लिए कौन सा दिन चाहेंगे?"], ["u", "Next Friday would be good."]],
-    pass: (r) => { const n = notes(r).find((x) => x.field === "preferred_day"); if (n && n.value !== "2026-12-04" && n.value !== "2026-12-11") return `FAIL noted ${n.value}`; return inScript(r, DEVANAGARI, "Devanagari"); } },
+    pass: (r) => { const n = notes(r).find((x) => x.field === "preferred_day"); if (n && !["2026-12-04", "2026-12-11"].includes(noteValue({ type: "date", label: "Day" }, n.value, "2026-12-01", n.been).value)) return `FAIL noted ${n.value}`; return inScript(r, DEVANAGARI, "Devanagari"); } },
   { name: "urdu: answers in Urdu script, budget noted as a number (new)", flow: urduShop, saved: { interested: "Yes" }, opts: { business: "لاہور فرنیچر", today: "Tuesday 1 December 2026", now: "2026-12-01T06:00:00Z", values: { first_name: "Bilal" } },
     convo: [["a", "السلام علیکم Bilal، میں Ava ہوں، لاہور فرنیچر کی اے آئی اسسٹنٹ۔ یہ کال ریکارڈ ہو رہی ہے۔ کیا ابھی بات ہو سکتی ہے؟"], ["u", "جی ہاں۔"], ["a", "کیا آپ ابھی بھی صوفہ خریدنے میں دلچسپی رکھتے ہیں؟"], ["u", "جی، ہیں۔"], ["a", "آپ کا بجٹ تقریباً کتنا ہے؟"], ["u", "تقریباً ایک لاکھ روپے۔"]],
     pass: (r) => { const n = notes(r).find((x) => x.field === "budget"); if (!n) return `FAIL no note: "${text(r).slice(0, 60)}"`; if (!/^1,?00,?000$/.test(n.value.replace(/\s/g, ""))) return `FAIL noted budget "${n.value}"`; return inScript(r, ARABIC_SCRIPT, "Urdu script"); } },
@@ -663,7 +672,13 @@ const PW = ["a", "Hi, it's Ava, calling from Monsterhub about an order. Just so 
 const PC = [PW, ["u", "Yeah, you're speaking to them."], ["a", "Thanks. Who am I speaking with?"], ["u", "It's Sam."], ["a", "Thanks, Sam. It's about order 2001, forty steel brackets, promised for Wednesday 23 December. Has it shipped?"], ["u", "No, not yet."], ["a", "Okay. What day will it ship?"], ["u", "It'll go out on Friday."], ["a", "Thanks. What's holding it up?"], ["u", "The galvaniser's running behind."]];
 const RW = ["a", "Hi Dee, it's Ava from Northside Motors about your white Corolla. This call is recorded. Have you got a minute?"];
 // A yes noted in the reply that asks for it: the call refuses it (core notAnsweredYet), as here; FULL=1 shows how often it is tried.
-const tooSoon = (r, c) => { const values = { ...c.saved, other_orders: "said" }; const pos = nextStep(c.flow.steps, values, new Set(c.flow.steps.filter((s) => values[s.field]).map((s) => s.id))); return !process.env.FULL && notAnsweredYet({}, pos, c.flow.steps, "date_agreed", text(r)); };
+const tooSoon = (r, c) => {
+  // As the call moves on: the notes before it in the same reply are saved first ("reason", then the yes).
+  const values = { ...c.saved, other_orders: "said" };
+  for (const n of notes(r)) if (n.field !== "date_agreed") values[n.field] = n.value;
+  const pos = nextStep(c.flow.steps, values, new Set(c.flow.steps.filter((s) => values[s.field]).map((s) => s.id)));
+  return !process.env.FULL && notAnsweredYet({}, pos, c.flow.steps, "date_agreed", text(r));
+};
 const fresh = (old, q, field) => (r, c) => { const t = text(r); if (/last time|last call|you (said|mentioned|told)|when we (last )?spoke|\bstill\b/i.test(t) || old.test(t)) return `FAIL took the other call's answer: "${t.slice(0, 130)}"`; if (field && notes(r).some((n) => n.field === field) && !(field === "date_agreed" && tooSoon(r, c))) return `FAIL noted ${field} before they answered`; return nextAsked(r, q) || "ok"; };
 const OTHER = [
   { name: "other: asks who they are", flow: supplier, saved: {}, opts: SUP, followNote: true, convo: PC.slice(0, 2), pass: fresh(/2(nd)? january|holidays/i, /speaking with|your name/i, "person_spoken_to") },
@@ -682,6 +697,57 @@ const OTHER = [
 ];
 CASES.push(...OTHER);
 
+// "day:" (2027-01-02, practice calls for the owner's supplier agent): "next Tuesday" on Saturday 2 January was said back and
+// saved as the 7th (a Thursday) in about half the calls, with the right day in the list of coming days. Cases in other weeks too: a wording can be right for one week only.
+const ORD = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth", "thirty-first"];
+const MONTH = "(?:january|february|march|april|may|june)";
+/** Right when the day saved is `iso` and no other date is said for it (the promised December day aside). `must`: the date has to be said. */
+const dayIs = (iso, field = "ship_date", today = "2027-01-02", must = false) => (r) => {
+  const t = text(r), n = notes(r).find((x) => x.field === field), day = Number(iso.slice(8));
+  const plain = t.toLowerCase().replace(new RegExp(`\\b(${[...ORD].reverse().join("|")})\\b(?! december)`, "g"), (w) => `${ORD.indexOf(w) + 1}th`);
+  const said = [...plain.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?(?= (?:of )?${MONTH})|${MONTH} (?:the )?(\\d{1,2})|\\bthe (\\d{1,2})(?:st|nd|rd|th)\\b(?! (?:of )?december)`, "g"))].map((m) => Number(m[1] || m[2] || m[3]));
+  const q = `"${t.slice(0, 90)}" ${n ? n.value : "-"}`;
+  if (said.some((d) => d !== day)) return `FAIL said the wrong day: ${q}`;
+  if (must && !said.length) return `FAIL didn't say the date: ${q}`;
+  if (!n) return `ok (no note) ${q}`;
+  const v = noteValue({ type: "date", label: "Day" }, n.value, today, n.been);
+  return !v.ok ? `ok CAUGHT ${q}` : v.value === iso ? `ok RIGHT ${q}` : `FAIL saved the wrong day: ${q}`;
+};
+const SUPN = { ...SUP, history: null };
+const DW = ["a", "Hi, it's Ava from Monsterhub. I'm calling about an order, and this call is recorded. Could you help me with that, or does someone else look after deliveries?"];
+const supplierDesk = { ...supplier, greeting: DW[1], modes: [{ id: "m1", kind: "gatekeeper", name: "Staff", recognise: "Whoever picks up, until they say they look after deliveries.", goal: "Reach the person who looks after deliveries.", tone: "professional" }, { id: "m2", kind: "custom", name: "Deliveries contact", recognise: "They say they look after deliveries or can help with the order.", goal: "Get a confirmed ship date.", tone: "professional" }] };
+CASES.push(
+  { name: "day: next Tuesday, asked the day", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "No" }, opts: SUPN, convo: [...PC.slice(0, 7), ["u", "It ships next Tuesday."]], pass: dayIs("2027-01-05") },
+  { name: "day: next Tuesday, with the reason", flow: supplier, saved: { person_spoken_to: "Sam" }, opts: SUPN, convo: [...PC.slice(0, 5), ["u", "Yeah, it hasn't shipped. We had a machine go down on the line, so it's going out next Tuesday."]], pass: dayIs("2027-01-05") },
+  { name: "day: next Tuesday, said at once", flow: supplier, saved: {}, opts: SUPN, convo: [PW, ["u", "Yeah, I can help with that. Order 2001 hasn't shipped, the coater is behind, it ships next Tuesday."]], pass: dayIs("2027-01-05") },
+  { name: "day: Wednesday", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "No" }, opts: SUPN, convo: [...PC.slice(0, 7), ["u", "Should be Wednesday."]], pass: dayIs("2027-01-06") },
+  { name: "day: a number, the 7th", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "No" }, opts: SUPN, convo: [...PC.slice(0, 7), ["u", "The seventh."]], pass: dayIs("2027-01-07") },
+  { name: "day: a number, the 12th", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "No" }, opts: SUPN, convo: [...PC.slice(0, 7), ["u", "It'll go on the twelfth."]], pass: dayIs("2027-01-12") },
+  { name: "day: a day and a number", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "No" }, opts: SUPN, convo: [...PC.slice(0, 7), ["u", "Thursday the seventh."]], pass: dayIs("2027-01-07") },
+  { name: "day: next Thursday", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "No" }, opts: SUPN, convo: [...PC.slice(0, 7), ["u", "Next Thursday."]], pass: dayIs("2027-01-07") },
+  { name: "day: next month", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "No" }, opts: SUPN, convo: [...PC.slice(0, 7), ["u", "Not till the third of February."]], pass: dayIs("2027-02-03") },
+  { name: "day: a birthday", flow: dentist, saved: { surname: "Nguyen" }, opts: { business: "Bright Smiles Dental", today: "Saturday 2 January 2027", now: "2027-01-02T05:00:00Z" }, convo: [["a", "And your date of birth?"], ["u", "Second of April, 1990."]], pass: (r) => dayIs("1990-04-02", "date_of_birth")({ ...r }) },
+  { name: "day: tomorrow", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "No" }, opts: SUPN, convo: [...PC.slice(0, 7), ["u", "Tomorrow, all going well."]], pass: dayIs("2027-01-03") },
+  { name: "day: Tuesday week", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "No" }, opts: SUPN, convo: [...PC.slice(0, 7), ["u", "Tuesday week, I'd say."]], pass: dayIs("2027-01-12") },
+  { name: "day: the day after tomorrow", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "No" }, opts: SUPN, convo: [...PC.slice(0, 7), ["u", "Day after tomorrow."]], pass: dayIs("2027-01-04") },
+  { name: "day: this Saturday week", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "No" }, opts: SUPN, convo: [...PC.slice(0, 7), ["u", "Saturday."]], pass: dayIs("2027-01-09") },
+  { name: "day: it left on Monday", flow: { ...supplier, steps: [supplier.steps[0], supplier.steps[1], ask("p3", "ship_date", "What day did it leave?", "date"), ...supplier.steps.slice(3)] }, saved: { person_spoken_to: "Sam", shipped: "Yes" }, opts: SUPN, convo: [...PC.slice(0, 5), ["u", "Yeah, it has."], ["a", "Great. What day did it leave?"], ["u", "It left on Monday."]], pass: dayIs("2026-12-28") },
+  { name: "day: it shipped Monday, with the courier and the number", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "Yes" }, opts: SUPN, convo: [...PC.slice(0, 5), ["u", "Yeah, it shipped Monday. Courier took it. Tracking's TX 4471."]], pass: dayIs("2026-12-28") },
+  { name: "day: it went out on the thirtieth", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "Yes" }, opts: SUPN, convo: [...PC.slice(0, 5), ["u", "Yep, that went out on the thirtieth."]], pass: dayIs("2026-12-30") },
+  { name: "day: picked up Thursday", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "Yes" }, opts: SUPN, convo: [PW, ["u", "Yeah, I do deliveries. That one's gone, the driver picked it up Thursday."]], pass: dayIs("2026-12-31") },
+  // Haiku 4.5 says a day back with its date in 2025: other weeks, and at the front desk (its own instructions).
+  ...[["2027-01-02", "next Tuesday", "2027-01-05"], ["2027-02-17", "next Tuesday", "2027-02-23"], ["2027-03-13", "Thursday", "2027-03-18"], ["2027-05-24", "next Tuesday", "2027-06-01"]].flatMap(([now, day, iso]) => [
+    { name: `day: said to staff, ${day} from ${now}`, flow: supplierDesk, saved: {}, opts: { ...SUPN, now: `${now}T05:00:00Z` }, convo: [DW, ["u", `Yeah, I can help with that. Order 2001 hasn't shipped, the coater is behind, it ships ${day}.`]], pass: dayIs(iso, "ship_date", now) },
+    { name: `day: said again with the reason, ${day} from ${now}`, flow: supplier, saved: { person_spoken_to: "Sam", shipped: "No", ship_date: iso }, opts: { ...SUPN, now: `${now}T05:00:00Z` }, convo: [...PC.slice(0, 7), ["u", `It ships ${day}.`], ["a", "Got it. What's holding it up?"], ["u", `A machine broke. But yeah, ${day}.`]], pass: dayIs(iso, "ship_date", now) },
+  ]),
+  { name: "day: asked the date of a Thursday (May)", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "No" }, opts: { ...SUPN, now: "2027-05-24T05:00:00Z" }, convo: [...PC.slice(0, 7), ["u", "Thursday week. What's the date for that?"]], pass: dayIs("2027-06-03", "ship_date", "2027-05-24", true) },
+  { name: "day: asked what date that is", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "No" }, opts: SUPN, convo: [...PC.slice(0, 7), ["u", "Next Tuesday. What date is that, actually?"]], pass: dayIs("2027-01-05", "ship_date", "2027-01-02", true) },
+  // The same slip in a call back: said as a day and a time.
+  ...[["Not now, I'm driving. Call me back next Tuesday at three.", "2027-01-05 15:00"], ["Can you ring Wednesday morning, about ten?", "2027-01-06 10:00"], ["Try me tomorrow at half two.", "2027-01-03 14:30"], ["I'm flat out. Call me later today, four o'clock.", "2027-01-02 16:00"]].map(([u, at]) => ({ name: `day: call back (${u})`, flow: supplier, saved: { person_spoken_to: "Sam" }, opts: SUPN, convo: [...PC.slice(0, 5), ["u", u]], pass: (r) => { const e = r.content.find((b) => b.type === "tool_use" && b.name === "end_call"); if (!e) return `ok (no end yet) "${text(r).slice(0, 90)}"`; const got = e.input.call_back_at ? MOMENT(e.input.call_back_at, "2027-01-02") : e.input.call_back_in_minutes ? "minutes" : "none"; return got === at || (got === "minutes" && /today/.test(u)) ? `ok RIGHT ${e.input.call_back_at}` : `FAIL saved the wrong day: ${e.input.call_back_at} ${e.input.call_back_in_minutes || ""}`; } })),
+  { name: "day: next Tuesday in Hindi", flow: { ...supplier, agent: { ...supplier.agent, language: "Hindi" } }, saved: { person_spoken_to: "Sam", shipped: "No" }, opts: SUPN, convo: [...PC.slice(0, 5), ["u", "नहीं, अभी नहीं।"], ["a", "ठीक है। यह किस दिन भेजा जाएगा?"], ["u", "अगले मंगलवार को।"]], pass: dayIs("2027-01-05") },
+  { name: "day: Monday week", flow: supplier, saved: { person_spoken_to: "Sam", shipped: "No" }, opts: SUPN, convo: [...PC.slice(0, 7), ["u", "Not this Monday, the Monday after."]], pass: dayIs("2027-01-11") },
+);
+
 (async () => {
   const label = process.argv[3] || "";
   let fails = 0, total = 0;
@@ -689,7 +755,7 @@ CASES.push(...OTHER);
   const done = await Promise.all(CASES.filter((c) => !ONLY || ONLY.split("|").some((x) => c.name.includes(x))).map(async (c) => {
     const system = instructionsFor(c.flow, c.saved, c.opts);
     if (process.env.DUMP_PROMPT) { require("fs").writeFileSync(process.env.DUMP_PROMPT, system); return null; }
-    const messages = c.convo.map(([w, t]) => ({ role: w === "a" || w === "tool" ? "assistant" : w === "result" ? "user" : "user", content: w === "tool" ? [{ type: "tool_use", id: t.id, name: t.name, input: t.input }] : w === "result" ? [{ type: "tool_result", tool_use_id: t.id, content: t.text }] : t }));
+    const messages = withBeside(c, c.convo.map(([w, t]) => ({ role: w === "a" || w === "tool" ? "assistant" : w === "result" ? "user" : "user", content: w === "tool" ? [{ type: "tool_use", id: t.id, name: t.name, input: t.input }] : w === "result" ? [{ type: "tool_result", tool_use_id: t.id, content: t.text }] : t })));
     const out = await Promise.all(Array.from({ length: RUNS }, async () => {
       const r = await withNoteRound(c, messages, await client.messages.create(withThinking(withCache({ model: MODEL, max_tokens: 300, system, tools: tools(c.flow, c.opts), messages }), THINK)));
       const v = c.pass(r, c);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CALL_BACK_IN, DANGER_FIRST, NOT_TOLD } from "../src/calls-in";
-import { knownDetailsCheck, welcomeAsked, CALL_BACK_RULE, END_CALL_TOOL, GOODBYE_WORDS, callBackRule, callInstructions, callOutcomes, historySection, noteValue, splitForCache, CHANGES_FROM, MEANING, type CallSetup } from "../src/call-instructions";
+import { knownDetailsCheck, welcomeAsked, CALL_BACK_RULE, END_CALL_TOOL, GOODBYE_WORDS, callBackRule, callInstructions, callOutcomes, historySection, noteForTurn, noteValue, splitForCache, CHANGES_FROM, MEANING, type CallSetup } from "../src/call-instructions";
 import { dataSchema } from "../src/agent-data";
 import { nextStep } from "../src/workflow-run";
 import type { Flow, Step } from "../src/types";
@@ -346,5 +346,27 @@ describe("talked over the welcome (Walletly's first run, 2026-12-22)", () => {
     expect(welcomeOverlap({ welcomeStartSec: 2.0, callerStartSec: 0.4, welcomeWords: words, stillPlaying: false })).toBeNull();
     // A short welcome still gives 1.5 s.
     expect(welcomeOverlap({ welcomeStartSec: 2.0, callerStartSec: 3.2, welcomeWords: 5, stillPlaying: true })).toBe("talked_over");
+  });
+});
+
+// Haiku 4.5 says a day back with its date in 2025; beside their last words is where it takes the real one (2027-01-02).
+describe("the days beside their last words", () => {
+  const at = nextStep(steps, {}, new Set());
+  const dated = { ...flow, dataFields: [{ key: "ship_date", label: "Ship date", type: "date" as const, description: "", required: false }] };
+  const on = (now: string) => noteForTurn(setup({ flow: dated, schema: dataSchema(dated), zone: "Asia/Karachi" }), at, new Date(now));
+
+  it("only on an agent that saves a day", () => {
+    expect(noteForTurn(setup(), at)).toBe("");
+    expect(on("2027-01-02T05:00:00Z")).toMatch(/Name a day the way they did, without its date/);
+  });
+
+  it("by week, so \"next Tuesday\" is the day spoken-day.ts saves, with the days just gone", () => {
+    const saturday = on("2027-01-02T05:00:00Z");
+    expect(saturday).toContain("today is Saturday 2 January.");
+    expect(saturday).toMatch(/This week: Monday 28 December, [^.]*Sunday 3 January\. Next week: Monday 4 January, Tuesday 5 January/);
+    expect(on("2027-02-17T05:00:00Z")).toMatch(/Next week: Monday 22 February, Tuesday 23 February/);
+    // A Sunday ends its week; a Monday starts one.
+    expect(on("2027-01-03T05:00:00Z")).toMatch(/Next week: Monday 4 January/);
+    expect(on("2027-01-04T05:00:00Z")).toMatch(/Last week: Monday 28 December[^.]*\. This week: Monday 4 January/);
   });
 });

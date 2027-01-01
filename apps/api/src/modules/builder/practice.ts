@@ -28,10 +28,11 @@ import type { PracticeLine, PracticeResult } from "@outreach/core/agent-build";
 import { specBrief, type AgentSpecT } from "@outreach/core/agent-document";
 import type { AgentDraft } from "@outreach/core/schemas";
 import { choiceLists, dataSchema, type SchemaField } from "@outreach/core/agent-data";
-import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, bookNow, thenAsk, END_CALL_TOOL, GOODBYE_WORDS, NO_BOOKING_FOUND, OFFER_TIMES, REACT_FIRST, TOLD_AI_ALREADY, callInstructions, callOutcomes, momentStep, knownDetailsCheck, NOTE_VALUE, noteForTurn, noteValue, timeNow, toldAi, withoutAiNote, type CallSetup } from "@outreach/core/call-instructions";
+import { ANSWER_AFTER_BOOKING, BOOK_EMAIL, bookNow, thenAsk, END_CALL_TOOL, GOODBYE_WORDS, NO_BOOKING_FOUND, OFFER_TIMES, REACT_FIRST, TOLD_AI_ALREADY, callInstructions, callOutcomes, momentStep, knownDetailsCheck, NOTE_VALUE, NOTE_DAY, NOTE_BEEN, CALL_BACK_AT, TIMES_FROM, todayOf, theirToday, noteForTurn, noteValue, timeNow, toldAi, withoutAiNote, type CallSetup } from "@outreach/core/call-instructions";
 import { ASK_LIMIT, countAsked, givesUp, leftOut, notAnsweredYet, pastNote, toLeave } from "@outreach/core/asked";
 import { askedInReply, lookahead, nextStep, sayNow, type Ahead, type Position } from "@outreach/core/workflow-run";
 import { fill, fillKnown } from "@outreach/core/variables";
+import { dayAndTime, noteDate } from "@outreach/core/spoken-day";
 import { ACTION_LABELS } from "@outreach/core/action-labels";
 import { integrationName, needsConnection } from "@outreach/core/connections";
 import { TRANSFER_TOOL, nextOpenWords, transferFailedWords, transferNow, transferOfStep, transferOpen } from "@outreach/core/transfer";
@@ -557,25 +558,26 @@ class AgentSide {
         summary: z.string().describe("Two short factual sentences: who you spoke to and what happened."),
         do_not_call: z.boolean().optional().describe("True only when they asked not to be called again."),
         call_back_in_minutes: z.number().optional().describe('They asked to be called back after a length of time: how many minutes from now ("in an hour" = 60).'),
-        call_back_at: z.string().optional().describe("They asked to be called back at a day or clock time: YYYY-MM-DD HH:MM, their time (see Their time now)."),
+        call_back_at: z.string().optional().describe(CALL_BACK_AT),
       }),
       ({ goodbye, outcome: named, summary, do_not_call, call_back_in_minutes, call_back_at }) => {
         if (!mayEnd(this.setup.moment?.now)) return undefined;
         const outcome = filedAs(this.setup.moment?.now, named);
         this.filed = { outcome, summary };
-        const extra = [do_not_call ? "never call again" : "", call_back_in_minutes ? `call back in ${call_back_in_minutes} minutes` : "", call_back_at ? `call back at ${call_back_at}` : ""].filter(Boolean).join(", ");
+        const extra = [do_not_call ? "never call again" : "", call_back_in_minutes ? `call back in ${call_back_in_minutes} minutes` : "", call_back_at ? `call back at ${dayAndTime(call_back_at, theirToday(this.setup, this.now)) || call_back_at}` : ""].filter(Boolean).join(", ");
         this.action(`Ended the call: ${outcome}${extra ? ` (${extra})` : ""}`);
         this.pending = { goodbye, how: "end_call" };
         return undefined;
       },
     );
+    const days = keys.some((k) => this.fields.get(k)?.type === "date");
     if (keys.length) {
       add(
         "note",
         "Save something they actually said: the answer to the current question, a later question answered early, a changed answer, or something to listen for. Never save a question you are asking. " +
           "The result says what to say next, unless you've already said it (see Right now).",
-        z.object({ field: z.enum(keys as [string, ...string[]]).describe("Which field."), value: z.string().describe(NOTE_VALUE) }),
-        ({ field, value }) => this.note(field, value),
+        z.object({ field: z.enum(keys as [string, ...string[]]).describe("Which field."), value: z.string().describe(days ? NOTE_VALUE + NOTE_DAY : NOTE_VALUE), ...(days ? { been: z.boolean().describe(NOTE_BEEN) } : {}) }),
+        ({ field, value, been }) => this.note(field, value, been === true),
       );
     }
     if (this.setup.calendar) this.calendarTools(add);
@@ -592,9 +594,9 @@ class AgentSide {
     add(
       "check_times",
       `Get free times from ${name}, from today or from a day they asked about. Say a few words first (like "Let me check what's free").`,
-      z.object({ from: z.string().optional().describe("A day to start from, YYYY-MM-DD, when they asked about a particular day. Leave out for the next free times.") }),
+      z.object({ from: z.string().optional().describe(TIMES_FROM) }),
       ({ from }) => {
-        const day = /^\d{4}-\d{2}-\d{2}$/.test(from || "") ? from : undefined;
+        const day = noteDate(from || "", todayOf(this.setup, this.now)) || undefined;
         const text = this.freeTimes(day, zone);
         // Not on a real call's transcript; here the judge needs it to tell offered times from made-up ones.
         // The length too: the result says "(30 minutes each)", and without it here the judge failed "it's a 30-minute call" as invented.
@@ -789,7 +791,7 @@ class AgentSide {
   }
 
   /** A noted answer: check it, save it, move the workflow on, and tell the model what's next (call.js `note`). */
-  note(field: string, value: string): string | undefined {
+  note(field: string, value: string, been?: boolean): string | undefined {
     if (this.setup.moment) {
       const text = value.trim().slice(0, 500);
       if (!text || !momentFields(this.setup.moment.now, this.fields.keys()).includes(field)) return MOMENT_REFUSAL;
@@ -810,7 +812,7 @@ class AgentSide {
       this.action(`${def.label || field}: no clear answer after asking ${ASK_LIMIT} times, moved on`);
       return this.advance("Fine, leave that one.");
     }
-    const checked = noteValue(def, value);
+    const checked = noteValue(def, value, todayOf(this.setup, this.now), been);
     // As on a call (call.js `note`): a refused note in a reply that already asked something gets no second round.
     if (!checked.ok) return /[?？؟]/.test(this.replyText) ? undefined : checked.reason;
     if (notAnsweredYet(this.setup.asked ?? {}, this.position, this.setup.flow.steps, field, this.replyText)) {
@@ -928,7 +930,7 @@ class AgentSide {
           tools: defs,
           ...(lastRound ? { tool_choice: { type: "none" as const } } : {}),
           ...(sampled ? { temperature: 0.4 } : {}),
-          messages: toMessages(this.itemsNow(answering ? "" : noteForTurn(this.setup, this.position))),
+          messages: toMessages(this.itemsNow(answering ? "" : noteForTurn(this.setup, this.position, this.now))),
         }, this.thinking),
         sampled ? { headers: { "anthropic-version": AGENT_API_VERSION } } : undefined,
       );

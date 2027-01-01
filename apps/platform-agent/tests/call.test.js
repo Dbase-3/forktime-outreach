@@ -101,7 +101,7 @@ describe("helpers", () => {
   it("keeps only what fits from the wrap-up", () => {
     const cfg = { outcomes: ["booked", "other"] };
     const out = parseWrapUp('Sure: {"outcome":"made_up","summary":"Sam called.","data":{"mood":"Happy","extra":"x"}}', cfg, [{ key: "mood" }]);
-    expect(out).toEqual({ outcome: null, callBack: null, doNotCall: false, summary: "Sam called.", data: { mood: "Happy" } });
+    expect(out).toEqual({ outcome: null, callBack: null, doNotCall: false, summary: "Sam called.", data: { mood: "Happy" }, been: [] });
     expect(parseWrapUp("no json", cfg, [])).toBeNull();
   });
 
@@ -109,6 +109,7 @@ describe("helpers", () => {
     const cfg = { outcomes: ["call_back_later", "other"] };
     expect(parseWrapUp('{"outcome":"call_back_later","summary":"Asked for a call back.","data":{},"call_back":{"in_minutes":60}}', cfg, []).callBack).toEqual({ inMinutes: 60 });
     expect(parseWrapUp('{"outcome":"call_back_later","summary":"x","data":{},"call_back":{"at":"2026-12-02 15:30"}}', cfg, []).callBack).toEqual({ at: "2026-12-02 15:30" });
+    expect(parseWrapUp('{"outcome":"call_back_later","summary":"x","data":{},"call_back":{"at":"next Tuesday 15:00"}}', cfg, [], new Date("2027-01-02T02:00:00Z")).callBack).toEqual({ at: "2027-01-05 15:00" });
     expect(parseWrapUp('{"outcome":"call_back_later","summary":"x","data":{},"call_back":{"at":"tomorrow"}}', cfg, []).callBack).toBeNull();
     expect(callBackOf({ in_minutes: 0 })).toBeNull();
     expect(callBackOf(null)).toBeNull();
@@ -178,6 +179,36 @@ describe("booking into a connected calendar", () => {
     call.agentState = "listening";
     await done;
     expect(said).toEqual(["All set, bye!"]);
+  });
+
+  // A day goes in as they said it; the code works out the date (core spoken-day.ts).
+  it("saves a day from their words, and the last one when it has already happened", () => {
+    vi.useFakeTimers({ now: new Date("2027-01-02T05:00:00Z"), toFake: ["Date"] });
+    const { call, reports } = makeCall();
+    call.fields.set("ship_date", { key: "ship_date", label: "Ship date", type: "date" });
+    call.note("ship_date", "next Tuesday", undefined, false);
+    call.note("ship_date", "Monday", undefined, true);
+    call.note("ship_date", "Tuesday 7 January", undefined, false); // a Thursday: not saved
+    vi.useRealTimers();
+    expect(reports.filter((r) => r.type === "saved").map((r) => r.value)).toEqual(["2027-01-05", "2026-12-28"]);
+  });
+
+  it("looks up the day they asked about from their words", async () => {
+    const { call } = calendarCall(async () => ({ ok: true }));
+    const asked = [];
+    call.api.freeTimes = async (day) => (asked.push(day), { text: "x" });
+    vi.useFakeTimers({ now: new Date("2027-01-02T02:00:00Z"), toFake: ["Date"] });
+    await call.calendarTools().check_times.execute({ from: "next Friday" }, {});
+    vi.useRealTimers();
+    expect(asked).toEqual(["2027-01-08"]);
+  });
+
+  it("the wrap-up marks a day that has already been", () => {
+    const fields = [{ key: "ship_date", label: "Ship date", type: "date" }];
+    const cfg = { voice: { name: "Mia" }, business: "X", direction: "outbound", outcomes: ["other"], flow: { timezone: "Australia/Sydney" } };
+    expect(wrapUpPrompt([], cfg, fields)).toMatch(/"ship_date": Ship date \(the day in their own words\)[\s\S]*"been": \[\]/);
+    expect(wrapUpPrompt([], cfg, [{ key: "mood", label: "Mood", type: "text" }])).not.toMatch(/"been"/);
+    expect(parseWrapUp('{"outcome":"other","summary":"x","data":{"ship_date":"Monday"},"been":["ship_date"]}', cfg, fields)).toMatchObject({ data: { ship_date: "Monday" }, been: ["ship_date"] });
   });
 
   // Calendar first (owner 2026-12-18): the free times are fetched once the call is answered.

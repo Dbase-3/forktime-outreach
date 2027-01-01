@@ -14,7 +14,8 @@ import { addDays, dateIn, isLiveBooking } from "./calendar";
 import { readAnswer } from "./spoken";
 import { fill } from "./variables";
 import { outcomesOf } from "./flow-tree";
-import { UNLESS_HEARD, answerFormat, describePosition, sayNow, type Ahead, type AskStep, type Position } from "./workflow-run";
+import { noteDate } from "./spoken-day";
+import { DATE_FORMAT, UNLESS_HEARD, answerFormat, describePosition, sayNow, type Ahead, type AskStep, type Position } from "./workflow-run";
 import { UNLESS_SAID, askedOut, askedOutNow, beforeAsking, besideTheirWords, goneOn, goneOnNow, leftOutLine, questionsSection, type Asked } from "./asked";
 import { transferNow, transferOfStep, transfersNow, transfersSection } from "./transfer";
 import { messageNow, messageOfStep, messagesSection, textsAnyNumber } from "./caller-messages";
@@ -151,7 +152,7 @@ export const NO_BOOKING_FOUND =
 /**
  * The language rule (fixed-language agents, owner 2026-12-01): everything said in the agent's
  * language and its script (the voice reads exactly what it's given), even when the caller mixes in
- * English. Saved answers keep their formats (dates YYYY-MM-DD, numbers as digits).
+ * English. Saved answers keep their formats (days by their English names, numbers as digits).
  */
 export function speakLine(language: string | undefined, gender?: "female" | "male", others: string[] = []): string {
   const lang = language || "English";
@@ -162,7 +163,7 @@ export function speakLine(language: string | undefined, gender?: "female" | "mal
   if (lang === "English") return `Speak English.${switching}`;
   const script = LANGUAGE_INFO[lang]?.script;
   const sticky = others.includes("English") ? "even if they mix in English words" : "even if they mix in English words or answer in English";
-  return `Speak only ${lang}${script ? `, written in ${script}` : ""}, in every reply, ${sticky}: what you write is read aloud by a ${lang} voice. Say numbers, times and dates the way ${lang} speakers say them. Saved answers keep their usual formats (dates as YYYY-MM-DD, numbers as digits, names and emails as spelled).${gender ? ` Your voice is ${gender}: where ${lang} marks the speaker's gender, use the ${gender} forms.` : ""}${switching}`;
+  return `Speak only ${lang}${script ? `, written in ${script}` : ""}, in every reply, ${sticky}: what you write is read aloud by a ${lang} voice. Say numbers, times and dates the way ${lang} speakers say them. Saved answers keep their usual formats (days in English, like "next Friday" or "9 March", numbers as digits, names and emails as spelled).${gender ? ` Your voice is ${gender}: where ${lang} marks the speaker's gender, use the ${gender} forms.` : ""}${switching}`;
 }
 
 /**
@@ -359,14 +360,36 @@ function endsWithQuestion(greeting: string | undefined, question: string): boole
 
 /** What `note` is told about its value, the same on calls and in practice. (In the instructions, a line about noting makes Haiku 4.5 note a "yes" in silence: 8 → 19 of 20.) */
 export const NOTE_VALUE = "Their answer, in the field's format. A name they spelled out: exactly the letters they gave, even if you first heard it another way.";
+/** Added to NOTE_VALUE on an agent that saves a day (the day goes in as said: spoken-day.ts). */
+export const NOTE_DAY = " A day: the words they used for it (\"next Friday\", \"the ninth\"), never a date you worked out.";
+/** end_call's `call_back_at`, and check_times' `from`: the day as said too ("call me next Tuesday at three" was filed for a Thursday, 10 of 10). */
+export const CALL_BACK_AT = "They asked to be called back at a day or clock time, their time: the day as they said it, never a date you worked out, then the time in 24 hours, like \"next Friday 15:00\", \"tomorrow 09:00\" or \"today 16:30\".";
+export const TIMES_FROM = "When they asked about a particular day, that day as they said it, never a date you worked out, like \"next Friday\", \"tomorrow\" or \"the ninth\". Leave out for the next free times.";
+/** note's `been`, on an agent that saves a day. Required: left optional it was never filled in, and "it shipped Monday" was saved as the Monday to come in 7 of 7 whole calls (0 of 6 once required). */
+export const NOTE_BEEN = "A day: true if it has already happened (\"it left on Friday\", \"we had it the ninth\"), false if it's still to come. Anything else: false.";
 
-/** The note beside their last words for this moment, or "" (`besideTheirWords`). A question swapped for real times (right before a booking) isn't quoted. */
-export function noteForTurn(setup: CallSetup, position: Position): string {
+/**
+ * Beside their words on an agent that saves a day, every turn: Haiku 4.5 knows 2025's calendar by heart and says a day back
+ * with its date from there ("next Tuesday, the 7th of January" in 2027), the right list in its instructions or not. Replayed
+ * in four different weeks: wrong 54 of 80 before, 22 with the best wording in the instructions, 0 with this.
+ */
+function daysBeside(setup: CallSetup, now: Date): string {
+  if (!setup.schema.some((f) => f.type === "date")) return "";
+  const today = todayOf(setup, now);
+  const monday = addDays(today, -((new Date(`${today}T12:00:00Z`).getUTCDay() + 6) % 7));
+  // By week, so "next Tuesday" finds the same day here as in spoken-day.ts, and one already past is here too.
+  const weeks = ["Last week", "This week", "Next week", "The week after"].map((w, k) => `${w}: ${Array.from({ length: 7 }, (_, d) => dayLabel(addDays(monday, (k - 1) * 7 + d))).join(", ")}.`);
+  return `(Note from the system, not said by them. Name a day the way they did, without its date. If they ask for the date, read it here: today is ${dayLabel(today)}. ${weeks.join(" ")})`;
+}
+
+/** The note beside their last words for this moment, or "" (`besideTheirWords`, `daysBeside`). A question swapped for real times (right before a booking) isn't quoted. */
+export function noteForTurn(setup: CallSetup, position: Position, now = new Date()): string {
   // Beside their words is where Haiku 4.5 obeys "don't ask that again" (asked.ts): the one step to take now.
   if (setup.moment) return `(Note from the system, not said by them. Do only this now: ${momentStep(setup)})`;
   const { next } = position;
   const swapped = next.kind === "ask" && Boolean(setup.freeTimes && setup.calendar && bookingRightAfter(setup.flow.steps, next.step.id, setup.calendar.provider));
-  return atFrontDesk(setup.flow, setup.values, setup.direction) || (swapped && !setup.leftOut?.length) ? "" : besideTheirWords(swapped ? { leftOut: setup.leftOut } : setup, position, swapped);
+  const closed = atFrontDesk(setup.flow, setup.values, setup.direction) || (swapped && !setup.leftOut?.length) ? "" : besideTheirWords(swapped ? { leftOut: setup.leftOut } : setup, position, swapped);
+  return [daysBeside(setup, now), closed].filter(Boolean).join("\n");
 }
 
 function rightNow(setup: CallSetup, position: Position): string {
@@ -545,6 +568,13 @@ export function knownDetailsCheck(values: Record<string, string>, inbound = fals
 /** An agent whose text can go to another number: asking where to send it isn't asking for their phone number, and a number they gave stands (it was asked about the call's own number instead, and the text went there: practice 2026-12-30). */
 const TEXT_NUMBER_QUESTION = ", and so is one about which number to text: this number or another. If they've already given a number for the text, that's the one: read it back instead of asking about this one";
 
+/** With the list of days. The second half: left to itself it says a wrong date out loud in the same breath as saving the day. */
+const DAYS_RULE =
+  "Work out any day they name (\"next Monday\", \"this Friday\") from this list, never in your head. Say it back by the name they gave it (\"after the weekend, got it\"): no date number unless they gave one or the line you were given has it.";
+
+/** "Tuesday 5 January". */
+const dayLabel = (iso: string) => new Intl.DateTimeFormat("en-AU", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(new Date(`${iso}T12:00:00Z`)).replace(",", "");
+
 /**
  * Today and the next two weeks, each with its weekday and its YYYY-MM-DD value.
  * Given "today" alone, the call model worked weekdays out wrong (2026-11-28 test:
@@ -558,9 +588,8 @@ export function comingDays(timeZone: string, now = new Date(), count = 14): stri
     zone = "UTC";
   }
   const today = dateIn(zone, now);
-  const label = (iso: string) => new Intl.DateTimeFormat("en-AU", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(new Date(`${iso}T12:00:00Z`)).replace(",", "");
   const days = Array.from({ length: count }, (_, i) => addDays(today, i + 1));
-  return [`Today is ${label(today)} (${today}). The days after it:`, ...days.map((d) => `  - ${label(d)}: ${d}`)].join("\n");
+  return [`Today is ${dayLabel(today)} (${today}). The days after it:`, ...days.map((d) => `  - ${dayLabel(d)}: ${d}`)].join("\n");
 }
 
 /**
@@ -630,7 +659,7 @@ ${switching}
 - You called them.
 - You're talking to: ${desk.staff.name.trim()}
 - ${comingDays(validZone(setup.zone) || validZone(flow.timezone) || "UTC", now)}
-  Work out any day they name ("tomorrow", "Friday") from this list, never in your head; a time with no day ("after three") is today if it's still ahead, else tomorrow, and say the day back.
+  ${DAYS_RULE} A time with no day ("after three") is today if it's still ahead, else tomorrow, and say which.
 - ${timeNow(setup.theirZone || setup.zone || setup.flow.timezone || "UTC", now)}${setup.test ? "\n- This is a test call by the business owner. Act exactly as on a real call." : ""}`,
     `Right now: ${frontDeskNow(flow, values)}`,
   ].join("\n\n");
@@ -739,7 +768,7 @@ You can book into ${setup.calendar.name}. check_times gives the free times; book
 - ${setup.direction === "inbound" ? "They called you." : "You called them."}${talkingTo ? `\n- ${talkingTo}` : ""}
 - Business: ${setup.business}
 - ${comingDays(validZone(setup.zone) || validZone(setup.flow.timezone) || "UTC", now)}
-  Work out any day they name ("next Monday", "this Friday") from this list, never in your head.
+  ${DAYS_RULE}
 - ${timeNow(setup.theirZone || setup.zone || setup.flow.timezone || "UTC", now)}${transferLine}
 ${facts}${setup.test ? "\n- This is a test call by the business owner. Act exactly as on a real call." : ""}`,
     `Right now: ${leftOutLine(setup.leftOut)}${rightNow(setup, position)}${known}${ahead && !(position.next.kind === "ask" && (askedOut(setup.asked, position.next.step) || goneOn(setup.asked, setup.flow.steps, position.next.step))) ? `\n${describeAhead(ahead, knownChecks(values, setup.direction === "inbound"), position.next.kind === "ask" && (position.next.step.answerType === "yesno" || position.next.step.answerType === "choice"), setup.whoByJev ? [] : othersThanFirst(setup.flow, values), beforeBookingOf(setup), setup.freeTimes ?? "", askedByWelcome)}${timesAhead(setup, ahead)}` : ""}${setup.whoByJev ? "" : newVoice(setup.flow, values)}${askedBefore(setup.history, position, ahead)}`,
@@ -748,8 +777,14 @@ ${facts}${setup.test ? "\n- This is a test call by the business owner. Act exact
     .join("\n\n");
 }
 
+/** Today on the clock the instructions count days from (the first line of `comingDays`). */
+export const todayOf = (setup: Pick<CallSetup, "zone"> & { flow: Pick<CallSetup["flow"], "timezone"> }, now = new Date()): string => dateIn(validZone(setup.zone) || validZone(setup.flow.timezone) || "UTC", now);
+
+/** Today where they are: a call back is asked for on their clock (the line with their time now). */
+export const theirToday = (setup: Pick<CallSetup, "zone" | "theirZone"> & { flow: Pick<CallSetup["flow"], "timezone"> }, now = new Date()): string => todayOf({ ...setup, zone: validZone(setup.theirZone) ?? setup.zone }, now);
+
 /** A noted answer, checked and put in the field's format. Unclear answers come back with a reason for the model. */
-export function noteValue(field: Pick<SchemaField, "type" | "label"> & { choices?: string[] }, said: string): { ok: true; value: string } | { ok: false; reason: string } {
+export function noteValue(field: Pick<SchemaField, "type" | "label"> & { choices?: string[] }, said: string, today = "", been = false): { ok: true; value: string } | { ok: false; reason: string } {
   const raw = String(said ?? "").trim().slice(0, 500);
   if (!raw) return { ok: false, reason: "The answer is empty. Ask again." };
   if (field.type === "yesno") {
@@ -768,6 +803,9 @@ export function noteValue(field: Pick<SchemaField, "type" | "label"> & { choices
     const v = readAnswer({ answerType: "number" }, raw.replace(/,/g, ""));
     return /^-?\d+(\.\d+)?$/.test(v) ? { ok: true, value: v } : { ok: false, reason: `"${field.label}" needs a number. Ask for it.` };
   }
-  if (field.type === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return { ok: false, reason: `Save "${field.label}" as a date in YYYY-MM-DD (work it out from what they said and today's date).` };
+  if (field.type === "date") {
+    const value = noteDate(raw, today, been);
+    return value ? { ok: true, value } : { ok: false, reason: `Not saved: "${raw}" can't be read as one day. Note "${field.label}" again as ${DATE_FORMAT}.` };
+  }
   return { ok: true, value: raw };
 }

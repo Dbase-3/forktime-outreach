@@ -1,34 +1,34 @@
 import { describe, expect, it } from "vitest";
-import { COUNTRIES, availableNumbers, freeNumbers, numberOwner, randomAgentName } from "@outreach/core/numbers";
+import { COUNTRIES, agentsOn, answererOf, availableNumbers, namesOf, randomAgentName } from "@outreach/core/numbers";
 import { seedState } from "@/lib/seed";
 
-describe("one agent per number", () => {
+describe("agents share a number (owner 2027-01-02)", () => {
   const flows = [
     { id: "f1", name: "Front desk", numberId: "n1" },
-    { id: "f2", name: "Sales", numberId: undefined },
-  ];
-  const numbers = [
-    { id: "n1", e164: "+61255501234", display: "(02) 5550 1234", country: "AU", kind: "local" as const, addedAt: "" },
-    { id: "n2", e164: "+61491570156", display: "0491 570 156", country: "AU", kind: "mobile" as const, addedAt: "" },
+    { id: "f2", name: "Chaser", numberId: "n1" },
+    { id: "f3", name: "Sales", numberId: undefined },
   ];
 
-  it("knows who owns a number, ignoring the agent being edited", () => {
-    expect(numberOwner(flows, "n1")?.name).toBe("Front desk");
-    expect(numberOwner(flows, "n1", "f1")).toBeUndefined();
-    expect(numberOwner(flows, "n2")).toBeUndefined();
-    expect(numberOwner(flows, undefined)).toBeUndefined();
+  it("knows the agents on a number, leaving out the one being edited", () => {
+    expect(agentsOn(flows, "n1").map((f) => f.id)).toEqual(["f1", "f2"]);
+    expect(agentsOn(flows, "n1", "f1").map((f) => f.id)).toEqual(["f2"]);
+    expect([agentsOn(flows, "n2"), agentsOn(flows, undefined)]).toEqual([[], []]);
   });
 
-  it("lists the free ones", () => {
-    expect(freeNumbers(numbers, flows).map((n) => n.id)).toEqual(["n2"]);
-    expect(freeNumbers(numbers, flows, "f1").map((n) => n.id)).toEqual(["n1", "n2"]);
+  it("one of them answers it: the one picked, nobody when that was picked, its one agent when nothing was", () => {
+    expect(answererOf({ id: "n1", answeredBy: "f2" }, flows)?.name).toBe("Chaser");
+    expect(answererOf({ id: "n1", answeredBy: null }, flows)).toBeUndefined();
+    expect(answererOf({ id: "n1" }, flows)?.name).toBe("Front desk");
+    expect(answererOf({ id: "n1", answeredBy: "f3" }, flows)).toBeUndefined(); // it isn't on this number any more
+  });
+
+  it("names them in a sentence", () => {
+    expect([namesOf(flows.slice(0, 1)), namesOf(flows.slice(0, 2)), namesOf(flows)]).toEqual(["Front desk", "Front desk and Chaser", "Front desk, Chaser and Sales"]);
   });
 
   it("the sample gives each agent its own number and leaves one spare", () => {
     const state = seedState(new Date(2026, 10, 26));
-    const used = state.flows.map((f) => f.numberId).filter(Boolean);
-    expect(new Set(used).size).toBe(used.length);
-    expect(freeNumbers(state.numbers, state.flows)).toHaveLength(1);
+    expect(state.numbers.map((n) => agentsOn(state.flows, n.id).length).sort()).toEqual([0, ...state.flows.filter((f) => f.numberId).map(() => 1)]);
   });
 });
 

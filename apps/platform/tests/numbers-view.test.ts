@@ -17,9 +17,7 @@ describe("giving a number to an agent from the Numbers page", () => {
     expect(agentsWithoutNumber([flows[0]], numbers)).toEqual([]);
   });
 
-  it("a number can be given when no agent uses it and it can call", () => {
-    expect(canGive({ id: "n2" }, flows)).toBe(true);
-    expect(canGive({ id: "n1" }, flows)).toBe(false); // Front desk has it
-    expect(canGive({ id: "n3", sample: true }, flows)).toBe(false); // a sample can't call
+  it("a number that can call can be given, a sample can't", () => {
+    expect([canGive({}), canGive({ sample: true })]).toEqual([true, false]);
   });
 });

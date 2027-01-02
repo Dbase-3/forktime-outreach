@@ -64,6 +64,7 @@ export function numberOut(n: Row<"PhoneNumber">, lineAnsweredBy?: string): Phone
     ...(n.shared ? { shared: true, ...(String(n.workspaceId) === lineAnsweredBy ? {} : { outboundOnly: true }) } : {}),
     ...(n.provider === "fake" ? { sample: true } : {}),
     ...(n.provider === "telnyx" && !n.shared ? { real: true } : {}),
+    ...(n.answeredBy === undefined ? {} : { answeredBy: n.answeredBy ? String(n.answeredBy) : null }),
   };
 }
 

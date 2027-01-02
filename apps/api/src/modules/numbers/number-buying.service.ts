@@ -8,7 +8,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Types } from "mongoose";
 import { localNumber, phoneParts } from "@outreach/core/phone";
-import { CARRIER_KIND, KIND_LABEL, extraNumbers, nextNumberIs, type NumberKind } from "@outreach/core/numbers";
+import { CARRIER_KIND, KIND_LABEL, extraNumbers, namesOf, nextNumberIs, type NumberKind } from "@outreach/core/numbers";
 import { NUMBERS_GRACE_DAYS, PLAN, WORKING_STATUSES } from "@outreach/core/billing";
 import { ENV, type Env } from "../../config/env";
 import { ApiError, conflict, notFound, unprocessable } from "../../common/errors";
@@ -22,6 +22,8 @@ const ORDER_POLL_MS = 2_000;
 const OFFER_TTL_MS = 20 * 60_000;
 const DAY_MS = 86_400_000;
 const cardRefused = (message: string) => new ApiError(402, "card_refused", message);
+/** A number can't go while agents use it: names them all (they can share one). */
+export const inUse = (agents: { draft?: unknown }[]) => conflict(`${namesOf(agents.map((a) => a.draft as { name: string }))} ${agents.length > 1 ? "use this number. Give them" : "uses this number. Give it"} another number first.`);
 
 export interface NumberOffer {
   e164: string;
@@ -353,8 +355,8 @@ export class NumberBuying {
     const n = await this.numbers.findOne({ _id: id, workspaceId: ws }).lean();
     if (!n) throw notFound("That number");
     if (n.shared) throw unprocessable("The Minti line can't be removed.");
-    const user = await this.agents.findOne({ workspaceId: ws, numberId: id, deletedAt: null }).lean();
-    if (user) throw conflict(`${(user.draft as { name: string }).name} uses this number. Give it another number first.`);
+    const users = await this.agents.find({ workspaceId: ws, numberId: id, deletedAt: null }, { "draft.name": 1 }).lean();
+    if (users.length) throw inUse(users);
     if (n.provider === "telnyx") {
       await this.numbers.updateOne({ _id: id }, { $set: { status: "releasing" } });
       const telnyx = this.telnyxFactory();

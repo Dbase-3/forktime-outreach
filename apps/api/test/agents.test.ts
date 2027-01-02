@@ -86,17 +86,68 @@ describe("agents", () => {
     await agent.post(`${ws}/agents/${other.id}/versions/${h.versions[1].id}/restore`).send({ version: other.version }).expect(404);
   });
 
-  it("one agent per number, enforced by the database, and a live agent keeps its number", async () => {
+  it("agents share a number: the first one on it answers, until someone else or nobody is picked (owner 2027-01-02)", async () => {
     const { agent, ws } = await withWorkspace(app, "a3@example.com");
     const n = await numberFor(agent, ws);
+    const answers = async () => (await agent.get(`${ws}/numbers`).expect(200)).body.find((x: { id: string }) => x.id === n.id).answeredBy;
+    const pick = (agentId: string | null) => agent.put(`${ws}/numbers/${n.id}/answer`).send({ agentId });
+    const version = async (id: string) => (await agent.get(`${ws}/agents/${id}`).expect(200)).body.version;
+    const give = async (id: string, numberId: string | null) => agent.put(`${ws}/agents/${id}/number`).send({ version: await version(id), numberId });
     const a = (await agent.post(`${ws}/agents`).send({ templateId: "appointment_booking", name: "Desk", numberId: n.id }).expect(201)).body;
     const b = (await agent.post(`${ws}/agents`).send({ name: "Second" }).expect(201)).body;
-    const taken = await agent.put(`${ws}/agents/${b.id}/number`).send({ version: b.version, numberId: n.id }).expect(409);
-    expect(taken.body.error.message).toMatch(/belongs to Desk/);
-    await agent.post(`${ws}/agents`).send({ name: "Third", numberId: n.id }).expect(409);
-    const live = (await agent.post(`${ws}/agents/${a.id}/publish`).send({ version: a.version }).expect(201)).body;
-    await agent.put(`${ws}/agents/${a.id}/number`).send({ version: live.version, numberId: null }).expect(409);
-    await agent.delete(`${ws}/numbers/${n.id}`).expect(409); // in use
+    expect((await give(b.id, n.id)).status).toBe(200);
+    const c = (await agent.post(`${ws}/agents`).send({ name: "Third", numberId: n.id }).expect(201)).body;
+    expect(c.numberId).toBe(n.id);
+    expect(await answers()).toBe(a.id); // joining changes nobody's calls
+
+    // Only an agent on the number can be picked; nobody is a choice too.
+    expect((await pick(b.id)).body.answeredBy).toBe(b.id);
+    expect((await pick(null)).body.answeredBy).toBeNull();
+    const off = (await agent.post(`${ws}/agents`).send({ name: "Elsewhere" }).expect(201)).body;
+    expect((await pick(off.id)).status).toBe(422);
+    expect((await pick("a".repeat(24))).status).toBe(404);
+
+    // The one that answers leaves: nobody does, never another agent unasked. The last one gone: the next agent answers again.
+    await pick(b.id).expect(200);
+    expect((await give(b.id, null)).status).toBe(200);
+    expect(await answers()).toBeNull();
+    await pick(c.id).expect(200);
+    await agent.delete(`${ws}/agents/${c.id}`).expect(200);
+    expect(await answers()).toBeNull();
+
+    const live = (await agent.post(`${ws}/agents/${a.id}/publish`).send({ version: await version(a.id) }).expect(201)).body;
+    await agent.put(`${ws}/agents/${a.id}/number`).send({ version: live.version, numberId: null }).expect(409); // a live agent keeps its number
+    await give(b.id, n.id);
+    expect((await agent.delete(`${ws}/numbers/${n.id}`).expect(409)).body.error.message).toMatch(/^(Desk and Second|Second and Desk) use this number/);
+
+    await agent.post(`${ws}/agents/${a.id}/unpublish`).send({ version: await version(a.id) }).expect(201);
+    await give(a.id, null);
+    await give(b.id, null);
+    expect(await answers()).toBeUndefined();
+    await give(a.id, n.id);
+    expect(await answers()).toBe(a.id);
+  });
+
+  it("an agent meant to answer calls is told when another one answers its number", async () => {
+    const { agent, ws } = await withWorkspace(app, "a3b@example.com");
+    const n = await numberFor(agent, ws);
+    await agent.post(`${ws}/agents`).send({ name: "Chaser", numberId: n.id }).expect(201);
+    const desk = (await agent.post(`${ws}/agents`).send({ templateId: "appointment_booking", name: "Desk", numberId: n.id }).expect(201)).body;
+    const better = async () => (await agent.get(`${ws}/agents/${desk.id}/check`).expect(200)).body.better.map((x: { message: string }) => x.message).filter((m: string) => /answers? calls to/.test(m));
+    expect(await better()).toEqual([expect.stringMatching(/^Chaser answers calls to .*Overview → Phone number/)]);
+    await agent.put(`${ws}/numbers/${n.id}/answer`).send({ agentId: desk.id }).expect(200);
+    expect(await better()).toEqual([]);
+  });
+
+  it("the old one-agent-per-number index, made again by an older API on the same database, doesn't stop sharing", async () => {
+    const { agent, ws } = await withWorkspace(app, "a3c@example.com");
+    const n = await numberFor(agent, ws);
+    const col = app.get(getModelToken("Agent")).collection;
+    await col.deleteMany({}); // the index can't be made while agents share
+    await col.createIndex({ numberId: 1 }, { unique: true, name: "numberId_1", partialFilterExpression: { numberId: { $type: "objectId" } } });
+    await agent.post(`${ws}/agents`).send({ name: "One", numberId: n.id }).expect(201);
+    await agent.post(`${ws}/agents`).send({ name: "Two", numberId: n.id }).expect(201);
+    expect((await col.indexes()).map((i: { name: string }) => i.name)).not.toContain("numberId_1");
   });
 
   it("saves drafts with a version, and validates them", async () => {

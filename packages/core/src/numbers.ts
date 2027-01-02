@@ -1,5 +1,6 @@
 // Phone numbers (owner 2026-11-26): a workspace has numbers; each agent uses
-// one, and a number belongs to one agent at a time. Getting another number is
+// one. Agents can share a number (owner 2027-01-02): any of them calls from it,
+// and one of them, or nobody, answers calls to it. Getting another number is
 // a search by country, type and area. Iteration 1 offers numbers from the
 // fictional ranges set aside for drama and examples, so nothing real is shown;
 // the backend will list the carrier's real stock. Pure.
@@ -31,16 +32,33 @@ export function countryOf(code: string): Country {
   return COUNTRIES.find((c) => c.code === code) ?? COUNTRIES[0];
 }
 
-/** The agent this number belongs to, other than `exceptFlowId`. */
-export function numberOwner(flows: Pick<Flow, "id" | "name" | "numberId">[], numberId: string | undefined, exceptFlowId?: string) {
-  if (!numberId) return undefined;
-  return flows.find((f) => f.numberId === numberId && f.id !== exceptFlowId);
+/** The agents that use this number, other than `exceptFlowId`. */
+export function agentsOn<T extends Pick<Flow, "id" | "numberId">>(flows: T[], numberId: string | undefined, exceptFlowId?: string): T[] {
+  return numberId ? flows.filter((f) => f.numberId === numberId && f.id !== exceptFlowId) : [];
 }
 
-/** Numbers no agent uses yet. */
-export function freeNumbers(numbers: PhoneNumber[], flows: Pick<Flow, "id" | "name" | "numberId">[], exceptFlowId?: string): PhoneNumber[] {
-  return numbers.filter((n) => !numberOwner(flows, n.id, exceptFlowId));
+/** Calls to this number can reach an agent at all (the Minti line elsewhere, and sample numbers, can't). */
+export const takesCalls = (n: Pick<PhoneNumber, "outboundOnly" | "sample">) => !n.outboundOnly && !n.sample;
+
+/**
+ * The agent that answers calls to this number, live or not. `answeredBy` is who was picked: null = nobody; not set =
+ * never picked (a number from before agents could share one, so it has one agent). Someone ringing back after another
+ * of its agents called them gets that agent instead (`RING_BACK_DAYS`).
+ */
+export function answererOf<T extends Pick<Flow, "id" | "numberId">>(n: Pick<PhoneNumber, "id" | "answeredBy">, flows: T[]): T | undefined {
+  if (n.answeredBy === null) return undefined;
+  const on = agentsOn(flows, n.id);
+  return n.answeredBy ? on.find((f) => f.id === n.answeredBy) : on[0];
 }
+
+/** How long after an agent called someone their call back still goes to that agent, not to the one that answers the number. */
+export const RING_BACK_DAYS = 7;
+
+/** "Ava", "Ava and Tom", "Ava, Tom and Sam". */
+export const namesOf = (agents: { name: string }[]) => {
+  const names = agents.map((a) => a.name.trim() || "Unnamed agent");
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+};
 
 function digits(seed: number, count: number): string {
   let x = seed;

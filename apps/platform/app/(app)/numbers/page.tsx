@@ -1,15 +1,15 @@
 "use client";
 
-// Every number in the workspace and the agent using it (one agent per number): your own numbers (owner
+// Every number in the workspace, the agents using it (they can share one, owner 2027-01-02) and who answers it: your own numbers (owner
 // 2026-12-02: one comes with the subscription, extra ones 10 a month, any country), the shared Minti line
-// (makes calls, doesn't take them) and any old sample numbers. A number no agent uses can be given to an
-// agent that has none, right in its row, or released; the Minti line can't be released.
+// (makes calls, doesn't take them) and any old sample numbers. A number can be given to an
+// agent that has none, right in its row; one no agent uses can be released; the Minti line can't be released.
 
 import { Inbox, Phone, Plus, Sparkles, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { relativeTime } from "@outreach/core/format";
-import { numberOwner } from "@outreach/core/numbers";
+import { agentsOn, takesCalls } from "@outreach/core/numbers";
 import type { Flow, PhoneNumber } from "@outreach/core/types";
 import { releaseNumber, setAgentNumber } from "@/lib/actions";
 import { agentsWithoutNumber, canGive } from "@/lib/numbers-view";
@@ -23,6 +23,7 @@ import { useBilling } from "@/components/billing";
 import { Confirm } from "@/components/confirm";
 import { GetNumber, byUse, describeNumber, numberNote } from "@/components/numbers/number-picker";
 import { WaitingRequests } from "@/components/numbers/number-requests";
+import { WhoAnswers } from "@/components/numbers/who-answers";
 import { EmptyState, PageHeader, Sheet } from "@/components/ui";
 
 // What a free-plan workspace reads here: a number isn't theirs yet, the plan brings it (review 2026-12-16:
@@ -46,7 +47,7 @@ export default function NumbersPage() {
     if (takePickRequest() && canManage) setGetting(true);
   }, [canManage]);
   const numbers = [...app.numbers].sort(byUse);
-  const free = numbers.filter((n) => !numberOwner(app.flows, n.id)).length;
+  const free = numbers.filter((n) => !agentsOn(app.flows, n.id).length).length;
   // What each of your own numbers costs: the oldest comes with the plan, the rest are extra (none for workspaces that don't pay).
   const { data: billing } = useBilling();
   // Numbers come with the plan (owner 2026-12-03): on the free plan, Get a number is the way up, and back here after.
@@ -81,7 +82,7 @@ export default function NumbersPage() {
   const picking = mine === 0 && Boolean(billing?.required);
   // Who a number nobody uses can be given to, right here: agents with no number (lib/numbers-view.ts).
   const unassigned = agentsWithoutNumber(app.flows, app.numbers);
-  const addedOwner = added ? numberOwner(app.flows, added.id) : undefined;
+  const addedOwner = added ? agentsOn(app.flows, added.id)[0] : undefined;
 
   const release = async (n: PhoneNumber) => {
     setReleased(null);
@@ -99,7 +100,7 @@ export default function NumbersPage() {
     <div className="max-w-4xl">
       <PageHeader
         title="Numbers"
-        subtitle={mine ? "Each number belongs to one agent at a time. Your own numbers make and answer calls." : onFree ? PLAN_LINE : billing?.required === false ? "A number of your own makes and answers calls for the agent you give it to." : "Your first number comes with your plan. It makes and answers calls for the agent you give it to."}
+        subtitle={mine ? "Agents can share a number: they all call from it, and you pick who answers it." : onFree ? PLAN_LINE : billing?.required === false ? "A number of your own makes and answers calls. Your agents can share it." : "Your first number comes with your plan. It makes and answers calls, and your agents can share it."}
         actions={
           <>
             {me()?.team && <Link href="/numbers/requests" className="btn-ghost"><Inbox size={14} /> Requests (team)</Link>}
@@ -112,9 +113,10 @@ export default function NumbersPage() {
       <Sheet open={getting && canManage} onClose={stopGetting} title={picking ? "Pick your phone number" : "Get a number"}>
         {picking && (
           <p className="mb-4 rounded-lg bg-accent/10 px-3 py-2.5 text-sm text-fg-2">
-            {billing?.active ? "You're subscribed. " : ""}Your plan comes with one phone number, at no extra charge. Pick where it&apos;s from; it makes and answers calls for the agent you give it to.
+            {billing?.active ? "You're subscribed. " : ""}Your plan comes with one phone number, at no extra charge. Pick where it&apos;s from; your agents can share it.
           </p>
         )}
+        {mine > 0 && <p className="mb-4 text-sm text-fg-2">Your agents can share the {mine === 1 ? "number" : "numbers"} you have. Another one is for a second country or city, or an agent that needs its own line to answer.</p>}
         <GetNumber
           wanted={wanted}
           onAdded={(n) => {
@@ -136,7 +138,7 @@ export default function NumbersPage() {
               ) : unassigned.length > 0 ? (
                 "Which agent should use it?"
               ) : app.flows.length > 0 ? (
-                <>Every agent already has a number. To use this one, pick it in an agent&apos;s Setup tab. <Link href="/agents" className="font-medium text-accent hover:underline">Your agents</Link></>
+                <>Every agent already has a number. To use this one, pick it on an agent&apos;s Overview. <Link href="/agents" className="font-medium text-accent hover:underline">Your agents</Link></>
               ) : (
                 <><Link href="/agents" className="font-medium text-accent hover:underline">Create an agent</Link> to use it.</>
               )}
@@ -158,21 +160,22 @@ export default function NumbersPage() {
         <>
           <p className="mb-2 text-xs text-fg-3">{numbers.length} {numbers.length === 1 ? "number" : "numbers"} · {free} not in use</p>
           <div className="card overflow-hidden">
-            <table className="w-full table-fixed text-sm">
-              <thead className="bg-subtle/60 text-left">
+            {/* On phones each number is a block: the number, then its agents and who answers, full width (side by side the menus were cut off). */}
+            <table className="w-full text-sm max-sm:block sm:table-fixed">
+              <thead className="bg-subtle/60 text-left max-sm:hidden">
                 <tr>
                   <th className="metric-label px-4 py-2.5 font-normal">Number</th>
-                  <th className="metric-label px-4 py-2.5 font-normal">Agent</th>
+                  <th className="metric-label px-4 py-2.5 font-normal">Agents</th>
                   <th className="metric-label hidden w-32 px-4 py-2.5 font-normal sm:table-cell">Added</th>
                   <th className="w-14 px-2 py-2.5"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-line">
+              <tbody className="divide-y divide-line max-sm:block">
                 {numbers.map((n) => {
-                  const owner = numberOwner(app.flows, n.id);
+                  const on = agentsOn(app.flows, n.id);
                   const note = numberNote(n);
                   return (
-                    <tr key={n.id}>
+                    <tr key={n.id} className="align-top max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto]">
                       <td className="px-4 py-3">
                         <span className="block truncate font-mono font-medium">{n.display}</span>
                         {note ? (
@@ -184,17 +187,23 @@ export default function NumbersPage() {
                           <span className="block truncate text-xs text-fg-3">{[describeNumber(n), priceOf(n)].filter(Boolean).join(" · ")}</span>
                         )}
                       </td>
-                      <td className="px-4 py-3">
-                        {owner ? (
-                          <Link href={`/agents/${owner.id}`} className="block truncate font-medium hover:underline">{owner.name}</Link>
-                        ) : canGive(n, app.flows) && unassigned.length > 0 ? (
+                      <td className="px-4 py-3 max-sm:order-last max-sm:col-span-2 max-sm:pt-0">
+                        {on.length > 0 ? (
+                          <div className="space-y-2.5">
+                            <ul className="space-y-1">
+                              {on.map((f) => <li key={f.id}><Link href={`/agents/${f.id}`} className="block truncate font-medium hover:underline">{f.name}</Link></li>)}
+                            </ul>
+                            {takesCalls(n) && <WhoAnswers number={n} compact />}
+                            {canGive(n) && unassigned.length > 0 && <GiveToAgent numberId={n.id} display={n.display} agents={unassigned} another />}
+                          </div>
+                        ) : canGive(n) && unassigned.length > 0 ? (
                           <GiveToAgent numberId={n.id} display={n.display} agents={unassigned} />
                         ) : (
                           <>
                             <span className="text-fg-3">Not in use</span>
-                            {canGive(n, app.flows) && (
+                            {canGive(n) && (
                               <span className="block text-xs text-fg-3">
-                                {app.flows.length > 0 ? "Every agent already has a number. To use this one, pick it in an agent's Setup tab." : <><Link href="/agents" className="font-medium text-accent hover:underline">Create an agent</Link> to use it.</>}
+                                {app.flows.length > 0 ? "Every agent already has a number. To use this one, pick it on an agent's Overview." : <><Link href="/agents" className="font-medium text-accent hover:underline">Create an agent</Link> to use it.</>}
                               </span>
                             )}
                           </>
@@ -202,7 +211,7 @@ export default function NumbersPage() {
                       </td>
                       <td className="hidden px-4 py-3 text-fg-3 sm:table-cell">{relativeTime(n.addedAt)}</td>
                       <td className="px-2 py-3 text-right">
-                        {canManage && !owner && !n.shared && (
+                        {canManage && !on.length && !n.shared && (
                           <Confirm
                             danger
                             trigger={<button type="button" className="btn-icon h-8 w-8 hover:text-rose-600" aria-label={`Release ${n.display}`}><Trash2 size={15} /></button>}
@@ -226,11 +235,11 @@ export default function NumbersPage() {
 }
 
 /**
- * "Give to an agent…" for a number nobody uses: picking an agent saves at once (the same route the agent's
+ * "Give to an agent…" (or "Add another agent…" on one that's used): picking an agent saves at once (the same route the agent's
  * Config uses), and the row then shows the agent. Only agents with no number are listed; a refusal (the agent
  * is being built, someone else just changed it) is said under the control.
  */
-function GiveToAgent({ numberId, display, agents, className }: { numberId: string; display: string; agents: Pick<Flow, "id" | "name">[]; className?: string }) {
+function GiveToAgent({ numberId, display, agents, another, className }: { numberId: string; display: string; agents: Pick<Flow, "id" | "name">[]; another?: boolean; className?: string }) {
   const [picked, setPicked] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const give = async (agentId: string) => {
@@ -249,7 +258,7 @@ function GiveToAgent({ numberId, display, agents, className }: { numberId: strin
     <div className={className}>
       {/* `field` keeps 16 px text on phones (smaller makes iOS zoom the page on focus) and 14 px from sm up. */}
       <select className="field h-8" value={picked} disabled={Boolean(picked)} aria-label={`Give ${display} to an agent`} onChange={(e) => void give(e.target.value)}>
-        <option value="">Give to an agent…</option>
+        <option value="">{another ? "Add another agent…" : "Give to an agent…"}</option>
         {agents.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
       </select>
       {problem && <p className="mt-1 text-xs text-rose-700 dark:text-rose-400" role="alert">{problem}</p>}

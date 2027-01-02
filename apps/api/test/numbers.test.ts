@@ -362,6 +362,46 @@ describe("real numbers (owner 2026-12-02)", () => {
     expect((await signedPost("/runtime/inbound", { to: "+12125550141", from: "", room }).expect(200)).body).toEqual({ refuse: "billing" });
   });
 
+  it("agents share a number: a call goes to the one picked to answer it, a call back to the one that rang, and with nobody picked to no one (owner 2027-01-02)", async () => {
+    const w = await subscribed("shared-number@example.com");
+    const to = "+12125550861";
+    const num = { id: String((await numbers.create({ workspaceId: new Types.ObjectId(w.id), e164: to, display: "(212) 555-0861", country: "US", kind: "local", provider: "telnyx" }))._id) };
+    const ids = ((await w.agent.get(`${w.ws}/agents`)).body as { id: string }[]).map((f) => f.id);
+    const version = async (id: string) => (await w.agent.get(`${w.ws}/agents/${id}`).expect(200)).body.version;
+    for (const id of ids) await w.agent.put(`${w.ws}/agents/${id}/number`).send({ version: await version(id), numberId: num.id }).expect(200);
+    for (const id of ids) await w.agent.post(`${w.ws}/agents/${id}/publish`).send({ version: await version(id) }).expect(201);
+    const [desk, chaser, sales] = ids;
+    const answer = (agentId: string | null) => w.agent.put(`${w.ws}/numbers/${num.id}/answer`).send({ agentId }).expect(200);
+    const reached = async (from: string) => {
+      const res = (await signedPost("/runtime/inbound", { to, from, room: `lisna-in-_${from}_s` }).expect(200)).body;
+      if (!res.callId) return res.refuse;
+      const c = (await calls.findById(res.callId).lean())!;
+      await calls.updateOne({ _id: c._id }, { $set: { live: false } });
+      return String(c.agentId);
+    };
+    const rang = (agentId: string, toNumber: string, daysAgo: number, more = {}) =>
+      calls.create({ workspaceId: new Types.ObjectId(w.id), agentId: new Types.ObjectId(agentId), direction: "outbound", fromNumber: to, toNumber, startedAt: new Date(Date.now() - daysAgo * 86_400_000), live: false, test: false, ...more });
+
+    await answer(desk);
+    expect(await reached("15125550001")).toBe(desk); // a stranger
+    await rang(sales, "+15125550001", 3);
+    await rang(chaser, "+15125550001", 1);
+    expect(await reached("15125550001")).toBe(chaser); // the last one that rang them
+    expect(await reached("")).toBe(desk); // a hidden number
+
+    await rang(chaser, "+15125550002", 8); // too long ago
+    await rang(chaser, "+15125550003", 1, { test: true }); // the owner's own test call
+    await rang(chaser, "+15125550004", 1, { fromNumber: "+12125550199" }); // from another number
+    expect([await reached("15125550002"), await reached("15125550003"), await reached("15125550004")]).toEqual([desk, desk, desk]);
+
+    // The agent that rang is off calls: whoever answers the number takes it.
+    await w.agent.post(`${w.ws}/agents/${chaser}/unpublish`).send({ version: await version(chaser) }).expect(201);
+    expect(await reached("15125550001")).toBe(desk);
+
+    await answer(null);
+    expect([await reached("15125550001"), await reached("15125550009")]).toEqual(["no_agent", "no_agent"]);
+  });
+
   it("the Minti line is answered only by the workspace named to answer it (owner 2026-12-25)", async () => {
     const LINE = "+14375633151";
     const env = app.get(ENV) as { MINTI_LINE_ANSWERED_BY?: string };

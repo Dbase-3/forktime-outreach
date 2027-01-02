@@ -216,11 +216,18 @@ describe("going live", () => {
     const early = await use("publish_agent", { agent_id: made.id, version: made.version });
     expect(early.text).toMatch(/Fix these before going live.*phone number/s);
 
-    const number = await model("PhoneNumber").create({ workspaceId: ws.split("/")[2], e164: "+61255550199", display: "02 5555 0199", country: "AU", kind: "local" });
+    const number = await model("PhoneNumber").create({ workspaceId: ws.split("/")[2], e164: "+61255550199", display: "02 5555 0199", country: "AU", kind: "local", provider: "telnyx" });
     const set = (await use("set_agent_number", { agent_id: made.id, version: made.version, number_id: String(number._id) })).data;
     expect(set.fix_before_it_goes_live).toEqual([]);
     const live = await use("publish_agent", { agent_id: made.id, version: set.version, note: "First" });
     expect(live.data).toMatchObject({ live: true, version_number: 1, number: "02 5555 0199" });
+
+    // Another agent on the same number: it can be picked to answer, or nobody.
+    const second = await model("Agent").create({ workspaceId: ws.split("/")[2], draft: { ...(await model("Agent").findById(made.id).lean())!.draft as object, name: "Chaser" }, numberId: number._id });
+    expect((await use("get_workspace", {})).data.phone_numbers.find((n: { id: string }) => n.id === String(number._id))).toMatchObject({ used_by: ["Roof repair desk", "Chaser"].sort((a) => (a === "Chaser" ? -1 : 1)), calls_to_it: "Roof repair desk" });
+    expect((await use("set_who_answers", { number_id: String(number._id), agent_id: String(second._id) })).data).toMatchObject({ done: true, calls_to_it: "Chaser" });
+    expect((await use("set_who_answers", { number_id: String(number._id), agent_id: null })).data).toMatchObject({ calls_to_it: "Nobody answers" });
+    await model("Agent").deleteOne({ _id: second._id });
 
     // An edit leaves callers on the published version until it's published too; restoring throws it away.
     const now = (await use("check_agent", { agent_id: made.id })).data;

@@ -4,6 +4,7 @@ import { Check, Copy, Phone, Plus } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { currencyOf, onFreePlan } from "@outreach/core/billing";
+import { agentsOn, namesOf } from "@outreach/core/numbers";
 import { countryOfZone } from "@outreach/core/phone";
 import { allTimezones, offsetLabel, zoneName } from "@outreach/core/timezones";
 import type { WorkspaceSettings } from "@outreach/core/types";
@@ -76,7 +77,7 @@ function NumbersCard() {
   return (
     <SettingsCard
       title="Phone numbers"
-      description="Each agent has its own number: it calls from it and answers calls to it."
+      description="Your agents call from these. Agents can share one; who answers each is picked on Numbers."
       action={<Link href="/numbers" className="btn-secondary h-8 px-3 text-sm">Manage</Link>}
     >
       {numbers.length === 0 ? (
@@ -87,7 +88,7 @@ function NumbersCard() {
       ) : (
         <ul>
           {numbers.map((n) => {
-            const owner = app.flows.find((f) => f.numberId === n.id);
+            const on = agentsOn(app.flows, n.id);
             return (
               <li key={n.id} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-0 sm:px-5">
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line bg-subtle text-fg-3"><Phone size={13} aria-hidden /></span>
@@ -95,8 +96,8 @@ function NumbersCard() {
                   <span className="block font-mono text-sm">{n.display}</span>
                   <span className="block text-xs text-fg-3">{n.shared ? `Shared Minti line · ${n.outboundOnly ? "it can ring people, but calls to it aren't answered" : "makes and answers calls"}` : n.kind === "tollfree" ? "Toll-free" : n.kind === "mobile" ? "Mobile" : "Local"}</span>
                 </span>
-                {owner ? (
-                  <Link href={`/agents/${owner.id}`} className="truncate text-sm text-fg-2 hover:text-fg">{owner.name}</Link>
+                {on.length ? (
+                  <Link href={on.length === 1 ? `/agents/${on[0].id}` : "/numbers"} className="min-w-0 truncate text-sm text-fg-2 hover:text-fg">{namesOf(on)}</Link>
                 ) : (
                   <span className="text-sm text-fg-3">Not in use</span>
                 )}

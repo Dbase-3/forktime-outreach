@@ -47,6 +47,7 @@ const DID: Record<string, string> = {
   get_rehearsal: "Looked at a rehearsal",
   undo_rehearsal: "Undid a rehearsal's improvements",
   set_agent_number: "Set an agent's phone number",
+  set_who_answers: "Chose who answers a phone number",
   publish_agent: "Put an agent live",
   unpublish_agent: "Took an agent off calls",
   list_contacts: "Looked through contacts",

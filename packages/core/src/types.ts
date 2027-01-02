@@ -422,7 +422,7 @@ export interface WorkspaceSettings {
   doNotCall: string[];
 }
 
-/** A phone number the workspace has. Which agent uses it lives on the agent (`Flow.numberId`). */
+/** A phone number the workspace has. Which agents use it lives on the agents (`Flow.numberId`; they can share one). */
 export interface PhoneNumber {
   id: string;
   e164: string;
@@ -437,8 +437,10 @@ export interface PhoneNumber {
   outboundOnly?: boolean;
   /** A made-up sample number: shown, but it can't call. */
   sample?: boolean;
-  /** Bought from the carrier for this workspace (owner 2026-12-02): it makes calls and its agent answers calls to it. */
+  /** Bought from the carrier for this workspace (owner 2026-12-02): it makes calls and takes them. */
   real?: boolean;
+  /** The agent picked to answer calls to it; null = nobody; not set = never picked, so its one agent does (`answererOf`). */
+  answeredBy?: string | null;
 }
 
 export interface AppState {

@@ -21,6 +21,7 @@ import { addToDoNotCall } from "../../common/opt-out";
 import { KnowledgeIndex } from "../../common/knowledge-index";
 import { LiveEvents } from "../../common/live-events";
 import { ApiError, conflict, notFound, unprocessable } from "../../common/errors";
+import { RING_BACK_DAYS } from "@outreach/core/numbers";
 import { countryOfZone, dncSet, toE164, unreadDigits } from "@outreach/core/phone";
 import { SKIP_UNKNOWN_ZONE, callBackLabel, callBackTime, contactZone } from "@outreach/core/dialing";
 import { readsSpeechTags, withoutSpeechTags } from "@outreach/core/speech-tags";
@@ -32,7 +33,7 @@ import { ENV, type Env } from "../../config/env";
 import { SharedLine } from "../numbers/shared-line.service";
 import { WorkspaceData } from "../../common/workspace-data";
 import { parse } from "../../common/zod";
-import type { M } from "../../db/models";
+import type { M, Row } from "../../db/models";
 import { contactOut } from "../contacts/contacts.service";
 import { ConnectionsService } from "../integrations/connections.service";
 import { ProviderError } from "../integrations/providers";
@@ -228,9 +229,9 @@ export class VoiceService {
 
   /**
    * A call TO a bought number (owner 2026-12-02): LiveKit's "lisna" dispatch rule put it in its own room
-   * and sent the agent, which asks here which call it is. It's filed for the agent that has the number,
-   * running its published version, and recorded. `refuse` (the agent hangs up) when the number isn't
-   * ours, no live agent has it, or the workspace can't take calls (no subscription, minutes used up).
+   * and sent the agent, which asks here which call it is. It's filed for the agent that answers the number
+   * (`whoAnswers`), running its published version, and recorded. `refuse` (the agent hangs up) when the number isn't
+   * ours, no live agent answers it, or the workspace can't take calls (no subscription, minutes used up).
    */
   async startInbound(o: { to: string; from: string; room: string }): Promise<{ callId: string } | { refuse: string }> {
     // LiveKit may send the number we own without its "+" (like the caller's, below): read it as international
@@ -243,16 +244,6 @@ export class VoiceService {
     const num = to ? await this.numbers.findOne({ e164: to, provider: "telnyx", status: "active", ...holder }).lean() : null;
     if (!num) return { refuse: "unknown_number" };
     const ws = num.workspaceId as Types.ObjectId;
-    const agent = await this.agents.findOne({ workspaceId: ws, numberId: num._id, deletedAt: null }).lean();
-    if (!agent || agent.status !== "live" || !agent.publishedVersionId) {
-      this.log.warn(`call to ${num.e164}: no live agent has this number; hung up`);
-      return { refuse: "no_agent" };
-    }
-    const blocked = await this.billing.callBlock(ws);
-    if (blocked) {
-      this.log.warn(`call to ${num.e164}: ${blocked}`);
-      return { refuse: "billing" };
-    }
     const settings = await this.data.settings(ws);
     // The caller's number comes without its "+" and, from the same country, without its country code too: read it as a
     // number of the called line's country first, then as international (2026-12-25: "2042592432" on the Canadian line
@@ -260,6 +251,16 @@ export class VoiceService {
     const digits = o.from.replace(/[^\d+]/g, "");
     const from = (digits && !digits.startsWith("+") ? toE164(digits, num.country as Parameters<typeof toE164>[1]) ?? toE164(`+${digits}`, "US") : null) ?? toE164(o.from, countryOfZone(settings.timezone)); // null: hidden, or not a number we can read
     const fromRaw = from ? null : unreadDigits(o.from);
+    const agent = await this.whoAnswers(num, from);
+    if (!agent) {
+      this.log.warn(`call to ${num.e164}: no live agent answers this number; hung up`);
+      return { refuse: "no_agent" };
+    }
+    const blocked = await this.billing.callBlock(ws);
+    if (blocked) {
+      this.log.warn(`call to ${num.e164}: ${blocked}`);
+      return { refuse: "billing" };
+    }
     const contact = from ? await this.contacts.findOne({ workspaceId: ws, phoneE164: from, deletedAt: null }, { _id: 1 }).lean() : null;
     const now = new Date();
     const call = await this.calls.create({ workspaceId: ws, agentId: agent._id, agentVersionId: agent.publishedVersionId, ...(agent.publishedN ? { agentVersionN: agent.publishedN } : {}), contactId: contact?._id ?? null, direction: "inbound", ...(from ? { fromNumber: from } : {}), ...(fromRaw ? { fromRaw } : {}), toNumber: num.e164, room: o.room, startedAt: now, answeredAt: now, live: true, test: false });
@@ -268,6 +269,26 @@ export class VoiceService {
     this.live.emit(ws, { type: "call", id: callId });
     this.log.log(`call ${callId}: ${from ? `${from.slice(0, -4)}••••` : fromRaw ? `a number we couldn't read (${fromRaw.length} digits)` : "a hidden number"} called ${num.e164}`);
     return { callId };
+  }
+
+  /**
+   * The live agent a call to this number goes to (owner 2027-01-02: agents share a number). Nobody, if the owner picked
+   * nobody. Someone one of its agents called in the last RING_BACK_DAYS gets that agent: they're ringing back about that
+   * call. Anyone else gets the one picked to answer it.
+   */
+  private async whoAnswers(num: Row<"PhoneNumber">, from: string | null) {
+    if (num.answeredBy === null) return null;
+    const on = (await this.agents.find({ workspaceId: num.workspaceId, numberId: num._id, deletedAt: null }).sort({ createdAt: 1 }).lean()) as Row<"Agent">[];
+    const live = (a: Row<"Agent"> | undefined) => (a?.status === "live" && a.publishedVersionId ? a : null);
+    if (from && on.length > 1) {
+      const last = await this.calls
+        .findOne({ workspaceId: num.workspaceId, toNumber: from, fromNumber: num.e164, direction: "outbound", test: { $ne: true }, startedAt: { $gte: new Date(Date.now() - RING_BACK_DAYS * 86_400_000) } }, { agentId: 1 })
+        .sort({ startedAt: -1 })
+        .lean();
+      const rang = last && live(on.find((a) => String(a._id) === String(last.agentId)));
+      if (rang) return rang;
+    }
+    return live(num.answeredBy ? on.find((a) => String(a._id) === String(num.answeredBy)) : on[0]);
   }
 
   /** Run `fn` after every call is filed as ended (awaited, so a test sees its effect at once; errors are logged, never thrown at the agent). */

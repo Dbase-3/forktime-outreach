@@ -1,8 +1,7 @@
 // Every collection the platform keeps (docs/PLATFORM_ROADMAP.md §5). Every
 // workspace document carries workspaceId; editable ones carry `version` (for
 // "someone else changed this" conflicts) and `deletedAt` (soft delete). The
-// indexes enforce the rules the UI shows: one agent per number, one contact per
-// number, unique field keys, one membership per person.
+// indexes enforce the rules the UI shows: one contact per number, unique field keys, one membership per person.
 
 import { Schema, type InferSchemaType, type Types } from "mongoose";
 
@@ -144,8 +143,9 @@ export const AgentSchema = new Schema(
   opts,
 );
 AgentSchema.index({ workspaceId: 1, deletedAt: 1, updatedAt: -1 });
-// One agent per number. A deleted agent gives its number up (numberId unset), so it can't block.
-AgentSchema.index({ numberId: 1 }, { unique: true, partialFilterExpression: { numberId: { $type: "objectId" } } });
+// Agents can share a number (owner 2027-01-02). It was one agent per number, enforced by the unique index numberId_1:
+// AgentsService drops that one (the key here is different on purpose, so the two can't clash).
+AgentSchema.index({ workspaceId: 1, numberId: 1 }, { partialFilterExpression: { numberId: { $type: "objectId" } } });
 
 export const AgentVersionSchema = new Schema(
   {
@@ -174,6 +174,8 @@ export const NumberSchema = new Schema(
     provider: { type: String, default: "fake" }, // "telnyx" in Phase 3
     providerId: String,
     status: { type: String, enum: ["active", "releasing"], default: "active" },
+    /** The agent that answers calls to it; null = nobody; unset = never picked: the one agent on it (core `answererOf`). */
+    answeredBy: { type: ObjectId, default: undefined },
     /** The Minti line: one real number every workspace has a copy of (owner 2026-11-28). Outbound only for now. */
     shared: { type: Boolean, default: false },
     /** A bought number (provider "telnyx"): what Telnyx charges us a month (USD), and when it was bought. */
@@ -536,6 +538,7 @@ export const CallSchema = new Schema(
 CallSchema.index({ workspaceId: 1, startedAt: -1 });
 CallSchema.index({ "cost.asOf": 1, startedAt: -1 }, { sparse: true });
 CallSchema.index({ workspaceId: 1, contactId: 1, startedAt: -1 });
+CallSchema.index({ workspaceId: 1, toNumber: 1, startedAt: -1 }); // who rang this person last (a call back goes to that agent)
 CallSchema.index({ workspaceId: 1, agentId: 1, startedAt: -1 });
 CallSchema.index({ campaignId: 1, startedAt: -1 }, { sparse: true });
 // One call per try: a campaign can't ring the same person twice for the same attempt, whatever crashes.

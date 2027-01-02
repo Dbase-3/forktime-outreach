@@ -1,8 +1,8 @@
 "use client";
 
-// Choosing an agent's phone number. A number belongs to one agent: picking one
-// that's taken shows who has it (owner 2026-11-26). "Decide later" never blocks
-// anyone. Real numbers (owner 2026-12-02) are bought on Numbers and make and
+// Choosing an agent's phone number. Agents can share one (owner 2027-01-02): all of
+// them call from it, and who answers it is picked in WhoAnswers. "Decide later" never
+// blocks anyone. Real numbers (owner 2026-12-02) are bought on Numbers and make and
 // answer calls; the shared Minti line only makes them; old made-up sample
 // numbers are listed apart, as samples that can't call.
 
@@ -11,7 +11,7 @@ import { Check, Loader2, Phone, Search } from "lucide-react";
 import Link from "next/link";
 import { useId, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { KIND_LABEL, allCountries, nextNumberIs, numberOwner, type NumberKind, type Offer } from "@outreach/core/numbers";
+import { KIND_LABEL, agentsOn, allCountries, namesOf, nextNumberIs, type NumberKind, type Offer } from "@outreach/core/numbers";
 import { PLAN, money } from "@outreach/core/billing";
 import type { NumberWanted } from "@outreach/core/app-links";
 import { countryOfZone } from "@outreach/core/phone";
@@ -68,13 +68,12 @@ export function NumberPicker({
   /** Unused while numbers can't be bought (kept so callers don't change). */
   onGetNumber?: () => void;
 }) {
-  // The parent holds the choice; a taken number can be chosen (to see who has it) but not saved.
-  const blockedBy = numberOwner(flows, value, exceptFlowId);
+  const others = (n: PhoneNumber) => agentsOn(flows, n.id, exceptFlowId);
   const hasLine = numbers.some((n) => n.shared); // only workspaces that don't pay have it (since 2026-12-02)
   const real = numbers.filter((n) => !n.sample).sort(byUse);
   const samples = numbers.filter((n) => n.sample);
-  const free = real.filter((n) => !numberOwner(flows, n.id, exceptFlowId));
-  const taken = real.filter((n) => numberOwner(flows, n.id, exceptFlowId));
+  const free = real.filter((n) => !others(n).length);
+  const used = real.filter((n) => others(n).length);
   const current = numbers.find((n) => n.id === value);
   // "Numbers" was plain text: the page it names is one click away.
   const numbersLink = <Link href="/numbers" className="font-medium text-accent hover:underline">Numbers</Link>;
@@ -82,7 +81,7 @@ export function NumberPicker({
   return (
     <div className="space-y-2">
       <select
-        className={clsx("field font-mono", blockedBy && "border-amber-500/60")}
+        className="field font-mono"
         value={value ?? ""}
         aria-label="Phone number"
         onChange={(e) => {
@@ -95,33 +94,26 @@ export function NumberPicker({
             {free.map((n) => <option key={n.id} value={n.id}>{n.display} · {describeNumber(n)}</option>)}
           </optgroup>
         )}
-        {taken.length > 0 && (
-          <optgroup label="Used by another agent">
-            {taken.map((n) => <option key={n.id} value={n.id}>{n.display} · used by {numberOwner(flows, n.id, exceptFlowId)?.name}</option>)}
+        {used.length > 0 && (
+          <optgroup label="Share with another agent">
+            {used.map((n) => <option key={n.id} value={n.id}>{n.display} · also used by {namesOf(others(n))}</option>)}
           </optgroup>
         )}
         {samples.length > 0 && (
           <optgroup label="Samples (can't call)">
-            {samples.map((n) => <option key={n.id} value={n.id}>{n.display}{numberOwner(flows, n.id, exceptFlowId) ? ` · used by ${numberOwner(flows, n.id, exceptFlowId)?.name}` : ""}</option>)}
+            {samples.map((n) => <option key={n.id} value={n.id}>{n.display}{others(n).length ? ` · used by ${namesOf(others(n))}` : ""}</option>)}
           </optgroup>
         )}
       </select>
 
-      {blockedBy ? (
-        <Notice role="alert" title={`This number belongs to ${blockedBy.name}.`} action={<Link href={`/agents/${blockedBy.id}`} className={NOTICE_BUTTON}>Open {blockedBy.name}</Link>}>
-          One agent at a time uses a number. To use it here, first set {blockedBy.name}&apos;s number to Decide later on its Setup tab.
-        </Notice>
-      ) : (
+      {/* A number that makes and takes calls needs no line here: who answers it comes right below (WhoAnswers). */}
+      {!current?.real && !(current?.shared && !current.outboundOnly) && (
         <p className="text-xs text-fg-3">
-          {current?.real
-            ? "It calls from this number, and answers calls to it."
-            : current?.shared && !current.outboundOnly
-              ? "It calls from the Minti line, and answers calls to it once it's live."
-            : current?.shared
-              ? <>It calls from the Minti line. Calls to the Minti line aren&apos;t answered: get your own number on {numbersLink} for that.</>
-              : current?.sample
-                ? `A sample number can't call. Pick your own number${hasLine ? " or the Minti line" : ""}.`
-                : <>It needs a number before it goes live. Get your own on {numbersLink}{hasLine ? ", or use the Minti line to make calls" : ""}.</>}
+          {current?.shared
+            ? <>Calls to the Minti line aren&apos;t answered: get your own number on {numbersLink} for that.</>
+            : current?.sample
+              ? `A sample number can't call. Pick your own number${hasLine ? " or the Minti line" : ""}.`
+              : <>It needs a number before it goes live. {used.length ? "It can share one you already have, or get another" : "Get your own"} on {numbersLink}{hasLine && !used.length ? ", or use the Minti line to make calls" : ""}.</>}
         </p>
       )}
     </div>

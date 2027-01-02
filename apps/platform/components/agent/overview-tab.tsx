@@ -10,7 +10,7 @@ import { ArrowDownLeft, ArrowUpRight, Phone, PhoneCall, Settings2 } from "lucide
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { duration, humanize, relativeTime } from "@outreach/core/format";
-import { numberOwner } from "@outreach/core/numbers";
+import { answererOf, takesCalls } from "@outreach/core/numbers";
 import { displayNumber } from "@outreach/core/phone";
 import type { Call, Direction, Flow } from "@outreach/core/types";
 import { ws } from "@/lib/api";
@@ -20,7 +20,8 @@ import { numberChip } from "@/lib/editor-view";
 import { useApp } from "@/lib/store";
 import { CallSheet, outcomeTone } from "../call-sheet";
 import { NumberPicker } from "../numbers/number-picker";
-import { Badge, Field, Segmented } from "../ui";
+import { WhoAnswers } from "../numbers/who-answers";
+import { Badge, Field, Notice, Segmented } from "../ui";
 
 export const NUMBER_ANCHOR = "agent-number";
 const RECENT = 5;
@@ -33,7 +34,7 @@ export function OverviewTab({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flo
   return (
     <div className="space-y-4 p-4">
       <Card id={NUMBER_ANCHOR} icon={<Phone size={16} />} title="Phone number" line={chip.missing ? "Needs a number to go live" : undefined}>
-        <p className="mb-3 text-sm text-fg-3">It makes and answers calls on this number. Each number belongs to one agent.</p>
+        <p className="mb-3 text-sm text-fg-3">The number this agent calls from. Agents can share a number.</p>
         <NumberField flow={flow} />
       </Card>
 
@@ -150,30 +151,26 @@ function SpeaksFor({ flow, onEdit }: { flow: Flow; onEdit: (fn: (f: Flow) => Flo
   );
 }
 
-/** The agent's number. A taken one can be clicked (to see who has it) but is never saved. */
+/** The agent's number, and who answers calls to it (it may be another agent on the same number, or nobody). */
 function NumberField({ flow }: { flow: Flow }) {
   const app = useApp();
-  const [pending, setPending] = useState<string | null>(null);
   const [liveNote, setLiveNote] = useState(false);
   const [numberProblem, setNumberProblem] = useState<string | null>(null);
+  const number = app.numbers.find((n) => n.id === flow.numberId);
+  const who = number && answererOf(number, app.flows);
   return (
     <>
       <NumberPicker
         numbers={app.numbers}
         flows={app.flows}
         exceptFlowId={flow.id}
-        value={pending ?? flow.numberId}
+        value={flow.numberId}
         onChange={(id) => {
-          if (id && numberOwner(app.flows, id, flow.id)) {
-            setPending(id);
-            return;
-          }
           if (!id && flow.status === "live") {
             setLiveNote(true);
             return;
           }
           setLiveNote(false);
-          setPending(null);
           setNumberProblem(null);
           // The number is saved on its own route (the draft save leaves it out), so it really changes on the server.
           void setAgentNumber(flow.id, id ?? null).catch((err) => setNumberProblem(err instanceof Error ? err.message : "Couldn't change the number."));
@@ -181,6 +178,14 @@ function NumberField({ flow }: { flow: Flow }) {
       />
       {liveNote && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">A live agent needs a number. Switch it to draft first, or pick another number.</p>}
       {numberProblem && <p className="mt-2 text-xs text-rose-700 dark:text-rose-400">{numberProblem}</p>}
+      {number && takesCalls(number) && (
+        <div className="mt-5 space-y-3">
+          <WhoAnswers number={number} />
+          {flow.direction !== "outbound" && who?.id !== flow.id && (
+            <Notice title={`People ringing this number don't reach ${flow.name.trim() || "this agent"}.`}>To change that, pick it above.</Notice>
+          )}
+        </div>
+      )}
     </>
   );
 }

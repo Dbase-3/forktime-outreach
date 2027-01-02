@@ -1,8 +1,9 @@
 // Agents: a draft the owner edits, and published versions campaigns run
 // (roadmap §2.1 "No versions"). Publishing runs the same go-live checks as the
-// screen (@outreach/core flowIssues) and needs a number. One agent per number
-// is a database rule; a live agent can't drop its number; an agent a running
-// campaign uses can't be unpublished or deleted.
+// screen (@outreach/core flowIssues) and needs a number. Agents can share a
+// number (owner 2027-01-02): all of them call from it, one of them (or nobody)
+// answers it. A live agent can't drop its number; an agent a running campaign
+// uses can't be unpublished or deleted.
 
 import { agentAdvice, unaskedDecisions } from "@outreach/core/agent-advice";
 import { agentChanges } from "@outreach/core/agent-versions";
@@ -14,6 +15,7 @@ import { Injectable, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { bookingWithoutCalendar } from "@outreach/core/calendar";
 import { missingIntegrations } from "@outreach/core/connections";
+import { answererOf } from "@outreach/core/numbers";
 import { flowIssues } from "@outreach/core/flow-tree";
 import { AgentDraftSchema, type AgentDraft } from "@outreach/core/schemas";
 import { TEMPLATES, flowFromTemplate } from "@outreach/core/templates";
@@ -43,6 +45,7 @@ export class AgentsService implements OnModuleInit {
 
   /** Agents published before fingerprints existed (2026-12-01): fingerprint their live version, so unpublished edits show. */
   async onModuleInit() {
+    await this.allowSharing().catch((err) => console.warn(`number index: ${err instanceof Error ? err.message : err}`));
     try {
       for (const a of await this.agents.find({ status: "live", publishedVersionId: { $type: "objectId" }, publishedHash: null }, { publishedVersionId: 1 }).lean()) {
         const v = await this.versions.findById(a.publishedVersionId, { config: 1 }).lean();
@@ -85,8 +88,9 @@ export class AgentsService implements OnModuleInit {
     await this.billing.assertFree(ws, "agent"); // the free plan has one agent (owner 2026-12-03)
     const settings = await this.data.settings(ws);
     const { id: _id, status: _s, numberId: _n, updatedAt: _u, ...draft } = flowFromTemplate(template, new Date(), settings.timezone);
-    const numberId = input.numberId ? await this.freeNumber(ws, input.numberId, null) : null;
-    const doc = await this.agents.create({ workspaceId: ws, draft: { ...draft, name: input.name.trim() || draft.name }, numberId });
+    const numberId = input.numberId ? await this.ownNumber(ws, input.numberId) : null;
+    const doc = await this.sharing(() => this.agents.create({ workspaceId: ws, draft: { ...draft, name: input.name.trim() || draft.name }, numberId }));
+    if (numberId) await this.joined(ws, numberId, doc._id);
     return agentOut(doc.toObject());
   }
 
@@ -113,13 +117,14 @@ export class AgentsService implements OnModuleInit {
     const current = await this.agents.findOne({ _id: id, workspaceId: ws, deletedAt: null }).lean();
     if (!current) throw notFound("That agent");
     if (!numberId && current.status === "live") throw conflict("A live agent needs a number. Switch it to draft first, or pick another number.");
-    const next = numberId ? await this.freeNumber(ws, numberId, id) : null;
-    try {
-      return agentOut(await saveVersioned(this.agents, { _id: id, workspaceId: ws }, version, { $set: { numberId: next } }, agentOut, "That agent"));
-    } catch (err) {
-      if ((err as { code?: number }).code === 11000) throw await this.numberTaken(ws, numberId as string);
-      throw err;
+    const next = numberId ? await this.ownNumber(ws, numberId) : null;
+    const saved = await this.sharing(() => saveVersioned(this.agents, { _id: id, workspaceId: ws }, version, { $set: { numberId: next } }, agentOut, "That agent"));
+    const had = current.numberId as Types.ObjectId | null;
+    if (String(had) !== String(next)) {
+      if (had) await this.left(ws, had, id);
+      if (next) await this.joined(ws, next, id);
     }
+    return agentOut(saved);
   }
 
   async publish(ws: Types.ObjectId, id: Types.ObjectId, version: number, userId: Types.ObjectId, note = "") {
@@ -157,12 +162,23 @@ export class AgentsService implements OnModuleInit {
     const fields = defs.map((d) => d.key);
     const better = [
       ...agentAdvice(flow, { connected, contactFields: fields }).filter((a) => a.level === "suggest").map((a) => ({ ...(a.stepId ? { stepId: a.stepId } : {}), message: a.message })),
+      ...(await this.callsNotReaching(ws, flow)).map((message) => ({ message })),
       ...unaskedDecisions(flow, [...fields, "name", "phone", "first_name"]).map((f) => ({ message: `The workflow decides on "${f}", but no step asks for it, so that decision never happens. Ask it right before.` })),
     ];
     // Every blank, also the ones only its call guide says: nothing stops it going live, and a caller who asks gets no answer.
     const blank = (flow.facts ?? []).filter((f) => !f.value.trim()).map((f) => ({ key: f.key, label: f.label }));
     const needs = { connect: [...new Set(missingIntegrations(flow, connected).map((m) => m.integration))], calendar: bookingWithoutCalendar(flow, connected), number: !flow.numberId };
     return { version: flow.version, status: flow.status, fix: await this.blockers(ws, flow), better, blank, changes: pending, needs };
+  }
+
+  /** An agent that's meant to answer calls, on a number another agent (or nobody) answers. */
+  private async callsNotReaching(ws: Types.ObjectId, flow: Flow): Promise<string[]> {
+    if (flow.direction === "outbound" || !flow.numberId) return [];
+    const n = await this.numbers.findOne({ _id: new Types.ObjectId(flow.numberId), workspaceId: ws, shared: { $ne: true } }).lean();
+    if (!n) return [];
+    const on = (await this.agents.find({ workspaceId: ws, numberId: n._id, deletedAt: null }, { numberId: 1, "draft.name": 1 }).sort({ createdAt: 1 }).lean()).map((a) => ({ id: String(a._id), numberId: String(a.numberId), name: (a.draft as AgentDraft).name }));
+    const who = answererOf({ id: String(n._id), answeredBy: n.answeredBy === undefined ? undefined : n.answeredBy && String(n.answeredBy) }, on);
+    return who?.id === flow.id ? [] : [`${who ? `${who.name} answers` : "Nobody answers"} calls to ${n.display}, so people ringing it don't reach this agent. Pick who answers under Overview → Phone number.`];
   }
 
   /** "Said as" for the saved draft's lines not checked since they changed (the editor asks once typing stops). Not saved: the editor merges it. */
@@ -241,7 +257,7 @@ export class AgentsService implements OnModuleInit {
     return agentOut(await saveVersioned(this.agents, { _id: id, workspaceId: ws }, version, { $set: { draft } }, agentOut, "That agent"));
   }
 
-  /** A copy starts as a draft with no number (numbers belong to one agent). */
+  /** A copy starts as a draft with no number: which one it calls from is picked when it goes live. */
   async duplicate(ws: Types.ObjectId, id: Types.ObjectId) {
     const source = await this.agents.findOne({ _id: id, workspaceId: ws, deletedAt: null }).lean();
     if (!source) throw notFound("That agent");
@@ -257,26 +273,47 @@ export class AgentsService implements OnModuleInit {
   /** Soft delete; the number is freed; past calls keep their history. */
   async remove(ws: Types.ObjectId, id: Types.ObjectId) {
     await this.refuseIfCalling(ws, id, "delete it");
-    const res = await this.agents.updateOne({ _id: id, workspaceId: ws, deletedAt: null }, { $set: { deletedAt: new Date(), numberId: null, status: "draft" } });
-    if (!res.matchedCount) throw notFound("That agent");
+    const was = await this.agents.findOneAndUpdate({ _id: id, workspaceId: ws, deletedAt: null }, { $set: { deletedAt: new Date(), numberId: null, status: "draft" } }, { projection: { numberId: 1 } }).lean();
+    if (!was) throw notFound("That agent");
+    if (was.numberId) await this.left(ws, was.numberId as Types.ObjectId, id);
     return { deleted: true };
   }
 
   // ---- helpers ----
 
-  private async freeNumber(ws: Types.ObjectId, numberId: string, forAgent: Types.ObjectId | null): Promise<Types.ObjectId> {
-    if (!Types.ObjectId.isValid(numberId)) throw notFound("That number");
-    const n = await this.numbers.findOne({ _id: new Types.ObjectId(numberId), workspaceId: ws }).lean();
+  private async ownNumber(ws: Types.ObjectId, numberId: string): Promise<Types.ObjectId> {
+    const n = Types.ObjectId.isValid(numberId) ? await this.numbers.findOne({ _id: new Types.ObjectId(numberId), workspaceId: ws }, { _id: 1 }).lean() : null;
     if (!n) throw notFound("That number");
-    const owner = await this.agents.findOne({ numberId: n._id, deletedAt: null, ...(forAgent ? { _id: { $ne: forAgent } } : {}) }).lean();
-    if (owner) throw await this.numberTaken(ws, numberId);
     return n._id;
   }
 
-  private async numberTaken(ws: Types.ObjectId, numberId: string) {
-    const owner = await this.agents.findOne({ workspaceId: ws, numberId: new Types.ObjectId(numberId), deletedAt: null }).lean();
-    const name = owner ? (owner.draft as AgentDraft).name : "another agent";
-    return conflict(`This number belongs to ${name}. A number can answer for one agent only. Get another number, or pick a free one.`, { ownerId: owner ? String(owner._id) : null });
+  /** An agent took this number: the first one on it answers it; joining others changes nobody's calls. */
+  private async joined(ws: Types.ObjectId, number: Types.ObjectId, agent: Types.ObjectId) {
+    const other = await this.agents.findOne({ workspaceId: ws, numberId: number, deletedAt: null, _id: { $ne: agent } }, { _id: 1 }).sort({ createdAt: 1 }).lean();
+    if (!other) await this.numbers.updateOne({ _id: number, workspaceId: ws }, { $set: { answeredBy: agent } });
+    // Never picked: the agent that had it to itself goes on answering, and from now on that's written down.
+    else await this.numbers.updateOne({ _id: number, workspaceId: ws, answeredBy: { $exists: false } }, { $set: { answeredBy: other._id } });
+  }
+
+  /** An agent left this number. If it answered it, nobody does until someone is picked: another agent never starts taking calls unasked. */
+  private async left(ws: Types.ObjectId, number: Types.ObjectId, agent: Types.ObjectId) {
+    const rest = await this.agents.exists({ workspaceId: ws, numberId: number, deletedAt: null });
+    await this.numbers.updateOne({ _id: number, workspaceId: ws, ...(rest ? { answeredBy: agent } : {}) }, rest ? { $set: { answeredBy: null } } : { $unset: { answeredBy: "" } });
+  }
+
+  /** The old one-agent-per-number index goes. An API from before sharing makes it again when it starts on this database, so a save it stops drops it and tries once more. */
+  private async allowSharing() {
+    const indexes = await this.agents.collection.indexes().catch(() => []); // a new database has no agents yet
+    if (indexes.some((i) => i.name === "numberId_1")) await this.agents.collection.dropIndex("numberId_1");
+  }
+  private async sharing<T>(save: () => Promise<T>): Promise<T> {
+    try {
+      return await save();
+    } catch (err) {
+      if ((err as { code?: number }).code !== 11000) throw err;
+      await this.allowSharing();
+      return save();
+    }
   }
 
   private async refuseIfCalling(ws: Types.ObjectId, id: Types.ObjectId, what: string) {

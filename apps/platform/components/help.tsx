@@ -20,6 +20,7 @@ const WORDS: { word: string; means: string }[] = [
   { word: "Said as", means: "A line you wrote, put the way it sounds best said out loud, with every fact kept. Calls say that version; yours stays as you typed it." },
   { word: "Rehearsal", means: "Minti rings the agent with practice callers and improves what goes wrong." },
   { word: "Go live", means: "Give the agent a phone number so it takes real calls. A draft agent never does." },
+  { word: "Who answers", means: "Agents can share a phone number and all call from it. One of them answers when someone rings it, or nobody: you pick on Numbers." },
   { word: "Publish changes", means: "Calls use the agent as it was when it last went live. Publishing puts your newer edits on calls." },
   { word: "History", means: "Every version you've published, what changed and how its calls went. Restore puts an earlier one back into your draft." },
   { word: "Campaign", means: "One agent calling one list of people, in the days and hours you choose." },

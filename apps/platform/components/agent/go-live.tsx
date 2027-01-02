@@ -2,7 +2,7 @@
 
 // "Go live" (owner 2026-12-03: sign up, build and test free; pay at the point of going live). One button, one path:
 //   free plan → the upgrade sheet → Stripe Checkout → back here with ?golive=1, which carries on by itself →
-//   no number yet → "Give it a phone number" (one of theirs that's free, or a new one: the first comes with the plan) →
+//   no number yet → "Give it a phone number" (one of theirs, which agents can share, or a new one: the first comes with the plan) →
 //   live. A campaign that sent them here (?back=/campaigns/…) gets them back once the agent is live.
 // Members can't pay or buy: the upgrade sheet lets them ask the owners. A number that needs documents (Australia…)
 // is asked of the team for this agent and goes straight onto it when it's ready.
@@ -11,8 +11,8 @@ import { Loader2, Phone, Sparkles } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { goLiveBlock, onFreePlan } from "@outreach/core/billing";
-import { canCall, numberOwner } from "@outreach/core/numbers";
-import type { Flow } from "@outreach/core/types";
+import { agentsOn, answererOf, canCall, namesOf } from "@outreach/core/numbers";
+import type { Flow, PhoneNumber } from "@outreach/core/types";
 import { setAgentNumber } from "@/lib/actions";
 import { takeGoLive } from "@/lib/pick-number";
 import { useApp } from "@/lib/store";
@@ -33,7 +33,15 @@ export function GoLiveButton({ flow, blocked, busy, publish }: { flow: Flow; blo
   const name = flow.name.trim() || "this agent";
   const current = app.numbers.find((n) => n.id === flow.numberId);
   const hasNumber = Boolean(current && canCall(current));
-  const own = app.numbers.filter((n) => canCall(n) && !numberOwner(app.flows, n.id, flow.id));
+  // Numbers no agent uses first: those answer as this agent at once.
+  const others = (id: string) => agentsOn(app.flows, id, flow.id);
+  const own = app.numbers.filter(canCall).sort((a, b) => Number(others(a.id).length > 0) - Number(others(b.id).length > 0));
+  /** What picking this number means, when other agents are on it already. */
+  const sharing = (n: PhoneNumber) => {
+    if (!others(n.id).length) return null;
+    const who = answererOf(n, app.flows);
+    return `Used by ${namesOf(others(n.id))} too${n.outboundOnly ? "" : who ? `. ${who.name} answers calls to it` : ". Nobody answers calls to it"}`;
+  };
 
   const finish = async () => {
     if (!(await publish())) return;
@@ -92,7 +100,7 @@ export function GoLiveButton({ flow, blocked, busy, publish }: { flow: Flow; blo
       </button>
       <Sheet open={picking} onClose={() => setPicking(false)} title={`Give ${name} a phone number`}>
         <p className="mb-4 text-sm text-fg-2">
-          It answers calls to this number and calls from it. {firstNumber ? "Your plan comes with one, at no extra charge." : ""}
+          It calls from this number{flow.direction === "outbound" ? "" : " and can answer calls to it"}. {own.some((n) => others(n.id).length) ? "Agents can share a number, so it doesn't need a new one." : ""} {firstNumber ? "Your plan comes with one, at no extra charge." : ""}
         </p>
         {own.length > 0 && (
           <section className="mb-6">
@@ -104,6 +112,7 @@ export function GoLiveButton({ flow, blocked, busy, publish }: { flow: Flow; blo
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-mono text-sm font-medium">{n.display}</span>
                     <span className="block truncate text-xs text-fg-3">{describeNumber(n)}</span>
+                    {sharing(n) && <span className="block text-xs text-fg-3">{sharing(n)}</span>}
                   </span>
                   <button type="button" className="btn-secondary h-8 px-3 text-sm" disabled={working} onClick={() => void assignNumber(n.id)}>
                     Use this one

@@ -7,6 +7,7 @@ import { startZone } from "@outreach/core/dialing";
 import { duration, hourLabel, humanize } from "@outreach/core/format";
 import { toFieldKey } from "@outreach/core/flow-tree";
 import { integrationName } from "@outreach/core/connections";
+import { agentsOn, answererOf, takesCalls } from "@outreach/core/numbers";
 import type { BillingInfo } from "@outreach/core/billing";
 import type { Summary } from "@outreach/core/analytics";
 import type { Call, Campaign, Contact, FieldDef, Flow, Integration, KnowledgeDoc, PhoneNumber, Step, WorkspaceSettings } from "@outreach/core/types";
@@ -38,6 +39,15 @@ export function planOf(b: BillingInfo, t: ToolContext) {
   }
   return { plan: b.stage === "ended" ? "Free (the subscription ended)" : "Free", can: "Build and test an agent. Real calls, campaigns and phone numbers need the Minti plan.", ...(b.free ? { agents: b.free.agents, test_call_minutes_used: minutes(b.free.testSecondsUsed), ai_builds_used: b.free.aiUsed } : {}), upgrade: t.page(PLAN_LINK) };
 }
+
+/** A number, the agents that call from it and the one that answers it. */
+export const numberLine = (n: PhoneNumber, flows: Flow[]) => ({
+  id: n.id,
+  number: n.display || n.e164,
+  country: n.country,
+  used_by: agentsOn(flows, n.id).map((f) => f.name),
+  ...(n.sample ? { sample: "Not a real number" } : { calls_to_it: takesCalls(n) ? (answererOf(n, flows)?.name ?? "Nobody answers") : "Not answered: this number only makes calls" }),
+});
 
 /** The workflow as an indented outline, each step with its id. */
 export function outline(steps: Step[], depth = 0): string[] {
@@ -85,7 +95,7 @@ export const READ_TOOLS: Tool[] = [
         signed_in_as: { email: t.who.email, role: b.workspace.role },
         this_connection_can: ["look at everything here", ...(t.who.can.includes("build") ? ["make, change and rehearse agents"] : []), ...(t.who.can.includes("publish") ? ["put agents live and set their numbers"] : []), ...(t.who.can.includes("contacts") ? ["see and change contacts, and set campaigns up"] : []), ...(t.who.can.includes("call") ? ["start and pause campaigns, after a preview and the person's yes"] : [])],
         plan: planOf(bill, t),
-        phone_numbers: b.numbers.map((n) => ({ id: n.id, number: n.display || n.e164, country: n.country, agent: b.flows.find((f) => f.numberId === n.id)?.name ?? null, ...(n.sample ? { sample: "Not a real number" } : {}) })),
+        phone_numbers: b.numbers.map((n) => numberLine(n, b.flows)),
         connected_tools: b.integrations.filter((i) => i.connected).map((i) => ({ id: i.id, name: integrationName(i.id), ...(i.eventType ? { books_into: i.eventType.name } : {}) })),
         knowledge: b.knowledge.map((k) => ({ id: k.id, name: k.name, status: k.status, every_agent: k.availableToAll })),
         contact_fields: b.fieldDefs.map((f) => ({ key: f.key, label: f.label, type: f.type, ...(f.choices ? { choices: f.choices } : {}) })),

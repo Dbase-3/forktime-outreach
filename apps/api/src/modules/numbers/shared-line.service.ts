@@ -1,6 +1,6 @@
 // The Minti line (owner 2026-11-28): one real Telnyx number, MINTI_LINE, shared: each workspace that has it
 // has its own copy. Outbound only (it's on no inbound trunk, so calls to it reach no agent); within a
-// workspace one agent at a time uses it, like any number. Since subscriptions (owner 2026-12-02: "stop giving
+// workspace agents can share it, like any number. Since subscriptions (owner 2026-12-02: "stop giving
 // it to new workspaces"), only workspaces that don't pay keep it (made before subscriptions, or exempt): a
 // paying one gets its own number with the plan. Where billing is off (no Stripe: local, tests) every
 // workspace has it, as before.

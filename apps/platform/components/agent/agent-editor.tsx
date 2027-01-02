@@ -615,7 +615,7 @@ function NumberChip({ flow, onOpen }: { flow: Flow; onOpen: () => void }) {
       type="button"
       onClick={onOpen}
       className={clsx("btn-ghost h-8 shrink-0 px-2 text-sm", chip.missing ? "text-amber-800 dark:text-amber-300" : "text-fg-2")}
-      title={chip.missing ? "No phone number yet: it needs one to go live" : `Calls are made and answered on ${chip.text}`}
+      title={chip.missing ? "No phone number yet: it needs one to go live" : `It calls from ${chip.text}. Open to see who answers it`}
       aria-label={chip.missing ? "No phone number: pick one" : `Phone number ${chip.text}`}
     >
       <Phone size={15} aria-hidden />

@@ -209,7 +209,7 @@ Tags: **[blocker]** stops real use · **[important]** needed before customers ·
 ### 2.7 Numbers
 
 **[blocker] Nothing is enforced on a server.** "One number = one agent" is UI-only, and nothing routes inbound calls from a number to its agent.
-- **Answer:** a unique index on `{numberId}` in agents; inbound dispatch looks up the number.
+- **Answer (changed 2027-01-02):** agents share numbers; the number names who answers it (`answeredBy`), and inbound dispatch asks for it.
 
 **[blocker] No real provisioning:**
 - Telnyx search, buy and release (copy forktime-core `TelnyxProvisioningService` / `NumberProvisioningService` / `LiveKitProvisioningService`).
@@ -411,7 +411,7 @@ Each phase ends with a working, deployed slice and its tests. Phases 1–2 can o
 |---|---|---|
 | `workspaces` | name, country, timezone, plan, limits | — |
 | `users`, `memberships` | email; workspaceId, userId, role | `{workspaceId,userId}` unique |
-| `agents` | workspaceId, name, numberId, publishedVersionId, draft (full config), status, deletedAt | `{workspaceId}`, `{numberId}` unique partial |
+| `agents` | workspaceId, name, numberId, publishedVersionId, draft (full config), status, deletedAt | `{workspaceId}`, `{workspaceId, numberId}` partial |
 | `agent_versions` | agentId, n, frozen config (prompt, steps, data schema, knowledge ids, tools, voice, language, tz, call behaviour), publishedAt | `{agentId,n}` unique |
 | `numbers` | workspaceId, e164, provider ids, capabilities, status, regulatory, monthly cost | `{e164}` unique |
 | `contacts` | workspaceId, name, phoneE164, phoneType, country, timezone, email, fields, lists, consent{}, optedOutAt, externalIds{}, deletedAt | `{workspaceId,phoneE164}` unique partial; `{workspaceId,lists}`; indexed common fields |

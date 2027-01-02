@@ -1,5 +1,5 @@
-// What the Numbers page offers for a number nobody uses (review 2026-12-16: after getting a number the job
-// wasn't finished, the row said "Not in use" and the only way on was the agent's Config). Pure.
+// Which agents the Numbers page offers a number to (review 2026-12-16: after getting a number the job wasn't
+// finished, the row said "Not in use" and the only way on was the agent's Config). Pure.
 
 import type { Flow, PhoneNumber } from "@outreach/core/types";
 
@@ -15,7 +15,5 @@ export function agentsWithoutNumber<T extends AgentRef>(flows: T[], numbers: Pic
   return flows.filter((f) => !f.numberId || !ids.has(f.numberId));
 }
 
-/** A number worth giving to an agent: no agent uses it and it can call (a sample number can't). */
-export function canGive(n: Pick<PhoneNumber, "id" | "sample">, flows: AgentRef[]): boolean {
-  return !n.sample && !flows.some((f) => f.numberId === n.id);
-}
+/** A number worth giving to an agent: one that can call, used already or not (agents share; a sample number can't call). */
+export const canGive = (n: Pick<PhoneNumber, "sample">): boolean => !n.sample;

@@ -3,18 +3,18 @@
 // one included with the subscription, extra ones 10 a month. With buying off, production refuses and
 // elsewhere (tests, local) sample numbers from fictional ranges (@outreach/core numbers.ts) are handed out.
 
-import { Body, Controller, Delete, Get, Inject, Param, Post } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Inject, Param, Post, Put } from "@nestjs/common";
 import { ENV, type Env } from "../../config/env";
 import { SharedLine } from "./shared-line.service";
-import { NumberBuying } from "./number-buying.service";
+import { NumberBuying, inUse } from "./number-buying.service";
 import { BillingService } from "../billing/billing.service";
 import { Mailer } from "../auth/mailer";
 import { tooMany } from "../../common/errors";
 import { InjectModel } from "@nestjs/mongoose";
-import { COUNTRIES, availableNumbers } from "@outreach/core/numbers";
+import { COUNTRIES, availableNumbers, namesOf } from "@outreach/core/numbers";
 import { z } from "zod";
 import { Ctx, Roles } from "../../common/decorators";
-import { conflict, notFound, unprocessable } from "../../common/errors";
+import { notFound, unprocessable } from "../../common/errors";
 import { oid } from "../../common/ids";
 import type { RequestContext } from "../../common/request";
 import { numberOut } from "../../common/serialize";
@@ -111,6 +111,21 @@ export class NumbersController {
     return { requested: true, id: String(doc._id) };
   }
 
+  /** Who answers calls to this number: one of the agents that use it, or nobody (owner 2027-01-02, agents share numbers). */
+  @Put(":id/answer")
+  async answer(@Ctx() ctx: RequestContext, @Param("id") id: string, @Body() body: unknown) {
+    const { agentId } = parse(z.object({ agentId: z.string().max(64).nullable() }), body);
+    const _id = oid(id, "That number");
+    const n = await this.numbers.findOne({ _id, workspaceId: ctx.workspaceId }).lean();
+    if (!n) throw notFound("That number");
+    if (numberOut(n, this.env.MINTI_LINE_ANSWERED_BY).outboundOnly) throw unprocessable("This number only makes calls, so there's nobody to pick.");
+    const agent = agentId ? await this.agents.findOne({ _id: oid(agentId, "That agent"), workspaceId: ctx.workspaceId, deletedAt: null }, { numberId: 1, "draft.name": 1 }).lean() : null;
+    if (agentId && !agent) throw notFound("That agent");
+    if (agent && String(agent.numberId) !== id) throw unprocessable(`${namesOf([agent.draft as { name: string }])} doesn't use this number. Give it the number first.`);
+    const saved = await this.numbers.findOneAndUpdate({ _id, workspaceId: ctx.workspaceId }, { $set: { answeredBy: agent?._id ?? null } }, { new: true }).lean();
+    return numberOut(saved!, this.env.MINTI_LINE_ANSWERED_BY);
+  }
+
   @Delete(":id")
   @Roles("owner", "admin")
   async release(@Ctx() ctx: RequestContext, @Param("id") id: string) {
@@ -123,8 +138,8 @@ export class NumbersController {
     // A real number can only go back through the phone company and Stripe (review 2026-12-02: deleting it here left it
     // on Telnyx, still paid for, and the extra-number charge unchanged).
     if (await this.numbers.exists({ _id, workspaceId: ctx.workspaceId, provider: "telnyx" })) throw unprocessable("Phone numbers can't be released right now. Try again later, or ask us to release it.");
-    const user = await this.agents.findOne({ workspaceId: ctx.workspaceId, numberId: _id, deletedAt: null }).lean();
-    if (user) throw conflict(`${(user.draft as { name: string }).name} uses this number. Give it another number first.`);
+    const users = await this.agents.find({ workspaceId: ctx.workspaceId, numberId: _id, deletedAt: null }, { "draft.name": 1 }).lean();
+    if (users.length) throw inUse(users);
     const res = await this.numbers.deleteOne({ _id, workspaceId: ctx.workspaceId });
     if (!res.deletedCount) throw notFound("That number");
     return { released: true };

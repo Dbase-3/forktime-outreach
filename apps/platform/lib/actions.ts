@@ -23,6 +23,7 @@ const replaceById = <T extends { id: string }>(list: T[], item: T) => (list.some
 export async function createAgent(input: { templateId: string | null; name: string; numberId?: string }): Promise<Flow> {
   const a = await ws<V<Flow>>("/agents", { body: input });
   patchState((s) => ({ ...s, flows: [a, ...s.flows] }));
+  if (input.numberId) await refreshNumbers().catch(() => undefined);
   return a;
 }
 
@@ -34,7 +35,9 @@ export async function duplicateAgent(id: string): Promise<Flow> {
 
 export async function deleteAgent(id: string): Promise<void> {
   await ws(`/agents/${id}`, { method: "DELETE" });
+  const had = read()?.flows.find((f) => f.id === id)?.numberId;
   patchState((s) => ({ ...s, flows: s.flows.filter((f) => f.id !== id) }));
+  if (had) await refreshNumbers().catch(() => undefined);
 }
 
 async function agentCall(id: string, path: string, body: Record<string, unknown> = {}, method = "POST"): Promise<Flow> {
@@ -73,7 +76,12 @@ export async function agentVersions(id: string): Promise<{ versions: AgentVersio
   return ws(`/agents/${id}/versions`);
 }
 export const unpublishAgent = (id: string) => agentCall(id, "/unpublish");
-export const setAgentNumber = (id: string, numberId: string | null) => agentCall(id, "/number", { numberId }, "PUT");
+/** Who answers each number can change with it (the first agent on a number answers it), so the numbers are read again. */
+export async function setAgentNumber(id: string, numberId: string | null): Promise<Flow> {
+  const a = await agentCall(id, "/number", { numberId }, "PUT");
+  await refreshNumbers().catch(() => undefined);
+  return a;
+}
 
 // ---- Creating an agent, rehearsing it (owner 2026-12-03, one path and Rehearsal 2026-12-05) ----
 
@@ -319,6 +327,12 @@ export async function addNumber(offer: Offer): Promise<PhoneNumber> {
   const n = await ws<PhoneNumber>("/numbers", { body: { country: offer.country, kind: offer.kind, area: offer.area ?? "", e164: offer.e164 } });
   patchState((s) => ({ ...s, numbers: [...s.numbers, n] }));
   return n;
+}
+
+/** Who answers calls to a number: one of the agents that use it, or nobody. */
+export async function setWhoAnswers(id: string, agentId: string | null): Promise<void> {
+  const n = await ws<PhoneNumber>(`/numbers/${id}/answer`, { method: "PUT", body: { agentId } });
+  patchState((s) => ({ ...s, numbers: replaceById(s.numbers, n) }));
 }
 
 /** The numbers again (one the Minti team set up for a request arrives this way). */

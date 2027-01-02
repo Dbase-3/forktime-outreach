@@ -6,12 +6,12 @@ import type { AgentBuildOut } from "@outreach/core/agent-build";
 import { connectLink, numberLink } from "@outreach/core/app-links";
 import { integrationName } from "@outreach/core/connections";
 import { readTimezone } from "@outreach/core/timezones";
-import type { Flow, KnowledgeDoc } from "@outreach/core/types";
+import type { Flow, KnowledgeDoc, PhoneNumber } from "@outreach/core/types";
 import { WrittenAgent } from "@outreach/core/written-agent";
 import { z } from "zod";
 import { AssistantEdit } from "../builder/edits";
 import { EDITS_MAX } from "../builder/written.controller";
-import { boot, outline } from "./read-tools";
+import { boot, numberLine, outline } from "./read-tools";
 import { ToolError, id, localTime, mustBeAllowed, tool, type Tool, type ToolContext } from "./tool";
 
 type Agent = Flow & { version: number };
@@ -259,7 +259,7 @@ export const AGENT_TOOLS: Tool[] = [
   tool({
     name: "set_agent_number",
     title: "Set an agent's phone number",
-    description: "Give an agent one of the workspace's phone numbers (get_workspace lists them): it calls from it, and once live answers it. A number belongs to one agent. find_numbers gives the page to get a new one.",
+    description: "Give an agent one of the workspace's phone numbers (get_workspace lists them): it calls from it. Agents can share a number, so a second agent that makes calls doesn't need a second one. Calls to a number are answered by one agent: the first that got it, until set_who_answers says otherwise. Someone who rings back within a week of a call from another agent on that number gets the agent that called them. find_numbers gives the page to get a new one.",
     input: z.strictObject({ agent_id: agentId, version, number_id: id("From get_workspace").nullable().describe("null takes its number away") }),
     reads: false,
     needs: "publish",
@@ -267,6 +267,19 @@ export const AGENT_TOOLS: Tool[] = [
     run: async ({ agent_id, version: v, number_id }, t) => {
       await t.api("PUT", `/agents/${agent_id}/number`, { version: v, numberId: number_id });
       return { done: true, ...(await readiness(agent_id, t)) };
+    },
+  }),
+  tool({
+    name: "set_who_answers",
+    title: "Choose who answers a phone number",
+    description: "Pick which of the agents that use a number answers calls to it, or nobody: callers then hear that the number isn't taking calls. get_workspace shows who answers each number now. It changes what real callers reach straight away, so confirm with the person first.",
+    input: z.strictObject({ number_id: id("From get_workspace"), agent_id: agentId.nullable().describe("One of the agents using this number. null: nobody answers") }),
+    reads: false,
+    needs: "publish",
+    replaces: true,
+    run: async ({ number_id, agent_id }, t) => {
+      const n = await t.api<PhoneNumber>("PUT", `/numbers/${number_id}/answer`, { agentId: agent_id });
+      return { done: true, ...numberLine(n, (await boot(t)).flows) };
     },
   }),
   tool({

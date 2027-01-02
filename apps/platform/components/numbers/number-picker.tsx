@@ -20,7 +20,7 @@ import { useBilling } from "../billing";
 import { ApiError, ws } from "@/lib/api";
 import { addNumber, searchNumbers } from "@/lib/actions";
 import type { Flow, PhoneNumber } from "@outreach/core/types";
-import { Notice, NOTICE_BUTTON, Segmented } from "../ui";
+import { Segmented } from "../ui";
 import { waitingKey } from "./number-requests";
 
 const countryName = (code: string) => {

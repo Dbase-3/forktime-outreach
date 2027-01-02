@@ -4,7 +4,7 @@ import { createRequire } from "module";
 const require = createRequire(import.meta.url);
 const { PlatformCall } = require("../src/call");
 const { callIdFrom } = require("../src/agent");
-const { parseWrapUp, callBackOf, wrapUpPrompt } = require("../src/wrapup");
+const { parseWrapUp, callBackOf, stillMissing, wrapUpPrompt } = require("../src/wrapup");
 const { dataSchema } = require("@outreach/core/agent-data");
 
 const steps = [
@@ -203,10 +203,25 @@ describe("booking into a connected calendar", () => {
     expect(asked).toEqual(["2027-01-08"]);
   });
 
+  // 2027-01-02: a ship date said before the agent had the right person was in the transcript and never in the answers.
+  it("the wrap-up looks for the workflow's own answers, unless the workflow reached its ending", () => {
+    const ask = (field) => ({ id: field, kind: "ask", field, question: "?", answerType: "text" });
+    const steps = [{ id: "b", kind: "branch", condition: { field: "talking_to", op: "any_of", value: "Staff" }, yes: [ask("staff_answer")], no: [ask("shipped"), ask("ship_date"), ask("phone")] }];
+    const schema = [...["staff_answer", "shipped", "ship_date", "phone"].map((key) => ({ key, from: "step" })), { key: "their_question", from: "listen" }];
+    const left = (saved, ended) => stillMissing(schema, saved, steps, ended).map((f) => f.key);
+    // Nothing says who it was: either side's answers may be there. Once it does, only theirs.
+    expect(left({ shipped: "No" }, false)).toEqual(["staff_answer", "ship_date", "their_question"]);
+    expect(left({ talking_to: "Owner", shipped: "No" }, false)).toEqual(["ship_date", "their_question"]);
+    expect(left({ shipped: "No" }, true)).toEqual(["their_question"]);
+    const cfg = { voice: { name: "Mia" }, business: "X", direction: "outbound", outcomes: ["other"], flow: { timezone: "Australia/Sydney" }, values: { late_order: "order 7" }, choices: { who: ["Staff", "Owner"] } };
+    const text = wrapUpPrompt([], cfg, [{ key: "shipped", type: "yesno", from: "step", description: "It's about {late_order}. Has it shipped?" }, { key: "who", type: "choice", from: "listen", label: "Who" }]);
+    expect(text).toContain('"shipped": their answer to "It\'s about order 7. Has it shipped?" (Yes or No), "who": Who (one of ["Staff","Owner"])');
+  });
+
   it("the wrap-up marks a day that has already been", () => {
     const fields = [{ key: "ship_date", label: "Ship date", type: "date" }];
     const cfg = { voice: { name: "Mia" }, business: "X", direction: "outbound", outcomes: ["other"], flow: { timezone: "Australia/Sydney" } };
-    expect(wrapUpPrompt([], cfg, fields)).toMatch(/"ship_date": Ship date \(the day in their own words\)[\s\S]*"been": \[\]/);
+    expect(wrapUpPrompt([], cfg, fields)).toMatch(/"been": \[\][\s\S]*"ship_date": Ship date \(the day in their own words\)/);
     expect(wrapUpPrompt([], cfg, [{ key: "mood", label: "Mood", type: "text" }])).not.toMatch(/"been"/);
     expect(parseWrapUp('{"outcome":"other","summary":"x","data":{"ship_date":"Monday"},"been":["ship_date"]}', cfg, fields)).toMatchObject({ data: { ship_date: "Monday" }, been: ["ship_date"] });
   });

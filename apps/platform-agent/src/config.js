@@ -35,7 +35,7 @@ const VOICE = {
   llmThinking: thinkingMode(process.env.PLATFORM_LLM_THINKING),
   // The one-off checks (who picked up, screening, frustration, the wrap-up) stay on Haiku 4.5 with no thinking: every
   // one of them was measured on it (line-eval, the screening and frustration checks), and they want one word at once.
-  sideLlm: { model: "claude-haiku-4-5", temperature: 0.4, maxTokens: 300 },
+  sideLlm: { model: "claude-haiku-4-5", temperature: 0.4, maxTokens: 800 } /* the wrap-up's JSON has to fit: cut off, all of it is lost */,
   vad: { activationThreshold: 0.5 },
   // Turns as on Forktime (owner 2026-12-05, after a "Sure, go ahead" was never heard): the text turn model decides from
   // Soniox's words whether they're done (0.6 s if so, 1 s if not), and no reply starts before the turn is theirs to end.

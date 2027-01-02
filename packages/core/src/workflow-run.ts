@@ -52,6 +52,22 @@ export function nextStep(steps: Step[], values: Record<string, string>, done: Re
   return { say, next: { kind: "no_ending" }, path };
 }
 
+/**
+ * The fields of the questions a call could still have answered: every side of a decision that nothing has settled, only
+ * its own side of one that has (the owner's call isn't read for the questions put to staff). `known` = what's been saved.
+ */
+export function openFields(steps: Step[], known: Record<string, string>, now = new Date()): string[] {
+  const out: string[] = [];
+  for (const step of steps) {
+    if (step.kind === "ask" && step.field && !answered(known, step.field)) out.push(step.field);
+    else if (step.kind === "branch") {
+      const sides = answered(known, step.condition.field) ? [conditionHolds(step.condition, known, now) ? step.yes : step.no] : [step.yes, step.no];
+      for (const side of sides) out.push(...openFields(side, known, now));
+    }
+  }
+  return [...new Set(out)];
+}
+
 /** What comes after an answer, as far as it can be known before the answer is noted. */
 export type Ahead = { field: string; cases: { when: string; then: { kind: "ask"; say: string[]; question: string; field?: string } | { kind: "end" } | { kind: "wait" } }[] };
 

@@ -36,7 +36,7 @@ const jevClient = require("./jev");
 const { readsSpeechTags, speechTagStripper, stripSpeechTags } = require("@outreach/core/speech-tags");
 const { voiceById } = require("@outreach/core/voices");
 const { switchDescription } = require("./switch-language");
-const { wrapUp, callBackOf } = require("./wrapup");
+const { stillMissing, wrapUp, callBackOf } = require("./wrapup");
 const { asksForPhoneNumber, isIncompletePhoneReply } = require("./phone-input");
 const { troubleLines } = require("./model-trouble");
 const { Usage } = require("./usage");
@@ -1622,6 +1622,7 @@ class PlatformCall {
     if (next.kind === "end") {
       for (const s of this.position.say) this.done.add(s.id);
       this.filed = { outcome: next.step.outcome || "done", summary: null };
+      this.workflowEnded = true;
       this.pending = { type: "end", workflow: true, goodbye: [...say, next.text].filter(Boolean).join(" ") };
       return undefined; // the ending is spoken by the call, not the model
     }
@@ -1736,13 +1737,13 @@ class PlatformCall {
     await this.settleInflight();
     if (this.phoneFragments.length) this.onItem({ role: "user", textContent: this.phoneFragments.join(" ") });
     const lines = this.lines;
-    const missingListen = this.cfg.schema.filter((f) => f.from === "listen" && !this.saved[f.key]);
+    const missing = stillMissing(this.cfg.schema, this.saved, this.cfg.flow.steps, Boolean(this.workflowEnded));
     let filed = this.filed;
-    if ((!filed || !filed.summary || missingListen.length) && lines.some((l) => l.who === "caller")) {
+    if ((!filed || !filed.summary || missing.length) && lines.some((l) => l.who === "caller")) {
       const t = Date.now();
       // An agent that books: whether a booking really went through (the transcript alone can't say).
       const booking = this.cfg.calendar ? { booked: this.saved.booked === "Yes", when: this.values.booked_time || "" } : null;
-      const wrapped = await wrapUp({ llmModel: this.sideModel(), lines, cfg: this.cfg, fields: missingListen, ChatContext: llm.ChatContext, booking, log: this.log });
+      const wrapped = await wrapUp({ llmModel: this.sideModel(), lines, cfg: this.cfg, fields: missing, ChatContext: llm.ChatContext, booking, log: this.log });
       this.log.log(`[Call] wrap-up ${wrapped ? "done" : "gave nothing"} in ${Date.now() - t} ms`);
       if (wrapped) {
         for (const [k, v] of Object.entries(wrapped.data)) {

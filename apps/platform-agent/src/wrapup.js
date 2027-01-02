@@ -10,6 +10,8 @@
 
 const { comingDays, timeNow, theirToday } = require("@outreach/core/call-instructions");
 const { dayAndTime } = require("@outreach/core/spoken-day");
+const { fill } = require("@outreach/core/variables");
+const { openFields } = require("@outreach/core/workflow-run");
 
 /**
  * What the calendar did, when the agent books (2026-12-04: Cal.com refused both tries, the agent had said "let me book
@@ -27,19 +29,33 @@ function wrapUpPrompt(lines, cfg, fields, booking = null) {
   const transcript = lines.map((l) => `${l.who === "agent" ? cfg.voice.name : "Them"}: ${l.text}`).join("\n");
   const zone = cfg.theirZone || cfg.zone || (cfg.flow && cfg.flow.timezone) || "UTC";
   const days = fields.some((f) => f.type === "date");
-  const wanted = fields.map((f) => `"${f.key}": ${f.description || f.label} (${f.type === "date" ? "the day in their own words" : f.type}), or null`).join(", ");
+  const choices = cfg.choices || {};
+  const kind = (f) => (f.type === "date" ? "the day in their own words" : f.type === "yesno" ? "Yes or No" : choices[f.key] && choices[f.key].length ? `one of ${JSON.stringify(choices[f.key])}` : f.type);
+  // A workflow question as they heard it ("It's about order 1042. Has it shipped?").
+  const wanted = fields.map((f) => `"${f.key}": ${f.from === "step" ? `their answer to "${fill(f.description || f.label, cfg.values || {})}"` : f.description || f.label} (${kind(f)})`).join(", ");
   return `Below is a phone call between ${cfg.voice.name}, the AI assistant for ${cfg.business}, and ${cfg.direction === "inbound" ? "a caller" : "a person they called"}. The call is over. It may have ended early, part-way through: file it as it stands.
 
 ${transcript}
 
 Reply with one JSON object and nothing else, however little was said:
-{"outcome": one of ${JSON.stringify(cfg.outcomes)}, "summary": two short factual sentences about who they were and what happened, "data": {${wanted}},${days ? ' "been": [],' : ""} "call_back": null, "do_not_call": false}
-Use only what was said. If they hung up before anything was settled, the outcome is "other".${bookingNote(booking)}
+{"outcome": one of ${JSON.stringify(cfg.outcomes)}, "summary": two short factual sentences about who they were and what happened, "data": {${wanted ? "only the ones below they answered" : ""}},${days ? ' "been": [],' : ""} "call_back": null, "do_not_call": false}
+${wanted ? `For "data", leaving out every one they didn't answer or weren't clear about: {${wanted}}\n` : ""}Use only what was said. If they hung up before anything was settled, the outcome is "other".${bookingNote(booking)}
 "do_not_call" is true only if they asked not to be called again, in any words (stop calling me, take me off your list, don't ring this number): they will never be called again. A plain "not interested" or "not now" is not that: false.
 If they asked to be called back, the outcome is "call_back_later". If the call ended on a call back (they asked for one, or said when you should ring again or when the person you need will be there: "she's in after 3", "maybe in 3 hours"), "call_back" is {"in_minutes": a number} for a length of time ("in an hour" = 60) or {"at": "the day as they said it, then the time in 24 hours"} for a day or clock time, their time, like {"at": "next Friday 15:00"}, {"at": "tomorrow 09:00"} or {"at": "today 16:30"}: never a date you worked out. A time picked or offered for a meeting or booking is never a call back, also when it didn't go through ("the team will confirm a time" isn't one either): then "call_back" is null.
 ${timeNow(zone)}
 ${comingDays(zone)}
 A day goes in "data" the way they said it ("next Friday", "the ninth"), and in the summary too: never with a date you worked out.${days ? ' "been" lists the keys in "data" whose day had already happened ("it left on Friday"); a day still to come isn\'t in it.' : ""}`;
+}
+
+/**
+ * What the wrap-up still looks for: the listen-for fields, and the workflow's own questions when the call didn't reach
+ * the workflow's ending (2027-01-02: "it ships next Tuesday" said before the agent knew it had the right person, or just
+ * before they hung up, was in the transcript and the summary and never in the answers). Only questions this call could
+ * have reached (core `openFields`), and never a phone or email: on real calls it wrote "not provided" there. Pure.
+ */
+function stillMissing(schema, saved, steps, endedByWorkflow) {
+  const open = new Set(endedByWorkflow ? [] : openFields(steps, saved).filter((k) => !/phone|mobile|e-?mail/i.test(k)));
+  return schema.filter((f) => !saved[f.key] && (f.from === "listen" || open.has(f.key)));
 }
 
 /** The useful parts of the model's reply, or null. Pure. */
@@ -100,4 +116,4 @@ async function wrapUp({ llmModel, lines, cfg, fields, ChatContext, booking = nul
   }
 }
 
-module.exports = { wrapUp, parseWrapUp, wrapUpPrompt, callBackOf };
+module.exports = { stillMissing, wrapUp, parseWrapUp, wrapUpPrompt, callBackOf };
